@@ -755,8 +755,7 @@ $('#btnDocCreate').on('click',function(){
   if(!DOCG) return;
   var src=[]; DOCG.g.items.forEach(function(it,i){ if(DOCG.sel[i]) src.push({src_type:it.src_type,src_id:it.src_id}); });
   if(!src.length) return;
-  if(!confirm('確定為所選 '+src.length+' 筆明細產生一張發票草稿？
-（單筆開立，不經對帳單鎖帳）')) return;
+  if(!confirm('確定為所選 '+src.length+' 筆明細產生一張發票草稿？\n（單筆開立，不經對帳單鎖帳）')) return;
   var $b=$(this).prop('disabled',true);
   $.post(API+'?action=inv_create',{csrf:CSRF,sel:JSON.stringify([{customer:DOCG.g.customer,billing_month:DOCG.bm,doc_no:DOCG.no,src:src}]),split_by_src:0},function(r){
     $b.prop('disabled',false);
