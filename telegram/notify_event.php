@@ -166,6 +166,26 @@ if (!function_exists('eg_telegram_event_notify')) {
                   . "\n" . htmlspecialchars($body);
             if ($att['locked'] > 0) $base .= "\n\n📎 另有 " . $att['locked'] . " 個附件：請至內網查看";
 
+            // 越南籍員工：有越南文版本就改發越南文版（以「這則是給誰的」forUid 的國籍判定，共用帳號轉送也跟著本人）
+            $baseVi = null; $viUids = [];
+            try {
+                require_once __DIR__ . '/../src/common/nationality_lib.php';
+                require_once __DIR__ . '/../src/common/notice_i18n_lib.php';
+                $tr = ni_get_all($db, $eventId)['vi'] ?? null;
+                if ($tr && trim((string)$tr['title']) !== '') {
+                    $viUids = eg_nat_vi_user_ids($db, $respIds);
+                    $vb = trim((string)$tr['content']);
+                    if ($vb === '') $vb = '(Không có nội dung)';
+                    $vb = mb_substr($vb, 0, 2000);
+                    $baseVi = ($isUpdate ? '🔄 <b>[Cập nhật thông báo]</b> ' : '📢 ') . $src . '<b>' . htmlspecialchars($tr['title']) . '</b>' . "\n"
+                            . ($event['event_no'] ? 'Mã số: ' . htmlspecialchars($event['event_no']) . "\n" : '')
+                            . 'Ngày đăng: ' . htmlspecialchars((string)$event['eventdate']) . "\n"
+                            . (!empty($event['reply_deadline']) ? 'Hạn trả lời/ký: ' . htmlspecialchars($event['reply_deadline']) . "\n" : '')
+                            . "\n" . htmlspecialchars($vb);
+                    if ($att['locked'] > 0) $baseVi .= "\n\n📎 Có " . $att['locked'] . " tệp đính kèm: vui lòng xem trong mạng nội bộ";
+                }
+            } catch (\Throwable $e) { error_log('[tg] vi switch failed: ' . $e->getMessage()); }
+
             $sent = 0; $failed = 0;
             $sentKey = [];   // chat_id|for_uid 去重（本人與共用帳號可能是同一支手機）
             foreach ($entries as $en) {
@@ -183,9 +203,10 @@ if (!function_exists('eg_telegram_event_notify')) {
                 //   一律請本人登入系統操作，站內有「輸入本人密碼代簽」流程）。附件按鈕照附，現場要看圖。
                 $isForward = ($uid !== $forUid);
                 $mode = $isForward ? 'read' : ($modes[$forUid] ?? 'read');
+                $baseU = ($baseVi !== null && in_array($forUid, $viUids, true)) ? $baseVi : $base;
                 $text = $isForward
-                    ? ('【給 ' . htmlspecialchars($forName !== '' ? $forName : ('員工#' . $forUid)) . '】' . "\n" . $base)
-                    : $base;
+                    ? ('【給 ' . htmlspecialchars($forName !== '' ? $forName : ('員工#' . $forUid)) . '】' . "\n" . $baseU)
+                    : $baseU;
                 $rows = []; // inline keyboard 列
                 $done = isset($resp[$forUid]) && ($mode === 'reply'
                     ? !empty($resp[$forUid]['replied_at'])

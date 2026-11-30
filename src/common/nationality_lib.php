@@ -107,3 +107,18 @@ function eg_ui_lang(PDO $db, $userId): string {
     } catch (Throwable $e) {}
     return 'zh';
 }
+
+/** 從指定員工中挑出「介面語系為 vi（越南籍）」者的 id 清單（公告／通知依此決定發越南文版） */
+function eg_nat_vi_user_ids(PDO $db, array $userIds): array {
+    $userIds = array_values(array_unique(array_filter(array_map('intval', $userIds))));
+    if (!$userIds) return [];
+    eg_nat_ensure($db);
+    $viCodes = [];
+    foreach (eg_nat_master() as $c => $m) if ($m[2] === 'vi') $viCodes[] = $c;
+    if (!$viCodes) return [];
+    $in = implode(',', $userIds);
+    $q = "'" . implode("','", $viCodes) . "'";
+    try {
+        return array_map('intval', $db->query("SELECT id FROM user WHERE id IN ($in) AND nationality IN ($q)")->fetchAll(PDO::FETCH_COLUMN));
+    } catch (Throwable $e) { return []; }
+}

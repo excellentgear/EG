@@ -372,7 +372,18 @@ if (!empty($user_permissions) && isset($user_permissions[0]['KPI_vw'])) {
                         </li>
                         <li class="notice-scroll">
                             <ul class="notice-list">
-                                <?php foreach ($event as $ev) {
+                                <?php
+                                // 越南籍：有越南文版本的公告，鈴鐺清單改用越南文標題／摘要
+                                $__viBell = [];
+                                try {
+                                    require_once __DIR__ . '/../../src/common/nationality_lib.php';
+                                    if (!empty($event) && eg_ui_lang($conn->getPDO(), $_SESSION['id']) === 'vi') {
+                                        $__ids = implode(',', array_map(function ($x) { return (int)$x['id']; }, $event));
+                                        foreach ($conn->getPDO()->query("SELECT live_event_id, title, content FROM live_event_i18n WHERE lang='vi' AND title<>'' AND live_event_id IN ($__ids)")->fetchAll(PDO::FETCH_ASSOC) as $__t) $__viBell[(int)$__t['live_event_id']] = $__t;
+                                    }
+                                } catch (Throwable $e) { $__viBell = []; }
+                                foreach ($event as $ev) {
+                                    if (isset($__viBell[(int)$ev['id']])) { $ev['title'] = $__viBell[(int)$ev['id']]['title']; if (trim((string)$__viBell[(int)$ev['id']]['content']) !== '') $ev['content'] = $__viBell[(int)$ev['id']]['content']; }
                                     $preview = preg_replace('/\s+/', ' ', $ev['content']);
                                     $preview = mb_strimwidth($preview, 0, 110, '…', 'UTF-8');
                                 ?>

@@ -155,7 +155,8 @@ $h = function ($s) { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); }
                 <div id="veViBox" style="display:none;"><div class="ve-title"><?= $h($viTr['title']) ?></div><?php if ($viTr['content_html'] !== '') : ?><div class="ve-content ve-rich" style="white-space:normal;"><?= ndoc_hydrate($viTr['content_html']) ?></div><?php else : ?><div class="ve-content"><?= $h($viTr['content']) ?></div><?php endif; ?></div>
                 <script>document.addEventListener('DOMContentLoaded',function(){var o=document.getElementById('veOrigBox'),v=document.getElementById('veViBox');
                 document.getElementById('veLangVi').onclick=function(){o.style.display='none';v.style.display='block';};
-                document.getElementById('veLangZh').onclick=function(){v.style.display='none';o.style.display='block';};});</script>
+                document.getElementById('veLangZh').onclick=function(){v.style.display='none';o.style.display='block';};
+                <?php require_once '../../src/common/nationality_lib.php'; if (eg_ui_lang($db, $_SESSION['id'] ?? 0) === 'vi') echo "document.getElementById('veLangVi').click();"; ?>});</script>
             <?php endif; ?>
             <div id="veOrigBox">
             <?php if (!empty($ev['content_html'])) : ?>

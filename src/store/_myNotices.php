@@ -132,8 +132,18 @@ try {
 
     $today = date('Y-m-d');
     $data = [];
+    // 越南籍：有越南文版本的公告改用越南文標題／摘要（沒翻譯維持中文）
+    $viTr = [];
+    try {
+        require_once __DIR__ . '/../common/nationality_lib.php';
+        if (eg_ui_lang($db, $uid) === 'vi' && $rows) {
+            $in = implode(',', array_map(function ($x) { return (int)$x['id']; }, $rows));
+            foreach ($db->query("SELECT live_event_id, title, content FROM live_event_i18n WHERE lang='vi' AND live_event_id IN ($in) AND title<>''")->fetchAll(PDO::FETCH_ASSOC) as $t) $viTr[(int)$t['live_event_id']] = $t;
+        }
+    } catch (Throwable $e) { $viTr = []; }
     foreach ($rows as $r) {
         $eid = (int)$r['id'];
+        if (isset($viTr[$eid])) { $r['title'] = $viTr[$eid]['title']; if (trim((string)$viTr[$eid]['content']) !== '') $r['content'] = $viTr[$eid]['content']; }
         $mode = $myMode[$eid] ?? 'read';
         $rp = $resp[$eid] ?? null;
         $hasRead = !empty($readSet[$eid]) || ($rp && !empty($rp['read_at']));

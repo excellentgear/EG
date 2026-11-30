@@ -110,6 +110,7 @@ $openEvent = isset($_GET['event']) ? (int)$_GET['event'] : 0;
     <script>
     $(function () {
         var API_LIST = '../../src/store/_myNotices.php';
+        window.EG_IS_VI = <?php require_once __DIR__ . '/../../src/common/DBConnection.php'; require_once __DIR__ . '/../../src/common/nationality_lib.php'; echo (isset($_SESSION['id']) && eg_ui_lang((new DBConnection())->getPDO(), $_SESSION['id']) === 'vi') ? 'true' : 'false'; ?>;
         var API_DETAIL = '../../src/store/_eventDetail.php';
         var API_RESPOND = '../../src/store/_eventRespond.php';
         function fileUrl(t, id, dl){ return '../../src/store/_eventFile.php?t=' + t + '&id=' + id + (dl ? '&dl=1' : ''); }
@@ -239,7 +240,8 @@ $openEvent = isset($_GET['event']) ? (int)$_GET['event'] : 0;
                 autoMarked = true;
                 $.post('../../src/store/_markEventRead.php', { eventid: e.id });
             }
-            h += '<div class="d-title">' + esc(e.title) + '</div>';
+            var viT0 = e.i18n && e.i18n.vi;
+            h += '<div class="d-title">' + esc((window.EG_IS_VI && viT0 && viT0.title) ? viT0.title : e.title) + '</div>';
             var meta = [];
             if (e.source) meta.push('來源：' + esc(e.source));
             if (e.creator) meta.push('公告者：' + esc(e.creator));

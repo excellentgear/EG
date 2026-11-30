@@ -310,6 +310,28 @@ if (!function_exists('eg_push_event_notify')) {
                 'url'   => '/EGsystem/views/liveEvent/mobile.php?event=' . (int)$eventId,
                 'eventId' => (int)$eventId,
             ];
+            // 越南籍員工：該公告有越南文版本就改發越南文版（沒有翻譯則照發中文）
+            try {
+                require_once __DIR__ . '/../common/nationality_lib.php';
+                require_once __DIR__ . '/../common/notice_i18n_lib.php';
+                $tr = ni_get_all($db, $eventId)['vi'] ?? null;
+                $viIds = $tr && trim((string)$tr['title']) !== '' ? eg_nat_vi_user_ids($db, $userIds) : [];
+                if ($viIds) {
+                    $vBody = trim((string)$tr['content']);
+                    if ($vBody === '') $vBody = '(Không có nội dung)';
+                    $vBody = mb_substr($vBody, 0, 480);
+                    if ($attCnt > 0) $vBody .= "
+📎 Có {$attCnt} tệp đính kèm (cần kết nối mạng công ty hoặc VPN để mở)";
+                    $vPayload = $payload;
+                    $vPayload['title'] = ($isUpdate ? '🔄 [Cập nhật thông báo] ' : '📢 ') . ($event['source'] ? '[' . $event['source'] . '] ' : '') . $tr['title'];
+                    $vPayload['body'] = $vBody;
+                    $restIds = array_values(array_diff($userIds, $viIds));
+                    $a = $restIds ? eg_push_send_to_users($db, $restIds, $payload, ['event_id' => (int)$eventId]) : ['ok' => true, 'sent' => 0, 'failed' => 0, 'removed' => 0];
+                    $b2 = eg_push_send_to_users($db, $viIds, $vPayload, ['event_id' => (int)$eventId]);
+                    return ['ok' => !empty($a['ok']) && !empty($b2['ok']), 'sent' => (int)$a['sent'] + (int)$b2['sent'],
+                            'failed' => (int)$a['failed'] + (int)$b2['failed'], 'removed' => (int)$a['removed'] + (int)$b2['removed']];
+                }
+            } catch (\Throwable $e) { error_log('[push] vi switch failed: ' . $e->getMessage()); }
             // 帶 event_id：讓共用帳號轉送只作用在「指名(target_type='user')」的收件人
             return eg_push_send_to_users($db, $userIds, $payload, ['event_id' => (int)$eventId]);
         } catch (\Throwable $e) {
