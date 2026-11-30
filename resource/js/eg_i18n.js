@@ -64,11 +64,31 @@
         return true;
     }
 
+    // 混排文字（資料夾雜說明字）：人名換外文姓名（右側附中文）、「數量: 37」這類標籤前綴翻成越南文
+    var done = (typeof WeakSet !== 'undefined') ? new WeakSet() : null;
+    var nameRe = null, nameReCount = -1;
+    function buildNameRe() {
+        var ks = Object.keys(N).filter(function (k) { return k.length >= 2; }).sort(function (a, b) { return b.length - a.length; });
+        nameReCount = ks.length;
+        nameRe = ks.length ? new RegExp(ks.map(function (k) { return k.replace(/[.*+?^$|(){}\[\]\\]/g, '\\$&'); }).join('|'), 'g') : null;
+    }
+    function inlineFix(node) {
+        var v = node.nodeValue;
+        if (!v || !/[一-鿿]/.test(v) || (done && done.has(node))) return;
+        var out = v;
+        if (Object.keys(N).length !== nameReCount) buildNameRe();
+        if (nameRe) out = out.replace(nameRe, function (m) { return N[m] + '（' + m + '）'; });
+        if (/[：:]/.test(out)) {
+            out = out.replace(/([^\s|:：（）()]{2,12})([：:])/g, function (m, a, c) { return D[a] !== undefined ? D[a] + ':' : m; });
+        }
+        if (out !== v) { node.nodeValue = out; if (done) done.add(node); }
+    }
+
     function doText(node) {
         var p = node.parentNode;
         if (!p || SKIP[p.nodeName] || (p.closest && p.closest('.vi-t'))) return;
         var r = lookup(node.nodeValue);
-        if (!r) return;
+        if (!r) { inlineFix(node); return; }
         var span = document.createElement('span');
         // 徽章／行內小標籤（父層是 span）一律單行，免得小標籤被撐成兩行
         // 側欄選單連結（前面常有圖示）一律上下兩行；其餘徽章（span）單行
@@ -98,7 +118,7 @@
                 var raw = el.textContent, hit = false;
                 var out = raw.split(/(\s+)/).map(function (tok) {
                     if (!tok.trim()) return tok;
-                    if (N[tok] !== undefined) { hit = true; return N[tok]; }
+                    if (N[tok] !== undefined) { hit = true; return N[tok] + '（' + tok + '）'; }
                     if (D[tok] !== undefined) { hit = true; return D[tok]; }
                     return tok;
                 }).join('');
