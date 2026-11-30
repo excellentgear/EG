@@ -1481,3 +1481,28 @@ window.addEventListener('load', function(){
         });
     })();
 </script>
+
+<?php
+// 介面語系（越南籍員工→越南文為主、中文小字）。引擎與字典只在 vi 時載入，其他人零成本。
+try {
+    require_once __DIR__ . '/../../src/common/nationality_lib.php';
+    $__sbPdo  = (new DBConnection())->getPDO();
+    $__sbLang = eg_ui_lang($__sbPdo, $_SESSION['id'] ?? 0);
+    if (isset($_GET['lang']) && in_array($_GET['lang'], ['vi', 'zh'], true)) $__sbLang = $_GET['lang'];  // 僅預覽
+    if ($__sbLang === 'vi') {
+        // 有外文姓名者：全站人名（中文）→ 外文名在上、中文小字
+        $__names = [];
+        foreach ($__sbPdo->query("SELECT user_cname, foreign_name FROM user WHERE foreign_name IS NOT NULL AND foreign_name<>'' AND user_cname<>''")->fetchAll(PDO::FETCH_ASSOC) as $__r) {
+            $__names[$__r['user_cname']] = $__r['foreign_name'];
+        }
+        echo '<script>window.EG_UI_LANG="vi";</script>' . "
+";
+        echo '<script src="../../resource/js/eg_i18n.js?v=' . @filemtime(__DIR__ . '/../../resource/js/eg_i18n.js') . '"></script>' . "
+";
+        echo '<script src="../../resource/js/eg_i18n_menu.js?v=' . @filemtime(__DIR__ . '/../../resource/js/eg_i18n_menu.js') . '"></script>' . "
+";
+        if ($__names) echo '<script>EGI18N.add(' . json_encode($__names, JSON_UNESCAPED_UNICODE) . ');</script>' . "
+";
+    }
+} catch (Throwable $e) { error_log('sidebar i18n: ' . $e->getMessage()); }
+?>

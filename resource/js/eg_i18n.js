@@ -16,6 +16,8 @@
  */
 (function () {
     'use strict';
+    // 側欄與頁面都可能載入本檔：第一次載入者生效，後面的只補字典
+    if (window.EGI18N) return;
     var lang = window.EG_UI_LANG || 'zh';
     var D = {};
     window.EGI18N = {
@@ -41,6 +43,11 @@
         if (D[t] !== undefined) return { vi: D[t], zh: t };
         var m = t.match(/^(.+?)\s*([：:])$/);
         if (m && D[m[1]] !== undefined) return { vi: D[m[1]] + ':', zh: t };
+        // 「部門-職稱」「部門-職稱(兼任)」這類組合字串：每一段都查得到才翻
+        var c = t.match(/^(.+?)-(.+?)(\(兼任\))?$/);
+        if (c && D[c[1]] !== undefined && D[c[2]] !== undefined) {
+            return { vi: D[c[1]] + ' - ' + D[c[2]] + (c[3] ? ' (kiêm nhiệm)' : ''), zh: t };
+        }
         return null;
     }
 
@@ -61,7 +68,9 @@
         if (!r) return;
         var span = document.createElement('span');
         // 徽章／行內小標籤（父層是 span）一律單行，免得小標籤被撐成兩行
-        span.className = 'vi-t' + (onlyText(node) && p.nodeName !== 'SPAN' ? '' : ' vi-inline');
+        // 側欄選單連結（前面常有圖示）一律上下兩行；其餘徽章（span）單行
+        var inMenu = p.nodeName === 'A' && p.closest && p.closest('#sidebar-menu');
+        span.className = 'vi-t' + ((inMenu || (onlyText(node) && p.nodeName !== 'SPAN')) ? '' : ' vi-inline');
         span.appendChild(document.createTextNode(r.vi));
         var z = document.createElement('small');
         z.className = 'vi-zh';
