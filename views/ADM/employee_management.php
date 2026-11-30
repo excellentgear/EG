@@ -373,43 +373,42 @@ if ($hrUserPerm === 'R') {
                         <div class="modal-body">
                             <!-- 基本資料區塊 -->
                             <div class="row">
-                                <div class="col-md-4 form-group">
+                                <div class="col-md-3 form-group">
                                     <label for="user_id_input">員工編號 (ID)</label>
                                     <input type="text" class="form-control" id="user_id_input" name="id" required inputmode="numeric" pattern="[0-9]+" autocomplete="off" data-eg-hint="只能輸入數字" oninput="var v=this.value.replace(/[^0-9]/g,'');this.setCustomValidity('');if(v!==this.value){this.value=v;}" title="員工編號只能輸入數字">
                                 </div>
-                                <div class="col-md-4 form-group emp-personal">
-                                    <label for="user_uname">登入帳號</label>
-                                    <input type="text" class="form-control" id="user_uname" name="user_uname" required autocomplete="off" autocapitalize="off" spellcheck="false">
+                                <div class="col-md-3 form-group">
+                                    <label for="nationality">國籍</label>
+                                    <select class="form-control" id="nationality" name="nationality">
+                                        <option value="TW">台灣</option>
+                                    </select>
                                 </div>
-                                <div class="col-md-4 form-group">
+                                <div class="col-md-3 form-group">
                                     <label for="user_cname">中文姓名</label>
                                     <input type="text" class="form-control" id="user_cname" name="user_cname" required>
                                 </div>
+                                <div class="col-md-3 form-group" id="foreign-name-group" style="display:none;">
+                                    <label for="foreign_name">外文姓名</label>
+                                    <input type="text" class="form-control" id="foreign_name" name="foreign_name" maxlength="100" autocomplete="off">
+                                </div>
                             </div>
                             <div class="row">
-                                <div class="col-md-4 form-group emp-personal">
+                                <div class="col-md-3 form-group emp-personal">
+                                    <label for="user_uname">登入帳號</label>
+                                    <input type="text" class="form-control" id="user_uname" name="user_uname" required autocomplete="off" autocapitalize="off" spellcheck="false">
+                                </div>
+                                <div class="col-md-3 form-group emp-personal">
                                     <label for="password">密碼</label>
                                     <input type="text" class="form-control" id="password" name="password" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore placeholder="新增時必填，編輯時留空則不修改">
                                     <input type="hidden" name="user_password" id="user_password">
                                 </div>
-                                <div class="col-md-4 form-group">
+                                <div class="col-md-3 form-group">
                                     <label for="gender">性別</label>
                                     <select class="form-control" id="gender" name="gender">
                                         <option value="">請選擇</option>
                                         <option value="M">男</option>
                                         <option value="F">女</option>
                                     </select>
-                                </div>
-                                <div class="col-md-4 form-group">
-                                    <label for="nationality">國籍</label>
-                                    <select class="form-control" id="nationality" name="nationality">
-                                        <option value="TW">台灣</option>
-                                    </select>
-                                    <small class="text-muted">國籍為越南者，生產類頁面會以越南文為主、中文為小字顯示</small>
-                                </div>
-                                <div class="col-md-4 form-group emp-personal">
-                                    <label for="phone">連絡電話</label>
-                                    <input type="text" class="form-control" id="phone" name="phone">
                                 </div>
                             </div>
                             <div class="row">
@@ -945,7 +944,15 @@ $(document).ready(function() {
         });
         if (!$s.children().length) $s.append($('<option>').val('TW').text('台灣'));
         $s.val(cur || 'TW');
+        toggleForeignName();
     }
+    // 外文姓名：國籍不是台灣才出現
+    function toggleForeignName() {
+        var show = ($('#nationality').val() || 'TW') !== 'TW';
+        $('#foreign-name-group').toggle(show);
+        if (!show) $('#foreign_name').val('');
+    }
+    $(document).on('change', '#nationality', toggleForeignName);
     function loadNationalities(cb) {
         callApi('get_nationality_settings', 'GET', {}, function (res) {
             if (res && res.status === 'success') NAT_ALL = res.data || [];
@@ -1356,6 +1363,8 @@ $(document).ready(function() {
         if (action === 'add') {
             modal.find('.modal-title').text('新增員工');
             fillNatSelect('TW');
+            $('#foreign_name').val('');
+            toggleForeignName();
             modal.find('#user_id_input').prop('readonly', false);
             modal.find('#user_uname').prop('readonly', false);
             modal.find('#password').prop('required', true);
@@ -1383,10 +1392,11 @@ $(document).ready(function() {
                     const emp = response.data;
                     $('#user_uname').val(emp.user_uname);
                     $('#user_cname').val(emp.user_cname);
-                    $('#phone').val(emp.phone);
                     $('#user_id_input').val(userId); // 將 ID 填入員工編號欄位
                     $('#gender').val(emp.gender);
                     fillNatSelect(emp.nationality || 'TW');
+                    $('#foreign_name').val(emp.foreign_name || '');
+                    toggleForeignName();
                     $('#highest_education').val(emp.highest_education || '');
                     $('#second_education').val(emp.second_education || '');
                     $('#hire_date').val(emp.hire_date);

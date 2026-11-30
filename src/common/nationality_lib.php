@@ -86,6 +86,10 @@ function eg_nat_ensure(PDO $db): void {
         if (!$has) {
             $db->exec("ALTER TABLE user ADD COLUMN nationality VARCHAR(8) NOT NULL DEFAULT 'TW' COMMENT '國籍代碼(TW/VN…)'");
         }
+        $hf = $db->query("SHOW COLUMNS FROM user LIKE 'foreign_name'")->fetch();
+        if (!$hf) {
+            $db->exec("ALTER TABLE user ADD COLUMN foreign_name VARCHAR(100) NULL COMMENT '外文姓名(非台灣籍)'");
+        }
     } catch (Throwable $e) { error_log('eg_nat_ensure: ' . $e->getMessage()); }
 }
 

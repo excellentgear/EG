@@ -257,7 +257,7 @@ function getEmployeeDetails() {
 
     try {
         // 獲取基本資料
-        $stmt = $db->prepare("SELECT user_uname, user_cname, phone, user_status, state, gender, nationality, highest_education, second_education, hire_date, leave_date FROM user WHERE id = ?");
+        $stmt = $db->prepare("SELECT user_uname, user_cname, phone, user_status, state, gender, nationality, foreign_name, highest_education, second_education, hire_date, leave_date FROM user WHERE id = ?");
         $stmt->execute([$id]);
         $data = $stmt->fetch(PDO::FETCH_ASSOC);
 
@@ -301,6 +301,7 @@ function addOrUpdateEmployee($mode) {
     $gender = $_POST['gender'] ?? null;
     $nationality = strtoupper(trim((string)($_POST['nationality'] ?? 'TW')));
     if (!isset(eg_nat_master()[$nationality])) $nationality = 'TW';
+    $foreign_name = $nationality === 'TW' ? null : (trim((string)($_POST['foreign_name'] ?? '')) ?: null);
     $highest_education = !empty($_POST['highest_education']) ? $_POST['highest_education'] : null;
     $second_education = !empty($_POST['second_education']) ? $_POST['second_education'] : null;
     $hire_date = !empty($_POST['hire_date']) ? $_POST['hire_date'] : null;
@@ -339,9 +340,9 @@ function addOrUpdateEmployee($mode) {
                 return;
             }
 
-            $sql = "INSERT INTO user (id, user_uname, user_cname, phone, user_password, state, gender, nationality, highest_education, second_education, hire_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+            $sql = "INSERT INTO user (id, user_uname, user_cname, phone, user_password, state, gender, nationality, foreign_name, highest_education, second_education, hire_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
             $stmt = $db->prepare($sql);
-            $stmt->execute([$id, $user_uname, $user_cname, $_POST['phone'], $user_password, $state, $gender, $nationality, $highest_education, $second_education, $hire_date]);
+            $stmt->execute([$id, $user_uname, $user_cname, $_POST['phone'] ?? '', $user_password, $state, $gender, $nationality, $foreign_name, $highest_education, $second_education, $hire_date]);
         } else { // update
             // 檢查 user_uname 是否與其他使用者重複
             $stmt_check = $db->prepare("SELECT id FROM user WHERE user_uname = ? AND id != ?");
@@ -384,13 +385,13 @@ function addOrUpdateEmployee($mode) {
                            ->execute([(string)$id, $user_cname, (int)($_SESSION['id'] ?? 0), ($_SESSION['user_cname'] ?? '')]);
                     } catch (Throwable $e) { error_log('[shared] locked pw audit failed: ' . $e->getMessage()); }
                 }
-                $sql = "UPDATE user SET user_uname = ?, user_cname = ?, phone = ?, user_password = ?, state = ?, gender = ?, nationality = ?, highest_education = ?, second_education = ?, hire_date = ?, leave_date = ? WHERE id = ?";
+                $sql = "UPDATE user SET user_uname = ?, user_cname = ?, phone = COALESCE(?, phone), user_password = ?, state = ?, gender = ?, nationality = ?, foreign_name = ?, highest_education = ?, second_education = ?, hire_date = ?, leave_date = ? WHERE id = ?";
                 $stmt = $db->prepare($sql);
-                $stmt->execute([$user_uname, $user_cname, $_POST['phone'], $user_password, $state, $gender, $nationality, $highest_education, $second_education, $hire_date, $final_leave_date, $id]);
+                $stmt->execute([$user_uname, $user_cname, $_POST['phone'] ?? null, $user_password, $state, $gender, $nationality, $foreign_name, $highest_education, $second_education, $hire_date, $final_leave_date, $id]);
             } else {
-                $sql = "UPDATE user SET user_uname = ?, user_cname = ?, phone = ?, state = ?, gender = ?, nationality = ?, highest_education = ?, second_education = ?, hire_date = ?, leave_date = ? WHERE id = ?";
+                $sql = "UPDATE user SET user_uname = ?, user_cname = ?, phone = COALESCE(?, phone), state = ?, gender = ?, nationality = ?, foreign_name = ?, highest_education = ?, second_education = ?, hire_date = ?, leave_date = ? WHERE id = ?";
                 $stmt = $db->prepare($sql);
-                $stmt->execute([$user_uname, $user_cname, $_POST['phone'], $state, $gender, $nationality, $highest_education, $second_education, $hire_date, $final_leave_date, $id]);
+                $stmt->execute([$user_uname, $user_cname, $_POST['phone'] ?? null, $state, $gender, $nationality, $foreign_name, $highest_education, $second_education, $hire_date, $final_leave_date, $id]);
             }
         }
 
