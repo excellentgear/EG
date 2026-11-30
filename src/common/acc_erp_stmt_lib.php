@@ -179,9 +179,9 @@ function acc_erp_stmt_match(PDO $db, array $lines): array
     $lockOf = function (array $row) use ($invMap, $vMap): string {
         $k = 'IS-' . (int)$row['IS_id'];
         if (isset($vMap[$k])) return '已有傳票 ' . ($vMap[$k]['voucher_no'] ?: '(未填號)');
-        // 發票還是草稿 → 允許更正（套用時會同步草稿金額）；已轉出／已開立才鎖定
-        if (isset($invMap[$k]) && $invMap[$k]['status'] !== 'draft')
-            return '已開發票' . (!empty($invMap[$k]['invoice_no']) ? ' ' . $invMap[$k]['invoice_no'] : '（已轉出）');
+        // 只要掛在有效發票上（草稿也算）就鎖定價格／數量，避免與發票金額對不起來
+        if (isset($invMap[$k]))
+            return '已開發票' . (!empty($invMap[$k]['invoice_no']) ? ' ' . $invMap[$k]['invoice_no'] : '（草稿／已轉出）');
         if (!empty($row['bind_locked'])) return '已鎖定';
         return '';
     };
@@ -265,7 +265,7 @@ function acc_erp_stmt_apply(PDO $db, array $stash, array $isIds, string $userNam
             if (isset($vMap['IS-' . $id]))   { $skip[] = $label . '：已有傳票，不可修改'; continue; }
             if (acc_sheet_locked_src($db, 'IS', $id)) { $skip[] = $label . '：所屬對帳單已確認鎖帳，不可修改'; continue; }
             $inv = $invMap['IS-' . $id] ?? null;
-            if ($inv && $inv['status'] !== 'draft') { $skip[] = $label . '：發票已轉出／開立，不可修改'; continue; }
+            if ($inv) { $skip[] = $label . '：已開在發票上（草稿也算），不可修改'; continue; }
             $sel->execute([$id]);
             $cur = $sel->fetch(PDO::FETCH_ASSOC);
             if (!$cur) { $skip[] = $label . '：出貨明細已不存在'; continue; }
@@ -328,7 +328,7 @@ function acc_erp_stmt_apply_returns(PDO $db, array $stash, array $irIds, string 
             $label = $e['no'] . ' ' . $e['site_part'];
             if (isset($vMap['IR-' . $id])) { $skip[] = $label . '：已有傳票，不可修改'; continue; }
             if (acc_sheet_locked_src($db, 'IR', $id)) { $skip[] = $label . '：所屬對帳單已確認鎖帳，不可修改'; continue; }
-            if (isset($invMap['IR-' . $id]) && $invMap['IR-' . $id]['status'] !== 'draft') { $skip[] = $label . '：發票已轉出／開立，不可修改'; continue; }
+            if (isset($invMap['IR-' . $id])) { $skip[] = $label . '：發票已轉出／開立，不可修改'; continue; }
             $sel->execute([$id]);
             $cur = $sel->fetch(PDO::FETCH_ASSOC);
             if (!$cur) { $skip[] = $label . '：退貨明細已不存在'; continue; }

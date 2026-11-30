@@ -667,6 +667,31 @@ function acc_sheet_save(PDO $db, array $sheet, array $lines, ?array $user): arra
         }
     } catch (Throwable $e) { error_log('acc_sheet_save voucher guard: ' . $e->getMessage()); }
 
+    // 已掛在有效發票（草稿也算）的明細：金額／數量／單價不可在對帳底稿被調整
+    try {
+        $invm = acc_invoiced_src_map($db);
+        if ($invm) {
+            $old = [];
+            if ($cur) {
+                $q = $db->prepare("SELECT src_type, src_id, adj_qty, adj_price, adj_amount FROM acc_recon_line WHERE sheet_id=? AND split_parent IS NULL");
+                $q->execute([(int)$cur['sheet_id']]);
+                foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $o) $old[strtoupper($o['src_type']) . '-' . (int)$o['src_id']] = $o;
+            }
+            $nv2 = fn($v) => ($v === '' || $v === null) ? null : round((float)$v, 4);
+            foreach ($lines as $l) {
+                if (!empty($l['split_parent_key'])) continue;
+                $k = strtoupper((string)($l['src_type'] ?? '')) . '-' . (int)($l['src_id'] ?? 0);
+                if (!isset($invm[$k])) continue;
+                $o = $old[$k] ?? ['adj_qty' => null, 'adj_price' => null, 'adj_amount' => null];
+                foreach (['adj_qty', 'adj_price', 'adj_amount'] as $f)
+                    if ($nv2($l[$f] ?? null) !== $nv2($o[$f])) {
+                        return ['success' => false, 'message' => (string)($l['doc_no'] ?? $k) . ' 已開在發票 '
+                            . ($invm[$k]['invoice_no'] ?: '#' . $invm[$k]['invoice_id']) . ' 上，金額／數量已鎖定不可調整（需調整請先作廢該發票）'];
+                    }
+            }
+        }
+    } catch (Throwable $e) { error_log('acc_sheet_save invoice guard: ' . $e->getMessage()); }
+
     $t = acc_sheet_totals($db, $lines);
     try {
         $db->beginTransaction();
