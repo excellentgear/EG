@@ -160,6 +160,8 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
         <div class="r"><button id="bbLock" class="btn-warm"><i class="fa fa-lock"></i> 批次鎖帳</button></div></div>
       <div class="bb-step"><div class="t">③ 勾選的客戶・發票日期</div>
         <div class="r"><input type="date" id="bbInvAll"><button id="bbInvApply">套用全部</button>
+        <input type="text" id="bbInvPre" maxlength="8" autocomplete="off" style="width:112px;text-transform:uppercase;" data-eg-hint="發票前 8 碼：2 英文＋6 數字（選填）">
+        <span id="bbInvPreMsg" style="font-size:11.5px;"></span>
         <button id="bbInv" class="btn-warm"><i class="fa fa-file-text-o"></i> 批次開發票</button></div></div>
       <div class="bb-step"><div class="t">④ 勾選的客戶・傳票日期</div>
         <div class="r"><input type="date" id="bbVchAll"><button id="bbVchApply">套用全部</button>
@@ -408,6 +410,18 @@ function sortByVch(){   // 有傳票號碼者由舊到新（號碼小到大）�
   o.sort(function(a,b){ if(!a.k&&!b.k) return a.i-b.i; if(!a.k) return 1; if(!b.k) return -1; return a.k<b.k?-1:(a.k>b.k?1:a.i-b.i); });
   BR=o.map(function(x){ return x.r; });
 }
+function invPre(){ var p=String($('#bbInvPre').val()||'').trim().toUpperCase(); return /^[A-Z]{2}\d{6}$/.test(p)?p:''; }
+function invFull(r){   // 有設前 8 碼且只輸入 1~2 位數字 → 前綴＋補滿兩碼（1→01、29→29）；其餘原樣
+  var n=String(r.inv_no||'').trim().toUpperCase(), p=invPre();
+  if(p&&/^\d{1,2}$/.test(n)) return p+('0'+n).slice(-2);
+  return n;
+}
+$('#bbInvPre').on('input',function(){
+  var v=String(this.value||'').trim().toUpperCase(), ok=!v||/^[A-Z]{2}\d{6}$/.test(v);
+  $('#bbInvPreMsg').text(v&&!ok?'須為 2 英文＋6 數字':'').css('color','#DD5138');
+  $(this).css('border-color',v&&!ok?'#DD5138':'');
+  BR.forEach(function(r,i){ $('#bbBody tr[data-i="'+i+'"] .bif').text(invPre()&&r.inv_no?invFull(r):''); });
+});
 function bRender(){
   var h='', kw=($('#bbKw').val()||'').trim().toLowerCase(), shown=0;
   BR.forEach(function(r,i){
@@ -426,7 +440,8 @@ function bRender(){
       +'<td class="r'+(ok&&st.unchecked_cnt?' chg':'')+'">'+(ok?st.unchecked_cnt:'')+'</td>'
       +'<td>'+t.sheet+'</td><td>'+t.inv+'</td><td>'+t.vch+'</td>'
       +'<td><input type="date" class="bdi" value="'+esc(r.inv_date||'')+'" style="width:132px;"></td>'
-      +'<td><input type="text" class="bin" value="'+esc(r.inv_no||'')+'" style="width:110px;text-transform:uppercase;" maxlength="10" autocomplete="off" data-eg-hint="例：AB12345678（2 英文＋8 數字）"></td>'
+      +'<td><input type="text" class="bin" value="'+esc(r.inv_no||'')+'" style="width:110px;text-transform:uppercase;" maxlength="10" autocomplete="off" data-eg-hint="例：AB12345678（2 英文＋8 數字）；上方設了前 8 碼時只填最後兩碼">'
+      +'<div class="bif" style="font-size:11px;color:#8a6d45;">'+esc(invPre()&&r.inv_no?invFull(r):'')+'</div></td>'
       +'<td><input type="date" class="bdv" value="'+esc(r.vch_date||'')+'" style="width:132px;"></td>'
       +'<td><input type="text" class="bvn" value="'+esc(r.vch_no||'')+'" style="width:84px;" maxlength="12" autocomplete="off" data-eg-hint="只填流水號 1~3 碼">'
       +'<div class="bvf" style="font-size:11px;color:#8a6d45;">'+esc(vFull(r))+'</div></td>'
@@ -439,7 +454,7 @@ function bRender(){
 $(document).on('change','#bbBody .bck',function(){ BR[$(this).closest('tr').data('i')].sel=this.checked; });
 $(document).on('input change','#bbBody .bdi',function(){ BR[$(this).closest('tr').data('i')].inv_date=this.value; });
 $(document).on('input change','#bbBody .bdv',function(){ var r=BR[$(this).closest('tr').data('i')]; r.vch_date=this.value; $(this).closest('tr').find('.bvf').text(vFull(r)); });
-$(document).on('input','#bbBody .bin',function(){ BR[$(this).closest('tr').data('i')].inv_no=this.value.toUpperCase(); });
+$(document).on('input','#bbBody .bin',function(){ var r=BR[$(this).closest('tr').data('i')]; r.inv_no=this.value.toUpperCase(); $(this).closest('tr').find('.bif').text(invPre()&&r.inv_no?invFull(r):''); });
 $(document).on('input','#bbBody .bvn',function(){ var r=BR[$(this).closest('tr').data('i')]; r.vch_no=this.value; $(this).closest('tr').find('.bvf').text(vFull(r)); });
 $(document).on('change','#bbBody .bvn',function(){ sortByVch(); bRender(); });   // 打完號碼離開欄位時才依號碼由舊到新排序（邊打邊排會跳行）
 $('#bbKw').on('input',bRender);
@@ -547,9 +562,13 @@ $('#bbInv').on('click',function(){
   var l=picked(); if(!l) return;
   var bad=l.filter(function(r){ return !r.inv_date; });
   if(bad.length){ toast('請填 '+esc(bad[0].party_id)+' 的發票日期',true); return; }
+  var pre=String($('#bbInvPre').val()||'').trim();
+  if(pre&&!invPre()){ toast('發票前 8 碼須為 2 英文＋6 數字',true); return; }
+  var badNo=l.filter(function(r){ var n=invFull(r); return n&&!/^[A-Z]{2}\d{8}$/.test(n); });
+  if(badNo.length){ toast(esc(badNo[0].party_id)+' 的發票號碼格式不正確（'+esc(invFull(badNo[0]))+'）',true); return; }
   stepRun(l,'erp_batch_invoice','批次開發票',function(r){
     if(r.status&&r.status.invoices&&r.status.invoices.length){ setMsg(r,'已開過發票，略過'); return false; }
-    return {party_id:r.party_id,bm:r.bm,date:r.inv_date,invoice_no:String(r.inv_no||'').trim()};
+    return {party_id:r.party_id,bm:r.bm,date:r.inv_date,invoice_no:invFull(r)};
   },function(x){ return x.message||'已建立發票'; });
 });
 $('#bbVch').on('click',function(){
