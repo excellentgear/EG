@@ -903,6 +903,30 @@ case 'vch_candidates': {
     acc_out(acc_voucher_candidates($db, $side, $pid, $bm));
 }
 
+case 'vch_find_doc': {
+    // 依出貨單號／退貨單號找出所屬客戶與帳款月份（傳票開立頁直接輸入單號用）
+    require_once $document_root . '/EGsystem/src/common/acc_lib.php';
+    $no = strtoupper(trim((string)($_POST['no'] ?? $_GET['no'] ?? '')));
+    if ($no === '') acc_err('請輸入單號');
+    $global = acc_global_cutoff($db);
+    $custMap = acc_customer_by_name($db);
+    $hits = [];
+    $st = $db->prepare("SELECT IS_id AS id, IS_number AS no, Client_name, DATE_FORMAT(Order_date,'%Y-%m-%d') AS d, billing_month_override AS bo FROM is_list WHERE IS_number = ? LIMIT 5");
+    $st->execute([$no]);
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $hits[] = $r;
+    if (!$hits) {
+        $st = $db->prepare("SELECT IR_id AS id, IR_no AS no, Client_name, DATE_FORMAT(IR_date,'%Y-%m-%d') AS d, billing_month_override AS bo FROM ir_track WHERE IR_no = ? LIMIT 5");
+        $st->execute([$no]);
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $hits[] = $r;
+    }
+    if (!$hits) acc_err('查無單號 ' . $no);
+    $r = $hits[0];
+    $name = trim((string)$r['Client_name']);
+    $bm = trim((string)$r['bo']);
+    if (!preg_match('/^\d{4}-\d{2}$/', $bm)) $bm = acc_bm_for($db, (string)$r['d'], $custMap[$name] ?? null, $global);
+    acc_out(['party_id' => $name, 'bm' => $bm, 'no' => $r['no']]);
+}
+
 case 'vch_prepay_avail': {
     require_once $document_root . '/EGsystem/src/common/acc_voucher_lib.php';
     $sel = json_decode((string)($_POST['sel'] ?? '[]'), true);

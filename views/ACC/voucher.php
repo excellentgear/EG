@@ -89,6 +89,13 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
         <select id="vParty" data-eg-filter="輸入名稱或代號篩選…" style="min-width:260px;"><option value="">（請先載入）</option></select>
         <button id="btnVLoad"><i class="fa fa-list"></i> 列出明細</button>
       </div>
+      <div class="a-bar">
+        <label>直接輸入出貨單號</label>
+        <input type="text" id="vDocNo" autocomplete="off" maxlength="30" style="width:190px;text-transform:uppercase;" placeholder="IS1151001014" data-eg-skip>
+        <button id="btnVDoc" class="btn-warm"><i class="fa fa-search"></i> 找到並選定</button>
+        <span id="vDocMsg" style="color:#DD5138;font-size:12.5px;"></span>
+        <span style="color:#8a6d45;font-size:12.5px;">不必先選客戶與月份：自動帶出該單所屬客戶與帳款月份，並只勾選這一筆。</span>
+      </div>
       <div id="vInfo"></div>
       <div id="vBox" style="display:none;">
         <div class="a-bar" style="background:var(--a-bg2);">
@@ -479,6 +486,28 @@ function loadItems(){
   },'json').fail(function(x){ failMsg(x,'查詢失敗'); });
 }
 $('#btnVLoad').on('click',loadItems);
+/* 直接輸入單號：查出客戶與帳款月份 → 載入對象 → 列出明細 → 只勾選該單 */
+function findDoc(){
+  var no=$.trim($('#vDocNo').val()).toUpperCase(); $('#vDocMsg').text('');
+  if(!no){ $('#vDocMsg').text('請輸入單號'); return; }
+  $.post(API+'?action=vch_find_doc',{no:no},function(r){
+    if(!r.ok){ $('#vDocMsg').text(r.error||'查詢失敗'); return; }
+    $('#vSide').val('ar'); $('#vBm').val(r.bm); $('#vBox').hide();
+    window.afterParties=function(){
+      if(!$('#vParty option').filter(function(){ return this.value===r.party_id; }).length){ $('#vDocMsg').text(r.party_id+' 在 '+r.bm+' 沒有可開傳票的明細（可能帳款月份被指定到別月，或已全數開立）'); return; }
+      window.afterItems=function(){
+        SEL={}; $('#vKw').val(r.no); var hit=0;
+        items.forEach(function(it,i){ if(String(it.src_no||'').toUpperCase()===r.no && !it.locked){ SEL[i]=1; hit++; } });
+        renderItems();
+        if(!hit) $('#vDocMsg').text(r.no+' 在 '+r.party_id+' '+r.bm+' 已開過傳票或不在可開立清單');
+      };
+      $('#vParty').val(r.party_id).trigger('change');
+    };
+    loadParties();
+  },'json').fail(function(x){ failMsg(x,'查詢失敗'); });
+}
+$('#btnVDoc').on('click',findDoc);
+$('#vDocNo').on('keydown',function(e){ if(e.key==='Enter'){ e.preventDefault(); findDoc(); } });
 function renderItems(){
   var h='';
   if(!items.length) h='<tr><td colspan="11" style="padding:20px;color:#8a6d45;">此對象在該帳款月份沒有明細</td></tr>';
