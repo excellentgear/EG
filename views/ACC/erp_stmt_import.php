@@ -212,6 +212,10 @@ document.getElementById('mkBatch').addEventListener('keydown',function(e){
   if(!t||t.tagName!=='INPUT'||!/^(bdi|bin|bdv|bvn)$/.test(t.className.split(' ')[0])) return;
   e.preventDefault();
   t.dispatchEvent(new Event('change',{bubbles:true}));
+  /* 發票日期→發票號碼→傳票日期→ERP傳票號碼：Enter 跳到同列下一個輸入框；ERP傳票號碼是最後一欄，停在原處 */
+  if(!/^(bdi|bin|bdv)$/.test(t.className.split(' ')[0])) return;
+  var tr=t.closest('tr'), ins=tr?tr.querySelectorAll('input.bdi,input.bin,input.bdv,input.bvn'):[];
+  for(var i=0;i<ins.length;i++){ if(ins[i]===t && ins[i+1]){ ins[i+1].focus(); if(ins[i+1].select) try{ins[i+1].select();}catch(x){} break; } }
 });
 $(document).on('click','[data-close]',function(){ closeMask($(this).data('close')); });
 $(document).on('click','.a-mask',function(e){ if(e.target===this) $(this).removeClass('show'); });
