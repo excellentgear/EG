@@ -7,6 +7,50 @@ require_once __DIR__ . '/../../src/common/ps_plan_lib.php';     // 生管預排�
 require_once __DIR__ . '/../../src/common/ps_machine_cat_lib.php';  // 機台分類（唯一實作）
 require_once __DIR__ . '/../../src/common/gear_save_lib.php';   // 存齒輪時不要洗掉本表單沒管到的欄位（唯一實作）
 
+/**
+ * 卡片／調整順序視窗顯示的齒輪規格字串：走共用 eg_gear_spec_map(...,'lines')（與 BOM總覽、訂單追蹤同一份），
+ * 才會帶到「工件總長」（存在料號主檔，不在 d_setting_gear；原本只用 d_setting_gear 的欄位拼，長度一律是 L0）。
+ * 多組規格以「 / 」串成一行；查不到才退回舊算法。同一支料號只查一次。
+ */
+function ps_delivery_dates(PDO $pdo, $bom, $fallback = ''): string
+{
+    // 這張製令的所有訂單交期：製令本身交期＋綁定訂單（bom_order_process_map）的 交期／交期2／交期3，去重由早到晚，以「|」串接
+    static $cache = [];
+    $bom = (string)$bom;
+    if (!isset($cache[$bom])) {
+        $set = [];
+        try {
+            $st = $pdo->prepare("SELECT ot.Delivery_date d1, ot.Delivery_date_2 d2, ot.Delivery_date_3 d3
+                                   FROM bom_order_process_map m JOIN order_track ot ON ot.Order_id = m.order_id
+                                  WHERE m.bom = ? AND (ot.Order_status IS NULL OR ot.Order_status <> 6)");
+            $st->execute([$bom]);
+            foreach ($st->fetchAll(PDO::FETCH_NUM) as $r) foreach ($r as $d) { $d = substr((string)$d, 0, 10); if ($d !== '' && $d > '0000-00-00') $set[$d] = 1; }
+        } catch (Throwable $e) {}
+        $cache[$bom] = $set;
+    }
+    $set = $cache[$bom];
+    $f = substr((string)$fallback, 0, 10);
+    if ($f !== '' && $f > '0000-00-00') $set[$f] = 1;
+    ksort($set);
+    return implode('|', array_keys($set));
+}
+
+function ps_gear_text(PDO $pdo, $dsId, array $task): string
+{
+    static $cache = [];
+    $k = (int)$dsId;
+    // 多齒型時依這一站的製程（小類優先、其次大類）只顯示對應的齒型；沒設定對應就與以前完全相同
+    $pn = (int)($task['process_no'] ?? 0); $pt = (int)($task['process_type_id'] ?? 0);
+    $ck = $k . '|' . $pn . '|' . $pt;
+    if ($k && !isset($cache[$ck])) {
+        $cache[$ck] = '';
+        try { $cache[$ck] = trim(str_replace(["\r", "\n"], ['', ' / '], (string)(eg_gear_spec_map($pdo, [$k], 'lines', ['proc_no' => $pn, 'proc_type_id' => $pt])[$k] ?? ''))); } catch (Throwable $e) {}
+    }
+    if ($k && $cache[$ck] !== '') return $cache[$ck];
+    if (empty($task['Module'])) return '';
+    return eg_gear_module_text($task, true) . ' T' . floatval($task['Teeth']) . ' W' . floatval($task['Face_Width']) . ' L' . floatval($task['Workpiece_Length']);
+}
+
 // 檢查是否已登入 (處理 Session Timeout)
 // 確保 Session 已啟動且檢查 user_id 或 id (相容舊系統)
 if (!isset($_SESSION['user_id']) && !isset($_SESSION['id'])) {
@@ -57,6 +101,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                     ON DUPLICATE KEY UPDATE param_value = VALUES(param_value), updated_by = VALUES(updated_by), updated_at = NOW()";
             $pdo->prepare($sql)->execute([$json_value, $user]);
             $response['message'] = '分頁顯示已儲存。';
+
+        } elseif ($sub_action === 'save_type_makers') {
+            // 製程大類 ↔ 廠商 對應：{ "大類id": ["廠商編號", ...] }（只存在 PROCESS_SCHEDULE/type_makers，不動其他設定）
+            $raw = json_decode($_POST['type_makers'] ?? '{}', true);
+            if (!is_array($raw)) $raw = [];
+            $valid_types = array_map('strval', $pdo->query("SELECT process_type_id FROM process_type")->fetchAll(PDO::FETCH_COLUMN));
+            $valid_makers = array_map('strval', $pdo->query("SELECT maker_id_no FROM maker_list WHERE internal = 1")->fetchAll(PDO::FETCH_COLUMN));
+            $clean = [];
+            foreach ($raw as $tid => $list) {
+                if (!in_array((string)$tid, $valid_types, true) || !is_array($list)) continue;
+                $ms = [];
+                foreach ($list as $mk) {
+                    $mk = (string)$mk;
+                    if (in_array($mk, $valid_makers, true) && !in_array($mk, $ms, true)) $ms[] = $mk;
+                }
+                if ($ms) $clean[(string)$tid] = $ms;
+            }
+            $sql = "INSERT INTO system_parameters (param_group, param_key, param_value, description, updated_by, updated_at)
+                    VALUES ('PROCESS_SCHEDULE', 'type_makers', ?, '製程大類對應廠商（廠商符合但製程不符的待加工也列入該大類）', ?, NOW())
+                    ON DUPLICATE KEY UPDATE param_value = VALUES(param_value), updated_by = VALUES(updated_by), updated_at = NOW()";
+            $pdo->prepare($sql)->execute([json_encode($clean, JSON_UNESCAPED_UNICODE), $user]);
+            $response['message'] = '製程大類對應廠商已儲存。';
 
 } elseif ($sub_action === 'add_type') {
             // 這裡改成接收 new_type_id
@@ -144,6 +210,8 @@ function ps_partial_ing_fids(PDO $pdo) {
             SELECT o.bom_ing_fid FROM bom_ing o LEFT JOIN bom b ON b.bom = o.bom
             WHERE $common
               AND o.is_schedule_split = 1  -- 拆分出來的複本沒有報工紀錄，但原製程若是尚未移轉的關卡，複本也不在 vw_bom_ing
+              -- 同一道製程（同 BOM、同 bom_sn）的另一筆已經移轉出去（E）＝這道製程做完了，沒開工過的拆分複本是殘留，不再列在未指派
+              AND NOT EXISTS (SELECT 1 FROM bom_ing s WHERE s.bom = o.bom AND s.bom_sn = o.bom_sn AND s.bom_ing_fid <> o.bom_ing_fid AND s.processing_state = 'E')
         ")->fetchAll(PDO::FETCH_COLUMN));
     } catch (Throwable $e) {
         error_log('[ps_partial_ing_fids] ' . $e->getMessage());
@@ -545,8 +613,18 @@ if ($ps2_role !== null) {
     $permission_code = in_array('psv_view', $ps2_role, true) ? 'ROLE' : null;
 }
 
+// 1c. 全站管理員（含超級管理員）一律視為 A：V2 沿用的原頁（page_id 43）沒有群組、超管也沒有逐頁權限列，會被誤判成無權限
+if (is_null($permission_code)) {
+    try {
+        require_once __DIR__ . '/../../src/common/role_features_helper.php';
+        if (in_array('all', rf_resolve_features($pdo, $id, PS2_MODULE), true)) $permission_code = 'A';
+    } catch (Throwable $e) {}
+}
+
 // 2. 判斷權限並導向
 if (is_null($permission_code)) {
+    $is_ajax = !empty($is_ajax) || (!empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) == 'xmlhttprequest')
+        || isset($_POST['action']);
     if ($is_ajax) {
         echo json_encode(['success' => false, 'message' => '無權限存取此功能', 'redirect' => '../../index.php']);
         exit;
@@ -742,6 +820,39 @@ try {
 } catch (Exception $e) {
 }
 
+// 料號左側「前往料號主檔編輯」齒輪圖示：規則與 BOM總覽（OreadyReply_ForPm_BaseOfTime.php）完全相同——
+// 要同時 ①進得了主檔管理頁 ②有編輯料號權限（mdata_part_edit，或主檔頁的 A／全權角色），否則完全不顯示
+$ps_can_md_edit = false;
+try {
+    require_once __DIR__ . '/../../src/common/rbac.php';
+    require_once __DIR__ . '/../../src/common/asdoc_page_lib.php';
+    $__mdUrl = '/EGsystem/views/pages/master_data_management.php';
+    if (eg_asdoc_page_can_open($pdo, (int)$id, $__mdUrl)) {
+        $__mdF = rbac_user_features($pdo, (int)$id);
+        $ps_can_md_edit = in_array('all', $__mdF, true) || in_array('mdata_part_edit', $__mdF, true);
+        if (!$ps_can_md_edit) {
+            $__q = $pdo->prepare("SELECT smp.page_id, smp.group_id FROM system_module_pages smp WHERE ? LIKE CONCAT('%', smp.page_url) AND smp.page_url<>'' LIMIT 1");
+            $__q->execute([$__mdUrl]);
+            if ($__pg = $__q->fetch(PDO::FETCH_ASSOC)) {
+                $__q = $pdo->prepare("SELECT permission FROM user_module_permissions WHERE user_id=? AND scope='page' AND module_code=?");
+                $__q->execute([(int)$id, $__pg['page_id']]);
+                $__pp = $__q->fetchAll(PDO::FETCH_COLUMN);
+                if (!$__pp && !empty($__pg['group_id'])) {
+                    $__q = $pdo->prepare("SELECT module_code FROM system_modules WHERE group_id=? LIMIT 1");
+                    $__q->execute([$__pg['group_id']]);
+                    $__gc = (string)$__q->fetchColumn();
+                    if ($__gc !== '') {
+                        $__q = $pdo->prepare("SELECT permission FROM user_module_permissions WHERE user_id=? AND scope='group' AND module_code=?");
+                        $__q->execute([(int)$id, $__gc]);
+                        $__pp = $__q->fetchAll(PDO::FETCH_COLUMN);
+                    }
+                }
+                foreach ($__pp as $__p) { if (strpos((string)$__p, 'A') !== false) { $ps_can_md_edit = true; break; } }
+            }
+        }
+    }
+} catch (Throwable $e) { $ps_can_md_edit = false; }
+
 // --- 獲取看板分頁顯示設定 ---
 $visible_tabs_ids = null;
 try {
@@ -753,6 +864,16 @@ try {
     }
 } catch (Exception $e) {
     error_log("Error fetching visible tabs setting: " . $e->getMessage());
+}
+
+// --- 製程大類對應廠商：{ 大類id: [廠商編號...] }，沒設定＝完全依製程大類（行為與以前相同）---
+$type_makers_map = [];
+try {
+    $tm_json = $pdo->query("SELECT param_value FROM system_parameters WHERE param_group = 'PROCESS_SCHEDULE' AND param_key = 'type_makers'")->fetchColumn();
+    $tm = $tm_json ? json_decode($tm_json, true) : [];
+    if (is_array($tm)) $type_makers_map = $tm;
+} catch (Throwable $e) {
+    error_log("Error fetching type_makers setting: " . $e->getMessage());
 }
 
 
@@ -1302,10 +1423,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             // 針對特定 report_id (如 TEMP 臨時加工)
             $stmt = $pdo->prepare("
                 SELECT r.*, r.process_face, u1.user_cname as setup_user_name, u2.user_cname as prod_user_name,
+                COALESCE(NULLIF(TRIM(m.field_no),''), m.machine) as machine_name,
                 (SELECT SUM(ng_qty) FROM pm_process_daily_ng WHERE report_id = r.report_id) as total_ng
                 FROM pm_process_daily_report r
                 LEFT JOIN user u1 ON r.setup_user_id = u1.id
                 LEFT JOIN user u2 ON r.production_user_id = u2.id
+                LEFT JOIN machine_list m ON r.machine_id = m.machine_id
                 WHERE r.report_id = ?
             ");
             $stmt->execute([$report_id]);
@@ -1391,6 +1514,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             foreach ($fids as $f) {
                 $items_to_process[] = ['bom_ing_fid' => $f, 'report_source' => 'NORMAL', 'max_rid' => 0];
             }
+
+            // 臨時加工(無BOM)沒有 bom_ing，上面的關聯搜尋永遠找不到它；另外依備註／加工原因／機台／製程／人員比對補進來。
+            // 輸入「臨時」也會列出全部臨時加工。只新增結果，不影響原本的搜尋結果。
+            $sqlT = "SELECT r.report_id FROM pm_process_daily_report r
+                     LEFT JOIN machine_list m ON r.machine_id = m.machine_id
+                     LEFT JOIN process_no pn ON r.process_no = pn.ProcessNo
+                     LEFT JOIN user u1 ON r.setup_user_id = u1.id
+                     LEFT JOIN user u2 ON r.production_user_id = u2.id
+                     WHERE r.report_source = 'TEMP' AND (
+                         ? LIKE '%臨時%' OR r.remark LIKE ? OR r.source_reason LIKE ? OR pn.ProcessName LIKE ?
+                         OR m.machine LIKE ? OR m.field_no LIKE ? OR m.asset_no LIKE ?
+                         OR CONVERT(u1.user_cname USING utf8mb4) LIKE ? OR CONVERT(u2.user_cname USING utf8mb4) LIKE ?
+                     )
+                     ORDER BY r.report_date DESC, r.report_id DESC LIMIT 50";
+            $stmtT = $pdo->prepare($sqlT);
+            $stmtT->execute([$term, $like, $like, $like, $like, $like, $like, $like, $like]);
+            foreach ($stmtT->fetchAll(PDO::FETCH_COLUMN) as $trid) {
+                $items_to_process[] = ['bom_ing_fid' => null, 'report_source' => 'TEMP', 'max_rid' => $trid];
+            }
         }
 
         // 2. 針對每個 FID 獲取詳細資料與彙總
@@ -1403,7 +1545,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             // --- 處理臨時加工 (TEMP) ---
             if ($source === 'TEMP') {
                 $stmt_temp = $pdo->prepare("
-                    SELECT r.*, u1.user_cname as setup_user, u2.user_cname as prod_user, COALESCE(NULLIF(TRIM(m.field_no),''), m.machine) AS machine, pn.ProcessName
+                    SELECT r.*, u1.user_cname as setup_user, u2.user_cname as prod_user, COALESCE(NULLIF(TRIM(m.field_no),''), m.machine) AS machine, pn.ProcessName, pn.process_type_id AS pn_type_id
                     FROM pm_process_daily_report r
                     LEFT JOIN user u1 ON r.setup_user_id = u1.id
                     LEFT JOIN user u2 ON r.production_user_id = u2.id
@@ -1423,6 +1565,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                         'ProcessName' => $tRow['ProcessName'],
                         'process_no' => $tRow['process_no'],
                         'process_type_id' => 0,
+                        'filter_type_id' => (int)($tRow['pn_type_id'] ?? 0), // 只給清單上方的製程大類篩選鈕用，不影響點開後的編輯行為
                         'sqty' => 0,
                         'total_ok_qty' => $tRow['produced_qty'],
                         'total_ng_qty' => 0, // 臨時加工通常不計累計NG，或需額外查詢
@@ -1430,7 +1573,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                         'setup_hours' => 0,
                         'prod_hours' => 0,
                         'gear_spec' => '',
-                        'face_info' => '-',
+                        'face_info' => (trim((string)($tRow['process_face'] ?? '')) !== '')
+                            ? htmlspecialchars(trim($tRow['process_face']), ENT_QUOTES, 'UTF-8') . 'x' . (float)$tRow['produced_qty']
+                                . ((int)($tRow['is_finished'] ?? 0) >= 1 ? ' <i class="fa fa-check text-success"></i>' : '')
+                            : '-',
                         'machine' => $tRow['machine'],
                         'report_date' => $tRow['report_date'],
                         'logs' => [$tRow], // 直接使用本身作為 log
@@ -1533,7 +1679,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             // 一律走共用 gear_spec_lib 的多行版（A：… L總長；與主檔管理同一份規則）。
             // 查不到才退回原本只看第一個齒型的簡易字串。
             $gear_spec = '';
-            try { $gear_spec = eg_gear_spec_for_part($pdo, (int)($info['ds_pk'] ?? 0), 'lines') ?? ''; } catch (Throwable $e) {}
+            try { $gear_spec = eg_gear_spec_map($pdo, [(int)($info['ds_pk'] ?? 0)], 'lines', ['proc_no' => (int)($info['process_no'] ?? 0), 'proc_type_id' => (int)($info['process_type_id'] ?? 0)])[(int)($info['ds_pk'] ?? 0)] ?? ''; } catch (Throwable $e) {}
             if ($gear_spec === '' && !empty($info['Module'])) {
                 $gear_spec = eg_gear_module_text($info, true);   // DP/CP 不可印成 M
                 if (!empty($info['Teeth'])) $gear_spec .= " T" . floatval($info['Teeth']);
@@ -1840,7 +1986,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     header('Content-Type: application/json');
     try {
         $report_id = $_POST['report_id'];
-        $stmt = $pdo->prepare("SELECT * FROM pm_process_daily_report WHERE report_id = ?");
+        // 同時帶出 BOM／客戶／料號／數量／製程名稱／製程大類：編輯報工的視窗標題、加工面必填判斷都要用（原本只回報工本身，視窗會沿用上一張工單的 BOM 名稱）
+        $stmt = $pdo->prepare("SELECT r.*, bi.bom, b.d_id, b.Client_Name, bi.sqty, pn.ProcessName, pn.process_type_id
+            FROM pm_process_daily_report r
+            LEFT JOIN bom_ing bi ON r.bom_ing_fid = bi.bom_ing_fid
+            LEFT JOIN bom b ON bi.bom = b.bom
+            LEFT JOIN process_no pn ON r.process_no = pn.ProcessNo
+            WHERE r.report_id = ?");
         $stmt->execute([$report_id]);
         $report = $stmt->fetch(PDO::FETCH_ASSOC);
 
@@ -1913,6 +2065,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         $remark = $_POST['remark'];
         $process_face = !empty($_POST['process_face']) ? $_POST['process_face'] : null;
         $is_face_finished_check = isset($_POST['is_face_finished']) ? 1 : 0;
+
+        // 後端同規則再擋一次：「製程設定→報工欄位」有勾選加工面的製程大類，沒填加工面一律不能存（含補加工、臨時加工、修改舊報工）
+        if ($process_face === null && $process_no !== '' && $process_no !== null) {
+            $stFt = $pdo->prepare("SELECT process_type_id FROM process_no WHERE ProcessNo = ? LIMIT 1");
+            $stFt->execute([$process_no]);
+            $faceTypeId = $stFt->fetchColumn();
+            if ($faceTypeId !== false && $faceTypeId !== null
+                && in_array((string)$faceTypeId, array_map('strval', (array)$ui_settings['show_face_options']), true)) {
+                throw new Exception('此製程大類必須選填「加工面」才能存檔，請選擇加工面後再送出');
+            }
+        }
 
         $is_finished = 0;
         if ($is_finished_check) {
@@ -2309,7 +2472,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && strpos($
         } elseif ($act === 'ps_plan_save') {
             if ($typeId <= 0) throw new Exception('缺少製程大類');
             $r = ps_plan_save($pdo, $typeId, (array)json_decode($_POST['order'] ?? '[]', true),
-                (array)json_decode($_POST['urgent'] ?? '{}', true), ($_POST['changed'] ?? '0') === '1');
+                (array)json_decode($_POST['urgent'] ?? '{}', true), ($_POST['changed'] ?? '0') === '1',
+                (array)json_decode($_POST['nolog'] ?? '[]', true));
             echo json_encode(['success' => true] + $r);
         } else {
             throw new Exception('未知的動作');
@@ -2707,6 +2871,7 @@ SELECT
     bi.process_no,
     bi.ProcessName,
     bi.process_type_id,
+    bi.maker_id_no,
     bi.machine_id,
     bi.bom_sn,
     origin_bi.processing_sequence,
@@ -3063,6 +3228,21 @@ foreach ($tasks as $task) {
     } else {
         // Task is unassigned OR assigned to a machine that's not in our active list
         $process_type_id = $task['process_type_id'] ?? 'unknown';
+        // 廠商對應：製程大類不符但廠商符合某大類的設定時，改列入該大類的待加工
+        // （自己的大類本來就綁了這個廠商就維持原樣；目標大類分頁沒顯示就不搬，免得卡片消失）
+        $task['bound_type_id'] = '';
+        if ($type_makers_map && !empty($task['maker_id_no'])) {
+            $mk = (string)$task['maker_id_no'];
+            $own_ok = isset($type_makers_map[(string)$process_type_id]) && in_array($mk, $type_makers_map[(string)$process_type_id], true);
+            if (!$own_ok) {
+                foreach ($type_makers_map as $btid => $bmakers) {
+                    if (!in_array($mk, $bmakers, true)) continue;
+                    $shown = false;
+                    foreach ($tabs_to_display as $tt) { if ((string)$tt['machine_type_id'] === (string)$btid) { $shown = true; break; } }
+                    if ($shown) { $process_type_id = $btid; $task['bound_type_id'] = $btid; break; }
+                }
+            }
+        }
         if (!isset($unassigned_tasks_by_type[$process_type_id])) {
             $unassigned_tasks_by_type[$process_type_id] = [];
         }
@@ -3450,12 +3630,22 @@ function get_state_badge($state)
         #unassignedSortModal .sp-r { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
         #unassignedSortModal .sp-c-h { flex: 0 0 auto; white-space: nowrap; }
         #unassignedSortModal .sp-c-no { flex: 0 0 30px; text-align: right; font-weight: bold; }
-        #unassignedSortModal .sp-c-cl { flex: 0 0 100px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #555; }
-        #unassignedSortModal .sp-c-bom { flex: 0 0 130px; font-weight: bold; white-space: nowrap; }
-        #unassignedSortModal .sp-c-pt { flex: 0 0 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #444; }
+        #unassignedSortModal .sp-c-sd { flex: 0 0 74px; font-size: 11px; line-height: 1.15; color: #8a4f12; white-space: nowrap; }
+        #unassignedSortModal .sp-sd1 { display: block; }
+        #unassignedSortModal .sp-sdmore { color: #999; }
+        #unassignedSortModal .sp-sd1.sp-sdred { color: #DD5138; font-weight: bold; }
+        #sp-stage-list .sp-c-sd { flex-basis: 70px; }
+        #unassignedSortModal .sp-c-cl { flex: 0 0 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #555; }
+        #unassignedSortModal .sp-c-bom { flex: 0 0 98px; font-weight: bold; white-space: nowrap; }
+        #unassignedSortModal .sp-c-pt { flex: 1 1 230px; min-width: 190px; overflow: visible; white-space: normal; word-break: break-all; color: #444; }
         #unassignedSortModal .sp-c-q { flex: 0 0 86px; text-align: right; white-space: nowrap; color: #444; }
         #unassignedSortModal .sp-c-tg { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; }
         #unassignedSortModal .sp-ctl { flex: 0 0 auto; white-space: nowrap; }
+        #unassignedSortModal .sp-mdlink { display: inline-block; margin-right: 4px; padding: 0 4px; font-size: 10px; line-height: 16px; background: #f0fff8; border: 1px solid #1ABB9C; border-radius: 3px; color: #1ABB9C; vertical-align: middle; }
+        #unassignedSortModal .sp-partlink { color: #2a6fb0; text-decoration: none; cursor: pointer; }
+        #unassignedSortModal .sp-partlink:hover { text-decoration: underline; }
+        #unassignedSortModal .sp-gear { display: block; font-size: 10px; line-height: 1.15; color: #337ab7; font-weight: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        #unassignedSortModal .sp-stage { display: block; font-size: 11px; line-height: 1.2; color: #8a4f12; font-weight: normal; white-space: normal; word-break: break-all; }
         #unassignedSortModal .sp-sub { font-size: 11px; color: #666; margin: 1px 0 0 0; padding-left: 62px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         #unassignedSortModal li.sp-grp { list-style: none; font-size: 13px; font-weight: bold; color: #7a4510; background: #FBE9CF; border-left: 5px solid #F0A24B; padding: 3px 10px; margin: 6px 0 3px; border-radius: 3px; }
         #unassignedSortModal li.sp-grp small { font-weight: normal; color: #8a6d3b; }
@@ -3469,7 +3659,16 @@ function get_state_badge($state)
         #sp-stage-list .sp-c-tg { display: block; flex: 1 1 auto; }
         #sp-stage-list .sp-c-cl, #sp-stage-list .sp-c-bom, #sp-stage-list .sp-c-pt { overflow: visible; white-space: normal; word-break: break-all; }
         #sp-stage-list .sp-c-pt { flex: 1 1 140px; }
-        #sp-stage-list .sp-ctl { flex: 0 0 100%; text-align: right; }
+        /* 暫放區：不顯示順序號；標籤與按鈕放在「數量」下方同一列（不再獨佔第三列） */
+        #sp-stage-list .sp-c-no { display: none; }
+        /* 新增預排表格：勾選框不要被版型的 checkbox 樣式（絕對定位／負邊界）擠出左邊被裁掉 */
+        #sp-pre-panel input[type=checkbox] { position: static !important; margin: 0 0 0 4px !important; vertical-align: middle; }
+        #sp-pre-panel th:first-child, #sp-pre-panel td:first-child { padding-left: 12px !important; width: 34px; }
+        #sp-catbar .sp-catbtn { padding: 2px 8px; font-size: 12px; }
+        #sp-catbar .sp-catlab { font-size: 12px; color: #8a4f12; }
+        #sp-stage-list .sp-r::after { content: ''; flex: 0 0 100%; order: 1; height: 0; }
+        #sp-stage-list .sp-c-tg { order: 2; flex: 1 1 0; min-width: 0; }
+        #sp-stage-list .sp-ctl { order: 2; flex: 0 0 auto; margin-left: auto; text-align: right; }
         #sp-stage-list .sp-sub { padding-left: 0; white-space: normal; }
         #unassignedSortModal.sp-d2 .list-group-item { padding: 4px 10px; margin-bottom: 1px; }
         #unassignedSortModal.sp-d2 .sp-sub { display: none; }
@@ -4297,12 +4496,9 @@ function get_state_badge($state)
                                                         $pti01_style = $is_urgent_pti01 ? 'font-weight: bold;' : '';
 
                                                         // 準備齒輪資料字串 (供 Modal 使用)
-                                                        $gear_info_str = '';
-                                                        if (!empty($task['Module'])) {
-                                                            $gear_info_str = eg_gear_module_text($task, true) . " T" . floatval($task['Teeth']) . " W" . floatval($task['Face_Width']) . " L" . floatval($task['Workpiece_Length']);
-                                                        }
+                                                        $gear_info_str = ps_gear_text($pdo, $task['ds_id'] ?? 0, $task);
                                                     ?>
-                                                        <div class="<?= $card_classes ?>" title="拖曳可調整順序，雙擊可編輯" data-id="<?= $task['bom_ing_fid'] ?>" data-bom="<?= htmlspecialchars($task['bom']) ?>" data-processing-sequence="<?= htmlspecialchars($task['processing_sequence'] ?? '') ?>" data-bom-sn="<?= (int)($task['bom_sn'] ?? 0) ?>" data-preplan="<?= (int)($task['is_preplan'] ?? 0) ?>" data-stage="<?= htmlspecialchars($task['pre_stage'] ?? '', ENT_QUOTES) ?>" data-plan-urgent="<?= (int)($task['plan_urgent'] ?? 0) ?>" data-plan-seq="<?= htmlspecialchars($task['plan_seq'] ?? '') ?>" data-process-no="<?= $task['process_no'] ?>" data-process-type-id="<?= $task['process_type_id'] ?>" data-state="<?= $task['processing_state'] ?>" data-ps="<?= htmlspecialchars($task['ps'] ?? '', ENT_QUOTES) ?>" data-single-bet-ps="<?= htmlspecialchars($task['single_bet_ps'] ?? '', ENT_QUOTES) ?>" data-pti01-ps="<?= htmlspecialchars($task['pti01_ps'] ?? '', ENT_QUOTES) ?>" data-1-side="<?= htmlspecialchars($task['1_side'] ?? '', ENT_QUOTES) ?>" data-ps2="<?= htmlspecialchars($task['PS2'] ?? '', ENT_QUOTES) ?>" data-client="<?= htmlspecialchars($task['Client_Name']) ?>" data-part-no="<?= htmlspecialchars($task['d_id']) ?>" data-sqty="<?= $task['sqty'] ?>" data-ok-qty="<?= $task['total_ok_qty'] ?? 0 ?>" data-ng-qty="<?= $task['total_ng_qty'] ?? 0 ?>" data-shipping-date="<?= htmlspecialchars($task['shipping_date'] ?? '') ?>" data-gear-info="<?= htmlspecialchars($gear_info_str) ?>" data-part-type="<?= $task['part_type'] ?>" data-ds-id="<?= $task['ds_id'] ?>" data-order-id="<?= $task['Order_id'] ?>" data-operator="<?= htmlspecialchars($task['current_operator_name'] ?? '', ENT_QUOTES) ?>" data-start="<?= !empty($task['start_process_date']) ? date('m/d H:i', strtotime($task['start_process_date'])) : '' ?>">
+                                                        <div class="<?= $card_classes ?>" title="拖曳可調整順序，雙擊可編輯" data-id="<?= $task['bom_ing_fid'] ?>" data-bom="<?= htmlspecialchars($task['bom']) ?>" data-processing-sequence="<?= htmlspecialchars($task['processing_sequence'] ?? '') ?>" data-bom-sn="<?= (int)($task['bom_sn'] ?? 0) ?>" data-preplan="<?= (int)($task['is_preplan'] ?? 0) ?>" data-stage="<?= htmlspecialchars($task['pre_stage'] ?? '', ENT_QUOTES) ?>" data-plan-urgent="<?= (int)($task['plan_urgent'] ?? 0) ?>" data-plan-seq="<?= htmlspecialchars($task['plan_seq'] ?? '') ?>" data-process-no="<?= $task['process_no'] ?>" data-process-type-id="<?= $task['process_type_id'] ?>" data-bound-type-id="<?= htmlspecialchars((string)($task['bound_type_id'] ?? '')) ?>" data-state="<?= $task['processing_state'] ?>" data-ps="<?= htmlspecialchars($task['ps'] ?? '', ENT_QUOTES) ?>" data-single-bet-ps="<?= htmlspecialchars($task['single_bet_ps'] ?? '', ENT_QUOTES) ?>" data-pti01-ps="<?= htmlspecialchars($task['pti01_ps'] ?? '', ENT_QUOTES) ?>" data-1-side="<?= htmlspecialchars($task['1_side'] ?? '', ENT_QUOTES) ?>" data-ps2="<?= htmlspecialchars($task['PS2'] ?? '', ENT_QUOTES) ?>" data-client="<?= htmlspecialchars($task['Client_Name']) ?>" data-part-no="<?= htmlspecialchars($task['d_id']) ?>" data-sqty="<?= $task['sqty'] ?>" data-ok-qty="<?= $task['total_ok_qty'] ?? 0 ?>" data-ng-qty="<?= $task['total_ng_qty'] ?? 0 ?>" data-shipping-date="<?= htmlspecialchars($task['shipping_date'] ?? '') ?>" data-deliv-all="<?= htmlspecialchars(ps_delivery_dates($pdo, $task['bom'] ?? '', $task['shipping_date'] ?? '')) ?>" data-gear-info="<?= htmlspecialchars($gear_info_str) ?>" data-part-type="<?= $task['part_type'] ?>" data-ds-id="<?= $task['ds_id'] ?>" data-order-id="<?= $task['Order_id'] ?>" data-operator="<?= htmlspecialchars($task['current_operator_name'] ?? '', ENT_QUOTES) ?>" data-start="<?= !empty($task['start_process_date']) ? date('m/d H:i', strtotime($task['start_process_date'])) : '' ?>">
                                                             <!-- 標題列：BOM (左) ... 製程 + 狀態 + 順序 (右) -->
                                                             <div class="card-header-flex">
                                                                 <h6 class="card-title" style="display:flex; align-items:center;">
@@ -4340,12 +4536,13 @@ function get_state_badge($state)
                                                             <?php endif; ?>
                                                             <?php
                                                             // 顯示齒輪資料 (未指派顯示詳細)
-                                                            if (!empty($task['Module'])) {
-                                                                $mod = eg_gear_module_text($task, true);   // DP/CP 不可印成 M
+                                                            // 「儀表板顯示設定」沒勾選的機台類型（例如車床）不顯示齒輪規格；有勾選的類型照舊顯示詳細
+                                                            if (!empty($task['Module']) && in_array($task['process_type_id'], $gear_display_types)) {
+                                                                $mod = eg_gear_module_for_process($pdo, (int)($task['ds_id'] ?? 0), (int)($task['process_no'] ?? 0), (int)($task['process_type_id'] ?? 0)) ?? eg_gear_module_text($task, true);   // DP/CP 不可印成 M；多齒型依製程取對應齒型
                                                                 $teeth = floatval($task['Teeth']);
                                                                 $width = floatval($task['Face_Width']);
                                                                 $len = floatval($task['Workpiece_Length']);
-                                                                echo '<p class="card-text mb-1"><span class="badge bg-blue module-filter-btn" style="cursor:pointer; font-size: 12px; padding: 4px 8px;" data-module="' . htmlspecialchars($mod, ENT_QUOTES) . '" title="點擊篩選此模數">' . htmlspecialchars($mod) . ' T' . $teeth . ' W' . $width . ' L' . $len . '</span></p>';
+                                                                echo '<p class="card-text mb-1"><span class="badge bg-blue module-filter-btn" style="cursor:pointer; font-size: 12px; padding: 4px 8px;" data-module="' . htmlspecialchars($mod, ENT_QUOTES) . '" title="點擊篩選此模數">' . htmlspecialchars(ps_gear_text($pdo, $task['ds_id'] ?? 0, $task)) . '</span></p>';
                                                             }
                                                             ?>
                                                             <?php if (!$is_production): // 生產權限不顯示客戶 
@@ -4562,12 +4759,9 @@ function get_state_badge($state)
                                                                             $pti01_style = $is_urgent_pti01 ? 'font-weight: bold;' : '';
 
                                                                             // 準備齒輪資料字串 (供 Modal 使用)
-                                                                            $gear_info_str = '';
-                                                                            if (!empty($task['Module'])) {
-                                                                                $gear_info_str = eg_gear_module_text($task, true) . " T" . floatval($task['Teeth']) . " W" . floatval($task['Face_Width']) . " L" . floatval($task['Workpiece_Length']);
-                                                                            }
+                                                                            $gear_info_str = ps_gear_text($pdo, $task['ds_id'] ?? 0, $task);
                                                                         ?>
-                                                                            <div class="<?= $card_classes ?>" title="拖曳可調整順序，雙擊可編輯" data-id="<?= $task['bom_ing_fid'] ?>" data-bom="<?= htmlspecialchars($task['bom']) ?>" data-processing-sequence="<?= htmlspecialchars($task['processing_sequence'] ?? '') ?>" data-bom-sn="<?= (int)($task['bom_sn'] ?? 0) ?>" data-preplan="<?= (int)($task['is_preplan'] ?? 0) ?>" data-stage="<?= htmlspecialchars($task['pre_stage'] ?? '', ENT_QUOTES) ?>" data-plan-urgent="<?= (int)($task['plan_urgent'] ?? 0) ?>" data-plan-seq="<?= htmlspecialchars($task['plan_seq'] ?? '') ?>" data-process-no="<?= $task['process_no'] ?>" data-process-type-id="<?= $task['process_type_id'] ?>" data-state="<?= $task['processing_state'] ?>" data-ps="<?= htmlspecialchars($task['ps'] ?? '', ENT_QUOTES) ?>" data-single-bet-ps="<?= htmlspecialchars($task['single_bet_ps'] ?? '', ENT_QUOTES) ?>" data-pti01-ps="<?= htmlspecialchars($task['pti01_ps'] ?? '', ENT_QUOTES) ?>" data-1-side="<?= htmlspecialchars($task['1_side'] ?? '', ENT_QUOTES) ?>" data-ps2="<?= htmlspecialchars($task['PS2'] ?? '', ENT_QUOTES) ?>" data-client="<?= htmlspecialchars($task['Client_Name']) ?>" data-part-no="<?= htmlspecialchars($task['d_id']) ?>" data-sqty="<?= $task['sqty'] ?>" data-ok-qty="<?= $task['total_ok_qty'] ?? 0 ?>" data-ng-qty="<?= $task['total_ng_qty'] ?? 0 ?>" data-shipping-date="<?= htmlspecialchars($task['shipping_date'] ?? '') ?>" data-gear-info="<?= htmlspecialchars($gear_info_str) ?>" data-part-type="<?= $task['part_type'] ?>" data-ds-id="<?= $task['ds_id'] ?>" data-order-id="<?= $task['Order_id'] ?>" data-operator="<?= htmlspecialchars($task['current_operator_name'] ?? '', ENT_QUOTES) ?>" data-start="<?= !empty($task['start_process_date']) ? date('m/d H:i', strtotime($task['start_process_date'])) : '' ?>">
+                                                                            <div class="<?= $card_classes ?>" title="拖曳可調整順序，雙擊可編輯" data-id="<?= $task['bom_ing_fid'] ?>" data-bom="<?= htmlspecialchars($task['bom']) ?>" data-processing-sequence="<?= htmlspecialchars($task['processing_sequence'] ?? '') ?>" data-bom-sn="<?= (int)($task['bom_sn'] ?? 0) ?>" data-preplan="<?= (int)($task['is_preplan'] ?? 0) ?>" data-stage="<?= htmlspecialchars($task['pre_stage'] ?? '', ENT_QUOTES) ?>" data-plan-urgent="<?= (int)($task['plan_urgent'] ?? 0) ?>" data-plan-seq="<?= htmlspecialchars($task['plan_seq'] ?? '') ?>" data-process-no="<?= $task['process_no'] ?>" data-process-type-id="<?= $task['process_type_id'] ?>" data-state="<?= $task['processing_state'] ?>" data-ps="<?= htmlspecialchars($task['ps'] ?? '', ENT_QUOTES) ?>" data-single-bet-ps="<?= htmlspecialchars($task['single_bet_ps'] ?? '', ENT_QUOTES) ?>" data-pti01-ps="<?= htmlspecialchars($task['pti01_ps'] ?? '', ENT_QUOTES) ?>" data-1-side="<?= htmlspecialchars($task['1_side'] ?? '', ENT_QUOTES) ?>" data-ps2="<?= htmlspecialchars($task['PS2'] ?? '', ENT_QUOTES) ?>" data-client="<?= htmlspecialchars($task['Client_Name']) ?>" data-part-no="<?= htmlspecialchars($task['d_id']) ?>" data-sqty="<?= $task['sqty'] ?>" data-ok-qty="<?= $task['total_ok_qty'] ?? 0 ?>" data-ng-qty="<?= $task['total_ng_qty'] ?? 0 ?>" data-shipping-date="<?= htmlspecialchars($task['shipping_date'] ?? '') ?>" data-deliv-all="<?= htmlspecialchars(ps_delivery_dates($pdo, $task['bom'] ?? '', $task['shipping_date'] ?? '')) ?>" data-gear-info="<?= htmlspecialchars($gear_info_str) ?>" data-part-type="<?= $task['part_type'] ?>" data-ds-id="<?= $task['ds_id'] ?>" data-order-id="<?= $task['Order_id'] ?>" data-operator="<?= htmlspecialchars($task['current_operator_name'] ?? '', ENT_QUOTES) ?>" data-start="<?= !empty($task['start_process_date']) ? date('m/d H:i', strtotime($task['start_process_date'])) : '' ?>">
                                                                                 <!-- 標題列：BOM (左) ... 製程 + 狀態 + 順序 (右) -->
                                                                                 <div class="card-header-flex">
                                                                                     <h6 class="card-title" style="display:flex; align-items:center;">
@@ -4605,9 +4799,11 @@ function get_state_badge($state)
                                                                                 <?php endif; ?>
                                                                                 <?php
                                                                                 // 顯示齒輪資料 (已指派僅顯示模數，若設定開啟)
-                                                                                if (!empty($task['Module']) && in_array($task['process_type_id'], $gear_display_types)) {
-                                                                                    $mod = eg_gear_module_text($task, true);   // DP/CP 不可印成 M
-                                                                                    echo '<p class="card-text mb-1"><span class="badge bg-blue module-filter-btn" style="cursor:pointer; font-size: 12px; padding: 4px 8px;" data-module="' . htmlspecialchars($mod, ENT_QUOTES) . '" title="點擊篩選此模數">' . htmlspecialchars($mod) . '</span></p>';
+                                                                                // 加工中的卡片不受「儀表板顯示設定」限制，一律顯示完整齒輪規格（M T W L）；其餘仍只在勾選的機台類型顯示模數
+                                                                                if (!empty($task['Module']) && ($is_now_processing || in_array($task['process_type_id'], $gear_display_types))) {
+                                                                                    $mod = eg_gear_module_for_process($pdo, (int)($task['ds_id'] ?? 0), (int)($task['process_no'] ?? 0), (int)($task['process_type_id'] ?? 0)) ?? eg_gear_module_text($task, true);   // DP/CP 不可印成 M；多齒型依製程取對應齒型
+                                                                                    $mod_full = $is_now_processing ? ps_gear_text($pdo, $task['ds_id'] ?? 0, $task) : $mod;
+                                                                                    echo '<p class="card-text mb-1"><span class="badge bg-blue module-filter-btn" style="cursor:pointer; font-size: 12px; padding: 4px 8px;" data-module="' . htmlspecialchars($mod, ENT_QUOTES) . '" title="點擊篩選此模數">' . htmlspecialchars($mod_full) . '</span></p>';
                                                                                 }
                                                                                 ?>
                                                                                 <?php if (!$is_production): // 生產權限不顯示客戶 
@@ -5416,28 +5612,31 @@ function get_state_badge($state)
                                     <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
                                         <input type="text" id="sp-filter" class="form-control input-sm" placeholder="搜尋製令／客戶／料號" style="width:200px;">
                                         <?php if ($P['psv_preplan']): ?><button type="button" class="btn btn-sm btn-warning" id="sp-preplan-btn" title="把還沒移轉到此製程大類的 BOM 先排進來（可報工）"><i class="fa fa-plus"></i> 預排</button><?php endif; ?>
-                                        <span style="margin-left:auto;" title="一次畫面要看到幾筆；筆數多時自動縮小內容（字不會小於 12px），仍放不下才出現捲軸">一次顯示：
-                                            <select id="sp-rows" class="input-sm" style="height:26px;margin-right:12px;">
+                                        <span id="sp-jumpbar" style="display:none;margin-left:18px;align-items:center;gap:4px;flex-wrap:wrap;"></span>
+                                        <span style="margin-left:auto;" >
+                                            <button type="button" class="btn btn-sm btn-default" id="sp-print-btn" title="列印目前左側清單（暫放區不列印）"><i class="fa fa-print"></i> 列印</button>
+                                            <select id="sp-rows" class="input-sm" style="display:none;">
                                                 <option value="10">10 筆</option>
                                                 <option value="12">12 筆</option>
                                                 <option value="15">15 筆</option>
                                                 <option value="20">20 筆</option>
-                                            </select>整批排序：
-                                            <select id="sp-sortby" class="input-sm" style="height:26px;">
+                                            </select>
+                                            <select id="sp-sortby" class="input-sm" style="display:none;">
                                                 <option value="">選擇…</option>
                                                 <option value="bom">製令編號（舊→新）</option>
                                                 <option value="bomdesc">製令編號（新→舊）</option>
                                                 <option value="client">客戶</option>
                                             </select></span>
                                     </div>
-                                    <div class="text-muted" style="font-size:12px;margin-top:4px;"><i class="fa fa-info-circle"></i> 用法：把要移動的項目拖到右側「暫放區」（可勾選多筆，拖其中一筆就一起帶走）→ 看左側想放的位置，點該位置的「＋ 放這裡」，暫放區全部一次插進去。也可直接在左側拖曳，或用 ⇈ ⇊ 置頂／置底。關閉視窗後自動儲存。</div>
+                                    <div class="text-muted" style="font-size:12px;margin-top:4px;"><i class="fa fa-info-circle"></i> 用法：把要移動的項目拖到右側「暫放區」（可勾選多筆，拖其中一筆就一起帶走）→ 再從暫放區拖回左側想放的位置，左側會自動讓出空位。也可直接在左側拖曳，或用 ⇈ ⇊ 置頂／置底。調整後自動儲存。</div>
                                 </div>
                                 <div style="display:flex;gap:0;background:#f7f7f7;">
-                                    <div id="sp-body" style="flex:1 1 60%;max-height:62vh;overflow-y:auto;padding:12px 15px;">
+                                    <div id="sp-body" style="flex:1 1 66%;min-width:0;max-height:62vh;overflow-y:auto;padding:12px 15px;">
                                         <ul class="list-group" id="unassigned-sort-list" style="min-height:60px;"></ul>
                                     </div>
-                                    <div style="flex:0 0 40%;max-width:40%;border-left:2px dashed #f39c12;background:#FFF8EA;display:flex;flex-direction:column;">
-                                        <div style="padding:8px 12px;font-weight:bold;color:#8a5a00;">暫放區 <span class="badge" id="sp-stagecnt" style="background:#f39c12;">0</span>
+                                    <div style="flex:0 0 34%;max-width:34%;border-left:2px dashed #f39c12;background:#FFF8EA;display:flex;flex-direction:column;">
+                                        <div id="sp-catbar" style="display:none;padding:8px 12px 0;align-items:center;gap:4px;flex-wrap:wrap;"></div>
+                                        <div style="padding:8px 12px;font-weight:bold;color:#8a5a00;">暫放區<span class="badge" id="sp-stagecnt" style="background:#f39c12;">0</span>
                                             <span style="float:right;">
                                                 <button type="button" class="btn btn-xs btn-default" id="sp-stage-top" title="全部放到最前面"><i class="fa fa-angle-double-up"></i> 全放最前</button>
                                                 <button type="button" class="btn btn-xs btn-default" id="sp-stage-bot" title="全部放到最後面"><i class="fa fa-angle-double-down"></i> 全放最後</button>
@@ -5641,6 +5840,7 @@ function get_state_badge($state)
                 var canReorder = <?= json_encode($can_reorder) ?>;
                 var displayPermissionCode = '<?= $P_js_display_code ?>';
                 var userPerms = {
+                    canMdEditPart: <?= $ps_can_md_edit ? 'true' : 'false' ?>,
                     hasA: <?= $has_A ? 'true' : 'false' ?>,
                     hasD: <?= $has_D ? 'true' : 'false' ?>,
                     canDrag: <?= $can_drag ? 'true' : 'false' ?>,
@@ -5857,34 +6057,61 @@ function get_state_badge($state)
                     });
 
                     // --- 調整順序視窗：一列的版面（客戶｜BOM｜料號｜數量 固定欄寬對齊；第二行小字放進度/交期/備註）---
+                    // 「儀表板顯示設定」勾選要顯示齒輪規格的機台類型；沒勾選的類型，排序視窗也不顯示齒輪規格
+                    window.PS_GEAR_TYPES = <?= json_encode(array_map('strval', is_array($gear_display_types) ? $gear_display_types : [])) ?>;
                     window.spRowHtml = function(o) {
                         var e = function(x) { return $('<i>').text(x == null ? '' : x).html(); };
                         var qty = (o.qty === '' || o.qty == null) ? '' : 'x ' + Number(o.qty).toLocaleString() + ' pcs';
                         return '<div class="sp-r">' +
                             '<span class="sp-c-h"><i class="fa fa-bars sp-handle text-muted" title="整列都可以按住拖曳"></i> <label class="sp-chk" style="margin:0;font-weight:normal;"><input type="checkbox" class="sp-sel" title="勾選後拖曳其中一筆，會一起帶走"></label></span>' +
                             '<span class="sp-c-no"><span class="sp-no">' + (o.no == null ? '' : o.no) + '</span>.</span>' +
+                            (o.ship !== undefined ? '<span class="sp-c-sd">' + (o.ship || '') + '</span>' : '') +
                             '<span class="sp-c-cl" title="' + e(o.client) + '">' + (e(o.client) || '-') + '</span>' +
                             '<span class="sp-c-bom" title="' + e(o.bom) + '">' + e(o.bom) + '</span>' +
-                            '<span class="sp-c-pt" title="' + e(o.part) + '">' + e(o.part) + '</span>' +
+                            '<span class="sp-c-pt" title="' + e(o.part) + '">' +
+                                // 料號左側：前往料號主檔編輯（齒輪圖示；已綁主檔且有編輯料號權限者才有，規則同 BOM總覽）
+                                (o.dsid && typeof userPerms !== 'undefined' && userPerms.canMdEditPart ? '<a class="sp-mdlink" target="_blank" rel="noopener" title="前往料號主檔編輯" href="../../views/pages/master_data_management.php?open_part=' + encodeURIComponent(o.dsid) + '&part_search=' + encodeURIComponent(o.part || '') + '"><i class="fa fa-cog"></i></a>' : '') +
+                                // 點料號＝開圖面（與 BOM總覽點料號相同的 part_viewer.php；檔案內容與權限由該頁依使用者決定）
+                                (o.part ? '<a href="javascript:void(0);" class="sp-partlink" data-part="' + e(o.part) + '" data-bom="' + e(o.bom) + '" title="點擊查看圖面">' + e(o.part) + '</a>' : '') + (o.gear ? '<small class="sp-gear" title="齒輪規格">' + e(o.gear) + '</small>' : '') + (o.stage ? '<small class="sp-stage" title="預排：這張製令目前走到的關卡">目前在：' + e(o.stage) + '</small>' : '') + '</span>' +
                             '<span class="sp-c-q">' + e(qty) + '</span>' +
                             '<span class="sp-c-tg">' + (o.tags || '') + '</span>' +
                             '<span class="sp-ctl">' + (o.ctl || '') + '</span></div>' +
                             (o.sub ? '<div class="sp-sub">' + o.sub + '</div>' : '');
                     };
+                    $(document).on('click', '#unassignedSortModal .sp-partlink', function(e) {
+                        e.preventDefault(); e.stopPropagation();
+                        var did = $(this).attr('data-part'), bom = $(this).attr('data-bom');
+                        var w = screen.availWidth, h = screen.availHeight, pw = Math.min(1400, Math.round(w * 0.85)), ph = Math.min(900, Math.round(h * 0.88));
+                        window.open('part_viewer.php?d_id=' + encodeURIComponent(did) + (bom ? '&bom=' + encodeURIComponent(bom) : ''), 'part_dv_' + did,
+                            'width=' + pw + ',height=' + ph + ',left=' + Math.round((w - pw) / 2) + ',top=' + Math.round((h - ph) / 2) + ',resizable=yes,scrollbars=yes,menubar=no,toolbar=no,location=no,status=no');
+                    });
+                    $(document).on('click', '#unassignedSortModal .sp-mdlink', function(e) { e.stopPropagation(); });
                     // 一次顯示筆數：依畫面高度自動選密度（完整→精簡→緊湊），文字最小 12px，仍放不下才捲動
                     window.spApplyView = function() {
-                        var n = parseInt($('#sp-rows').val(), 10) || 10, $m = $('#unassignedSortModal'), $li = $('#unassigned-sort-list > li[data-id]').first();
+                        var n = 10 /* 一次顯示筆數固定為原本的預設 10 筆（不再提供下拉選單） */, $m = $('#unassignedSortModal'), $ul = $('#unassigned-sort-list');
                         var avail = Math.max(300, window.innerHeight - 190), dens = 'sp-d1', h = 52;
                         $m.removeClass('sp-d1 sp-d2 sp-d3');
                         var order = ['sp-d1', 'sp-d2', 'sp-d3'], defH = [54, 36, 28];
+                        // 實際量「前 N 筆（含夾在中間的分類標題）」佔的高度，不再只用第一列推算——
+                        // 每列高度不一（有的有齒輪規格／標籤、有的沒有），只量第一列會低估，結果 20 筆只看得到 14 筆
+                        var need = function() {
+                            var cnt = 0, tot = 0;
+                            $ul.children().each(function() {
+                                if (cnt >= n) return false;
+                                if (!$(this).is(':visible')) return;
+                                tot += $(this).outerHeight(true);
+                                if ($(this).is('li[data-id]')) cnt++;
+                            });
+                            return cnt ? tot : n * defH[0];
+                        };
                         for (var i = 0; i < order.length; i++) {
                             $m.addClass(order[i]);
-                            h = $li.length ? ($li[0].offsetHeight + 3) : defH[i];
+                            h = need() / n;
                             dens = order[i];
-                            if (n * h <= avail) break;
+                            if (need() + 6 <= avail) break;
                             if (i < order.length - 1) $m.removeClass(order[i]);
                         }
-                        var bodyH = Math.max(avail, Math.min(avail, n * h + 14));   // 至少顯示 N 筆；畫面有空間就填滿
+                        var bodyH = avail;   // 密度已依「實際前 N 筆高度」挑好；畫面有空間就填滿
                         $('#sp-body').css({ 'max-height': 'none', height: bodyH + 'px' });
                         $('#sp-stage-body').css({ 'max-height': 'none', height: Math.max(120, bodyH - 36) + 'px' });
                     };
@@ -5925,7 +6152,14 @@ function get_state_badge($state)
                         var listId = $targetList.attr('id');
 
                         // 更新 Modal 標題
-                        $('#unassignedSortModal .modal-title').html('<i class="fa fa-sort"></i> 調整順序 - ' + titleText);
+                        // 未指派清單：標題加上製程大類名稱（取自該大類分頁的標籤文字）
+                        var spTypeName = '';
+                        if ($header.attr('id') === 'unassigned-header') {
+                            var spTid = $targetList.attr('data-type-id');
+                            spTypeName = $.trim($('#machineTypeTabs a[href="#tab_type_' + spTid + '"]').clone().find('.badge,.label').remove().end().text());
+                        }
+                        window.spPrintTitle = '調整順序 - ' + titleText + (spTypeName ? '（' + spTypeName + '）' : '');
+                        $('#unassignedSortModal .modal-title').html('<i class="fa fa-sort"></i> 調整順序 - ' + titleText + (spTypeName ? ' <span style="color:#8a4f12;">【' + $('<i>').text(spTypeName).html() + '】</span>' : '') + ($header.attr('id') === 'unassigned-header' ? ' <small style="color:#8a6d3b;">（含已在機台上的工單）</small>' : ''));
 
                         var $modalList = $('#unassigned-sort-list');
                         $modalList.empty();
@@ -5939,29 +6173,72 @@ function get_state_badge($state)
                             cardsArray.push($(this));
                         });
 
+                        // 2026-11-09：「調整順序-未指派」也列出同一製程大類、已在機台上的工單（每台機台第一張＝加工中，其餘待加工），
+                        // 一起排順序。這些列只寫 plan_seq（生管排定的順序），不會動到機台上的 processing_sequence／指派，現場看板不受影響。
+                        var machInfo = {};
+                        if (isUnassignedList) {
+                            $('#tab_type_' + $targetList.attr('data-type-id') + ' .kanban-column').each(function() {
+                                var $hd = $(this).find('.kanban-column-header').first();
+                                var mid = $hd.attr('data-machine-id'), mname = $hd.attr('data-machine-name') || '';
+                                if (!mid) return;
+                                $(this).find('.kanban-cards .kanban-card').each(function() {
+                                    var $c = $(this);
+                                    machInfo[String($c.data('id'))] = { mid: mid, name: mname, now: $c.hasClass('now-processing') };
+                                    cardsArray.push($c);
+                                });
+                            });
+                        }
+
                         // 執行強制排序 (依據 processing-sequence 或紫色的數字標籤)
                         cardsArray.sort(function(a, b) {
                             // 未指派＝生管排定的順序（plan-seq，現場拖卡片不會動到）；機台清單維持原本的機台排序
-                            var seqA = isUnassignedList ? (parseInt(a.attr('data-plan-seq')) || 999999) : (parseInt(a.data('processing-sequence')) || parseInt(a.find('.bg-purple').text()) || 999999);
-                            var seqB = isUnassignedList ? (parseInt(b.attr('data-plan-seq')) || 999999) : (parseInt(b.data('processing-sequence')) || parseInt(b.find('.bg-purple').text()) || 999999);
+                            // 機台上的工單還沒有排定順序時，預設排在最前面（它們比未指派的更早要做），維持原本機台上的先後
+                            var dA = isUnassignedList && machInfo[String(a.data('id'))] ? 0 : 999999, dB = isUnassignedList && machInfo[String(b.data('id'))] ? 0 : 999999;
+                            var seqA = isUnassignedList ? (parseInt(a.attr('data-plan-seq')) || dA) : (parseInt(a.data('processing-sequence')) || parseInt(a.find('.bg-purple').text()) || 999999);
+                            var seqB = isUnassignedList ? (parseInt(b.attr('data-plan-seq')) || dB) : (parseInt(b.data('processing-sequence')) || parseInt(b.find('.bg-purple').text()) || 999999);
                             return seqA - seqB;
                         });
+
+                        // 「調整順序-未指派」一個 BOM 號碼只列一筆：拆分出來的複本（含已在機台上的那一半）不重複列出。
+                        // 同一個 BOM 有多筆時保留「不是拆分複本」的那筆，其次是機台上的，再其次是排序在前的
+                        if (isUnassignedList) {
+                            var bestOf = {}, scoreOf = function($c) { return (String($c.attr('data-ps') || '').indexOf('(拆分工單)') < 0 ? 2 : 0) + (machInfo[String($c.data('id'))] ? 1 : 0); };
+                            cardsArray.forEach(function($c) {
+                                var b = String($c.attr('data-bom') || ''), cur0 = bestOf[b];
+                                if (!cur0 || scoreOf($c) > scoreOf(cur0)) bestOf[b] = $c;
+                            });
+                            cardsArray = cardsArray.filter(function($c) { return bestOf[String($c.attr('data-bom') || '')][0] === $c[0]; });
+                        }
 
                         // 機台分類（只有「未指派」清單才會分組；沒建分類＝與原本完全相同）
                         var psCD = {};
                         try { psCD = JSON.parse($('#psCatData').attr('data-json') || '{}'); } catch (e) {}
-                        var catList = (psCD.cats || []), catOf = (psCD.card && !Array.isArray(psCD.card)) ? psCD.card : {};
+                        var catOf = (psCD.card && !Array.isArray(psCD.card)) ? psCD.card : {};
+                        // 機台分類是全站共用的，但只顯示「這個製程大類有機台屬於它」的分類（排車床時不要出現齒研的臥式／立式）；
+                        // 這個清單裡已經被歸到某分類的工單，其分類也保留，避免資料看不到
+                        var catList = psCD.cats || [];
+                        if (isUnassignedList) {
+                            var usedCat = {};
+                            $('#tab_type_' + $targetList.attr('data-type-id') + ' .kanban-column-header').each(function() {
+                                var c0 = (psCD.machine && !Array.isArray(psCD.machine)) ? psCD.machine[$(this).attr('data-machine-id')] : 0;
+                                if (c0) usedCat[c0] = 1;
+                            });
+                            cardsArray.forEach(function($c0) { var c1 = catOf[String($c0.data('id'))]; if (c1) usedCat[c1] = 1; });
+                            catList = catList.filter(function(g) { return usedCat[g.id]; });
+                        }
                         var hasCats = isUnassignedList && catList.length > 0;
                         var catGroups = [{ id: 0, name: '未分類' }].concat(catList);
                         var catSelHtml = '';
-                        if (hasCats) {
+                        // 歸類一律用拖移（拖到分類標題下方），不再提供下拉選單
+                        if (false) {
                             catSelHtml = '<select class="sp-catsel" title="調整歸屬的機台分類（選了會放到該分類的最後面）">' + catGroups.map(function(g) { return '<option value="' + g.id + '">' + $('<i>').text(g.name).html() + '</option>'; }).join('') + '</select>';
                         }
                         var builtLis = [];
 
                         // 使用排好序的陣列來產生 Modal 內容
                         $.each(cardsArray, function(index, $card) {
-                            var myCat = hasCats ? (parseInt(catOf[String($card.data('id'))], 10) || 0) : 0;
+                            var mi = machInfo[String($card.data('id'))] || null;   // 機台上的工單：分類＝該機台所屬分類（不寫入工單歸類）
+                            var myCat = hasCats ? (parseInt(mi ? (psCD.machine || {})[mi.mid] : catOf[String($card.data('id'))], 10) || 0) : 0;
                             if (hasCats && !catList.some(function(g) { return g.id === myCat; })) myCat = 0;
                             var id = $card.data('id'); // This is bom_ing_fid
                             var bom = $card.data('bom') || '';
@@ -5987,18 +6264,19 @@ function get_state_badge($state)
                             if (ps2) remarks.push('現場:' + ps2);
 
                             var gearInfo = $card.data('gear-info');
+                            if ((window.PS_GEAR_TYPES || []).indexOf(String($card.attr('data-process-type-id'))) < 0) gearInfo = '';   // 該機台類型沒勾選顯示齒輪規格
 
                             var html = '';   // 只放標籤（待指派／急件／預排…），其餘欄位由 spRowHtml 以固定寬度排列
 
                             var isPre = $card.attr('data-preplan') === '1';
                             var isPurg = $card.attr('data-plan-urgent') === '1';
                             if (isPre && isUnassignedList) {
-                                html += ' <span class="label label-info" style="font-size: 10px;">待指派</span> <span class="label" style="font-size:10px;background:#8a4f12;color:#fff;">預排</span> <span style="font-size:11px;color:#8a4f12;">目前在：' + $('<i>').text($card.attr('data-stage') || '—').html() + '</span>';
+                                html += ' <span class="sp-ulab"></span> <span class="label" style="font-size:10px;background:#8a4f12;color:#fff;">預排</span>';
                             }
                             var uBase = $card.hasClass('card-priority-E') ? 'E' : ($card.hasClass('card-priority-U') && !isPurg ? 'U' : '');
                             if (state === 'ing') {
                                 if (isUnassignedList) {
-                                    html += ' <span class="label label-info" style="font-size: 10px;">待指派</span>';
+                                    html += '<span class="sp-ulab"></span>';
                                 } else {
                                     if (index === 0) {
                                         html += ' <span class="label label-success" style="font-size: 10px;">加工中</span>';
@@ -6007,6 +6285,11 @@ function get_state_badge($state)
                                     }
                                 }
                             } else if (state === 'Q') html += ' <span class="label label-warning" style="font-size: 10px;">QC</span>';
+                            if (mi) {
+                                // 已在機台上：第一張（看板上的「加工中」）標加工中，其餘待加工；另標機台名稱
+                                html = (mi.now ? ' <span class="label label-success" style="font-size: 10px;">加工中</span>' : ' <span class="label label-default" style="font-size: 10px;">待加工</span>') +
+                                    '<span class="sp-ulab"></span> <span class="label" style="font-size:10px;background:#8a4f12;color:#fff;" title="目前在這台機台上">' + escH(mi.name) + '</span>';
+                            }
 
                             // 急件／特急標示放在「待指派」右側（顏色與底色由 spApplyUrg 依來源與生管手動設定決定）
                             html = html.replace('>待指派</span>', '>待指派</span><span class="sp-ulab"></span>');
@@ -6016,20 +6299,33 @@ function get_state_badge($state)
                                 sub += '<span style="margin-right: 10px; color: #337ab7;"><i class="fa fa-pie-chart"></i> ' + percent + '% (' + okQty + '/' + sqty + ')</span>';
                             }
                             if (shippingDate) sub += '<span style="margin-right: 10px;"><i class="fa fa-calendar"></i> ' + shippingDate + '</span>';
-                            if (gearInfo) sub += '<span style="margin-right: 10px; color: #337ab7; font-weight: bold;">' + gearInfo + '</span>';
+                            // 齒輪規格改在料號下方以小字顯示（見 spRowHtml 的 gear；sub 在精簡密度會被隱藏）
                             if (remarks.length > 0) sub += '<span style="color: #8a6d3b;"><i class="fa fa-info-circle"></i> ' + remarks.join(' | ') + '</span>';
                             html = window.spRowHtml({
-                                no: index + 1, client: client, bom: bom, part: partNo, qty: sqty, tags: html, sub: sub,
+                                no: index + 1, client: client, bom: bom, part: partNo, ship: (function() {
+                                    // 訂單交期（可能有多個：製令綁多張訂單、或訂單分批交期）：最多顯示 2 個，其餘「+N」，滑過看全部
+                                    var all = String($card.attr('data-deliv-all') || '').split('|').filter(Boolean);
+                                    if (!all.length && shippingDate) all = [String(shippingDate).substr(0, 10)];
+                                    var f = function(d) { return $('<i>').text(String(d).substr(0, 10).replace(/-/g, '.')).html(); };
+                                    var title = all.map(function(d) { return String(d).substr(0, 10).replace(/-/g, '.'); }).join('、');
+                                    // 交期已過或 7 天內到期＝紅字
+                                    var _t = new Date(); _t.setDate(_t.getDate() + 7);
+                                    var soon = _t.getFullYear() + '-' + ('0' + (_t.getMonth() + 1)).slice(-2) + '-' + ('0' + _t.getDate()).slice(-2);
+                                    var h2 = all.slice(0, 2).map(function(d) { return '<span class="sp-sd1' + (String(d).substr(0, 10) <= soon ? ' sp-sdred' : '') + '">' + f(d) + '</span>'; }).join('');
+                                    if (all.length > 2) h2 += '<span class="sp-sd1 sp-sdmore">+' + (all.length - 2) + '</span>';
+                                    return all.length ? '<span title="訂單交期：' + title + '（紅字＝已逾期或 7 天內到期）">' + h2 + '</span>' : '<span class="text-muted">—</span>';
+                                })(),
+                                gear: gearInfo || '', stage: (isPre && isUnassignedList && !mi) ? ($card.attr('data-stage') || '—') : '', dsid: $card.attr('data-ds-id') || '', qty: sqty, tags: html, sub: sub,
                                 ctl: catSelHtml +
                                     '<button type="button" class="btn btn-xs btn-default sp-top" title="移到最前面"><i class="fa fa-angle-double-up"></i></button>' +
                                     '<button type="button" class="btn btn-xs btn-default sp-bot" title="移到最後面"><i class="fa fa-angle-double-down"></i></button>' +
-                                    '<button type="button" class="btn btn-xs sp-urg ' + (isPurg ? 'btn-danger' : 'btn-default') + '" title="生管設為急件（再按一次取消）" style="font-weight:bold;">急</button>' +
-                                    (isPre ? '<button type="button" class="btn btn-xs btn-default sp-unpre" title="取消預排">✕</button>' : '') +
+                                    (mi ? '' : '<button type="button" class="btn btn-xs sp-urg ' + (isPurg ? 'btn-danger' : 'btn-default') + '" title="生管設為急件（再按一次取消）" style="font-weight:bold;">急</button>') +
+                                    (isPre && !mi ? '<button type="button" class="btn btn-xs btn-default sp-unpre" title="取消預排">✕</button>' : '') +
                                     '<button type="button" class="btn btn-xs btn-default sp-pick" title="挑出到右側暫放區"><i class="fa fa-arrow-right"></i></button>' +
                                     '<button type="button" class="btn btn-xs btn-default sp-back" title="放回左側原位" style="display:none;"><i class="fa fa-arrow-left"></i></button>'
                             });
 
-                            var $newLi = $('<li class="list-group-item" style="cursor:grab;user-select:none;" data-o="' + index + '" data-purg="' + (isPurg ? 1 : 0) + '" data-ubase="' + uBase + '" data-pre="' + (isPre ? 1 : 0) + '" data-id="' + id + '" data-cat="' + myCat + '" data-cat0="' + myCat + '" data-bom="' + $('<i>').text(bom).html() + '" data-client="' + $('<i>').text(client).html() + '" data-ship="' + $('<i>').text(shippingDate).html() + '">' + html + '</li>');
+                            var $newLi = $('<li class="list-group-item" style="cursor:grab;user-select:none;" data-o="' + index + '" data-purg="' + (isPurg ? 1 : 0) + '" data-ubase="' + uBase + '" data-pre="' + (isPre ? 1 : 0) + '" data-mach="' + (mi ? $('<i>').text(mi.mid).html() : '') + '" data-id="' + id + '" data-cat="' + myCat + '" data-cat0="' + myCat + '" data-bom="' + $('<i>').text(bom).html() + '" data-client="' + $('<i>').text(client).html() + '" data-ship="' + $('<i>').text(shippingDate).html() + '">' + html + '</li>');
                             if (hasCats) $newLi.find('.sp-catsel').val(String(myCat));
                             if (window.spApplyUrg) window.spApplyUrg($newLi);
                             builtLis.push({ cat: myCat, $li: $newLi });
@@ -6045,6 +6341,20 @@ function get_state_badge($state)
                             builtLis.forEach(function(b) { $modalList.append(b.$li); });
                         }
                         $('#sp-filter').val('');
+                        // 機台分類快速移動按鈕（預排鈕右側）：先勾選工單，再按分類名稱＝移到該分類的最後面
+                        var $cb = $('#sp-catbar').empty();
+                        if (hasCats) {
+                            $cb.append('<span class="sp-catlab" title="先勾選要移動的工單，再按分類名稱，會放到該分類的最後面">將勾選移到分類：</span>');
+                            catGroups.forEach(function(g) { $cb.append($('<button type="button" class="btn btn-xs btn-default sp-catbtn"></button>').attr('data-cat', g.id).text(g.name)); });
+                            $cb.css('display', 'flex');
+                        } else { $cb.hide(); }
+                        // 快速切換：按下後捲動到該分類（只移動畫面焦點，不改任何順序）
+                        var $jb = $('#sp-jumpbar').empty();
+                        if (hasCats) {
+                            $jb.append('<span class="sp-catlab" title="按分類名稱，左側清單捲到該分類">快速切換：</span>');
+                            catGroups.forEach(function(g) { $jb.append($('<button type="button" class="btn btn-xs btn-default sp-jumpbtn"></button>').attr('data-cat', g.id).text(g.name)); });
+                            $jb.css('display', 'inline-flex');
+                        } else { $jb.hide(); }
                         // 🌟🌟🌟 修正點結束 🌟🌟🌟
 
                         // 初始化 Sortable
@@ -6113,11 +6423,13 @@ function get_state_badge($state)
                             $S.find('.sp-top,.sp-bot,.sp-pick').hide(); $S.find('.sp-back').show();
                             $L.find('.sp-top,.sp-bot,.sp-pick').show(); $L.find('.sp-back').hide();
                             rebuildSlots();
+                            if (window.spAutoSave) window.spAutoSave();
                         }
                         // 暫放區有東西時，左側每個位置（含最後）顯示「＋ 放這裡」
                         function rebuildSlots() {
                             $L.children('.sp-slotli').remove();
                             var n = items($S).length;
+                            return;   // 不再顯示「＋ 放這裡」：直接從暫放區拖回左側，位置自動讓出
                             if (!n) return;
                             var mk = function() { return $('<li class="sp-slotli" style="list-style:none;"><div class="sp-slot" style="margin:-3px 0;padding:1px 0;text-align:center;font-size:11px;color:#b36b00;border:1px dashed #f3a73c;border-radius:3px;background:#FFF1D6;cursor:pointer;">＋ 放這裡（' + n + ' 筆）</div></li>'); };
                             // 有分類標題時，標題前（＝上一個分類的最後）也要有「放這裡」
@@ -6157,6 +6469,28 @@ function get_state_badge($state)
                             var $li = $(this).closest('li');
                             placeIn($li, +this.value || 0, true); renum(); flash($li);
                         });
+                        // 分類快速移動：把勾選的工單（左側清單與暫放區都算）放到該分類的最後面
+                        $('#sp-jumpbar').on('click', '.sp-jumpbtn', function() {
+                            var $h = $L.children('li.sp-grp[data-cat="' + (+$(this).attr('data-cat') || 0) + '"]');
+                            if (!$h.length) return;
+                            var body = document.getElementById('sp-body');
+                            // offsetTop 的基準不是 #sp-body，改用實際位置差計算
+                            body.scrollTop += $h[0].getBoundingClientRect().top - body.getBoundingClientRect().top - 4;
+                            $h.css('background-color', '#FFE7B8'); setTimeout(function() { $h.css('background-color', ''); }, 1200);
+                        });
+                        $('#sp-catbar').on('click', '.sp-catbtn', function() {
+                            var cat = +$(this).attr('data-cat') || 0;
+                            var $sel = items($L).add(items($S)).filter(function() { return $(this).find('.sp-sel').prop('checked'); });
+                            if (!$sel.length) {
+                                // 提示直接顯示在按鈕列旁（視窗開著時全域提示會被蓋住，使用者以為按鈕沒反應）
+                                var $hint = $('#sp-cat-hint');
+                                if (!$hint.length) $hint = $('<span id="sp-cat-hint" style="color:#DD5138;font-size:12px;margin-left:6px;"></span>').appendTo('#sp-catbar');
+                                $hint.text('請先勾選左側工單前面的方框，再按分類').stop(true, true).show().delay(3000).fadeOut(300);
+                                return;
+                            }
+                            $sel.each(function() { $(this).find('.sp-sel').prop('checked', false); placeIn($(this), cat, true); });
+                            renum(); flash($sel.first());
+                        });
                         $L.on('click', '.sp-pick', function() { $S.append($(this).closest('li')); renum(); });
                         $S.on('click', '.sp-back', function() {
                             var $li = $(this).closest('li');
@@ -6170,6 +6504,41 @@ function get_state_badge($state)
                         $('#sp-stage-bot').on('click', function() {
                             if (hasGroups()) { items($S).toArray().forEach(function(e) { $(e).find('.sp-sel').prop('checked', false); placeIn($(e), +$(e).attr('data-cat') || 0, true); }); renum(); flash(items($L).last()); }
                             else insertGroup(items($S), null);
+                        });
+                        // 列印：只印左側清單（含分類標題），暫放區不列印；篩選隱藏的列不印
+                        $('#sp-print-btn').on('click', function() {
+                            var esc = function(x) { return $('<i>').text(x == null ? '' : x).html(); };
+                            var rows = '', grouped = hasGroups(), curCat = '';
+                            $L.children('li').each(function() {
+                                var $x = $(this);
+                                if ($x.hasClass('sp-slotli') || !$x.is(':visible')) return;
+                                if ($x.hasClass('sp-grp')) { curCat = $.trim($x.find('.sp-grp-t').text()); rows += '<tr><td class="g">' + esc(curCat) + ' ' + esc($x.find('.sp-grp-n').text()) + '</td></tr>'; return; }
+                                var $r = $x.find('.sp-r').first().clone();
+                                $r.find('button,input,label,.sp-handle,.sp-c-h,.sp-ctl,select').remove();
+                                // 有分類時每列都帶分類欄：換頁後即使看不到分類標題也知道這列屬於哪個分類
+                                if (grouped) $r.find('.sp-c-no').after('<span class="sp-c-cat">' + esc(curCat) + '</span>');
+                                var bg = $x[0].style.backgroundColor || '';
+                                rows += '<tr><td class="r"' + (bg ? ' style="background:' + bg + '"' : '') + '><div class="sp-r">' + $r.html() + '</div></td></tr>';
+                            });
+                            var catHd = grouped ? '<span class="sp-c-cat">分類</span>' : '';
+                            var w = window.open('', '_blank');
+                            if (!w) { alert('瀏覽器擋住了列印視窗，請允許彈出視窗後再按一次'); return; }
+                            w.document.open();
+                            w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>' + esc(window.spPrintTitle || '調整順序') + '</title><style>' +
+                                '@page{size:A4 landscape;margin:10mm 10mm 14mm;@bottom-left{content:"第 " counter(page) " 頁／共 " counter(pages) " 頁";font-size:10px;color:#666}}table{width:100%;border-collapse:collapse}thead{display:table-header-group}tr{page-break-inside:avoid}.sp-c-cat{flex:0 0 56px;font-size:11px;color:#7a4510}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}body{font-family:"Microsoft JhengHei",sans-serif;font-size:12px;color:#333}' +
+                                'h3{margin:0 0 8px}td.g{background:#FBE9CF;border-left:5px solid #F0A24B;font-weight:bold;color:#7a4510;padding:3px 10px}' +
+                                '.r{padding:3px 10px;border-bottom:1px solid #ddd;page-break-inside:avoid}.sp-r{display:flex;align-items:center;gap:8px;flex-wrap:nowrap}' +
+                                '.sp-c-no{flex:0 0 30px;text-align:right;font-weight:bold}.sp-c-sd{flex:0 0 74px;font-size:11px;line-height:1.15;color:#8a4f12;white-space:nowrap}' +
+                                '.sp-sd1{display:block}.sp-sd1.sp-sdred{color:#DD5138;font-weight:bold}.sp-sdmore{color:#999}' +
+                                '.sp-c-cl{flex:0 0 80px;color:#555}.sp-c-bom{flex:0 0 110px;font-weight:bold;white-space:nowrap}.sp-c-pt{flex:0 0 250px;word-break:break-all;color:#444}' +
+                                '.sp-c-q{flex:0 0 90px;text-align:left;white-space:nowrap}.sp-c-tg{flex:0 0 130px;white-space:nowrap}' +
+                                '.sp-gear{display:block;font-size:10px;color:#337ab7;font-weight:normal}.sp-stage{display:block;font-size:11px;color:#8a4f12;font-weight:normal}' +
+                                '.sp-mdlink{display:none}.sp-partlink{color:#2a6fb0;text-decoration:none}.sp-sub{font-size:11px;color:#666;padding-left:38px}' +
+                                '.label{display:inline-block;padding:1px 5px;font-size:10px;color:#fff;background:#777;border-radius:3px}.label-success{background:#1ABB9C}.label-warning{background:#F0A24B}.label-danger{background:#DD5138}' +
+                                '.hd{background:#eee;font-weight:bold;border-top:1px solid #999;border-bottom:1px solid #999}.hd .sp-c-no,.hd .sp-c-q{text-align:left}' +
+                                '.sp-ulab:empty{display:none}</style></head><body><h3>' + esc(window.spPrintTitle || '調整順序') + '</h3><table><thead><tr><td class="r hd"><div class="sp-r"><span class="sp-c-no">序</span>' + catHd + '<span class="sp-c-sd">交期</span><span class="sp-c-cl">客戶</span><span class="sp-c-bom">製令編號</span><span class="sp-c-pt">料號</span><span class="sp-c-q">數量</span><span class="sp-c-tg">標示</span></div></td></tr></thead><tbody>' + rows + '</tbody></table></body></html>');
+                            w.document.close();
+                            setTimeout(function() { w.focus(); w.print(); }, 300);
                         });
                         $('#sp-filter').on('input', function() {
                             var q = $.trim(this.value).toLowerCase();
@@ -6195,7 +6564,8 @@ function get_state_badge($state)
                         function destroySortables() { if (sortL) { sortL.destroy(); sortL = null; } if (sortS) { sortS.destroy(); sortS = null; } }
                         function initSortables() {
                             destroySortables();
-                            var common = { group: 'sp', draggable: 'li[data-id]', filter: 'input,button,label,select,.sp-slotli,.sp-grp', preventOnFilter: false, animation: 120, forceFallback: true, scroll: true, scrollSensitivity: 60, scrollSpeed: 18, ghostClass: 'sortable-ghost' };
+                            // 分類標題(li.sp-grp)也列為可「放入」的目標（filter 仍擋住它被拖走）：否則空的分類沒有任何可放的位置，工單拖不進去
+                            var common = { group: 'sp', draggable: 'li[data-id],li.sp-grp', filter: 'input,button,label,select,a,.sp-slotli,.sp-grp', preventOnFilter: false, animation: 120, forceFallback: true, scroll: true, scrollSensitivity: 60, scrollSpeed: 18, ghostClass: 'sortable-ghost' };
                             // 勾選的項目：拖其中一筆跨清單時，其餘勾選的一起帶走
                             var carry = [];
                             var onStart = function(evt) {
@@ -6221,7 +6591,7 @@ function get_state_badge($state)
                         // ===== 生管急件、預排 =====
                         var esc = function(x) { return $('<i>').text(x == null ? '' : x).html(); };
                         function curTypeId() { var id = $L.data('target-list-id') || ''; return $('#' + id).attr('data-type-id') || ''; }   // 以排序視窗實際開的那個未指派清單為準
-                        window.spSig = function() { return items($L).add(items($S)).map(function() { return $(this).attr('data-id') + ':' + ($(this).attr('data-purg') || 0); }).get().join(','); };
+                        window.spSig = function() { return items($L).add(items($S)).map(function() { return $(this).attr('data-id') + ':' + ($(this).attr('data-purg') || 0) + ':' + ($(this).attr('data-cat') || 0); }).get().join(','); };   // 含分類歸屬：只換分類、順序沒變（例如緊貼分類標題上方的最後一筆拖進下一個分類）也要算「有變動」
                         // 急件／特急：特急(E)只來自 BOM 本身；急件(U)＝BOM 本身、BOM總覽「訂單是急件」、或生管手動按「急」。
                         // 標示顯示在「待指派」右側，列底色用暖色（特急＝珊瑚紅系、急件＝琥珀系，與看板固定三色一致）。
                         window.spApplyUrg = function($li) {
@@ -6236,6 +6606,7 @@ function get_state_badge($state)
                             $li.attr('data-purg', on ? 1 : 0);
                             $(this).toggleClass('btn-danger', on).toggleClass('btn-default', !on);
                             window.spApplyUrg($li);
+                            if (window.spAutoSave) window.spAutoSave();
                         });
                         $('#unassignedSortModal').on('click', '.sp-unpre', function(e) {
                             e.stopPropagation();
@@ -6297,7 +6668,15 @@ function get_state_badge($state)
                         function buildPreLi(r) {
                             var html = window.spRowHtml({
                                 no: '', client: r.client, bom: r.bom, part: r.part_no, qty: r.sqty,
-                                tags: '<span class="label label-info" style="font-size:10px;">待指派</span><span class="sp-ulab"></span> <span class="label" style="font-size:10px;background:#8a4f12;color:#fff;">預排</span> <span style="font-size:11px;color:#8a4f12;">目前在：' + esc(r.stage || '—') + '</span>',
+                                // 交期欄一定要有（沒有這一格，整列後面的欄位會往左位移、與其他列對不齊）；規則同上方一般列（已逾期或 7 天內到期＝紅字）
+                                ship: (function() {
+                                    var d = String(r.ship_date || '').substr(0, 10);
+                                    if (!d) return '<span class="text-muted">—</span>';
+                                    var _t = new Date(); _t.setDate(_t.getDate() + 7);
+                                    var soon = _t.getFullYear() + '-' + ('0' + (_t.getMonth() + 1)).slice(-2) + '-' + ('0' + _t.getDate()).slice(-2);
+                                    return '<span title="訂單交期：' + d.replace(/-/g, '.') + '（紅字＝已逾期或 7 天內到期）"><span class="sp-sd1' + (d <= soon ? ' sp-sdred' : '') + '">' + esc(d.replace(/-/g, '.')) + '</span></span>';
+                                })(),
+                                tags: '<span class="sp-ulab"></span> <span class="label" style="font-size:10px;background:#8a4f12;color:#fff;">預排</span>', stage: r.stage || '—',
                                 sub: '<span style="color:#8a4f12;">（' + esc(r.ProcessName || r.process_no) + '）</span>',
                                 ctl: '<button type="button" class="btn btn-xs btn-default sp-top" title="移到最前面"><i class="fa fa-angle-double-up"></i></button>' +
                                     '<button type="button" class="btn btn-xs btn-default sp-bot" title="移到最後面"><i class="fa fa-angle-double-down"></i></button>' +
@@ -6308,7 +6687,39 @@ function get_state_badge($state)
                             });
                             return $('<li class="list-group-item" style="cursor:grab;user-select:none;" data-o="9999" data-purg="0" data-ubase="' + esc(r.urg_base || '') + '" data-pre="1" data-id="' + r.bom_ing_fid + '" data-cat="0" data-cat0="0" data-bom="' + esc(r.bom) + '" data-client="' + esc(r.client) + '" data-ship="">' + html + '</li>');
                         }
-                        $('#unassignedSortModal').on('shown.bs.modal', function() { $S.empty(); $('#sp-pre-panel').hide(); renum(); initSortables(); $('#sp-body').scrollTop(0); window.spSig0 = window.spSig(); });
+                        // ===== 拖移／調整後自動儲存（不必等關閉視窗；直接重新整理頁面也不會遺失）=====
+                        // 只存「順序＋急件＋分類歸屬」（與關閉視窗時同一支 ps_plan_save／ps_cat_assign，內容完全相同）；
+                        // 排序紀錄（誰在何時調整）仍只在關閉視窗時、與開啟時相比有變動才留一筆。暫放區還有項目時不存（避免漏掉暫放中的工單）。
+                        var _asTimer = null, _asSig = null, _asCat = {};
+                        window.spAutoSave = function() { clearTimeout(_asTimer); _asTimer = setTimeout(doAutoSave, 500); };
+                        function doAutoSave() {
+                            if (!window.spAutoOK || items($S).length) return;
+                            var $tl = $('#' + ($L.data('target-list-id') || ''));
+                            if (!$tl.length || !$tl.hasClass('unassigned-list') || !userPerms.canUnassignedOrder) return;
+                            var sig = window.spSig();
+                            if (sig === _asSig) return;
+                            recat();
+                            var planOrder = [], planUrg = {}, catMap = {}, catN = 0;
+                            var machFids = [];
+                            items($L).each(function() {
+                                var fid = $(this).attr('data-id'); planOrder.push(fid); planUrg[fid] = parseInt($(this).attr('data-purg')) || 0;
+                                if ($(this).attr('data-mach')) { machFids.push(fid); return; }   // 機台上的工單：只存順序，不寫分類
+                                var now =parseInt($(this).attr('data-cat'), 10) || 0, was = (fid in _asCat) ? _asCat[fid] : (parseInt($(this).attr('data-cat0'), 10) || 0);
+                                if (hasGroups() && now !== was) { catMap[fid] = now; catN++; }
+                            });
+                            var prev = _asSig, prevCat = $.extend({}, _asCat); _asSig = sig;
+                            $.each(catMap, function(f, c) { _asCat[f] = c; });   // 以「上次已送出」為比較基準（改過去又改回原分類也要存）
+                            if (catN) $.post(location.pathname, { action: 'ps_cat_assign', map: JSON.stringify(catMap) }, function(r) {
+                                if (!(r && r.success)) { _asCat = prevCat; _asSig = prev; if (window.showToast) showToast('錯誤', (r && r.message) || '分類自動儲存失敗', false); }
+                            }, 'json');
+                            $.post(location.pathname, {
+                                action: 'ps_plan_save', type_id: $tl.attr('data-type-id'),
+                                order: JSON.stringify(planOrder), urgent: JSON.stringify(planUrg), changed: '0', nolog: JSON.stringify(machFids)
+                            }, function(res) {
+                                if (!(res && res.success)) { _asSig = prev; if (window.showToast) showToast('錯誤', (res && res.message) || '排序自動儲存失敗', false); }
+                            }, 'json').fail(function() { _asSig = prev; });
+                        }
+                        $('#unassignedSortModal').on('shown.bs.modal', function() { window.spAutoOK = false; $S.empty(); $('#sp-pre-panel').hide(); renum(); initSortables(); $('#sp-body').scrollTop(0); window.spSig0 = window.spSig(); _asSig = window.spSig0; _asCat = {}; window.spAutoOK = true; });
                         $('#unassignedSortModal').on('hidden.bs.modal', function() { destroySortables(); });
                     })();
 
@@ -6349,9 +6760,10 @@ function get_state_badge($state)
                         // 生管排好的順序（plan_seq）＋手動急件＋預排名單：另存一份、實際有變動才留排序紀錄。
                         // 與上面 updateSchedule（機台上的 processing_sequence）分開，現場拖卡片不會動到這份。
                         if ($targetList.hasClass('unassigned-list') && userPerms.canUnassignedOrder) {
-                            var planOrder = [], planUrg = {};
+                            var planOrder = [], planUrg = {}, machFids2 = [];
                             $modalList.find('li[data-id]').each(function() {
                                 var fid = $(this).attr('data-id'); planOrder.push(fid); planUrg[fid] = parseInt($(this).attr('data-purg')) || 0;
+                                if ($(this).attr('data-mach')) machFids2.push(fid);
                             });
                             var planChanged = !!window.spSig && window.spSig() !== window.spSig0;
                             var psCatChanged = false;
@@ -6362,7 +6774,8 @@ function get_state_badge($state)
                                 try { catJson = JSON.parse($('#psCatData').attr('data-json') || '{}'); } catch (e) {}
                                 if (!catJson.card || Array.isArray(catJson.card)) catJson.card = {};
                                 $modalList.find('li[data-id]').each(function() {
-                                    var fid = $(this).attr('data-id'), now = parseInt($(this).attr('data-cat'), 10) || 0, was = parseInt($(this).attr('data-cat0'), 10) || 0;
+                                    if ($(this).attr('data-mach')) return;   // 機台上的工單分類由機台決定，不寫入工單歸類
+                                    var fid = $(this).attr('data-id'), now =parseInt($(this).attr('data-cat'), 10) || 0, was = parseInt($(this).attr('data-cat0'), 10) || 0;
                                     if (now !== was) { catMap[fid] = now; catN++; if (now) catJson.card[fid] = now; else delete catJson.card[fid]; }
                                 });
                                 if (catN) {
@@ -6373,7 +6786,7 @@ function get_state_badge($state)
                             }
                             $.post(location.pathname, {
                                 action: 'ps_plan_save', type_id: $targetList.attr('data-type-id'),
-                                order: JSON.stringify(planOrder), urgent: JSON.stringify(planUrg), changed: planChanged ? '1' : '0'
+                                order: JSON.stringify(planOrder), urgent: JSON.stringify(planUrg), changed: planChanged ? '1' : '0', nolog: JSON.stringify(machFids2)
                             }, function(res) {
                                 if (res && res.success && (planChanged || psCatChanged) && window.v2Refresh) setTimeout(function() { window.v2Refresh(); }, 500);   // 預排新增的卡片、急件色要重畫
                             }, 'json');
@@ -6685,6 +7098,7 @@ function get_state_badge($state)
 
                         var processNo = $card.data('process-no');
                         var processTypeId = $card.data('process-type-id');
+                        var boundTypeId = String($card.attr('data-bound-type-id') || ''); // 依「製程大類對應廠商」列入此大類的卡片
                         var client = $card.data('client');
                         var partNo = $card.data('part-no');
                         var sqty = parseInt($card.data('sqty')) || 0;
@@ -6885,7 +7299,7 @@ function get_state_badge($state)
                             // 2. 如果卡片未排定 (columnMachineId 空)，則只顯示 process_type_id 相符的機台。
 
                             // 一律只列「此製程大類」底下的機台；已排定的那台就算不同類也保留（避免預選值消失）
-                            var showOption = (m.machine_type_id == processTypeId) || (columnMachineId && m.machine_id == columnMachineId);
+                            var showOption = (m.machine_type_id == processTypeId) || (boundTypeId && m.machine_type_id == boundTypeId) || (columnMachineId && m.machine_id == columnMachineId);
 
                             if (showOption) {
                                 var selected = (columnMachineId && m.machine_id == columnMachineId) ? 'selected' : '';
@@ -7173,6 +7587,8 @@ function get_state_badge($state)
 
                         // 設定模式為 TEMP
                         $('input[name="report_source"][value="TEMP"]').prop('checked', true).trigger('change');
+                        // 清空上次選過的製程（form.reset() 不會同步 Select2；不清的話第二次再選同一製程不會觸發 change，機台與加工面都不會更新）
+                        $('#temp_process_select').val(null).trigger('change');
                         // 啟用模式選擇但隱藏 NORMAL
                         $('input[name="report_source"]').prop('disabled', false);
                         $('input[name="report_source"][value="NORMAL"]').parent().hide();
@@ -7846,8 +8262,12 @@ function get_state_badge($state)
                             }
 
                             // --- 加工面必填檢查 (若欄位可見) ---
-                            if ($('select[name="process_face"]').is(':visible') && !$('select[name="process_face"]').val()) {
-                                alert('請選擇加工面');
+                            // 「製程設定→報工欄位」有勾選加工面的製程大類，一律必填（不論是正常加工、補加工或臨時加工，也不論欄位有沒有顯示出來）
+                            var _faceType = String($('#modal_process_type_id').val() || '');
+                            var _faceReq = !!(_faceType && window.uiSettings && (window.uiSettings.show_face_options || []).map(String).indexOf(_faceType) >= 0);
+                            if ((_faceReq || $('select[name="process_face"]').is(':visible')) && !$('select[name="process_face"]').val()) {
+                                if (_faceReq && typeof updateProcessFaceVisibility === 'function') updateProcessFaceVisibility();   // 欄位被隱藏時叫出來
+                                alert('請選擇加工面（此製程大類必須填寫加工面才能存檔）');
                                 return;
                             }
 
@@ -8324,8 +8744,8 @@ function get_state_badge($state)
 </div>
 `;
 
-                                            tableHtml += `<tr class="finished-task-item" data-json='${jsonStr}' data-process-type-id="${item.process_type_id}" style="cursor:pointer;">
-                                <td>${item.report_date}${item.has_partial ? `<div><span style="display:inline-block;line-height:16px;padding:0 6px;font-size:11px;border-radius:3px;background:#DCEDC8;color:#33691E;border:1px solid #AED581;"><i class="fa fa-wrench"></i> 補加工</span></div>` : ``}</td>
+                                            tableHtml += `<tr class="finished-task-item" data-json='${jsonStr}' data-process-type-id="${item.report_source === 'TEMP' ? (item.filter_type_id || 0) : item.process_type_id}" style="cursor:pointer;">
+                                <td>${item.report_date}${item.report_source === 'TEMP' ? `<div><span style="display:inline-block;line-height:16px;padding:0 6px;font-size:11px;border-radius:3px;background:#FDE3BF;color:#8A4B0F;border:1px solid #F0A24B;"><i class="fa fa-bolt"></i> 臨時加工</span></div>` : ``}${item.has_partial ? `<div><span style="display:inline-block;line-height:16px;padding:0 6px;font-size:11px;border-radius:3px;background:#DCEDC8;color:#33691E;border:1px solid #AED581;"><i class="fa fa-wrench"></i> 補加工</span></div>` : ``}</td>
                                     <td>${item.Client_Name}</td>
                                 <td>${bomPartCell}</td> 
                                     <td>${item.ProcessName || item.process_no || ''}</td>
@@ -8993,19 +9413,44 @@ function get_state_badge($state)
                         var canEdit = !!userPerms.canEditMachine;
                         var h = '';
                         if (!psCatState.length) h = '<div class="text-muted" style="font-size:12px;margin-bottom:6px;">尚未建立分類。</div>';
+                        // 勾選清單依「機台類型」分組（組內維持原機台順序；組別依第一次出現的順序）
+                        var typeGroups = [], typeIdx = {};
+                        psCatMachines.forEach(function(m) {
+                            var tn = m.type_name || '未設定類型';
+                            if (typeIdx[tn] === undefined) { typeIdx[tn] = typeGroups.length; typeGroups.push({ name: tn, list: [] }); }
+                            typeGroups[typeIdx[tn]].list.push(m);
+                        });
+                        var mById = {};
+                        psCatMachines.forEach(function(m) { mById[String(m.machine_id)] = m; });
                         psCatState.forEach(function(c, i) {
+                            var open = !!c.open;
                             h += '<div class="panel panel-default" style="margin-bottom:8px;" data-ci="' + i + '"><div class="panel-heading" style="padding:6px 10px;display:flex;gap:6px;align-items:center;">' +
-                                '<input type="text" class="form-control input-sm psc-name" maxlength="30" style="max-width:260px;" placeholder="分類名稱" value="' + esc(c.name) + '"' + (canEdit ? '' : ' disabled') + '>' +
+                                (open
+                                    ? '<input type="text" class="form-control input-sm psc-name" maxlength="30" style="max-width:260px;" placeholder="分類名稱" value="' + esc(c.name) + '"' + (canEdit ? '' : ' disabled') + '>'
+                                    : '<b>' + esc(c.name || '未命名') + '</b>') +
                                 '<span class="text-muted" style="font-size:12px;">' + c.machines.length + ' 台</span><span style="margin-left:auto;">' +
-                                (canEdit ? '<button type="button" class="btn btn-xs btn-default psc-up" title="上移"' + (i === 0 ? ' disabled' : '') + '><i class="fa fa-arrow-up"></i></button> ' +
+                                (canEdit ? '<button type="button" class="btn btn-xs ' + (open ? 'btn-warning' : 'btn-default') + ' psc-toggle" title="' + (open ? '收合' : '編輯此分類的機台') + '"><i class="fa ' + (open ? 'fa-chevron-up' : 'fa-pencil') + '"></i> ' + (open ? '收合' : '編輯') + '</button> ' +
+                                '<button type="button" class="btn btn-xs btn-default psc-up" title="上移"' + (i === 0 ? ' disabled' : '') + '><i class="fa fa-arrow-up"></i></button> ' +
                                 '<button type="button" class="btn btn-xs btn-default psc-down" title="下移"' + (i === psCatState.length - 1 ? ' disabled' : '') + '><i class="fa fa-arrow-down"></i></button> ' +
-                                '<button type="button" class="btn btn-xs btn-danger psc-del" title="刪除分類"><i class="fa fa-trash"></i></button>' : '') + '</span></div>' +
-                                '<div class="panel-body" style="padding:8px 10px;display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:2px 12px;max-height:180px;overflow-y:auto;">';
-                            psCatMachines.forEach(function(m) {
-                                var mid = String(m.machine_id), mine = owner[mid] === i, other = owner[mid] !== undefined && !mine;
-                                h += '<label style="font-weight:normal;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' + (other ? 'color:#aaa;' : '') + '" title="' + esc(m.machine) + (other ? '（已屬於「' + esc(psCatState[owner[mid]].name || '未命名') + '」）' : '') + '">' +
-                                    '<input type="checkbox" class="psc-m" value="' + mid + '"' + (mine ? ' checked' : '') + (other || !canEdit ? ' disabled' : '') + '> ' + esc(m.field_no ? m.field_no + ' ' + m.machine : m.machine) +
-                                    (m.type_name ? ' <span class="text-muted" style="font-size:11px;">' + esc(m.type_name) + '</span>' : '') + (other ? ' <span style="font-size:11px;">→ ' + esc(psCatState[owner[mid]].name || '未命名') + '</span>' : '') + '</label>';
+                                '<button type="button" class="btn btn-xs btn-danger psc-del" title="刪除分類"><i class="fa fa-trash"></i></button>' : '') + '</span></div>';
+                            if (!open) {
+                                // 收合：只顯示已選擇的機台
+                                h += '<div class="panel-body" style="padding:6px 10px;">' + (c.machines.length
+                                    ? c.machines.map(function(mid) { var m = mById[mid]; return m ? '<span class="label label-default" style="display:inline-block;margin:1px 3px 1px 0;font-weight:normal;font-size:12px;">' + esc(m.field_no ? m.field_no + ' ' + m.machine : m.machine) + '</span>' : ''; }).join('')
+                                    : '<span class="text-muted" style="font-size:12px;">尚未選擇機台（按「編輯」選擇）</span>') + '</div></div>';
+                                return;
+                            }
+                            h += '<div class="panel-body" style="padding:8px 10px;max-height:320px;overflow-y:auto;">';
+                            typeGroups.forEach(function(g) {
+                                h += '<div style="font-size:12px;font-weight:bold;color:#8A5A2B;border-bottom:1px solid #eee;margin:6px 0 3px;">' + esc(g.name) + '</div>' +
+                                    '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:2px 12px;">';
+                                g.list.forEach(function(m) {
+                                    var mid = String(m.machine_id), mine = owner[mid] === i, other = owner[mid] !== undefined && !mine;
+                                    h += '<label style="font-weight:normal;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' + (other ? 'color:#aaa;' : '') + '" title="' + esc(m.machine) + (other ? '（已屬於「' + esc(psCatState[owner[mid]].name || '未命名') + '」）' : '') + '">' +
+                                        '<input type="checkbox" class="psc-m" value="' + mid + '"' + (mine ? ' checked' : '') + (other || !canEdit ? ' disabled' : '') + '> ' + esc(m.field_no ? m.field_no + ' ' + m.machine : m.machine) +
+                                        (other ? ' <span style="font-size:11px;">→ ' + esc(psCatState[owner[mid]].name || '未命名') + '</span>' : '') + '</label>';
+                                });
+                                h += '</div>';
                             });
                             h += '</div></div>';
                         });
@@ -9032,7 +9477,11 @@ function get_state_badge($state)
                         if (j < 0 || j >= psCatState.length) return;
                         var t = psCatState[i]; psCatState[i] = psCatState[j]; psCatState[j] = t; psCatRender();
                     });
-                    $('#btnAddPsCat').on('click', function() { psCatState.push({ id: 0, name: '', machines: [] }); psCatRender(); $('#psCatList .psc-name').last().focus(); });
+                    $('#psCatList').on('click', '.psc-toggle', function() {
+                        var c = psCatState[+$(this).closest('[data-ci]').attr('data-ci')];
+                        c.open = !c.open; psCatRender();
+                    });
+                    $('#btnAddPsCat').on('click', function() { psCatState.push({ id: 0, name: '', machines: [], open: true }); psCatRender(); $('#psCatList .psc-name').last().focus(); });
                     $('#btnSavePsCat').on('click', function() {
                         for (var i = 0; i < psCatState.length; i++) {
                             if (!$.trim(psCatState[i].name)) { alert('第 ' + (i + 1) + ' 個分類尚未填名稱'); return; }
@@ -9780,6 +10229,9 @@ function get_state_badge($state)
                                 $('#modal_report_id').val(r.report_id);
                                 $('#modal_bom_ing_fid').val(r.bom_ing_fid);
                                 $('#modal_process_no').val(r.process_no);
+                                // 製程大類（加工面是否必填／要不要顯示加工面欄位都靠它）與視窗標題：不更新的話會沿用上一張工單的資料
+                                $('#modal_process_type_id').val(r.process_type_id || '');
+                                $('#quickReportModalLabel').html('<i class="fa fa-pencil-square-o"></i> 現場每日製程回報 - ' + $('<i>').text(r.bom || '').html());
 
                                 $('#modal_client_name').val(r.Client_Name);
                                 $('#modal_part_no').val(r.d_id);
@@ -10007,7 +10459,19 @@ function get_state_badge($state)
                         }
                         var span = (hi - lo) * 60;
 
-                        $('#schedule_summary').html('<b>' + withJobs + '</b> 台有報工' +
+                        // 本日報工統計：只算目前列出的機台（受「機台類別」篩選影響）、且與當天有重疊的報工，同一筆報工只算一次
+                        var stMach = {}, stRep = {}, stCnt = 0, stOk = 0, stNg = 0;
+                        machines.forEach(function (m) { stMach[m.machine_id] = true; });
+                        reports.forEach(function (r) {
+                            if (!stMach[r.machine_id] || stRep[r.report_id]) return;
+                            stRep[r.report_id] = true; stCnt++;
+                            stOk += parseInt(r.produced_qty, 10) || 0;
+                            stNg += parseInt(r.total_ng, 10) || 0;
+                        });
+                        var statHtml = '<span style="background:#FBF0DD;border:1px solid #E8D5B5;border-radius:3px;padding:1px 8px;margin-right:8px;color:#5a3e2b;">本日報工：<b>' + stCnt + '</b> 筆　良品 <b>' + stOk + '</b>　NG '
+                            + (stNg ? '<b style="color:#DD5138;">' + stNg + '</b>' : '<b>0</b>') + '　加工總數 <b>' + (stOk + stNg) + '</b></span>';
+
+                        $('#schedule_summary').html(statHtml + '<b>' + withJobs + '</b> 台有報工' +
                             (overMachines ? '；<span style="color:#DD5138;font-weight:bold;">' + overMachines + ' 台時間重疊（紅框）</span>' : '；沒有時間重疊') +
                             '　｜　時間軸 ' + hhmm(lo * 60) + '～' + hhmm(hi * 60));
 
@@ -10411,7 +10875,7 @@ $(document).on('submit', '.dynamic-modal-form', function(e) {
     };
     window.v2Reload = function () { if (window.v2Refresh) window.v2Refresh(); else location.reload(); };
     // 機台分類資料（隨 #machineTypeTabContent 一起被 v2Refresh 更新）
-    var CD = { cats: [], machine: {}, card: {} };
+    var CD = { cats: [], machine: {}, card: {} }, UCARDS_CTX = { machines: [], ucards: [] };
     function loadCatData() {
         var d = {};
         try { d = JSON.parse($('#psCatData').attr('data-json') || '{}'); } catch (e) {}
@@ -10460,6 +10924,7 @@ $(document).on('submit', '.dynamic-modal-form', function(e) {
         // 拆分複本帶著完整的原數量，逐張加總會重複計算：同一張製令、同一道製程（bom＋bom_sn）只算一次＝
         // 原數量減掉這道製程「所有複本（含已在機台上的）」已報工的良品數
         var uR = uniqueRemain(cur.ucards, cur.machines);
+        UCARDS_CTX = { machines: cur.machines, ucards: cur.ucards };
         // 未指派固定在左側整欄；機台放進右邊自己的格狀區，換列時不會跑到未指派下方
         bh += '<div class="v2-ucol"><div class="v2-col v2-col-u"><div class="v2-col-h"><div class="v2-col-t"><i class="fa fa-inbox"></i> 未指派' +
             (P.canUsort ? '<button type="button" class="btn btn-xs btn-default v2-usort" title="調整未指派順序"><i class="fa fa-sort"></i></button>' : '') + '</div>' +
@@ -10492,12 +10957,11 @@ $(document).on('submit', '.dynamic-modal-form', function(e) {
             CD.cats.forEach(function (c) {
                 var ms = cur.machines.filter(function (m) { return CD.machine[m.id] === c.id; });
                 if (!ms.length) return;
-                bh += '<div class="v2-cat-h">' + esc(c.name) + '<small>' + ms.length + ' 台</small></div>';
+                // 前端看板不顯示分類標題（分類只用來決定機台排列順序）
                 ms.forEach(function (m) { placed[m.id] = 1; bh += machineCol(m); });
             });
             var rest = cur.machines.filter(function (m) { return !placed[m.id]; });
             if (rest.length) {
-                if (Object.keys(placed).length) bh += '<div class="v2-cat-h">未分類<small>' + rest.length + ' 台</small></div>';
                 rest.forEach(function (m) { bh += machineCol(m); });
             }
         }
@@ -10521,10 +10985,15 @@ $(document).on('submit', '.dynamic-modal-form', function(e) {
 
     function listHtml(mid, cards, q, isU) {
         var h = '<div class="v2-list" data-mid="' + esc(mid) + '">', shown = 0;
+        // 只列「這個製程大類有機台屬於它」的分類（其他大類的分類不顯示）；已被歸到某分類的工單，其分類也保留
+        var ucats = CD.cats.filter(function (g) {
+            return UCARDS_CTX.machines.some(function (m) { return CD.machine[m.id] === g.id; }) || UCARDS_CTX.ucards.some(function (c) { return CD.card[c.fid] === g.id; });
+        });
+        var grouped = isU && ucats.length > 0;   // 未指派有機台分類時依分類分組，各分類內顯示排定順序
         var rowHtml = function (c, i) {
             var h = '';
             h += '<div class="v2-row' + (c.now ? ' now' : '') + (c.urgent ? ' urg-' + c.urgent : '') + '" data-fid="' + esc(c.fid) + '">' +
-                '<div class="v2-r1"><span class="v2-no">' + (c.now ? '▶' : (isU ? '' : (i + 1))) + '</span>' +
+                '<div class="v2-r1"><span class="v2-no">' + (c.now ? '▶' : ((isU && !grouped) ? '' : (i + 1))) + '</span>' +
                 '<span class="v2-bom" data-copy="' + esc(c.bom) + '" title="點一下複製">' + esc(c.bom) + '</span>' +
                 (c.urgent === 'E' ? '<span class="v2-tag e">特急</span>' : '') + (c.urgent === 'U' ? '<span class="v2-tag u">急件</span>' : '') +
                 (c.arrived ? '<span class="v2-tag ok">到料</span>' : '') + (c.split ? '<span class="v2-tag sp">拆分</span>' : '') +
@@ -10540,9 +11009,10 @@ $(document).on('submit', '.dynamic-modal-form', function(e) {
                     (c.start ? '<span title="開始加工時間"><i class="fa fa-clock-o"></i> 開始 ' + esc(c.start) + '</span>' : '') + '</div>' : '') + '</div>';
             return h;
         };
-        if (isU && CD.cats.length) {
+        // 未指派清單：有建立機台分類（僅限有分類者）才顯示分類標題並依分類分組；沒建分類＝與原本完全相同
+        if (grouped) {
             // 未指派依分類分組（沒歸類的在「未分類」最上面）；分類內順序＝未指派清單的順序
-            [{ id: 0, name: '未分類' }].concat(CD.cats).forEach(function (g) {
+            [{ id: 0, name: '未分類' }].concat(ucats).forEach(function (g) {
                 var gc = cards.filter(function (c) { return (CD.card[c.fid] || 0) === g.id; });
                 var vis = gc.filter(function (c) { return hit(c, q); });
                 if (q && !vis.length) return;
@@ -10620,7 +11090,8 @@ $(document).on('submit', '.dynamic-modal-form', function(e) {
         var reqs = [];
         if (/^unassigned/.test(toMid)) {
             // 有機台分類時，落在哪個分類標題底下就歸到哪個分類（沒有分類＝完全不處理）
-            if (CD.cats.length) setCardCat(fid, parseInt($(evt.item).prevAll('.v2-grp').first().attr('data-cat'), 10) || 0);
+            // 看板上沒有分類標題，歸類只在「調整順序」視窗內進行；這裡不再依標題改分類
+            if (false && CD.cats.length) setCardCat(fid, parseInt($(evt.item).prevAll('.v2-grp').first().attr('data-cat'), 10) || 0);
             if (/^unassigned/.test(fromMid)) { done([saveOrder(toMid, listFids(evt.to))], '未指派順序已更新'); return; }
             findCard(fid).attr('data-processing-sequence', '').appendTo(colOf(toMid));
             reqs.push($.post(SELF, { action: 'update_assignment_only', machine_id: 'unassigned', bom_ing_fid: fid }, null, 'json'));
@@ -10806,6 +11277,11 @@ $(document).on('submit', '.dynamic-modal-form', function(e) {
 })();
 
             </script>
+<?php
+// 越南籍員工：越南文為主、中文小字（引擎與語系判定在側欄共用檔；其他人完全不載入，零影響）
+if (($__sbLang ?? 'zh') === 'vi'): ?>
+<script src="../../resource/js/eg_i18n_schedule.js?v=<?= @filemtime(__DIR__.'/../../resource/js/eg_i18n_schedule.js') ?>"></script>
+<?php endif; ?>
 </body>
 
 </html>
