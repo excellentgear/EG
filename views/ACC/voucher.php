@@ -966,8 +966,7 @@ $('#lKw').on('input',function(){ clearTimeout(lTimer); lTimer=setTimeout(loadLis
 $(document).on('click','#lPg button',function(){ lPage=+$(this).data('p'); loadList(); });
 $(document).on('click','.v-preinv',function(){
   var $b=$(this), id=$b.data('id');
-  if(!confirm('依此傳票的預收貨款與銷項稅額，建立一張預收發票草稿？
-（發票日期於匯出電子發票檔時另外指定，可與傳票日期不同；之後出貨發票會自動扣除這筆預收，只開差額）')) return;
+  if(!confirm('依此傳票的預收貨款與銷項稅額，建立一張預收發票草稿？'+String.fromCharCode(10)+'（發票日期於匯出電子發票檔時另外指定，可與傳票日期不同；之後出貨發票會自動扣除這筆預收，只開差額）')) return;
   $b.prop('disabled',true);
   $.post(API+'?action=vch_prepay_invoice',{csrf:CSRF,voucher_id:id},function(r){
     if(!r.ok){ toast(esc(r.error||'建立失敗'),true); $b.prop('disabled',false); return; }
