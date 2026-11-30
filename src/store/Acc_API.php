@@ -900,7 +900,7 @@ case 'vch_candidates': {
     $pid = acc_u8(trim((string)($s['party_id'] ?? '')));
     $bm = trim((string)($s['bm'] ?? ''));
     if ($pid === '' || !preg_match('/^\d{4}-\d{2}$/', $bm)) acc_err('缺少對象或帳款月份');
-    acc_out(acc_voucher_candidates($db, $side, $pid, $bm));
+    acc_out(acc_voucher_candidates($db, $side, $pid, $bm, acc_u8(trim((string)($s['doc_no'] ?? '')))));
 }
 
 case 'vch_find_doc': {
@@ -950,7 +950,7 @@ case 'vch_create': {
         acc_u8((string)($_POST['voucher_no'] ?? '')), acc_u8((string)($_POST['note'] ?? '')), $sel,
         (string)($_SESSION['userName'] ?? $uid), $extra, (string)($_POST['rounding'] ?? 'none'),
         (array)json_decode((string)($_POST['exp_choice'] ?? '[]'), true),
-        (array)json_decode((string)($_POST['auto_ovr'] ?? '[]'), true));
+        (array)json_decode((string)($_POST['auto_ovr'] ?? '[]'), true), acc_u8(trim((string)($_POST['doc_no'] ?? ''))));
     if (!$r['success']) acc_err($r['message']);
     acc_out($r);
 }

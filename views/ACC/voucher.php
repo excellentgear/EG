@@ -91,10 +91,9 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
       </div>
       <div class="a-bar">
         <label>直接輸入出貨單號</label>
-        <input type="text" id="vDocNo" autocomplete="off" maxlength="30" style="width:190px;text-transform:uppercase;" placeholder="IS1151001014" data-eg-skip>
+        <input type="text" id="vDocNo" autocomplete="off" maxlength="30" style="width:190px;text-transform:uppercase;" data-eg-skip>
         <button id="btnVDoc" class="btn-warm"><i class="fa fa-search"></i> 找到並選定</button>
         <span id="vDocMsg" style="color:#DD5138;font-size:12.5px;"></span>
-        <span style="color:#8a6d45;font-size:12.5px;">不必先選客戶與月份：自動帶出該單所屬客戶與帳款月份，並只勾選這一筆。</span>
       </div>
       <div id="vInfo"></div>
       <div id="vBox" style="display:none;">
@@ -466,18 +465,20 @@ function loadParties(){
   },'json').fail(function(x){ failMsg(x,'載入失敗'); });
 }
 $('#btnVParties').on('click',loadParties);
-$('#vSide,#vBm').on('change',function(){ $('#vBox').hide(); loadParties(); });
+$('#vSide,#vBm').on('change',function(e){ if(e.originalEvent) DOCNO=''; $('#vBox').hide(); loadParties(); });
 $('#btnVThis,#btnVPrev').on('click',function(){
   var d=new Date(); d.setDate(1); if(this.id==='btnVPrev') d.setMonth(d.getMonth()-1);
   $('#vBm').val(d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)).trigger('change');
 });
 // 選定（或篩選到只剩一家而自動選起）客戶／廠商後直接列出明細
-$('#vParty').on('change',function(){ if($(this).val()) loadItems(); });
+$('#vParty').on('change',function(e){ if(e.originalEvent){ DOCNO=''; $('#vKw').val(''); } if($(this).val()) loadItems(); });
+var DOCNO='';   // 直接輸入單號開立時的單號（空＝一般依客戶＋帳款月份）
 function loadItems(){
   var pid=$('#vParty').val(); if(!pid){ toast('請先選擇客戶／廠商', true); return; }
-  $.post(API+'?action=vch_candidates',{side:$('#vSide').val(),party_id:pid,bm:$('#vBm').val()},function(r){
+  $.post(API+'?action=vch_candidates',{side:$('#vSide').val(),party_id:pid,bm:$('#vBm').val(),doc_no:DOCNO},function(r){
     if(!r.ok){ toast(esc(r.error||'查詢失敗'), true); return; }
-    items=r.items||[]; DISCPCT=Number(r.disc_pct)||0; SEL={}; $('#vKw').val(''); $('#vBox').show();
+    items=r.items||[]; if(DOCNO) items=items.filter(function(i){ return !i.invoiced; });   // 單號模式：只列這張單尚未開發票的明細
+    DISCPCT=Number(r.disc_pct)||0; SEL={}; $('#vKw').val(''); $('#vBox').show();
     PARTY_NAME=r.party_name||''; $('#vColPid').text($('#vSide').val()==='ap'?'廠商':'料號');
     var lk=items.filter(function(i){return i.locked;}).length;
     $('#vInfo').html('<div class="info"><b>'+esc(r.party_name)+'</b>　共 '+items.length+' 筆明細'+(lk?'，其中 '+lk+' 筆已有傳票（灰底，不可重複開立）':'')+'。</div>');
@@ -485,7 +486,7 @@ function loadItems(){
     if(window.afterItems){ var f=window.afterItems; window.afterItems=null; f(); }
   },'json').fail(function(x){ failMsg(x,'查詢失敗'); });
 }
-$('#btnVLoad').on('click',loadItems);
+$('#btnVLoad').on('click',function(){ DOCNO=''; $('#vKw').val(''); loadItems(); });
 /* 直接輸入單號：查出客戶與帳款月份 → 載入對象 → 列出明細 → 只勾選該單 */
 function findDoc(){
   var no=$.trim($('#vDocNo').val()).toUpperCase(); $('#vDocMsg').text('');
@@ -495,11 +496,11 @@ function findDoc(){
     $('#vSide').val('ar'); $('#vBm').val(r.bm); $('#vBox').hide();
     window.afterParties=function(){
       if(!$('#vParty option').filter(function(){ return this.value===r.party_id; }).length){ $('#vDocMsg').text(r.party_id+' 在 '+r.bm+' 沒有可開傳票的明細（可能帳款月份被指定到別月，或已全數開立）'); return; }
+      DOCNO=r.no;
       window.afterItems=function(){
-        SEL={}; $('#vKw').val(r.no); var hit=0;
-        items.forEach(function(it,i){ if(String(it.src_no||'').toUpperCase()===r.no && !it.locked){ SEL[i]=1; hit++; } });
+        SEL={}; $('#vKw').val('');
+        if(!items.length) $('#vDocMsg').text(r.no+' 沒有尚未開發票的明細');
         renderItems();
-        if(!hit) $('#vDocMsg').text(r.no+' 在 '+r.party_id+' '+r.bm+' 已開過傳票或不在可開立清單');
       };
       $('#vParty').val(r.party_id).trigger('change');
     };
@@ -949,7 +950,7 @@ $('#btnJConfirm').on('click',function(){
   var sel=k.map(function(i){ return {src_type:items[i].src_type, src_id:items[i].src_id}; });
   var $b=$(this).prop('disabled',true);
   $.post(API+'?action=vch_create',{csrf:CSRF,side:$('#vSide').val(),party_id:$('#vParty').val(),bm:$('#vBm').val(),
-    voucher_date:d,voucher_no:noV,note:$('#vNote').val(),sel:JSON.stringify(sel),extra:JSON.stringify(JX),auto_ovr:JSON.stringify(AOVR),rounding:$('#jRound').val(),exp_choice:JSON.stringify(EXPSEL)},function(r){
+    voucher_date:d,voucher_no:noV,doc_no:DOCNO,note:$('#vNote').val(),sel:JSON.stringify(sel),extra:JSON.stringify(JX),auto_ovr:JSON.stringify(AOVR),rounding:$('#jRound').val(),exp_choice:JSON.stringify(EXPSEL)},function(r){
     $b.prop('disabled',false);
     if(!r.ok){ toast(esc(r.error||'開立失敗'), true); return; }
     closeMask('mkJ'); toast('<b>'+esc(r.message)+'</b>　可到「傳票查詢」列印或看明細');

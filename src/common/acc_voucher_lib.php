@@ -146,14 +146,14 @@ function acc_voucher_locked(PDO $db, string $srcType, int $srcId): ?array
 }
 
 /** 某客戶／廠商某帳款月份可開傳票的明細（已被傳票佔用的標 locked，仍列出供查看） */
-function acc_voucher_candidates(PDO $db, string $side, string $partyId, string $bm): array
+function acc_voucher_candidates(PDO $db, string $side, string $partyId, string $bm, string $docNo = ''): array
 {
     $side = ($side === 'ap') ? 'ap' : 'ar';
     $b = acc_sheet_build($db, $side, $partyId, $bm);
     /* 這個對象這個月若有「已確認鎖帳」的對帳單，只列對帳單裡有的憑證（出貨＋退貨），
        與發票開立所用的資料一致；沒有鎖帳的對帳單才用來源憑證。金額 0 的不開傳票。 */
     $cs = acc_sheet_get($db, $side, $partyId, $bm);
-    if ($cs && ($cs['status'] ?? '') === 'confirmed') {
+    if ($docNo === '' && $cs && ($cs['status'] ?? '') === 'confirmed') {   // 指定單號（單筆開立）時不受鎖帳對帳單範圍限制
         $in = [];
         foreach ($cs['lines'] as $sl) if ((int)$sl['src_id'] > 0) $in[strtoupper((string)$sl['src_type']) . '-' . (int)$sl['src_id']] = true;
         // 以鎖帳對帳單上的明細為準（對帳區間可能延到次月，帶入依結帳日屬於別月的單，重建的來源憑證不含這些）
@@ -169,6 +169,7 @@ function acc_voucher_candidates(PDO $db, string $side, string $partyId, string $
         $b['lines'] = $nl;
     }
     $b['lines'] = array_values(array_filter($b['lines'], fn($l) => abs((float)$l['orig_amount']) >= 0.0001));
+    if ($docNo !== '') $b['lines'] = array_values(array_filter($b['lines'], fn($l) => strtoupper((string)$l['doc_no']) === strtoupper($docNo)));
     $vmap = acc_voucher_src_map($db);
     $imap = ($side === 'ar') ? acc_invoiced_src_map($db) : [];
     // 應付：廠商開來的發票號碼登錄在鎖帳對帳單上，整張對帳單的明細都帶這個號碼
@@ -196,7 +197,7 @@ function acc_voucher_candidates(PDO $db, string $side, string $partyId, string $
 
 /** 建立傳票。$sel＝[{src_type,src_id}]；明細內容一律以當下資料庫重算，不信前端金額 */
 function acc_voucher_create(PDO $db, string $side, string $partyId, string $bm, string $date, ?string $no,
-                            string $note, array $sel, string $userName, array $extra = [], string $rounding = 'none', array $expChoice = [], array $autoOvr = []): array
+                            string $note, array $sel, string $userName, array $extra = [], string $rounding = 'none', array $expChoice = [], array $autoOvr = [], string $docNo = ''): array
 {
     acc_voucher_ensure($db);   // DDL 在交易外
     if (!in_array($rounding, ['none', 'round', 'floor'], true)) $rounding = 'none';
@@ -211,7 +212,7 @@ function acc_voucher_create(PDO $db, string $side, string $partyId, string $bm, 
     if ($noDate !== $date) return ['success' => false, 'message' => '傳票號碼裡的日期（' . $noDate . '）與傳票日期（' . $date . '）不一致'];
     if (!$sel) return ['success' => false, 'message' => '沒有選取明細'];
 
-    $cand = acc_voucher_candidates($db, $side, $partyId, $bm);
+    $cand = acc_voucher_candidates($db, $side, $partyId, $bm, $docNo);
     $by = [];
     foreach ($cand['items'] as $it) $by[strtoupper($it['src_type']) . '-' . $it['src_id']] = $it;
     $pick = []; $skip = [];
