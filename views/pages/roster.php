@@ -955,7 +955,7 @@ var R = (function(){
             if(!r.success){ alert(r.message); return; }
             PL.members=r.members; PL.start=r.holder;
             var hn=''; r.members.forEach(function(m){ if(m.id===r.holder) hn=m.name; });
-            $('#pl_info').html('異動將從 <b>'+egFmtDate(r.effective)+'</b> 這一週起生效'+(hn?'；此週原本由 <b>'+esc(hn)+'</b> 值班':'')+'。');
+            $('#pl_info').html('異動將從 <b>'+egFmtDate(r.effective)+'</b> 這一週起生效'+(hn?'；此週原本由 <b>'+esc(hn)+'</b> 值班':'')+'。'+(r.can_past?' <span style="color:#8a7a63">（超級管理員可改過去的週，已簽到的班不會被更動）</span>':''));
             var h='';
             if(r.plans&&r.plans.length){ h='<b>已設定的異動：</b>'; r.plans.forEach(function(p){
                 h+='<div>・'+egFmtDate(p.from)+' 起　先值：'+esc(p.start)+'　名單：'+esc(p.members.join('、'))+(p.note?'　（'+esc(p.note)+'）':'')

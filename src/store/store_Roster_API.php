@@ -837,7 +837,7 @@ case 'plan_info': {
                  'start' => $pn[(int)$r['start_uid']]['name'] ?? '', 'created_at' => substr($r['created_at'], 0, 16),
                  'members' => array_map(fn($u) => $pn[(int)$u]['name'] ?? ('#' . $u), $ids)];
     }
-    jout(['effective' => $S, 'members' => $members, 'holder' => $holder, 'plans' => $pl, 'shared' => ($b['member_mode'] === 'shared_pool')]);
+    jout(['can_past' => rbac_has($features, 'all'), 'effective' => $S, 'members' => $members, 'holder' => $holder, 'plans' => $pl, 'shared' => ($b['member_mode'] === 'shared_pool')]);
 }
 
 case 'plan_save': {
@@ -866,7 +866,8 @@ case 'plan_save': {
     $S = $rs['snap']($date);
     if (!$S) jfail('該日期之後沒有勤務日');
     $todaySnap = $rs['snap'](date('Y-m-d'));
-    if ($todaySnap && $S < $todaySnap) jfail('只能從本週（含）之後異動，過去的排班已凍結');
+    $IS_SUPER = rbac_has($features, 'all');
+    if ($todaySnap && $S < $todaySnap && !$IS_SUPER) jfail('只能從本週（含）之後異動，過去的排班已凍結（僅超級管理員可改過去，且已簽到的班不會動）');
 
     [$oldList, $holder] = $rs['list_at']($laneId, $li, $S);
 
@@ -924,7 +925,7 @@ case 'plan_save': {
         ->execute([$id, $laneId, $S, json_encode($list), $startUid, $note, $MYID]);
     $pdo->prepare("INSERT INTO roster_board_log (board_id,board_name,action,detail,operator_id,operator_name) VALUES (?,?,'plan',?,?,?)")
         ->execute([$id, $b['name'], mb_substr($S . ' 起異動名單' . ($note !== '' ? '：' . $note : ''), 0, 250), $MYID, $me['name']]);
-    $gen = roster_regenerate($pdo, $id);
+    $gen = roster_regenerate($pdo, $id, ($IS_SUPER && $S < date('Y-m-d')) ? $S : null);
     jout(['effective' => $S, 'generated' => $gen['generated'] ?? 0]);
 }
 
@@ -937,7 +938,7 @@ case 'plan_delete': {
     $pdo->prepare("DELETE FROM roster_member_plan WHERE id=?")->execute([$pid]);
     $pdo->prepare("INSERT INTO roster_board_log (board_id,board_name,action,detail,operator_id,operator_name) VALUES (?,?,'plan',?,?,?)")
         ->execute([$b['id'], $b['name'], '取消 ' . $p['effective_from'] . ' 起的名單異動', $MYID, $me['name']]);
-    $gen = roster_regenerate($pdo, (int)$b['id']);
+    $gen = roster_regenerate($pdo, (int)$b['id'], (rbac_has($features, 'all') && $p['effective_from'] < date('Y-m-d')) ? $p['effective_from'] : null);
     jout(['generated' => $gen['generated'] ?? 0]);
 }
 

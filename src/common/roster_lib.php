@@ -426,7 +426,7 @@ if (!function_exists('roster_regenerate')) {
         $futureDates = array_values(array_filter($allDates, fn($d) => $d >= $regenFrom));
 
         // 既有未來格子（保留調班/簽核狀態）
-        $ex = $pdo->prepare("SELECT id, lane_id, duty_date, is_adjusted FROM roster_assignment WHERE board_id=? AND duty_date>=?");
+        $ex = $pdo->prepare("SELECT id, lane_id, duty_date, is_adjusted, sign_status FROM roster_assignment WHERE board_id=? AND duty_date>=?");
         $ex->execute([$boardId, $regenFrom]);
         $existing = [];
         foreach ($ex->fetchAll(PDO::FETCH_ASSOC) as $r) {
@@ -446,7 +446,7 @@ if (!function_exists('roster_regenerate')) {
                     $key = $lane['id'] . '|' . $d;
                     $wanted[$key] = true;
                     $prev = $existing[$key] ?? null;
-                    if ($prev && (int)$prev['is_adjusted'] === 1) continue; // 手動調班保留
+                    if ($prev && ((int)$prev['is_adjusted'] === 1 || (int)$prev['sign_status'] === 1)) continue; // 手動調班、已簽到的一律保留
                     $uid = (int)$rs['uid_at']($lane['id'], $li, $d);
                     if ($uid === 0) { // 無人可排 → 移除既有自動格
                         if ($prev) $del->execute([$prev['id']]);
@@ -462,7 +462,7 @@ if (!function_exists('roster_regenerate')) {
             }
             // 刪除不再需要的未來自動格（週期改變等）；調班格保留
             foreach ($existing as $key => $r) {
-                if (!isset($wanted[$key]) && (int)$r['is_adjusted'] === 0) {
+                if (!isset($wanted[$key]) && (int)$r['is_adjusted'] === 0 && (int)$r['sign_status'] === 0) {
                     $del->execute([$r['id']]);
                 }
             }
