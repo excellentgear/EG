@@ -974,6 +974,7 @@ function acc_voucher_order_search(PDO $db, string $kw): array
     }
     if (!$n) return ['rows' => []];
     $q = $db->prepare("SELECT ot.Order_id, ot.Order_oo, ot.d_id, COALESCE(ot.C_order,'') c_order, ot.Client_name, ot.Client_name_ID, ot.Qty,
+                              ROUND(COALESCE(ot.Qty,0)*COALESCE(ot.unit_price,0),2) order_amt, COALESCE(ot.unit_price,0) unit_price,
                               DATE_FORMAT(ot.Order_date,'%Y-%m-%d') order_date, COALESCE(cl.customer, ot.Client_name) client_display, cl.customer_id
                        FROM order_track ot LEFT JOIN customer_list cl ON cl.customer_id=ot.Client_name_ID
                        WHERE " . implode(' AND ', $w) . " ORDER BY ot.Order_id DESC LIMIT 60");
