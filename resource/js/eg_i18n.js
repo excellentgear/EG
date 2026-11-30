@@ -94,11 +94,11 @@
             var r2 = lookup(el.textContent);
             if (r2) { el.setAttribute('data-vi-opt', el.textContent); el.textContent = r2.vi + '（' + r2.zh + '）'; }
             else {
-                // 「部門 職稱 姓名」這類以空白分隔的選項：部門／職稱翻越南文，人名顯示「外文姓名（中文）」
+                // 「部門 職稱 姓名」這類以空白分隔的選項：部門／職稱翻越南文，人名只顯示外文姓名（下拉選項無法放小字，故不附中文）
                 var raw = el.textContent, hit = false;
                 var out = raw.split(/(\s+)/).map(function (tok) {
                     if (!tok.trim()) return tok;
-                    if (N[tok] !== undefined) { hit = true; return N[tok] + '（' + tok + '）'; }
+                    if (N[tok] !== undefined) { hit = true; return N[tok]; }
                     if (D[tok] !== undefined) { hit = true; return D[tok]; }
                     return tok;
                 }).join('');
