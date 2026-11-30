@@ -981,6 +981,10 @@ var R = (function(){
             a+='<div>＋新人 <b>'+esc(x.name)+'</b>　'+(x.turn?('首次輪到：'+egFmtDate(x.turn)):'排在名單最後')
               +' <a href="#" onclick="R.planAddDel('+i+');return false;" style="color:#c0392b">移除</a></div>'; });
         $('#pl_adds').html(a);
+        // 新增人員只列「不在目前名單」的人（含剛加入、尚未套用的新人）
+        var used={}; PL.members.forEach(function(m){used[m.id]=1;}); PL.adds.forEach(function(x){used[x.uid]=1;});
+        var o='<option value="">請選擇</option>'; RD.users.forEach(function(u){ if(!used[u.id]) o+='<option value="'+u.id+'">'+esc(u.user_cname+posText(u))+'</option>'; });
+        $('#pl_add_user').html(o);
     }
     function planStart(id){ PL.start=id; }
     function planMove(i,dir){ var j=i+dir; if(j<0||j>=PL.members.length) return; var t=PL.members[i]; PL.members[i]=PL.members[j]; PL.members[j]=t; planRender(); }
