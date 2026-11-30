@@ -414,6 +414,7 @@ function invPre(){ var p=String($('#bbInvPre').val()||'').trim().toUpperCase(); 
 function invFull(r){   // 有設前 8 碼且只輸入 1~2 位數字 → 前綴＋補滿兩碼（1→01、29→29）；其餘原樣
   var n=String(r.inv_no||'').trim().toUpperCase(), p=invPre();
   if(p&&/^\d{1,2}$/.test(n)) return p+('0'+n).slice(-2);
+  if(p&&/^\d{8}$/.test(n)) return p.slice(0,2)+n;   // 直接填 8 碼數字：不套批次設定的 6 位數字，只沿用 2 個英文字母
   return n;
 }
 $('#bbInvPre').on('input',function(){
