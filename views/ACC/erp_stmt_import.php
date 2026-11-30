@@ -127,7 +127,7 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
     <h5>對應方式</h5>用「出貨單號＋料號＋數量」對應，單價不納入對應條件（業務常在對帳時改單價）。同一張出貨單裡同料號同數量出現多筆時，優先配對單價相同的，其餘依序配對。
     <h5>狀態說明</h5>
     <b>一致</b>：不需處理。<b>單價不同</b>：料號與數量相同、單價不同，預設可勾選更新。<b>數量不同</b>：只有料號對得上，數量（與單價）都不同，請確認後再勾選。<b>網頁查無</b>：ERP 有、網頁找不到這張出貨單或料號，只提示，請到出貨單補登。<b>ERP 沒有</b>：網頁有、ERP 對帳單沒有，只提示。<b>已鎖定</b>：已有傳票，或發票已轉出／開立，不可修改。
-    <h5>退貨單</h5>對帳單裡數量／金額為負、或單號 IR 開頭的明細視為退貨，會跟網頁退貨單（依單號＋料號＋數量）核對並標「退貨」。退貨單每天由 ERP 自動同步，所以這裡<b>只核對、不更新</b>；若顯示「網頁查無」，代表同步可能漏掉那筆退貨。
+    <h5>退貨單</h5>對帳單裡數量／金額為負、或單號 IR 開頭的明細視為退貨，會跟網頁退貨單（依單號＋料號＋數量）核對並標「退貨」。退貨單每天由 ERP 自動同步，數量為負、單價為正，金額＝數量×單價（負數）；單價或數量有差異時可勾選後按「以 ERP 為準更新」（網頁退貨單內部數量、單價存正數，金額由系統取負）；若顯示「網頁查無」，代表同步可能漏掉那筆退貨。
     <h5>帶到對帳作業</h5>比對完（或更新完）按「帶到對帳作業核對」，會自動開啟該客戶、該帳款月份的對帳底稿，並把 ERP 檔的「本期應收合計」填入「對方紙本合計」，差額一目了然；核對無誤再按「確認正確」鎖帳。對帳底稿的帳款月份依客戶結帳日自動判定。
     <h5>注意</h5>更新只改出貨明細的數量與單價；若該筆還在「草稿發票」中，草稿發票的金額會同步更新。每次更新都會留下紀錄（舊值→新值）。
     <h5>權限</h5>檢閱可上傳比對（不需寫入），更新需「會計登錄」以上。
@@ -204,6 +204,15 @@ function np(n){ return n==null?'':String(parseFloat(Number(n).toFixed(4))); }
 function toast(m,bad){ var $m=$('#msg').removeClass('ok bad').addClass(bad?'bad':'ok').html(m).stop(true,true).fadeIn(150);
   clearTimeout($m.data('t')); $m.data('t',setTimeout(function(){ $m.fadeOut(400); },bad?8000:4000)); }
 function openMask(id){ $('#'+id).addClass('show'); } function closeMask(id){ $('#'+id).removeClass('show'); }
+/* 批次視窗內的逐列輸入欄：Enter 只代表「這一欄打完」，不觸發「帶到對帳作業」等主要動作鈕
+   （綁在 #mkBatch 上，比共用檔 eg_input_rules.js 的 document 委派先處理；已 preventDefault 共用檔就不插手） */
+document.getElementById('mkBatch').addEventListener('keydown',function(e){
+  if(e.key!=='Enter'||e.isComposing) return;
+  var t=e.target;
+  if(!t||t.tagName!=='INPUT'||!/^(bdi|bin|bdv|bvn)$/.test(t.className.split(' ')[0])) return;
+  e.preventDefault();
+  t.dispatchEvent(new Event('change',{bubbles:true}));
+});
 $(document).on('click','[data-close]',function(){ closeMask($(this).data('close')); });
 $(document).on('click','.a-mask',function(e){ if(e.target===this) $(this).removeClass('show'); });
 $('#btnHelp').on('click',function(){ openMask('mkHelp'); });
@@ -256,7 +265,7 @@ function visible(){
     return true;
   });
 }
-function canPick(e){ return e.kind!=='return' && !e.lock && (e.status==='price'||e.status==='qty') && e.is_id; }
+function canPick(e){ return !e.lock && (e.status==='price'||e.status==='qty') && (e.kind==='return' ? e.ir_id : e.is_id); }
 function render(){
   var list=visible(), h='';
   if(!list.length) h='<tr><td colspan="11" style="padding:22px;color:#8a6d45;">沒有符合條件的資料</td></tr>';
@@ -271,7 +280,7 @@ function render(){
         +'<br><span style="font-weight:400;">人工加項：給客戶對帳用，網頁出貨單沒有這筆；折扣會在開立發票時依客戶設定自動建立，勾排除才不會因此差額鎖不了帳</span>';
     }
     if(e.kind==='return'){
-      note='退貨單：網頁每日自動同步，此處僅核對不更新'+(st==='erp_only'?'（網頁查無這筆退貨，請確認同步是否漏掉）':(st==='site_only'?'（網頁有、ERP 對帳單沒有）':(st==='same'?'':'（請回退貨單確認）')));
+      note='退貨單：數量為負、單價為正，金額＝數量×單價（負數）'+(st==='erp_only'?'（網頁查無這筆退貨，請確認同步是否漏掉）':(st==='site_only'?'（網頁有、ERP 對帳單沒有）':(st==='same'?'':'（勾選後可「以 ERP 為準更新」）')));
     }
     h+='<tr data-i="'+e._i+'" class="'+(SEL[e._i]?'on':'')+'">'
       +'<td>'+(canPick(e)?'<input type="checkbox" class="ck"'+(SEL[e._i]?' checked':'')+'>':'')+'</td>'
@@ -345,13 +354,14 @@ $('#btnSelPrice').on('click',function(){
 });
 $('#btnSelNone').on('click',function(){ SEL={}; $('#ckAll').prop('checked',false); render(); });
 $('#btnApply').on('click',function(){
-  var idx=Object.keys(SEL).map(Number), ids=idx.map(function(i){ return ENT[i].is_id; });
-  if(!ids.length) return;
+  var idx=Object.keys(SEL).map(Number), ids=idx.filter(function(i){ return ENT[i].kind!=='return'; }).map(function(i){ return ENT[i].is_id; });
+  var irIds=idx.filter(function(i){ return ENT[i].kind==='return'; }).map(function(i){ return ENT[i].ir_id; });
+  if(!ids.length && !irIds.length) return;
   var q=idx.filter(function(i){ return ENT[i].status==='qty'; }).length;
-  if(!confirm('以 ERP 為準更新 '+ids.length+' 筆出貨明細？\n'+(q?('其中 '+q+' 筆是「數量不同」，數量與單價都會改成 ERP 的值。\n'):'')
+  if(!confirm('以 ERP 為準更新 '+ids.length+' 筆出貨明細'+(irIds.length?'、'+irIds.length+' 筆退貨明細':'')+'？\n'+(q?('其中 '+q+' 筆是「數量不同」，數量與單價都會改成 ERP 的值。\n'):'')
     +'（已鎖定或網頁資料已被改過的會自動略過）')) return;
   var $b=$(this).prop('disabled',true);
-  $.post(API+'?action=erp_stmt_apply',{csrf:CSRF,token:TOKEN,is_ids:JSON.stringify(ids)},function(r){
+  $.post(API+'?action=erp_stmt_apply',{csrf:CSRF,token:TOKEN,is_ids:JSON.stringify(ids),ir_ids:JSON.stringify(irIds)},function(r){
     $b.prop('disabled',false);
     if(!r.ok){ toast(esc(r.error||'更新失敗'), true); return; }
     toast('<b>'+esc(r.message)+'</b>'+((r.skipped&&r.skipped.length)?'<br>'+r.skipped.map(esc).join('<br>'):''), !!(r.skipped&&r.skipped.length&&!r.updated));
