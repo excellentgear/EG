@@ -4428,11 +4428,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $pdo->prepare("DELETE FROM customer_contacts WHERE customer_id=?")->execute([$customer_id]);
             if (!empty($contacts)) {
                 $hasAcct = (bool)$pdo->query("SHOW COLUMNS FROM customer_contacts LIKE 'is_invoice_recv'")->fetch();   // 兩個新欄位同時建立
-                $ins_c = $pdo->prepare("INSERT INTO customer_contacts (customer_id,name,department,title,phone_ext,mobile,email,note,is_primary,sort_order" . ($hasAcct ? ",is_accounting,is_invoice_recv" : "") . ") VALUES (?,?,?,?,?,?,?,?,?,?" . ($hasAcct ? ",?,?" : "") . ")");
+                $hasRecon = (bool)$pdo->query("SHOW COLUMNS FROM customer_contacts LIKE 'is_recon'")->fetch();
+                $ins_c = $pdo->prepare("INSERT INTO customer_contacts (customer_id,name,department,title,phone_ext,mobile,email,note,is_primary,sort_order" . ($hasAcct ? ",is_accounting,is_invoice_recv" : "") . ($hasRecon ? ",is_recon" : "") . ") VALUES (?,?,?,?,?,?,?,?,?,?" . ($hasAcct ? ",?,?" : "") . ($hasRecon ? ",?" : "") . ")");
                 foreach (array_values($contacts) as $k => $c) {
                     if (empty(trim($c['name']??''))) continue;
                     $cargs = [$customer_id,trim($c['name']??''),trim($c['department']??''),trim($c['title']??''),trim($c['phone_ext']??''),trim($c['mobile']??''),trim($c['email']??''),trim($c['note']??''),intval($c['is_primary']??0),$k];
                     if ($hasAcct) { $cargs[] = intval($c['is_accounting'] ?? 0) ? 1 : 0; $cargs[] = intval($c['is_invoice_recv'] ?? 0) ? 1 : 0; }
+                    if ($hasRecon) { $cargs[] = intval($c['is_recon'] ?? 0) ? 1 : 0; }
                     $ins_c->execute($cargs);
                 }
             }
@@ -19982,6 +19984,7 @@ function addContactRow(c) {
         + '<input type="text" class="form-control input-sm ct-mobile"     style="width:128px;flex:none;"    placeholder="0912-345-678"   maxlength="30" autocomplete="off" value="'+escAttr(egFmtTwPhone(c.mobile||''))+'">'
         + '<textarea class="form-control input-sm ct-email" rows="1" style="flex:2;min-width:140px; resize:none;overflow:hidden;min-height:30px;" placeholder="信箱（多個以分號分隔）" maxlength="255" autocomplete="off" spellcheck="false">'+escHtml(c.email||'')+'</textarea>'
         + '<textarea class="form-control input-sm ct-note" rows="1" style="flex:1.2;min-width:90px; resize:none;overflow:hidden;min-height:30px;" placeholder="備註" maxlength="100">'+escHtml(c.note||'')+'</textarea>'
+        + '<label style="flex-shrink:0;margin:0;font-weight:normal;text-align:center;cursor:pointer;" title="勾選＝對帳聯絡人（對帳單的聯絡對象）"><div style="font-size:10px;color:#aaa;">對帳</div><input type="checkbox" class="ct-recon" ' + (c.is_recon==1 ? 'checked' : '') + ' onchange="syncContactsHidden()"></label>'
         + '<label style="flex-shrink:0;margin:0;font-weight:normal;text-align:center;cursor:pointer;" title="勾選＝會計聯絡人（對帳、請款聯絡對象，對帳頁會自動提示）"><div style="font-size:10px;color:#aaa;">會計</div><input type="checkbox" class="ct-acct" ' + (c.is_accounting==1 ? 'checked' : '') + ' onchange="syncContactsHidden()"></label>'
         + '<label style="flex-shrink:0;margin:0;font-weight:normal;text-align:center;cursor:pointer;" title="勾選＝電子發票收件人（Email 可填多個）；對帳頁會自動提示"><div style="font-size:10px;color:#aaa;">發票</div><input type="checkbox" class="ct-inv" ' + (c.is_invoice_recv==1 ? 'checked' : '') + ' onchange="syncContactsHidden()"></label>'
         + '<button type="button" class="btn btn-xs btn-default" style="flex-shrink:0;" onclick="this.closest(\'.contact-row\').remove();syncContactsHidden();"><i class="fa fa-times"></i></button>';
@@ -20066,6 +20069,13 @@ function refreshInvContactPick() {
         box.querySelectorAll('.inv-pick').forEach(function(cb){ cb.addEventListener('change', onInvContactPick); });
     }
 }
+/* 開啟客戶視窗時：清掉上一位客戶的勾選與舊清單，立即依目前聯絡人重建（不必等滑鼠移入／聚焦） */
+function resetInvContactPick() {
+    _invPickChecked = {};
+    var box = document.getElementById('cf-invoice_contact_pick');
+    if (box) { box.removeAttribute('data-sig'); box.innerHTML = ''; }
+    refreshInvContactPick();
+}
 function onInvContactPick() {
     var rows = _invContactRows(), picked = [];
     document.querySelectorAll('#cf-invoice_contact_pick .inv-pick').forEach(function(cb){
@@ -20099,6 +20109,7 @@ function syncContactsHidden() {
             email:      _ctVal(row, '.ct-email'),
             note:       _ctVal(row, '.ct-note'),
             is_primary: (i===primaryIdx) ? 1 : 0,
+            is_recon: (row.querySelector('.ct-recon')||{checked:false}).checked ? 1 : 0,
             is_accounting: (row.querySelector('.ct-acct')||{checked:false}).checked ? 1 : 0,
             is_invoice_recv: (row.querySelector('.ct-inv')||{checked:false}).checked ? 1 : 0
         });
@@ -20345,7 +20356,9 @@ function openCustOptMgr(kind) {
         '<div style="font-weight:bold;margin-bottom:6px;">' + title + '<button type="button" class="close" onclick="document.getElementById(\'custOptMgr\').remove()">&times;</button></div>' +
         '<div class="id-hint" style="margin-bottom:8px;">已被客戶選用的選項不可修改名稱或刪除；名稱不可含逗號。</div>' +
         '<div id="custOptMgrBody"></div></div>';
-    document.body.appendChild(ov);
+    // 放進客戶跳窗裡面：Bootstrap 跳窗的 enforceFocus 會把焦點搶回跳窗內，視窗在外面時輸入框打不進字
+    (document.getElementById('customerModal') || document.body).appendChild(ov);
+    ov.addEventListener('focusin', function(e){ e.stopPropagation(); });
     var box = ov.querySelector('#custOptMgrBody');
     function esc2(s){ return String(s==null?'':s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
     function render(opts) {
@@ -20652,6 +20665,7 @@ function openCustomerModal(customer_id, readonly) {
             }
             // Contacts
             loadContactRows(d.contacts||[]);
+            resetInvContactPick();
             _rlcRefresh();
             if (window.EGPartyExtra) EGPartyExtra.load('cf', d);   // 別名／更名紀錄／其他地址
             // Industries
@@ -20709,6 +20723,7 @@ function openCustomerModal(customer_id, readonly) {
         document.getElementById('cf-est_date').value = _mdmTodayStr();
         populateSalesSelects('','');
         loadContactRows([]);
+        resetInvContactPick();
         if (window.EGPartyExtra) EGPartyExtra.reset('cf');
         var mainNotesWrap = document.getElementById('cf-industry-main-notes-wrap');
         if (mainNotesWrap) mainNotesWrap.innerHTML = '';
