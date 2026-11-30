@@ -584,6 +584,13 @@ $.getJSON(API,{action:'meta'},function(r){
       else { $('#invKw').val(qCust); $('.tab-btn[data-tab=inv]').click(); toast(esc(qCust)+' '+esc(qBm)+' 沒有待開立的憑證（可能已有發票草稿），已切到發票管理並篩出該客戶'); }
     };
   }
+  /* 由傳票頁「開預收發票」帶來（?inv=發票ID&bm=帳款月份）：切到發票管理並直接開啟該張的電子發票預覽 */
+  var qInv=parseInt(q.get('inv')||'0',10);
+  if(qInv>0){
+    if(/^\d{4}-\d{2}$/.test(qBm||'')){ $('#invBmFrom').val(qBm); $('#invBmTo').val(qBm); }
+    window.afterInv=function(){ if(invRows.some(function(v){ return +v.invoice_id===qInv; })) openEinv([qInv]); else toast('找不到發票 #'+qInv+'，請在發票管理查詢', true); };
+    $('.tab-btn[data-tab=inv]').click();
+  }
   loadCand();
 }).fail(function(){ toast('無法連線到會計 API', true); });
 
@@ -887,6 +894,7 @@ function loadInv(){
         +'90天以上 <b style="color:#DD5138;">'+nf(a['90+'])+'</b></div>'
       : '');
     renderInv(); renderIvPager();
+    if(window.afterInv){ var f=window.afterInv; window.afterInv=null; f(); }
   },'json').fail(function(){ toast('查詢失敗', true); });
 }
 

@@ -3098,7 +3098,7 @@ function acc_prepay_invoice_create(PDO $db, int $voucherId, string $userId): arr
         return ['success' => false, 'message' => '建立預收發票失敗：' . $e->getMessage()];
     }
     $warn = trim((string)($c['tax_id'] ?? '')) === '' ? '（此客戶主檔沒有統一編號，匯出前請補齊）' : '';
-    return ['success' => true, 'invoice_id' => $iid, 'net' => $net, 'tax' => $tax, 'total' => $net + $tax,
+    return ['success' => true, 'invoice_id' => $iid, 'billing_month' => (string)$v['billing_month'], 'net' => $net, 'tax' => $tax, 'total' => $net + $tax,
             'message' => '已建立預收發票草稿 #' . $iid . '，含稅 ' . number_format($net + $tax) . $warn . '。請到「發票開立」匯出電子發票檔，發票日期可與傳票日期不同'];
 }
 

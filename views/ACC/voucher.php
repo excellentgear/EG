@@ -968,10 +968,13 @@ $(document).on('click','.v-preinv',function(){
   var $b=$(this), id=$b.data('id');
   if(!confirm('依此傳票的預收貨款與銷項稅額，建立一張預收發票草稿？'+String.fromCharCode(10)+'（發票日期於匯出電子發票檔時另外指定，可與傳票日期不同；之後出貨發票會自動扣除這筆預收，只開差額）')) return;
   $b.prop('disabled',true);
+  var w=window.open('about:blank','_blank');   // 在點擊當下先開分頁，建立完成後再導向（非同步才開會被瀏覽器擋）
   $.post(API+'?action=vch_prepay_invoice',{csrf:CSRF,voucher_id:id},function(r){
-    if(!r.ok){ toast(esc(r.error||'建立失敗'),true); $b.prop('disabled',false); return; }
+    if(!r.ok){ if(w) w.close(); toast(esc(r.error||'建立失敗'),true); $b.prop('disabled',false); return; }
     toast(esc(r.message||'已建立預收發票草稿')); loadList();
-  },'json').fail(function(x){ failMsg(x,'建立失敗'); $b.prop('disabled',false); });
+    var u='invoice_export.php?inv='+encodeURIComponent(r.invoice_id)+'&bm='+encodeURIComponent(r.billing_month||'');
+    if(w) w.location.href=u; else window.open(u,'_blank');
+  },'json').fail(function(x){ if(w) w.close(); failMsg(x,'建立失敗'); $b.prop('disabled',false); });
 });
 $(document).on('click','.v-open',function(){
   var id=$(this).data('id');
