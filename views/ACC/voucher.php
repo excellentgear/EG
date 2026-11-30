@@ -96,6 +96,7 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
           <label>ERP傳票號碼<span style="color:#DD5138;">＊</span></label><input type="text" id="vNo" maxlength="12" class="vno-in" autocomplete="off" data-eg-hint="完整 V-1151126001；只輸入 1~3 碼＝流水號（年月日取自傳票日期）；也可只輸入 MMDD＋流水3碼（1126001）或 民國年MMDD流水3碼，自動補 V- 與民國年">
           <span id="vNoErr" style="color:#DD5138;font-size:12.5px;"></span>
           <label>備註</label><input type="text" id="vNote" maxlength="200" style="width:200px;">
+          <label>篩選單號／料號</label><input type="text" id="vKw" autocomplete="off" style="width:170px;" data-eg-hint="輸入出貨單號、料號或規格（可只取部分）；只篩選畫面，已勾選的不會因此消失">
           <button id="btnVAll">全選可開立</button><button id="btnVNone">清除</button>
           <?php if ($perms['canEdit']): ?>
           <button id="btnVCreate" class="btn-warm" disabled><i class="fa fa-book"></i> 開立傳票</button>
@@ -469,7 +470,7 @@ function loadItems(){
   var pid=$('#vParty').val(); if(!pid){ toast('請先選擇客戶／廠商', true); return; }
   $.post(API+'?action=vch_candidates',{side:$('#vSide').val(),party_id:pid,bm:$('#vBm').val()},function(r){
     if(!r.ok){ toast(esc(r.error||'查詢失敗'), true); return; }
-    items=r.items||[]; DISCPCT=Number(r.disc_pct)||0; SEL={}; $('#vBox').show();
+    items=r.items||[]; DISCPCT=Number(r.disc_pct)||0; SEL={}; $('#vKw').val(''); $('#vBox').show();
     PARTY_NAME=r.party_name||''; $('#vColPid').text($('#vSide').val()==='ap'?'廠商':'料號');
     var lk=items.filter(function(i){return i.locked;}).length;
     $('#vInfo').html('<div class="info"><b>'+esc(r.party_name)+'</b>　共 '+items.length+' 筆明細'+(lk?'，其中 '+lk+' 筆已有傳票（灰底，不可重複開立）':'')+'。</div>');
@@ -481,7 +482,10 @@ $('#btnVLoad').on('click',loadItems);
 function renderItems(){
   var h='';
   if(!items.length) h='<tr><td colspan="11" style="padding:20px;color:#8a6d45;">此對象在該帳款月份沒有明細</td></tr>';
+  var kw=$.trim($('#vKw').val()||'').toLowerCase(), shown=0;
   items.forEach(function(it,i){
+    if(!vMatch(it,kw)) return;
+    shown++;
     var ret=(it.src_type==='IR');
     h+='<tr data-i="'+i+'" class="'+(it.locked?'lockedrow ':'')+(SEL[i]?'on':'')+'"'+(ret?' style="color:#DD5138;background:#FADADD;"':'')+'>'
       +'<td>'+(it.locked||!CAN_EDIT?'':'<input type="checkbox" class="vck"'+(SEL[i]?' checked':'')+'>')+'</td>'
@@ -491,8 +495,15 @@ function renderItems(){
       +'<td>'+esc(it.invoice_no||(it.invoiced?'已開（未回填號碼）':''))+'</td>'
       +'<td>'+(it.locked?'<span class="lk"><i class="fa fa-lock"></i> '+esc(it.voucher_no||'(未填號)')+'</span>':'')+'</td></tr>';
   });
+  if(items.length && !shown) h='<tr><td colspan="11" style="padding:20px;color:#8a6d45;">沒有符合篩選的明細</td></tr>';
   $('#vBody').html(h); updSel();
 }
+function vMatch(it,kw){
+  if(!kw) return true;
+  var hay=String((it.src_no||'')+' '+(it.product_id||'')+' '+(it.spec||'')).toLowerCase();
+  return kw.split(/\s+/).every(function(w){ return hay.indexOf(w)>=0; });
+}
+$(document).on('input','#vKw',function(){ renderItems(); });
 function updSel(){
   var k=Object.keys(SEL), amt=0; k.forEach(function(i){ amt+=Number(items[i].amount)||0; });
   $('#vSelN').text(k.length); $('#vSelAmt').text(nf(amt)); $('#btnVCreate').prop('disabled',!k.length);
@@ -879,7 +890,8 @@ $(document).on('change','.vck',function(){
 $('#vCkAll,#btnVAll').on('click change',function(){
   if(this.id==='vCkAll' && this.type!=='checkbox') return;
   var on=(this.id==='vCkAll')?this.checked:true;
-  items.forEach(function(it,i){ if(!it.locked){ if(on) SEL[i]=1; else delete SEL[i]; } }); renderItems();
+  var kw=$.trim($('#vKw').val()||'').toLowerCase();
+  items.forEach(function(it,i){ if(!it.locked && vMatch(it,kw)){ if(on) SEL[i]=1; else delete SEL[i]; } }); renderItems();
 });
 $('#btnVNone').on('click',function(){ SEL={}; $('#vCkAll').prop('checked',false); renderItems(); });
 $('#btnVCreate').on('click',function(){
