@@ -76,6 +76,17 @@ function acc_ensure_schema(PDO $db): void
             KEY idx_item_inv (invoice_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='會計-發票明細（參照出貨/退貨憑證）'");
 
+        // 預收沖用：出貨發票扣除已開過預收發票的訂單預收（未稅），只開差額
+        $db->exec("CREATE TABLE IF NOT EXISTS acc_prepay_deduct (
+            id         INT NOT NULL AUTO_INCREMENT,
+            invoice_id INT NOT NULL COMMENT '出貨發票',
+            voucher_id INT NOT NULL COMMENT '預收傳票',
+            order_id   INT NOT NULL,
+            net_amount DECIMAL(14,2) NOT NULL DEFAULT 0 COMMENT '本次扣除的未稅預收',
+            PRIMARY KEY (id),
+            KEY idx_pd_inv (invoice_id), KEY idx_pd_vo (voucher_id, order_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='會計-出貨發票扣除預收明細'");
+
         // 收款單
         $db->exec("CREATE TABLE IF NOT EXISTS acc_receipt (
             receipt_id    INT NOT NULL AUTO_INCREMENT,
@@ -802,7 +813,7 @@ function acc_sheet_confirm(PDO $db, int $sheetId, ?array $user): array
                 $touched[$iid] = 1; $invFix++;
             }
             foreach (array_keys($touched) as $iid) {
-                $tq = $db->prepare("SELECT COUNT(*) FROM acc_invoice_item WHERE invoice_id=? AND src_type<>'DISC'");
+                $tq = $db->prepare("SELECT COUNT(*) FROM acc_invoice_item WHERE invoice_id=? AND src_type NOT IN ('DISC','PRP')");
                 $tq->execute([$iid]);
                 if ((int)$tq->fetchColumn() <= 0) {
                     $db->prepare("DELETE FROM acc_invoice_item WHERE invoice_id=?")->execute([$iid]);
@@ -2963,7 +2974,7 @@ function acc_inv_recalc(PDO $db, int $iid): array
     $q->execute([$iid]);
     $inv = $q->fetch(PDO::FETCH_ASSOC);
     if (!$inv) return ['net' => 0.0, 'tax' => 0.0, 'disc' => 0.0];
-    $g = $db->prepare("SELECT COALESCE(SUM(amount),0) FROM acc_invoice_item WHERE invoice_id=? AND src_type<>'DISC'");
+    $g = $db->prepare("SELECT COALESCE(SUM(amount),0) FROM acc_invoice_item WHERE invoice_id=? AND src_type NOT IN ('DISC','PRP')");
     $g->execute([$iid]);
     $gross = (float)$g->fetchColumn();
     $pct = (float)($inv['discount_pct'] ?? 0);
@@ -2975,11 +2986,120 @@ function acc_inv_recalc(PDO $db, int $iid): array
                       VALUES (?,?,?,?,NULL,NULL,?,1,?,?)")
            ->execute([$iid, 'DISC', -$iid, '', $txt, -$disc, -$disc]);
     }
-    $net = round($gross - $disc);   // 未稅總額四捨五入（明細小計不捨入）
+    // 扣除已開過發票的預收（方案 B：出貨發票只開差額），折扣之後再扣
+    $dq = $db->prepare("SELECT COALESCE(SUM(net_amount),0) FROM acc_prepay_deduct WHERE invoice_id=?");
+    $dq->execute([$iid]);
+    $ded = (float)$dq->fetchColumn();
+    $db->prepare("DELETE FROM acc_invoice_item WHERE invoice_id=? AND src_type='PRP'")->execute([$iid]);
+    if ($ded > 0) {
+        $db->prepare("INSERT INTO acc_invoice_item (invoice_id, src_type, src_id, src_no, src_date, product_id, spec, qty, unit_price, amount)
+                      VALUES (?,?,?,?,NULL,NULL,?,1,?,?)")
+           ->execute([$iid, 'PRP', -$iid, '', '扣除預收貨款', -$ded, -$ded]);
+    }
+    $net = round($gross - $disc - $ded);   // 未稅總額四捨五入（明細小計不捨入）
     $tax = round($net * (float)$inv['tax_rate']);
     $db->prepare("UPDATE acc_invoice SET sales_amount=?, tax_amount=?, total_amount=?, discount_amt=? WHERE invoice_id=?")
        ->execute([$net, $tax, $net + $tax, $disc, $iid]);
     return ['net' => $net, 'tax' => $tax, 'disc' => $disc];
+}
+
+/**
+ * 出貨發票扣除預收（方案 B）：只扣「已開過預收發票（未作廢）」的訂單預收，未稅；
+ * 同一訂單的預收可分多次出貨分次扣，已扣過的（發票未作廢）不重複扣。
+ * @param array $items 這張發票的出貨／退貨明細（只看 IS 且金額為正）
+ */
+function acc_prepay_deduct_apply(PDO $db, int $invId, array $items): void
+{
+    $shipByIs = [];
+    foreach ($items as $it) {
+        if (($it['src_type'] ?? '') === 'IS' && (float)$it['amount'] > 0) $shipByIs[(int)$it['src_id']] = ($shipByIs[(int)$it['src_id']] ?? 0) + (float)$it['amount'];
+    }
+    if (!$shipByIs) return;
+    $ids = array_keys($shipByIs); $ph = implode(',', array_fill(0, count($ids), '?'));
+    $ord = [];
+    $q = $db->prepare("SELECT IS_id, Order_id FROM is_list WHERE IS_id IN ($ph)"); $q->execute($ids);
+    foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) if ((int)$r['Order_id'] > 0) $ord[(int)$r['IS_id']] = (int)$r['Order_id'];
+    $miss = array_values(array_diff($ids, array_keys($ord)));
+    if ($miss) {
+        try {
+            $p2 = implode(',', array_fill(0, count($miss), '?'));
+            $q = $db->prepare("SELECT IS_id, Order_id FROM shipment_order_map WHERE IS_id IN ($p2) ORDER BY shipped_qty DESC"); $q->execute($miss);
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) if (!isset($ord[(int)$r['IS_id']])) $ord[(int)$r['IS_id']] = (int)$r['Order_id'];
+        } catch (Throwable $e) {}
+    }
+    $shipByOrder = [];
+    foreach ($shipByIs as $isId => $amt) if (isset($ord[$isId])) $shipByOrder[$ord[$isId]] = ($shipByOrder[$ord[$isId]] ?? 0) + $amt;
+    if (!$shipByOrder) return;
+    $oids = array_keys($shipByOrder); $p3 = implode(',', array_fill(0, count($oids), '?'));
+    $q = $db->prepare("SELECT vo.voucher_id, vo.order_id, vo.amount, inv.sales_amount, inv.total_amount
+                       FROM acc_voucher_order vo
+                       JOIN acc_voucher v ON v.voucher_id=vo.voucher_id AND v.status='open'
+                       JOIN acc_invoice_item pi ON pi.src_type='PRE' AND pi.src_id=vo.voucher_id
+                       JOIN acc_invoice inv ON inv.invoice_id=pi.invoice_id AND inv.status<>'void'
+                       WHERE vo.order_id IN ($p3) ORDER BY vo.voucher_id");
+    $q->execute($oids);
+    $used = $db->prepare("SELECT COALESCE(SUM(d.net_amount),0) FROM acc_prepay_deduct d JOIN acc_invoice i ON i.invoice_id=d.invoice_id AND i.status<>'void'
+                          WHERE d.voucher_id=? AND d.order_id=?");
+    $ins = $db->prepare("INSERT INTO acc_prepay_deduct (invoice_id, voucher_id, order_id, net_amount) VALUES (?,?,?,?)");
+    foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        $oid = (int)$r['order_id'];
+        if (($shipByOrder[$oid] ?? 0) <= 0.004 || (float)$r['total_amount'] <= 0) continue;
+        $net = round((float)$r['amount'] * (float)$r['sales_amount'] / (float)$r['total_amount'], 2);
+        $used->execute([(int)$r['voucher_id'], $oid]);
+        $remain = round($net - (float)$used->fetchColumn(), 2);
+        $d = round(min($remain, $shipByOrder[$oid]), 2);
+        if ($d <= 0.004) continue;
+        $ins->execute([$invId, (int)$r['voucher_id'], $oid, $d]);
+        $shipByOrder[$oid] -= $d;
+    }
+}
+
+/**
+ * 預收傳票 → 預收發票草稿。金額＝傳票貸方 2251000（未稅）＋2281000（稅額），一張傳票一張發票；
+ * 發票日期於匯出電子發票檔時另外指定，可與傳票日期不同。
+ */
+function acc_prepay_invoice_create(PDO $db, int $voucherId, string $userId): array
+{
+    acc_ensure_schema($db);
+    try { acc_customer_by_name($db); } catch (Throwable $e) {}
+    $q = $db->prepare("SELECT * FROM acc_voucher WHERE voucher_id=? AND status='open' AND kind='order' LIMIT 1");
+    $q->execute([$voucherId]); $v = $q->fetch(PDO::FETCH_ASSOC);
+    if (!$v) return ['success' => false, 'message' => '找不到有效的訂單預收傳票'];
+    $q = $db->prepare("SELECT COALESCE(SUM(CASE WHEN code='2251000' THEN amount END),0) net, COALESCE(SUM(CASE WHEN code='2281000' THEN amount END),0) tax
+                       FROM acc_voucher_line WHERE voucher_id=? AND side='C'");
+    $q->execute([$voucherId]); $l = $q->fetch(PDO::FETCH_ASSOC);
+    $net = (float)$l['net']; $tax = (float)$l['tax'];
+    if ($net <= 0) return ['success' => false, 'message' => '傳票沒有貸方預收貨款（2251000）'];
+    if ($tax <= 0) return ['success' => false, 'message' => '傳票沒有貸方銷項稅額（2281000），請先修改分錄為「借應收帳款、貸預收貨款＋銷項稅額」再開預收發票'];
+    $q = $db->prepare("SELECT i.invoice_id, i.status FROM acc_invoice_item it JOIN acc_invoice i ON i.invoice_id=it.invoice_id
+                       WHERE it.src_type='PRE' AND it.src_id=?");
+    $q->execute([$voucherId]);
+    foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $x) {
+        if ($x['status'] !== 'void') return ['success' => false, 'message' => '此傳票已開立預收發票（發票 #' . $x['invoice_id'] . '）'];
+    }
+    $c = acc_customer_of_name($db, (string)$v['party_name']) ?? [];
+    $cid = trim((string)($v['party_id'] ?? '')) !== '' ? (string)$v['party_id'] : (string)($c['customer_id'] ?? '');
+    $on = $db->prepare("SELECT order_no FROM acc_voucher_order WHERE voucher_id=? ORDER BY order_no"); $on->execute([$voucherId]);
+    $nos = $on->fetchAll(PDO::FETCH_COLUMN);
+    $spec = mb_substr('預收貨款 訂單 ' . implode('、', $nos), 0, 120);
+    try {
+        $db->beginTransaction();
+        $db->prepare("DELETE it FROM acc_invoice_item it JOIN acc_invoice i ON i.invoice_id=it.invoice_id AND i.status='void' WHERE it.src_type='PRE' AND it.src_id=?")->execute([$voucherId]);
+        $db->prepare("INSERT INTO acc_invoice (doc_type, customer_id, customer_name, customer_full, tax_id, billing_month, tax_type, tax_rate, sales_amount, tax_amount, total_amount, status, note, Created_By)
+                      VALUES ('INVOICE',?,?,?,?,?,1,0.05,?,?,?,'draft',?,?)")
+           ->execute([$cid, $v['party_name'], $c['customer_full'] ?? null, $c['tax_id'] ?? null, $v['billing_month'], $net, $tax, $net + $tax,
+                      mb_substr('預收發票 傳票 ' . $v['voucher_no'], 0, 200), $userId]);
+        $iid = (int)$db->lastInsertId();
+        $db->prepare("INSERT INTO acc_invoice_item (invoice_id, src_type, src_id, src_no, src_date, product_id, spec, qty, unit_price, amount)
+                      VALUES (?,?,?,?,?,NULL,?,1,?,?)")->execute([$iid, 'PRE', $voucherId, $v['voucher_no'], $v['voucher_date'], $spec, $net, $net]);
+        $db->commit();
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) $db->rollBack();
+        return ['success' => false, 'message' => '建立預收發票失敗：' . $e->getMessage()];
+    }
+    $warn = trim((string)($c['tax_id'] ?? '')) === '' ? '（此客戶主檔沒有統一編號，匯出前請補齊）' : '';
+    return ['success' => true, 'invoice_id' => $iid, 'net' => $net, 'tax' => $tax, 'total' => $net + $tax,
+            'message' => '已建立預收發票草稿 #' . $iid . '，含稅 ' . number_format($net + $tax) . $warn . '。請到「發票開立」匯出電子發票檔，發票日期可與傳票日期不同'];
 }
 
 /**
@@ -3070,6 +3190,7 @@ function acc_create_invoices(PDO $db, array $sel, string $userId, bool $splitByS
                 // 客戶接受扣%且主檔有設定折扣百分比：自動加一筆「?%折扣」（數量1、金額為負），未稅改為折扣後金額
                 $dpct = acc_disc_pct_of(acc_customer_of_name($db, $name));
                 if ($dpct > 0) $db->prepare("UPDATE acc_invoice SET discount_pct=? WHERE invoice_id=?")->execute([$dpct, $invId]);
+                acc_prepay_deduct_apply($db, $invId, $items);
                 $rc = acc_inv_recalc($db, $invId);
                 $made[] = ['invoice_id' => $invId, 'customer' => $name, 'billing_month' => $bm,
                            'net' => $rc['net'], 'tax' => $rc['tax'], 'total' => $rc['net'] + $rc['tax'],
@@ -3179,7 +3300,7 @@ function acc_invoice_list(PDO $db, array $f): array
 /** 發票明細 */
 function acc_invoice_items(PDO $db, int $invoiceId): array
 {
-    $st = $db->prepare("SELECT * FROM acc_invoice_item WHERE invoice_id = ? ORDER BY (src_type='DISC'), src_date, item_id");
+    $st = $db->prepare("SELECT * FROM acc_invoice_item WHERE invoice_id = ? ORDER BY (src_type IN ('DISC','PRP')), src_date, item_id");
     $st->execute([$invoiceId]);
     return $st->fetchAll(PDO::FETCH_ASSOC);
 }

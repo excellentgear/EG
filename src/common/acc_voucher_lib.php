@@ -417,7 +417,12 @@ function acc_voucher_list(PDO $db, array $f): array
     $page = max(1, (int)($f['page'] ?? 1));
     $c = $db->prepare("SELECT COUNT(*) FROM acc_voucher v $ws"); $c->execute($p);
     $total = (int)$c->fetchColumn();
-    $q = $db->prepare("SELECT v.*, COALESCE(NULLIF((SELECT GROUP_CONCAT(DISTINCT inv.invoice_no ORDER BY inv.invoice_no SEPARATOR '、')
+    $q = $db->prepare("SELECT v.*,
+                       (SELECT inv.invoice_id FROM acc_invoice_item pi JOIN acc_invoice inv ON inv.invoice_id=pi.invoice_id AND inv.status<>'void'
+                         WHERE pi.src_type='PRE' AND pi.src_id=v.voucher_id LIMIT 1) AS pre_inv_id,
+                       (SELECT inv.invoice_no FROM acc_invoice_item pi JOIN acc_invoice inv ON inv.invoice_id=pi.invoice_id AND inv.status<>'void'
+                         WHERE pi.src_type='PRE' AND pi.src_id=v.voucher_id LIMIT 1) AS pre_inv_no,
+                       COALESCE(NULLIF((SELECT GROUP_CONCAT(DISTINCT inv.invoice_no ORDER BY inv.invoice_no SEPARATOR '、')
                                        FROM acc_voucher_item vi
                                        JOIN acc_invoice_item ii ON ii.src_type=vi.src_type AND ii.src_id=vi.src_id
                                        JOIN acc_invoice inv ON inv.invoice_id=ii.invoice_id AND inv.status<>'void' AND inv.invoice_no IS NOT NULL AND inv.invoice_no<>''

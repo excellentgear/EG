@@ -925,6 +925,15 @@ case 'vch_order_search': {
     acc_out($r);
 }
 
+case 'vch_prepay_invoice': {
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') acc_err('必須用 POST', 405);
+    if (!$perms['canEdit']) acc_err('無會計登錄權限', 403);
+    if (!acc_csrf_ok($_POST['csrf'] ?? '')) acc_err('CSRF 驗證失敗，請重新整理頁面');
+    $r = acc_prepay_invoice_create($db, (int)($_POST['voucher_id'] ?? 0), (string)$uid);
+    if (!$r['success']) acc_err($r['message']);
+    acc_out($r);
+}
+
 case 'vch_create_manual': {
     require_once $document_root . '/EGsystem/src/common/acc_voucher_lib.php';
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') acc_err('必須用 POST', 405);

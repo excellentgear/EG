@@ -991,9 +991,9 @@ $(document).on('click','.iv-detail',function(){
       +'<table class="a-t"><thead><tr><th>#</th><th>類型</th><th>來源單號</th><th>日期</th>'
       +'<th>料號</th><th>品名規格</th><th>數量</th><th>單價</th><th>金額</th></tr></thead><tbody>';
     (r.items||[]).forEach(function(it,i){
-      var ret=(it.src_type==='IR'||it.src_type==='DISC');
+      var ret=(it.src_type==='IR'||it.src_type==='DISC'||it.src_type==='PRP');
       h+='<tr'+(ret?' style="color:#DD5138;"':'')+'><td>'+(i+1)+'</td>'
-        +'<td>'+(it.src_type==='DISC'?'折扣':(ret?'退貨':'出貨'))+'</td><td>'+esc(it.src_no)+'</td><td>'+esc(it.src_date)+'</td>'
+        +'<td>'+(it.src_type==='DISC'?'折扣':(it.src_type==='PRE'?'預收':(it.src_type==='PRP'?'扣預收':(ret?'退貨':'出貨'))))+'</td><td>'+esc(it.src_no)+'</td><td>'+esc(it.src_date)+'</td>'
         +'<td class="l">'+esc(it.product_id)+'</td><td class="l">'+esc((it.spec||'').substr(0,24))+'</td>'
         +'<td class="r">'+nf(it.qty)+'</td><td class="r">'+np(it.unit_price)+'</td>'
         +'<td class="r">'+nf(it.amount)+'</td></tr>';

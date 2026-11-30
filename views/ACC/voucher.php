@@ -947,6 +947,7 @@ function loadList(){
         +'<td>'+dd(v.voucher_date)+'</td><td><span class="sd-pill '+(v.kind==='order'?'sd-ar">預收':(v.kind==='free'?'sd-ar" style="background:#B9793C;">無單據':(v.side==='ap'?'sd-ap">應付':'sd-ar">應收')))+'</span></td><td class="l">'+esc(v.party_name)+'</td>'
         +'<td>'+esc(v.billing_month||'')+'</td><td class="r'+(v.side==='ap'?' amt-ap':'')+'">'+nf(v.total_amount)+'</td>'
         +'<td style="white-space:nowrap;">'+(v.att_invs?'<a href="#" class="att-open" data-inv="'+esc(v.att_invs)+'" title="點選開啟發票附件">'+esc(v.invoice_nos||'')+'</a>':esc(v.invoice_nos||''))
+        +((v.kind==='order'&&v.status!=='void')?(v.pre_inv_id?(v.invoice_nos?'':'<span title="預收發票" style="color:#5C7A2E;">'+esc(v.pre_inv_no||('預收發票草稿 #'+v.pre_inv_id))+'</span>'):(CAN_EDIT?'<button class="btn-mini v-preinv" data-id="'+v.voucher_id+'">開預收發票</button>':'')):'')
         +' <span style="display:inline-block;width:20px;text-align:left;">'+(v.att_invs?'<a href="#" class="att-open" data-inv="'+esc(v.att_invs)+'" style="color:#B9793C;" title="有附件，點選開啟"><i class="fa fa-paperclip"></i></a>':'')+'</span></td>'
         +'<td><span class="pill st-'+v.status+'">'+(v.status==='void'?'已作廢':'有效')+'</span></td><td class="l">'+esc(v.note||'')+'</td>'
         +'<td><button class="btn-mini v-open" data-id="'+v.voucher_id+'">明細</button> <button class="btn-mini v-print" data-id="'+v.voucher_id+'"><i class="fa fa-print"></i> 列印</button></td></tr>';
@@ -963,6 +964,16 @@ $('#lPer,#lSide,#lStatus,#lNoNo,#lFrom,#lTo').on('change',loadListLive);
 $('#lKw').on('input',function(){ clearTimeout(lTimer); lTimer=setTimeout(loadListLive,350); })
   .on('keydown',function(e){ if(e.which===13){ clearTimeout(lTimer); loadListLive(); } });
 $(document).on('click','#lPg button',function(){ lPage=+$(this).data('p'); loadList(); });
+$(document).on('click','.v-preinv',function(){
+  var $b=$(this), id=$b.data('id');
+  if(!confirm('依此傳票的預收貨款與銷項稅額，建立一張預收發票草稿？
+（發票日期於匯出電子發票檔時另外指定，可與傳票日期不同；之後出貨發票會自動扣除這筆預收，只開差額）')) return;
+  $b.prop('disabled',true);
+  $.post(API+'?action=vch_prepay_invoice',{csrf:CSRF,voucher_id:id},function(r){
+    if(!r.ok){ toast(esc(r.error||'建立失敗'),true); $b.prop('disabled',false); return; }
+    toast(esc(r.message||'已建立預收發票草稿')); loadList();
+  },'json').fail(function(x){ failMsg(x,'建立失敗'); $b.prop('disabled',false); });
+});
 $(document).on('click','.v-open',function(){
   var id=$(this).data('id');
   $.post(API+'?action=vch_get',{voucher_id:id},function(r){
