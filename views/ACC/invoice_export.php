@@ -1065,10 +1065,11 @@ $('#btnInvMark').on('click',function(){
   },'json').fail(function(){ $b.prop('disabled',false); toast('標記失敗', true); });
 });
 
-/* 列表上的發票號碼／開立日期欄位按 Enter 不做任何事（共用規則會把 Enter 當成觸發主要按鈕，誤跳到下載） */
+/* 列表上的發票號碼欄位按 Enter＝自動回填（等同離開欄位，走下方 blur 的檢查與存檔）；
+   同時擋掉共用規則把 Enter 當成觸發主要按鈕（會誤跳到下載） */
 document.addEventListener('keydown',function(e){
   if(e.key!=='Enter') return;
-  var t=e.target; if(t && t.classList && (t.classList.contains('no-in'))){ e.preventDefault(); e.stopPropagation(); }
+  var t=e.target; if(t && t.classList && (t.classList.contains('no-in'))){ e.preventDefault(); e.stopPropagation(); t.blur(); }
 },true);
 
 /* ══ 發票附件 ══ */
