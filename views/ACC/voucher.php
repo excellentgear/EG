@@ -120,8 +120,9 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
           <input type="text" id="mKw" placeholder="客戶ID／客戶名稱／訂單編號／料號／客戶單號（可空白分隔多個關鍵字）" style="width:420px;" autocomplete="off">
           <button id="btnMSearch" class="btn-warm"><i class="fa fa-search"></i> 搜尋</button>
           <span id="mHit" style="color:#8a6d45;font-size:12.5px;"></span></div>
-        <div class="a-wrap" style="max-height:260px;overflow:auto;"><table class="a-t"><thead><tr><th>客戶</th><th>訂單編號</th><th>客戶單號</th><th>料號</th><th>數量</th><th>訂單日</th><th>已預收</th><th>客戶溢繳</th><th></th></tr></thead>
-          <tbody id="mBody"><tr><td colspan="9" style="padding:14px;color:#8a6d45;">輸入關鍵字搜尋訂單</td></tr></tbody></table></div>
+        <div class="a-wrap" style="max-height:260px;overflow:auto;"><table class="a-t"><thead><tr><th><input type="checkbox" id="mAll" title="全選（同一客戶才能併成一張）" data-eg-skip></th><th>客戶</th><th>訂單編號</th><th>客戶單號</th><th>料號</th><th>數量</th><th>訂單日</th><th>已預收</th><th>客戶溢繳</th><th></th></tr></thead>
+          <tbody id="mBody"><tr><td colspan="10" style="padding:14px;color:#8a6d45;">輸入關鍵字搜尋訂單</td></tr></tbody></table></div>
+        <div style="margin-top:6px;"><button class="btn-mini" id="btnMUse" type="button" disabled>併成一張傳票開立（已勾 0 筆）</button> <span style="color:#8a6d45;font-size:12px;">可勾選多張同一客戶的訂單，各自填預收金額，合開一張傳票</span></div>
         <div id="mPicked" class="info" style="display:none;margin-top:6px;"></div>
       </div>
       <div id="mFreeParty" class="a-bar" style="display:none;"><label>對象（選填）</label><input type="text" id="mParty" maxlength="60" style="width:260px;" placeholder="客戶／廠商名稱（可空白）" autocomplete="off"></div>
@@ -276,7 +277,7 @@ $('.tab-btn').on('click',function(){
 
 
 /* ── 訂單預收／無單據 ── */
-var M_ORDER=null, M_LINES=[];
+var M_ORDERS=[], M_LINES=[];
 function mKind(){ return $('input[name=mKind]:checked').val(); }
 function mDefaultLines(){
   if(mKind()==='order') M_LINES=[{code:'1102000',side:'D',amount:'',memo:''},{code:'2251000',side:'C',amount:'',memo:''}];
@@ -300,39 +301,69 @@ function mRender(){
   var bad=M_LINES.some(function(l){ return !mAcctName(l.code) || !(mNum(l.amount)>0); });
   var ok=d>0 && Math.abs(d-c)<0.009 && !bad;
   $('#mBal').html(Math.abs(d-c)<0.009&&d>0?'<span style="color:#5C7A2E;">✓ 平衡</span>':'<span style="color:#DD5138;">借貸不平衡或未填金額</span>');
-  var needOrder=(mKind()==='order'&&!M_ORDER);
+  var needOrder=(mKind()==='order'&&!M_ORDERS.length);
   $('#btnMCreate').prop('disabled', !ok||needOrder);
   $('#mErr').text(needOrder?'請先選定訂單':'');
 }
 function mSwitch(){
   var o=(mKind()==='order');
-  $('#mOrderPick').toggle(o); $('#mFreeParty').toggle(!o); $('#mForm').toggle(!o||!!M_ORDER);
+  $('#mOrderPick').toggle(o); $('#mFreeParty').toggle(!o); $('#mForm').toggle(!o||!!M_ORDERS.length);
   mDefaultLines(); mRender();
 }
-$(document).on('change','input[name=mKind]',function(){ M_ORDER=null; $('#mPicked').hide(); mSwitch(); });
+$(document).on('change','input[name=mKind]',function(){ M_ORDERS=[]; $('#mPicked').hide(); mSwitch(); });
 function mSearch(){
-  var kw=$.trim($('#mKw').val()); if(!kw){ $('#mBody').html('<tr><td colspan="9" style="padding:14px;color:#8a6d45;">輸入關鍵字搜尋訂單</td></tr>'); return; }
+  var kw=$.trim($('#mKw').val()); if(!kw){ $('#mBody').html('<tr><td colspan="10" style="padding:14px;color:#8a6d45;">輸入關鍵字搜尋訂單</td></tr>'); return; }
   $.post(API+'?action=vch_order_search',{kw:kw},function(r){
     if(!r.ok){ toast(esc(r.error||'查詢失敗'),true); return; }
     window.M_ROWS=r.rows;
-    var h=r.rows.length?'':'<tr><td colspan="9" style="padding:14px;color:#8a6d45;">找不到符合的訂單</td></tr>';
+    var h=r.rows.length?'':'<tr><td colspan="10" style="padding:14px;color:#8a6d45;">找不到符合的訂單</td></tr>';
     r.rows.forEach(function(o,i){
-      h+='<tr><td class="l">'+esc(o.client_display)+' <span class="lk">'+esc(o.customer_id||o.Client_name_ID||'')+'</span></td><td>'+esc(o.Order_oo)+'</td><td>'+esc(o.c_order)+'</td><td class="l">'+esc(o.d_id)+'</td>'
+      h+='<tr><td><input type="checkbox" class="m-chk" data-i="'+i+'" data-eg-skip></td><td class="l">'+esc(o.client_display)+' <span class="lk">'+esc(o.customer_id||o.Client_name_ID||'')+'</span></td><td>'+esc(o.Order_oo)+'</td><td>'+esc(o.c_order)+'</td><td class="l">'+esc(o.d_id)+'</td>'
         +'<td class="r">'+nf(o.Qty)+'</td><td>'+dd(o.order_date)+'</td><td class="r">'+(+o.prepaid?'<b style="color:#5C7A2E;">'+nf(o.prepaid)+'</b>':'')+'</td>'
         +'<td class="r">'+(+o.overpaid?'<b style="color:#B9793C;">'+nf(o.overpaid)+'</b>':'')+'</td><td><button class="btn-mini m-pick" data-i="'+i+'">選取</button></td></tr>';
     });
+    $('#mAll').prop('checked',false); mChkCount();
     $('#mBody').html(h); $('#mHit').text(r.rows.length>=60?'僅列前 60 筆，請加關鍵字縮小':'共 '+r.rows.length+' 筆');
   },'json').fail(function(x){ failMsg(x,'查詢失敗'); });
 }
 $('#btnMSearch').on('click',mSearch);
 $('#mKw').on('keydown',function(e){ if(e.which===13){ e.preventDefault(); mSearch(); } });
-$(document).on('click','.m-pick',function(){
-  var o=window.M_ROWS[+$(this).data('i')]; M_ORDER=o;
-  $('#mPicked').show().html('已選訂單：<b>'+esc(o.Order_oo)+'</b>　客戶單號 <b>'+esc(o.c_order||'—')+'</b>　客戶 <b>'+esc(o.client_display)+'</b>　料號 '+esc(o.d_id)
-    +(+o.prepaid?'　<span style="color:#5C7A2E;">已預收 '+nf(o.prepaid)+'</span>':'')+(+o.overpaid?'　<span style="color:#B9793C;">客戶尚有溢繳款 '+nf(o.overpaid)+'（可考慮沖用）</span>':''));
-  $('#mNote').val(('訂單 '+o.Order_oo+' 客戶單號 '+(o.c_order||'—')+' '+o.client_display).slice(0,300));
-  $('#mForm').show(); mRender();
-});
+function mChkCount(){ var n=$('.m-chk:checked').length; $('#btnMUse').prop('disabled',!n).text('併成一張傳票開立（已勾 '+n+' 筆）'); }
+$(document).on('change','.m-chk',mChkCount);
+$(document).on('change','#mAll',function(){ $('.m-chk').prop('checked',this.checked); mChkCount(); });
+function mCliKey(o){ return String(o.customer_id||o.Client_name_ID||o.client_display||''); }
+function mUseOrders(list){
+  var keys={}; list.forEach(function(o){ keys[mCliKey(o)]=1; });
+  if(Object.keys(keys).length>1){ toast('一張傳票只能包含同一個客戶的訂單，請重新勾選',true); return; }
+  M_ORDERS=list.map(function(o){ return $.extend({},o,{amt:''}); });
+  mPickedRender(); $('#mForm').show(); mBuildOrderLines(); mRender();
+}
+function mPickedRender(){
+  var o0=M_ORDERS[0], h='';
+  if(M_ORDERS.length===1){
+    var o=o0;
+    h='已選訂單：<b>'+esc(o.Order_oo)+'</b>　客戶單號 <b>'+esc(o.c_order||'—')+'</b>　客戶 <b>'+esc(o.client_display)+'</b>　料號 '+esc(o.d_id)
+    +(+o.prepaid?'　<span style="color:#5C7A2E;">已預收 '+nf(o.prepaid)+'</span>':'')+(+o.overpaid?'　<span style="color:#B9793C;">客戶尚有溢繳款 '+nf(o.overpaid)+'（可考慮沖用）</span>':'');
+  } else {
+    h='已選 <b>'+M_ORDERS.length+'</b> 張訂單（客戶 <b>'+esc(o0.client_display)+'</b>），請填各訂單預收金額：<table class="a-t" style="margin-top:4px;width:auto;"><tbody>';
+    M_ORDERS.forEach(function(o,i){ h+='<tr><td>'+esc(o.Order_oo)+'</td><td>'+esc(o.c_order||'—')+'</td><td class="l">'+esc(o.d_id)+'</td><td>'+(+o.prepaid?'已預收 '+nf(o.prepaid):'')+'</td>'
+      +'<td><input type="text" class="m-oamt" data-i="'+i+'" value="'+esc(o.amt)+'" placeholder="預收金額" autocomplete="off" data-eg-skip style="width:110px;text-align:right;"></td></tr>'; });
+    h+='</tbody></table>';
+  }
+  $('#mPicked').show().html(h);
+  var note=M_ORDERS.map(function(o){ return o.Order_oo+(o.c_order?'／'+o.c_order:''); }).join('、');
+  $('#mNote').val(('訂單 '+note+' '+o0.client_display).slice(0,300));
+}
+// 多張訂單：借 銀行存款 合計、貸 預收貨款 每張訂單一列（摘要帶訂單號）
+function mBuildOrderLines(){
+  if(M_ORDERS.length<2){ mDefaultLines(); return; }
+  var tot=0; M_LINES=[{code:'1102000',side:'D',amount:'',memo:''}];
+  M_ORDERS.forEach(function(o){ var a=mNum(o.amt); tot+=a; M_LINES.push({code:'2251000',side:'C',amount:a?String(a):'',memo:('訂單 '+o.Order_oo+(o.c_order?' '+o.c_order:'')).slice(0,100)}); });
+  M_LINES[0].amount=tot?String(Math.round(tot*100)/100):'';
+}
+$(document).on('click','.m-pick',function(){ mUseOrders([window.M_ROWS[+$(this).data('i')]]); });
+$('#btnMUse').on('click',function(){ var l=[]; $('.m-chk:checked').each(function(){ l.push(window.M_ROWS[+$(this).data('i')]); }); if(l.length) mUseOrders(l); });
+$(document).on('change','.m-oamt',function(){ M_ORDERS[+$(this).data('i')].amt=this.value; mBuildOrderLines(); mRender(); });
 $(document).on('input change','.m-code',function(e){
   var i=+$(this).data('i'); M_LINES[i].code=$.trim(this.value);
   var f=sideOfCode(M_LINES[i].code); if(f) M_LINES[i].side=f;
@@ -352,15 +383,20 @@ function mNoState(){
   var e=no?noCheck(no,$('#mDate').val()):''; $('#mNoErr').text(e||''); return !e&&!!no;
 }
 $('#mNo').on('blur change',mNoState); $('#mDate').on('change',function(){ if($('#mNo').val()) mNoState(); });
+function mOrderAmts(){
+  if(mKind()!=='order') return [];
+  if(M_ORDERS.length===1){ var t=0; M_LINES.forEach(function(l){ if(l.code==='2251000'&&l.side==='C') t+=mNum(l.amount); }); return [{order_id:M_ORDERS[0].Order_id,amount:Math.round(t*100)/100}]; }
+  return M_ORDERS.map(function(o){ return {order_id:o.Order_id,amount:mNum(o.amt)}; });
+}
 $('#btnMCreate').on('click',function(){
   if(!mNoState()){ if(!$('#mNoErr').text()) $('#mNoErr').text('請填 ERP 傳票號碼'); return; }
   var $b=$(this).prop('disabled',true);
-  $.post(API+'?action=vch_create_manual',{csrf:CSRF,kind:mKind(),order_id:M_ORDER?M_ORDER.Order_id:0,party_name:$('#mParty').val(),
+  $.post(API+'?action=vch_create_manual',{csrf:CSRF,kind:mKind(),orders:JSON.stringify(mOrderAmts()),party_name:$('#mParty').val(),
     voucher_date:$('#mDate').val(),voucher_no:$('#mNo').val(),note:$('#mNote').val(),
     lines:JSON.stringify(M_LINES.map(function(l){ return {code:l.code,side:l.side,amount:mNum(l.amount),memo:l.memo}; }))},function(r){
     if(!r.ok){ toast(esc(r.error||'開立失敗'),true); $b.prop('disabled',false); return; }
     toast('已開立傳票 '+esc($('#mNo').val())+'，合計 '+nf(r.total));
-    M_ORDER=null; $('#mPicked').hide(); $('#mNo').val(''); $('#mNote').val(''); if(mKind()==='order'){ $('#mForm').hide(); mSearch(); } mDefaultLines(); mRender();
+    M_ORDERS=[]; $('#mPicked').hide(); mChkCount(); $('#mNo').val(''); $('#mNote').val(''); if(mKind()==='order'){ $('#mForm').hide(); mSearch(); } mDefaultLines(); mRender();
   },'json').fail(function(x){ failMsg(x,'開立失敗'); $b.prop('disabled',false); });
 });
 (function(){ var t=new Date(); $('#mDate').val(t.getFullYear()+'-'+('0'+(t.getMonth()+1)).slice(-2)+'-'+('0'+t.getDate()).slice(-2)); mDefaultLines(); })();

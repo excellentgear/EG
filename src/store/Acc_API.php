@@ -932,7 +932,9 @@ case 'vch_create_manual': {
     if (!acc_csrf_ok($_POST['csrf'] ?? '')) acc_err('CSRF 驗證失敗，請重新整理頁面');
     $lines = json_decode(acc_u8((string)($_POST['lines'] ?? '[]')), true);
     if (!is_array($lines)) acc_err('資料格式錯誤');
-    $r = acc_voucher_create_manual($db, (string)($_POST['kind'] ?? 'free'), (int)($_POST['order_id'] ?? 0), acc_u8(trim((string)($_POST['party_name'] ?? ''))),
+    $oas = json_decode(acc_u8((string)($_POST['orders'] ?? '[]')), true);
+    if (!is_array($oas)) $oas = [];
+    $r = acc_voucher_create_manual($db, (string)($_POST['kind'] ?? 'free'), $oas, acc_u8(trim((string)($_POST['party_name'] ?? ''))),
         trim((string)($_POST['voucher_date'] ?? '')), acc_u8((string)($_POST['voucher_no'] ?? '')), acc_u8((string)($_POST['note'] ?? '')), $lines,
         (string)($_SESSION['userName'] ?? $uid));
     if (!$r['success']) acc_err($r['message']);

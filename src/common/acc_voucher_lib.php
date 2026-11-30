@@ -52,9 +52,14 @@ function acc_voucher_ensure(PDO $db): void
         client_id VARCHAR(30) NULL,
         client_name VARCHAR(60) NULL,
         part_no VARCHAR(60) NULL,
-        UNIQUE KEY uk_v (voucher_id), KEY idx_o (order_id),
+        amount DECIMAL(16,2) NULL COMMENT '此訂單分得的預收金額（一張傳票可含多張訂單）',
+        KEY idx_v (voucher_id), KEY idx_o (order_id),
         CONSTRAINT fk_vorder FOREIGN KEY (voucher_id) REFERENCES acc_voucher(voucher_id) ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='訂單預收傳票對應的訂單'");
+    $vo = []; foreach ($db->query("SHOW COLUMNS FROM acc_voucher_order")->fetchAll(PDO::FETCH_ASSOC) as $c) $vo[$c['Field']] = 1;
+    if (!isset($vo['amount'])) $db->exec("ALTER TABLE acc_voucher_order ADD COLUMN amount DECIMAL(16,2) NULL COMMENT '此訂單分得的預收金額（一張傳票可含多張訂單）'");
+    $ix = $db->query("SHOW INDEX FROM acc_voucher_order WHERE Key_name='uk_v'")->fetch();
+    if ($ix) { try { $db->exec("ALTER TABLE acc_voucher_order ADD KEY idx_v (voucher_id)"); } catch (Throwable $e) {} $db->exec("ALTER TABLE acc_voucher_order DROP INDEX uk_v"); }
     $db->exec("CREATE TABLE IF NOT EXISTS acc_voucher_prepay_use (
         id INT AUTO_INCREMENT PRIMARY KEY,
         voucher_id INT NOT NULL,
@@ -453,8 +458,9 @@ function acc_voucher_get(PDO $db, int $id): ?array
         $snap = json_decode($v['void_items_json'], true);
         return ['voucher' => $v, 'items' => is_array($snap) ? $snap : [], 'lines' => $lines, 'signs' => $signs];
     }
-    $oq = $db->prepare("SELECT * FROM acc_voucher_order WHERE voucher_id=?"); $oq->execute([$id]);
-    $v['order'] = $oq->fetch(PDO::FETCH_ASSOC) ?: null;
+    $oq = $db->prepare("SELECT * FROM acc_voucher_order WHERE voucher_id=? ORDER BY id"); $oq->execute([$id]);
+    $v['orders'] = $oq->fetchAll(PDO::FETCH_ASSOC);
+    $v['order'] = $v['orders'][0] ?? null;
     $q = $db->prepare("SELECT i.*, (SELECT GROUP_CONCAT(DISTINCT inv.invoice_no) FROM acc_invoice_item ii
                                     JOIN acc_invoice inv ON inv.invoice_id=ii.invoice_id AND inv.status<>'void'
                                     WHERE ii.src_type=i.src_type AND ii.src_id=i.src_id) AS invoice_no
@@ -984,9 +990,9 @@ function acc_voucher_prepaid_map(PDO $db, array $orderIds): array
     $ids = array_values(array_filter(array_map('intval', $orderIds)));
     if (!$ids) return [];
     acc_voucher_ensure($db);
-    $q = $db->query("SELECT vo.order_id, SUM(l.amount) amt, COUNT(DISTINCT v.voucher_id) cnt, GROUP_CONCAT(DISTINCT v.voucher_no SEPARATOR '、') nos
+    $q = $db->query("SELECT vo.order_id, SUM(COALESCE(vo.amount, (SELECT SUM(l.amount) FROM acc_voucher_line l WHERE l.voucher_id=v.voucher_id AND l.code='" . ACC_VCH_PREPAY[0] . "' AND l.side='C'))) amt,
+                            COUNT(DISTINCT v.voucher_id) cnt, GROUP_CONCAT(DISTINCT v.voucher_no SEPARATOR '、') nos
                      FROM acc_voucher_order vo JOIN acc_voucher v ON v.voucher_id=vo.voucher_id AND v.status='open'
-                     JOIN acc_voucher_line l ON l.voucher_id=v.voucher_id AND l.code='" . ACC_VCH_PREPAY[0] . "' AND l.side='C'
                      WHERE vo.order_id IN (" . implode(',', $ids) . ") GROUP BY vo.order_id");
     $m = [];
     foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $m[(int)$r['order_id']] = ['amount' => (float)$r['amt'], 'cnt' => (int)$r['cnt'], 'nos' => (string)$r['nos']];
@@ -1027,7 +1033,7 @@ function acc_vch_clean_lines(PDO $db, array $lines): array
 }
 
 /** 開立訂單預收（kind=order）或無單據（kind=free）傳票 */
-function acc_voucher_create_manual(PDO $db, string $kind, int $orderId, string $partyName, string $date, ?string $no, string $note, array $lines, string $userName): array
+function acc_voucher_create_manual(PDO $db, string $kind, array $orderAmts, string $partyName, string $date, ?string $no, string $note, array $lines, string $userName): array
 {
     acc_voucher_ensure($db);
     acc_vch_account_upsert($db, ACC_VCH_PREPAY[0], ACC_VCH_PREPAY[1]);   // DDL／寫入放在交易外
@@ -1044,18 +1050,28 @@ function acc_voucher_create_manual(PDO $db, string $kind, int $orderId, string $
     if ($err) return ['success' => false, 'message' => $err];
     [$dSum, $cSum] = acc_vch_lines_balance($cl);
     if (abs($dSum - $cSum) > 0.009) return ['success' => false, 'message' => '借貸不平衡：借方 ' . number_format($dSum, 2) . '、貸方 ' . number_format($cSum, 2)];
-    $ord = null; $partyId = null;
+    $ords = []; $partyId = null; $oAmt = [];
     if ($kind === 'order') {
+        foreach ($orderAmts as $oa) { $oid = (int)($oa['order_id'] ?? 0); if ($oid > 0) $oAmt[$oid] = round((float)($oa['amount'] ?? 0), 2); }
+        if (!$oAmt) return ['success' => false, 'message' => '請先選定訂單'];
         $q = $db->prepare("SELECT ot.Order_id, ot.Order_oo, ot.d_id, COALESCE(ot.C_order,'') c_order, ot.Client_name, ot.Client_name_ID,
                                   COALESCE(cl.customer, ot.Client_name) cname, cl.customer_id
                            FROM order_track ot LEFT JOIN customer_list cl ON cl.customer_id=ot.Client_name_ID WHERE ot.Order_id=?");
-        $q->execute([$orderId]);
-        $ord = $q->fetch(PDO::FETCH_ASSOC);
-        if (!$ord) return ['success' => false, 'message' => '請先選定訂單'];
-        $partyName = (string)$ord['cname']; $partyId = $ord['customer_id'] ?: ($ord['Client_name_ID'] ?: null);
-        $hasPre = false;
-        foreach ($cl as $l) if ($l['code'] === ACC_VCH_PREPAY[0] && $l['side'] === 'C') $hasPre = true;
-        if (!$hasPre) return ['success' => false, 'message' => '訂單預收傳票貸方須有 ' . ACC_VCH_PREPAY[0] . ' ' . ACC_VCH_PREPAY[1]];
+        $keys = [];
+        foreach ($oAmt as $oid => $amt) {
+            $q->execute([$oid]); $o = $q->fetch(PDO::FETCH_ASSOC);
+            if (!$o) return ['success' => false, 'message' => '訂單不存在（id ' . $oid . '）'];
+            if (!($amt > 0)) return ['success' => false, 'message' => '訂單 ' . $o['Order_oo'] . ' 的預收金額須大於 0'];
+            $o['pid'] = $o['customer_id'] ?: ($o['Client_name_ID'] ?: null);
+            $keys[(string)($o['pid'] ?: $o['cname'])] = 1;
+            $ords[] = $o;
+        }
+        if (count($keys) > 1) return ['success' => false, 'message' => '一張傳票只能包含同一個客戶的訂單'];
+        $partyName = (string)$ords[0]['cname']; $partyId = $ords[0]['pid'];
+        $preSum = 0.0;
+        foreach ($cl as $l) if ($l['code'] === ACC_VCH_PREPAY[0] && $l['side'] === 'C') $preSum += $l['amount'];
+        if ($preSum <= 0) return ['success' => false, 'message' => '訂單預收傳票貸方須有 ' . ACC_VCH_PREPAY[0] . ' ' . ACC_VCH_PREPAY[1]];
+        if (abs($preSum - array_sum($oAmt)) > 0.009) return ['success' => false, 'message' => '各訂單預收金額合計（' . number_format(array_sum($oAmt), 2) . '）須等於分錄貸方預收貨款（' . number_format($preSum, 2) . '）'];
     }
     try {
         $db->beginTransaction();
@@ -1065,8 +1081,8 @@ function acc_voucher_create_manual(PDO $db, string $kind, int $orderId, string $
         $vid = (int)$db->lastInsertId();
         $ins = $db->prepare("INSERT INTO acc_voucher_line (voucher_id,seq,code,name,side,amount,is_auto,memo) VALUES (?,?,?,?,?,?,0,?)");
         foreach ($cl as $i => $l) $ins->execute([$vid, $i + 1, $l['code'], $l['name'], $l['side'], $l['amount'], $l['memo'] ?: null]);
-        if ($ord) $db->prepare("INSERT INTO acc_voucher_order (voucher_id,order_id,order_no,c_order,client_id,client_name,part_no) VALUES (?,?,?,?,?,?,?)")
-                     ->execute([$vid, $ord['Order_id'], $ord['Order_oo'], $ord['c_order'], $partyId, $partyName, $ord['d_id']]);
+        $oi = $db->prepare("INSERT INTO acc_voucher_order (voucher_id,order_id,order_no,c_order,client_id,client_name,part_no,amount) VALUES (?,?,?,?,?,?,?,?)");
+        foreach ($ords as $o) $oi->execute([$vid, $o['Order_id'], $o['Order_oo'], $o['c_order'], $partyId, $partyName, $o['d_id'], $oAmt[(int)$o['Order_id']]]);
         $db->commit();
     } catch (Throwable $e) {
         if ($db->inTransaction()) $db->rollBack();
