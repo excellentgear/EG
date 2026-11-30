@@ -14,6 +14,7 @@ require_once __DIR__ . '/../../src/common/asdoc_lib.php'; // 已結案檢驗表�
 require_once __DIR__ . '/../../src/common/print_log_lib.php'; // 列印紀錄（ai-rules/23）
 require_once __DIR__ . '/../../src/common/stock_inbound_lib.php'; // 待入庫清單（與庫存管理入庫單共用，2026-11-17）
 require_once __DIR__ . '/../../src/common/position_history_lib.php'; // 圖章部門/職稱依業務日期回推（ai-rules/22）
+require_once __DIR__ . '/../../src/common/nationality_lib.php'; // 介面語系：越南籍員工以越南文為主（2026-11-30）
 
 ini_set('display_errors', 1);
 error_reporting(E_ALL);
@@ -41,7 +42,8 @@ $user_id = trim($_SESSION['user_id'] ?? $_SESSION['id'] ?? '');
 
 // 取得使用者中文名
 $user_cname = trim($_SESSION['user_cname'] ?? $_SESSION['userName'] ?? '');
-if ($user_id && $user_cname === '') {
+// 一律以資料庫 user.user_cname 為準：session 的 userName 其實是登入帳號（如「501」），直接當姓名會把帳號寫進包裝人員／檢驗人員
+if ($user_id) {
     try {
         $stmt_u = $pdo->prepare("SELECT user_cname FROM user WHERE id = ? LIMIT 1");
         $stmt_u->execute([$user_id]);
@@ -364,6 +366,13 @@ try {
     if ($rn) $PK_ROLE_LABEL = implode('、', $rn);
     elseif ($PK_CAN_ADMIN) $PK_ROLE_LABEL = '管理者';
 } catch (Throwable $e) {}
+// 新增的三個功能碼（2026-11-19）：調整待包裝順序／印標籤＝有權限才可（管理員、或完全沒被指派本頁角色者維持原本全開；
+// 既有角色已一次補上這兩個功能碼，所以現有使用者行為不變，管理員之後可在「角色與功能設定」取消勾選）
+// 唯讀＝限制型功能碼：勾了就不能暫存／完成包裝／調整順序與緊急性（管理員不受限）
+$pkHasRole = !empty($rn);
+$PK_READONLY = !$PK_CAN_ADMIN && rf_has_feature($pk_features, 'pk_readonly');
+$PK_CAN_REORDER = !$PK_READONLY && ($PK_CAN_ADMIN || !$pkHasRole || rf_has_feature($pk_features, 'pk_reorder'));
+$PK_CAN_LABEL = $PK_CAN_ADMIN || !$pkHasRole || rf_has_feature($pk_features, 'pk_label');
 
 // =============================================================================
 // 後端 API
@@ -372,6 +381,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     header('Content-Type: application/json');
     try {
         $action = $_POST['action'];
+        // 唯讀角色／無權限的後端擋下（鐵律8：不能只靠前端藏按鈕）
+        if ($PK_READONLY && in_array($action, ['save_result', 'set_priority', 'save_sort', 'save_template', 'save_custom_items', 'copy_template_to_custom', 'delete_custom'], true)) {
+            echo json_encode(['success' => false, 'message' => '你的角色為唯讀，無法執行此操作']); exit;
+        }
+        if ($action === 'save_sort' && !$PK_CAN_REORDER) { echo json_encode(['success' => false, 'message' => '沒有調整待包裝順序的權限']); exit; }
+        if ($action === 'get_label_data' && !$PK_CAN_LABEL) { echo json_encode(['success' => false, 'message' => '沒有列印標籤的權限']); exit; }
 
         // 1. 取得所有製程編號（供多選設定）
         if ($action === 'list_processes') {
@@ -645,8 +660,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 }
             }
 
+            // 這張BOM其他批次的包裝檢驗（分批包裝）：排除正在編輯的這一筆（暫存續編的那筆／解鎖修改的那筆）
+            $excludeId = intval($_POST['exclude_id'] ?? 0);
+            if (!$excludeId && $draft) $excludeId = (int)$draft['packing_inspection_id'];
+            $pb = $pdo->prepare("SELECT packing_inspection_id, inspection_date, order_qty, status
+                                 FROM qc_packing_inspection
+                                 WHERE bom = ? AND packing_inspection_id <> ?
+                                 ORDER BY inspection_date ASC, packing_inspection_id ASC");
+            $pb->execute([$bom, $excludeId]);
+            $prevBatches = $pb->fetchAll(PDO::FETCH_ASSOC);
+
             echo json_encode(['success' => true, 'items' => $items, 'source' => $source, 'd_id' => $dId,
-                'bom_total_qty' => $bomTotalQty, 'good_qty' => $goodQty, 'order_bind' => $orderBind, 'draft' => $draft]);
+                'bom_total_qty' => $bomTotalQty, 'good_qty' => $goodQty, 'order_bind' => $orderBind, 'draft' => $draft,
+                'prev_batches' => $prevBatches]);
             exit;
         }
 
@@ -752,6 +778,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $okQty = $orderQty - $ngQty;
             if ($okQty < 0) throw new Exception('NG數量不可大於數量');
 
+            // 有填「?號」的容器來源不可為客供（前端已擋一次，這裡同規則再處理一次＝鐵律8）；入庫容器一律不可客供
+            if (is_array($packagingData)) {
+                foreach (['rows' => false, 'stock_rows' => true] as $pk => $isStock) {
+                    if (!is_array($packagingData[$pk] ?? null)) continue;
+                    foreach ($packagingData[$pk] as $i => $pr) {
+                        if (!is_array($pr)) continue;
+                        if (($pr['owner'] ?? '') === 'customer' && ($isStock || trim((string)($pr['no'] ?? '')) !== '')) {
+                            $packagingData[$pk][$i]['owner'] = 'internal';
+                        }
+                    }
+                }
+            }
+            // 紙箱且來源不是「回收紙箱」→ ? 號必填（僅結案當下擋；前端已擋一次）
+            if ($complete && is_array($packagingData)) {
+                foreach (['rows', 'stock_rows'] as $pk) {
+                    if (!is_array($packagingData[$pk] ?? null)) continue;
+                    foreach ($packagingData[$pk] as $pr) {
+                        if (is_array($pr) && ($pr['type'] ?? '') === '紙箱' && ($pr['owner'] ?? '') !== 'recycle' && trim((string)($pr['no'] ?? '')) === '') {
+                            throw new Exception('容器為紙箱且來源不是「回收紙箱」時，? 號為必填');
+                        }
+                    }
+                }
+            }
             // 容器數量必填（僅結案當下擋，暫存不受限制；前端 checkContainerQty() 已擋一次，
             // 這裡同規則再擋一次＝鐵律8，避免繞過前端直打 API 存進沒有數量的容器就結案）
             if ($complete) {
@@ -794,8 +843,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             // 使用者拍板：兩者合計才是這一批真正的NG總數，不是只看外觀檢驗這一段。
             $ngReturnMaterial = intval((is_array($packagingData) ? ($packagingData['ng_return_material'] ?? 0) : 0));
             $ngProcessDefect = intval((is_array($packagingData) ? ($packagingData['ng_process_defect'] ?? 0) : 0));
-            $preKnownNg = ($bomTotalQty !== null) ? max(0, $bomTotalQty - $orderQty) : 0;
+            // 本次檢驗數(orderQty)可小於整張BOM良品數（分批包裝），已知NG一律用「BOM總數－BOM良品總數(扣報廢)」算
+            $goodTotal = $bomTotalQty;
+            if ($bomTotalQty !== null) {
+                try {
+                    $gsn = (int)$pdo->query("SELECT bom_sn FROM bom_ing WHERE bom_ing_fid=" . (int)$bomIngFid)->fetchColumn();
+                    $goodTotal = max(0, $bomTotalQty - qab_bom_scrap_qty($pdo, (string)$bi['bom'], $gsn));
+                } catch (Throwable $e) { $goodTotal = $bomTotalQty; }
+            }
+            $preKnownNg = ($bomTotalQty !== null) ? max(0, $bomTotalQty - $goodTotal) : 0;
             $realNgTotal = $preKnownNg + $ngQty;
+
+            // 整張BOM所有包裝檢驗數加總不可大於BOM良品總數（前端已擋一次，這裡同規則再擋＝鐵律8）
+            if ($goodTotal !== null) {
+                $selfId = intval($_POST['packing_inspection_id'] ?? 0);
+                $sq = $pdo->prepare("SELECT COALESCE(SUM(order_qty),0) FROM qc_packing_inspection
+                                     WHERE bom = ? AND packing_inspection_id <> ?
+                                       AND NOT (bom_ing_fid = ? AND status = 'open')");
+                $sq->execute([$bi['bom'], $selfId, $bomIngFid]);
+                $prevSum = (int)$sq->fetchColumn();
+                if ($prevSum + $orderQty > $goodTotal) {
+                    throw new Exception('本次檢驗數 ' . $orderQty . ' ＋ 本BOM已包裝檢驗 ' . $prevSum . ' 超過BOM總良品數 ' . $goodTotal . '，本次最多只能填 ' . max(0, $goodTotal - $prevSum));
+                }
+            }
             if ($ngReturnMaterial + $ngProcessDefect > $realNgTotal) {
                 throw new Exception('來料不良退回數 + 加工不良數 不可大於 NG總數(' . $realNgTotal . ')');
             }
@@ -806,7 +876,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             if ($judgementIn !== '') {
                 $judgement = $judgementIn;
             } else {
-                $judgement = ($bomTotalQty !== null && $okQty === $bomTotalQty) ? 'PASS' : 'PENDING';
+                $judgement = ($bomTotalQty !== null && ($prevSum + $okQty) === $bomTotalQty) ? 'PASS' : 'PENDING';
             }
 
             // 找出這個 bom_ing_fid 目前是否已有紀錄可以續編（explicit id 優先，否則找暫存中的那一列）
@@ -825,7 +895,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             }
 
             // 管理員補登：需要補登權限；只用來「新建缺漏的舊紀錄」，已存在任何紀錄(暫存或結案)一律
-            // 改請到已結案清單解鎖修改，不重複補一筆——避免同一個製程冒出兩筆包裝紀錄講不同的事實
+            // 改請到已包裝清單解鎖修改，不重複補一筆——避免同一個製程冒出兩筆包裝紀錄講不同的事實
             $recordDate = null; // null=沿用既有值或今天
             $packerName = $user_cname;
             $packerId = null;
@@ -839,9 +909,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             if ($isBackfill) {
                 if (!$PK_CAN_BACKFILL) throw new Exception('無補登權限，請洽管理員於「角色與功能設定」授權');
                 if (!$cur) {
-                    $chkAny = $pdo->prepare("SELECT COUNT(*) FROM qc_packing_inspection WHERE bom_ing_fid = ?");
+                    // 已有紀錄時：只有「全部都已結案、且累計包裝數量還沒到 BOM 總數」才可再補登下一批（分批包裝）
+                    $chkAny = $pdo->prepare("SELECT COUNT(*) AS n, COALESCE(SUM(order_qty),0) AS packed, SUM(status = 'open') AS opens FROM qc_packing_inspection WHERE bom_ing_fid = ?");
                     $chkAny->execute([$bomIngFid]);
-                    if ((int)$chkAny->fetchColumn() > 0) throw new Exception('此製程已有包裝紀錄，請至已結案清單解鎖後修改，不要重複補登');
+                    $ca = $chkAny->fetch(PDO::FETCH_ASSOC);
+                    if ((int)$ca['n'] > 0) {
+                        $bt = $pdo->prepare("SELECT sqty FROM bom WHERE bom = ? LIMIT 1");
+                        $bt->execute([$bi['bom']]);
+                        $bomTotalChk = (int)$bt->fetchColumn();
+                        if ((int)$ca['opens'] > 0 || (int)$ca['packed'] >= $bomTotalChk) {
+                            throw new Exception('此製程已有包裝紀錄且已包裝完（或尚有暫存中的紀錄），請至已包裝清單解鎖後修改，不要重複補登');
+                        }
+                    }
                 }
                 $procNos = get_packing_process_nos($pdo);
                 if (!in_array((int)$bi['process_no'], $procNos, true)) throw new Exception('此製程不是目前設定的包裝製程，無法補登');
@@ -910,12 +989,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             // 已結案紀錄要改：僅管理員可操作，且要輸入操作確認密碼才算解鎖（鐵律8：不可只靠前端擋）
             $needPasswordNote = false;
             if ($cur && $cur['status'] === 'closed') {
-                if (!$PK_CAN_UNLOCK) throw new Exception('此紀錄已結案鎖定，需管理員權限才能修改');
+                $pkIsOwner = ((int)($cur['closed_by'] ?? 0) === $pk_uid || (int)($cur['backfill_by'] ?? 0) === $pk_uid);
                 $pw = (string)($_POST['confirm_password'] ?? '');
-                if ($pw === '') throw new Exception('此紀錄已結案鎖定，請輸入操作確認密碼才能修改');
-                $vr = eg_confirm_password_verify_scoped($pdo, $pk_uid, $pw, 'pk_edit_closed');
-                if (empty($vr['ok'])) throw new Exception($vr['msg']);
+                if ($PK_CAN_UNLOCK) {
+                    if ($pw === '') throw new Exception('此紀錄已包裝完成鎖定，請輸入操作確認密碼才能修改');
+                    $vr = eg_confirm_password_verify_scoped($pdo, $pk_uid, $pw, 'pk_edit_closed');
+                    if (empty($vr['ok'])) throw new Exception($vr['msg']);
+                    $pkUnlockWho = '管理員解鎖修改：';
+                } elseif ($pkIsOwner && !$PK_READONLY) {
+                    // 建立者本人：輸入自己的登入密碼即可修改自己建立的單據
+                    if ($pw === '') throw new Exception('此紀錄已包裝完成鎖定，請輸入你的登入密碼才能修改');
+                    $vr = eg_verify_own_password($pdo, $pk_uid, $pw);
+                    if (empty($vr['ok'])) throw new Exception($vr['msg']);
+                    $pkUnlockWho = '建立者本人解鎖修改：';
+                } else {
+                    throw new Exception('此紀錄已包裝完成鎖定，只有建立者本人或管理員可以修改');
+                }
                 $needPasswordNote = true;
+            }
+
+            // 已有入庫紀錄：實際入庫數量不可變更（本次檢驗數、直接出貨數量仍可改，但改完入庫數量必須維持原值）
+            if ($cur && $cur['status'] === 'closed') {
+                try {
+                    si_ensure_schema($pdo);
+                    $rcv = $pdo->prepare("SELECT COALESCE(SUM(qty),0) FROM stock_inbound_receipt WHERE packing_inspection_id = ?");
+                    $rcv->execute([(int)$cur['packing_inspection_id']]);
+                    if ((int)$rcv->fetchColumn() > 0 && (int)$warehouseQty !== (int)$cur['warehouse_qty']) {
+                        throw new Exception('此紀錄已做過成品入庫，實際入庫數量不可變更（目前 ' . (int)$cur['warehouse_qty'] . '）。請調整本次檢驗數／直接出貨數量，使入庫數量維持不變');
+                    }
+                } catch (PDOException $e) { /* 查不到入庫資料表就當作沒有入庫 */ }
             }
 
             $insDate = $recordDate !== null ? $recordDate : ($cur ? $cur['inspection_date'] : date('Y-m-d'));
@@ -955,7 +1057,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 if ($complete) $params[] = $now;
                 $params[] = $packNo;
                 $params[] = $pk_uid;
-                if ($needPasswordNote) $params[] = ('管理員解鎖修改：' . $user_cname . ' ' . date('Y-m-d H:i'));
+                if ($needPasswordNote) $params[] = (($pkUnlockWho ?? '解鎖修改：') . $user_cname . ' ' . date('Y-m-d H:i'));
                 $params[] = $pkgId;
                 $pdo->prepare($sql)->execute($params);
             } else {
@@ -992,6 +1094,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 
         // 7. 設定手動緊急性
         if ($action === 'set_priority') {
+            if (!$PK_CAN_REORDER) { echo json_encode(['success' => false, 'message' => '沒有調整緊急性／順序的權限']); exit; }
             $fid = (int)$_POST['bom_ing_fid'];
             $pri = $_POST['priority_type'] ?? '';
             // 'E'特急 / 'U'急件 / 'N'明確設為一般（'N' 用來壓過訂單繼承的急件等級）
@@ -1046,14 +1149,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                         bi.bom_ing_fid, bi.bom, bi.process_no, bi.sqty,
                         pn.ProcessName, b.d_id, b.sqty AS bom_total_qty, b.Client_Name,
                         COALESCE(d.D_Setting_Id, b.d_id) AS part_no, d.Revision,
-                        COALESCE(b.Delivery_date, ol.Delivery_date) AS delivery_date
+                        COALESCE(b.Delivery_date, ol.Delivery_date) AS delivery_date,
+                        (SELECT COALESCE(SUM(q2.order_qty),0) FROM qc_packing_inspection q2 WHERE q2.bom_ing_fid = bi.bom_ing_fid) AS packed_qty
                     FROM bom_ing bi
                     JOIN bom b               ON bi.bom = b.bom
                     LEFT JOIN order_list ol  ON b.o_order_id = ol.Order_id
                     LEFT JOIN process_no pn  ON bi.process_no = pn.ProcessNo
                     LEFT JOIN d_setting d    ON b.d_setting_id = d.d_id
                     WHERE bi.process_no IN ($inQuery)
-                      AND NOT EXISTS (SELECT 1 FROM qc_packing_inspection qpi WHERE qpi.bom_ing_fid = bi.bom_ing_fid)";
+                      AND (
+                            NOT EXISTS (SELECT 1 FROM qc_packing_inspection qpi WHERE qpi.bom_ing_fid = bi.bom_ing_fid)
+                            OR (
+                                -- 分批包裝：已有結案批次但總數還沒包完（沒有暫存中的那筆）→ 可繼續補登下一批
+                                NOT EXISTS (SELECT 1 FROM qc_packing_inspection qo WHERE qo.bom_ing_fid = bi.bom_ing_fid AND qo.status = 'open')
+                                AND (SELECT COALESCE(SUM(q3.order_qty),0) FROM qc_packing_inspection q3 WHERE q3.bom_ing_fid = bi.bom_ing_fid) < b.sqty
+                            )
+                          )";
             $params = $procNos;
             if ($kw !== '') {
                 $sql .= " AND (bi.bom LIKE ? OR b.d_id LIKE ? OR b.Client_Name LIKE ? OR d.D_Setting_Id LIKE ?)";
@@ -1091,7 +1202,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             exit;
         }
 
-        // 10. 已結案清單（分頁＋篩選：BOM／料號合併成單一關鍵字欄位，日期區間預設本月，不限定年份）
+        // 10. 已包裝清單（分頁＋篩選：BOM／料號合併成單一關鍵字欄位，日期區間預設本月，不限定年份）
         if ($action === 'list_closed') {
             $kwFilter = trim($_POST['kw'] ?? '');
             $dateFrom = trim($_POST['date_from'] ?? '');
@@ -1137,7 +1248,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                            qpi.inspection_date, qpi.order_qty, qpi.bom_total_qty, qpi.ok_qty, qpi.ng_qty, qpi.judgement,
                            qpi.ship_now_qty, qpi.warehouse_qty, qpi.is_full_shipment, qpi.storage_method,
                            qpi.packer, qpi.inspector, qpi.is_backfill, qpi.closed_by, qpi.closed_at, qpi.remark,
-                           uc.user_cname AS closed_by_name
+                           uc.user_cname AS closed_by_name,
+                           (SELECT COUNT(*) FROM print_log pl WHERE (pl.ref_table = 'qc_packing_inspection' AND pl.ref_id = CAST(qpi.packing_inspection_id AS CHAR) COLLATE utf8mb4_general_ci)
+                                OR (pl.source = 'packing_label' AND pl.doc_name LIKE CONCAT('包裝標籤 ', CONVERT(qpi.bom USING utf8mb4) COLLATE utf8mb4_general_ci, '（%'))) AS print_cnt,
+                           (qpi.closed_by = {$pk_uid} OR qpi.backfill_by = {$pk_uid}) AS is_mine
                     FROM qc_packing_inspection qpi
                     LEFT JOIN `user` uc ON uc.id = qpi.closed_by
                     WHERE $whereSql
@@ -1149,7 +1263,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             exit;
         }
 
-        // 10a. 已結案清單：不分頁，全部符合條件的資料（列印用，鐵律「要看過全部資料才能算出結果」）
+        // 10a. 已包裝清單：不分頁，全部符合條件的資料（列印用，鐵律「要看過全部資料才能算出結果」）
         if ($action === 'list_closed_all') {
             $kwFilter = trim($_POST['kw'] ?? '');
             $dateFrom = trim($_POST['date_from'] ?? '');
@@ -1201,7 +1315,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $hdr->execute([(int)$row['bom_ing_fid']]);
             $row['header'] = $hdr->fetch(PDO::FETCH_ASSOC) ?: null;
 
-            echo json_encode(['success' => true, 'row' => $row, 'can_edit' => (bool)$PK_CAN_UNLOCK]);
+            $rcvQty = 0;
+            try {
+                si_ensure_schema($pdo);
+                $rq2 = $pdo->prepare("SELECT COALESCE(SUM(qty),0) FROM stock_inbound_receipt WHERE packing_inspection_id = ?");
+                $rq2->execute([(int)$row['packing_inspection_id']]);
+                $rcvQty = (int)$rq2->fetchColumn();
+            } catch (Throwable $e) {}
+            $row['received_qty'] = $rcvQty;
+            $mine = ((int)($row['closed_by'] ?? 0) === $pk_uid || (int)($row['backfill_by'] ?? 0) === $pk_uid);
+            echo json_encode(['success' => true, 'row' => $row, 'can_edit' => (bool)($PK_CAN_UNLOCK || ($mine && !$PK_READONLY))]);
             exit;
         }
 
@@ -1390,9 +1513,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         }
         .pk-row { cursor: pointer; }
         .pk-row:hover td { background-color: #F7FBFF; }
+        .pk-row.pk-draft > td { background-color: #FFF0CC; }
+        .pk-row.pk-draft:hover > td { background-color: #FFE7B0; }
+        .pk-draft-tag { background: #E08A1E; color: #fff; }
         .pk-drag-handle { cursor: grab; color: #c0c0c0; font-size: 14px; }
         .pk-drag-handle:hover { color: #337ab7; }
         .pk-drag-handle:active { cursor: grabbing; }
+        .pk-ro .pkg-remove, .pk-ro .pkg-bl-remove { pointer-events: none; opacity: .3; }
+        .pk-noreorder .pk-drag-handle { visibility: hidden; }
+        .pk-readonly #btn-save-draft, .pk-readonly #btn-save-pkg { display: none !important; }
+        .pk-readonly .pk-pri-select { pointer-events: none; opacity: .6; }
 
         /* 左側緊急色條（細） */
         .pk-row.row-pri-E td:first-child { box-shadow: inset 4px 0 0 #E74C3C; }
@@ -1487,8 +1617,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         /* 分頁（待包裝／已結案） */
         #pk-main-tabs li { cursor:pointer; }
         #pk-main-tabs .badge { background:#F0A24B; }
+        /* 已包裝清單：尚未列印過檢驗表的列用淺暖綠底（2026-11-19） */
+        #cl-list tr.cl-unprinted > td { background:#EAF3DC; }
 
-        /* 已結案清單狀態小籤 */
+        /* 已包裝清單狀態小籤 */
         .pk-status-badge { display:inline-block; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:600; margin-right:6px; }
         .pk-badge-open   { background:#eaf4fd; color:#2980b9; }
         .pk-badge-closed { background:#eafaf1; color:#27ae60; }
@@ -1549,7 +1681,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 
                     <ul class="nav nav-tabs" id="pk-main-tabs" style="margin-bottom:0;">
                         <li class="active" data-tab="pending"><a href="#">待包裝 <span class="badge" id="tab-pending-count"></span></a></li>
-                        <li data-tab="closed"><a href="#">已結案清單</a></li>
+                        <li data-tab="closed"><a href="#">已包裝清單</a></li>
                         <li data-tab="inbound"><a href="#">待入庫 <span class="badge" id="tab-inb-count" style="background:#F0A24B;"></span></a></li>
                     </ul>
 
@@ -1561,7 +1693,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                                         <i class="fa fa-info-circle"></i>
                                         依訂單交期由近到遠排序（<span class="text-danger">逾期排最上面</span>）；可調整急件等級或拖曳
                                         <i class="fa fa-bars"></i> 手把調整順序。點擊任一列開啟包裝檢驗填寫視窗；
-                                        <span class="label label-info">暫存中</span> 表示先前已暫存過、尚未完成包裝。
+                                        <span class="label pk-draft-tag">暫存中</span>（整列淡橘底）表示先前已暫存過、尚未完成包裝。
                                         <span class="pk-count-badge pull-right" id="list-count"></span>
                                     </p>
                                     <div id="list-msg"></div>
@@ -1632,7 +1764,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                                     </div>
                                     <p class="text-muted" style="margin-bottom:10px;">
                                         <i class="fa fa-info-circle"></i> 預設顯示本月資料；篩選 BOM／料號（同一欄，符合任一即列出）不限定年月份。
-                                        已結案紀錄鎖定不可修改，<?= $PK_CAN_UNLOCK ? '管理員可點列表右側「解鎖修改」以操作確認密碼開鎖。' : '如需修改請洽管理員以操作確認密碼開鎖。' ?>
+                                        已包裝完成的紀錄鎖定不可修改，<?= $PK_CAN_UNLOCK ? '管理員可點列表右側「解鎖修改」以操作確認密碼開鎖；' : '' ?>建立者本人可點自己那筆右側的「解鎖修改」，輸入自己的登入密碼後修改。已做過成品入庫的，實際入庫數量不可改，但可改本次檢驗數與直接出貨數量。
                                         「列印已包裝明細」是清單彙總表；每一列右側 <i class="fa fa-print"></i> 或「批次列印檢驗表」印的是正式的包裝自主檢查表（依目前篩選結果逐筆各自列印）。
                                         <span class="pk-count-badge pull-right" id="cl-count"></span>
                                     </p>
@@ -1653,7 +1785,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                                             </tr>
                                         </thead>
                                         <tbody id="cl-list">
-                                            <tr><td colspan="11" class="text-center text-muted">請點「已結案清單」分頁載入</td></tr>
+                                            <tr><td colspan="11" class="text-center text-muted">請點「已包裝清單」分頁載入</td></tr>
                                         </tbody>
                                     </table>
                                     <div class="text-right" id="cl-pager" style="margin-top:8px;"></div>
@@ -1745,11 +1877,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 <div class="row" style="margin-top:6px;">
                     <div class="col-md-3"><strong>製程：</strong><span id="f-proc"></span></div>
                     <div class="col-md-3">
-                        <strong>良品數：</strong>
-                        <input type="number" id="f-order-qty" class="form-control input-sm" readonly
-                            style="display:inline-block;width:100px;background:#F3ECDF;color:#8a6d45;cursor:default;"
-                            title="自動帶入＝BOM總數扣掉已結案配發報廐單號的確認報廐量，反灰不可手改（避免不小心蓋掉報廐扣減）">
-                        <div class="text-muted small" style="margin-top:4px;">原總數：<span id="f-order-qty-total">-</span>（因BOM可能分批送包裝，此為整張BOM的總數，非本次數量）</div>
+                        <strong>本次檢驗數：</strong>
+                        <input type="number" id="f-order-qty" class="form-control input-sm" min="0"
+                            style="display:inline-block;width:100px;"
+                            title="自動帶入＝BOM總良品數扣掉本BOM已包裝檢驗的數量，可自行修改（分批包裝時填本次這一批）">
+                        <div class="text-muted small" style="margin-top:4px;">系統帶入參考：<span id="f-order-qty-suggest">-</span>（BOM總良品數 <span id="f-order-qty-good">-</span>，已包裝 <span id="f-order-qty-prev">0</span>；原總數 <span id="f-order-qty-total">-</span>）</div>
+                        <div class="small text-danger" id="f-order-qty-warn" style="display:none;"></div>
                     </div>
                     <div class="col-md-3"><strong>系統交期：</strong><span id="f-delivery"></span></div>
                     <div class="col-md-3">
@@ -1764,6 +1897,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                             <thead><tr><th>訂單編號</th><th>客戶單號</th><th>客戶</th><th>交期</th><th class="text-right">訂單數量</th><th class="text-right">分配數量</th></tr></thead>
                             <tbody></tbody>
                         </table>
+                        <div id="f-batch-wrap" style="display:none;margin-top:8px;">
+                            <strong>本BOM包裝日期與數量：</strong>
+                            <table class="table table-condensed table-bordered" id="f-batch-table" style="background:#fff;margin:6px 0 0;font-size:12px;">
+                                <thead><tr><th>包裝日期</th><th class="text-right">檢驗數量</th><th>狀態</th></tr></thead>
+                                <tbody></tbody>
+                            </table>
+                        </div>
                     </div>
                 </div>
                 <div class="row" id="f-backfill-fields" style="margin-top:8px;display:none;">
@@ -1905,6 +2045,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                             <input type="number" id="pkg-actual-qty" class="form-control input-sm" style="width:100px;" placeholder="實際數量">
                             <span class="text-muted small">(預設: BOM總數 - NG數)</span>
                         </div>
+                        <div style="margin-top:8px;">
+                            <label>入庫容器與數量：</label>
+                            <div id="pkg-stock-rows"></div>
+                            <button type="button" class="btn btn-default btn-xs" id="btn-add-stock-row"><i class="fa fa-plus"></i> 新增入庫容器</button>
+                            <div id="pkg-stock-hint" class="text-danger small" style="margin-top:4px;"></div>
+                        </div>
                     </div>
                     <div class="well well-sm" style="margin-top:8px;margin-bottom:0;padding:8px;">
                         本次數量（出貨＋入庫）：<strong id="pkg-total-now" style="font-size:1.1em;">0</strong>
@@ -1926,20 +2072,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     </div>
 
     <!-- 包裝標籤列印（70x50mm）：每箱數量自動算張數與餘數 -->
-    <div class="modal fade" id="labelModal" tabindex="-1" role="dialog" style="z-index:10100;"><div class="modal-dialog"><div class="modal-content">
-        <div class="modal-header"><button type="button" class="close" data-dismiss="modal">&times;</button>
+    <div id="labelModal" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;z-index:10100;background:rgba(0,0,0,.4);overflow-y:auto;"><div class="modal-dialog"><div class="modal-content">
+        <div class="modal-header"><button type="button" class="close lb-close">&times;</button>
             <h4 class="modal-title"><i class="fa fa-tag"></i> 列印包裝標籤（70 x 50 mm）</h4></div>
         <div class="modal-body">
             <div class="row">
                 <div class="col-sm-6"><label>總數量（可修改）</label>
                     <input type="number" id="lb-total" class="form-control" min="1" data-eg-skip></div>
-                <div class="col-sm-6"><label>每箱數量（?入）<span class="text-danger">*</span></label>
-                    <input type="number" id="lb-per" class="form-control" min="1" data-eg-skip></div>
             </div>
-            <div id="lb-calc" class="well well-sm" style="margin-top:10px;margin-bottom:0;">請輸入每箱數量</div>
+            <table class="table table-condensed" style="margin:10px 0 0;">
+                <thead><tr><th style="width:50%;">包裝數量</th><th>每箱數量（?入）<small class="text-muted">不填＝此列只有一箱</small></th></tr></thead>
+                <tbody id="lb-rows"></tbody>
+            </table>
+            <div id="lb-calc" class="well well-sm" style="margin-top:10px;margin-bottom:0;">請輸入包裝數量</div>
             <div id="lb-err" class="text-danger small" style="margin-top:6px;"></div>
         </div>
-        <div class="modal-footer"><button type="button" class="btn btn-default" data-dismiss="modal">取消</button>
+        <div class="modal-footer"><button type="button" class="btn btn-default lb-close">取消</button>
             <button type="button" class="btn btn-primary" id="lb-print"><i class="fa fa-print"></i> 列印</button></div>
     </div></div></div>
 
@@ -1953,7 +2101,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     <h4 class="modal-title"><i class="fa fa-history"></i> 補登包裝紀錄（僅限補舊資料用）</h4>
                 </div>
                 <div class="modal-body">
-                    <p class="text-muted">搜尋<strong>尚未有任何包裝紀錄</strong>的 BOM 製程（不限狀態，含已完工／已結案的舊資料）。若該製程已有紀錄，請至「已結案清單」解鎖修改，不要重複補登。</p>
+                    <p class="text-muted">搜尋<strong>尚未有包裝紀錄</strong>、或<strong>已包裝一部分但還沒包完（分批包裝）</strong>的 BOM 製程（不限狀態，含已完工／已結案的舊資料）。已包裝完的請至「已包裝清單」解鎖修改，不要重複補登。</p>
                     <div class="input-group input-group-sm" style="margin-bottom:10px;">
                         <span class="input-group-addon"><i class="fa fa-search"></i></span>
                         <input type="text" id="bf-kw" class="form-control" placeholder="輸入 BOM / 料號 / 客戶關鍵字...">
@@ -2054,19 +2202,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     <li>若本批數量有一部分要<strong>直接出貨</strong>，勾選「直接出貨」並填入本次出貨數量；若還有剩餘數量，需再選擇成品入庫方式。可一併填入「來料不良退回數」「加工不良數」細分NG組成，兩者相加不可大於NG總數（＝原總數與良品數的差額，加上外觀檢驗這次新發現的異常數量）。</li>
                     <li>若「判定結果」不手動勾選，存檔時系統會自動判定：良品數＝BOM總數（全數完成且零NG）才自動判為<strong>合格</strong>，其餘一律列為<strong>待判定</strong>，需人工確認後手動改成合格或不合格。</li>
                     <li>尚未填完可按「<strong>暫存</strong>」，資料會保留、BOM 仍留在待包裝清單（標示「暫存中」），可稍後回來繼續填寫。</li>
-                    <li>填完按「<strong>完成包裝</strong>」即結案：紀錄鎖定不可再修改、BOM 從待包裝清單移除並列入「已結案清單」、同時通知生管可安排出貨。</li>
+                    <li>填完按「<strong>完成包裝</strong>」即結案：紀錄鎖定不可再修改、BOM 從待包裝清單移除並列入「已包裝清單」、同時通知生管可安排出貨。</li>
                 </ol>
                 <p><strong>重要行為 / 常見疑問：</strong></p>
                 <ul>
                     <li>「BOM總數」是整張 BOM 的總數量，因為同一張 BOM 可能分批送到包裝，這裡顯示的不是本次的數量。</li>
                     <li>「訂單綁定交期與數量」列出這張 BOM 目前綁定的訂單資料；若查無綁定，會退回顯示系統交期。</li>
-                    <li>「判定結果」分合格／不合格／待判定三種，擇一：不合格一律要人工手動勾選，系統不會自動判不合格；「已結案清單」上方的卡片可依判定結果快速篩選（全部／合格／不合格／待判定），數字是該篩選條件下符合的筆數。</li>
-                    <li>已結案的紀錄無法直接修改，需由管理員在「已結案清單」點「解鎖修改」並輸入操作確認密碼。</li>
-                    <?php if ($PK_CAN_BACKFILL): ?><li>「補登包裝紀錄」僅能用於<strong>完全沒有包裝紀錄</strong>的舊 BOM，已有紀錄的請改用「已結案清單」解鎖修改。<?= $PK_CAN_BACKFILL_PACKER ? '你目前有權限可指定其他人為包裝人員；管理員可在「包裝製程設定」限制可挑選的部門範圍（含子部門），未設定則全公司在職人員皆可選。' : '你目前只能以自己的身分補登，如需指定他人請洽管理員授權。' ?>由補登建立的紀錄若先按「暫存」，之後不論用點列或已結案清單解鎖再打開，補登日期與包裝人員欄位一樣看得到、改得動，不會消失。</li><?php endif; ?>
-                    <li>「已結案清單」每一列右側 <i class="fa fa-print"></i> 可列印這一筆的正式<strong>包裝自主檢查表</strong>（依該筆紀錄的檢驗日期回推版次，品檢／包裝人員蓋帶日期的圖章，右上角印<strong>單號</strong>）；「批次列印檢驗表」依目前的篩選結果（關鍵字／日期區間／判定卡片）一次逐筆各自開視窗列印，不會合併成一份文件，筆數較多時會先提醒可能出現瀏覽器快顯封鎖。</li>
+                    <li>「判定結果」分合格／不合格／待判定三種，擇一：不合格一律要人工手動勾選，系統不會自動判不合格；「已包裝清單」上方的卡片可依判定結果快速篩選（全部／合格／不合格／待判定），數字是該篩選條件下符合的筆數。</li>
+                    <li>已結案的紀錄無法直接修改，需由管理員在「已包裝清單」點「解鎖修改」並輸入操作確認密碼。</li>
+                    <?php if ($PK_CAN_BACKFILL): ?><li>「補登包裝紀錄」僅能用於<strong>完全沒有包裝紀錄</strong>的舊 BOM，已有紀錄的請改用「已包裝清單」解鎖修改。<?= $PK_CAN_BACKFILL_PACKER ? '你目前有權限可指定其他人為包裝人員；管理員可在「包裝製程設定」限制可挑選的部門範圍（含子部門），未設定則全公司在職人員皆可選。' : '你目前只能以自己的身分補登，如需指定他人請洽管理員授權。' ?>由補登建立的紀錄若先按「暫存」，之後不論用點列或已包裝清單解鎖再打開，補登日期與包裝人員欄位一樣看得到、改得動，不會消失。</li><?php endif; ?>
+                    <li>「已包裝清單」每一列右側 <i class="fa fa-print"></i> 可列印這一筆的正式<strong>包裝自主檢查表</strong>（依該筆紀錄的檢驗日期回推版次，品檢／包裝人員蓋帶日期的圖章，右上角印<strong>單號</strong>）；「批次列印檢驗表」依目前的篩選結果（關鍵字／日期區間／判定卡片）一次逐筆各自開視窗列印，不會合併成一份文件，筆數較多時會先提醒可能出現瀏覽器快顯封鎖。</li>
                     <li><strong>單號</strong>在第一次「完成包裝」結案時自動產生並永久保留，格式為「前綴＋包裝日期（檢驗日期）YYYYMMDD＋同一天的流水號3碼」（預設前綴 PK，例：PK20261005001）；<?= $PK_CAN_ADMIN ? '前綴與流水號位數可在「檢驗表列印設定」調整，' : '' ?><strong>調整編碼原則不會改掉已經產生過的編號，只影響調整之後才結案的新紀錄</strong>。</li>
                 </ul>
-                <p><strong>設定入口：</strong>包裝製程設定／外觀檢驗模板（頁首按鈕）；補登可指定包裝人員的部門範圍在「包裝製程設定」跳窗內（僅管理員看得到）；已結案清單的「檢驗表列印設定」（僅管理員看得到）可改綁列印用的 AS 文件編號（預設綁定 3-SM-01-01）與<strong>單號的前綴／流水號位數</strong>。</p>
+                <p><strong>設定入口：</strong>包裝製程設定／外觀檢驗模板（頁首按鈕）；補登可指定包裝人員的部門範圍在「包裝製程設定」跳窗內（僅管理員看得到）；已包裝清單的「檢驗表列印設定」（僅管理員看得到）可改綁列印用的 AS 文件編號（預設綁定 3-SM-01-01）與<strong>單號的前綴／流水號位數</strong>。</p>
                 <p><strong>權限角色：</strong>一般包裝填寫（暫存/完成包裝、勾選判定結果）與檢驗表列印全體登入者皆可使用；「補登舊資料」與「指定補登包裝人員」「解鎖修改已結案紀錄／角色與功能設定」「設定包裝人員部門範圍」「檢驗表列印設定」由管理員於本頁「角色與功能設定」指派角色，再到人員權限設定指派給人員。</p>
             </div>
         </div></div>
@@ -2159,12 +2307,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 var html = '';
                 res.data.forEach(function (r) {
                     var rev = r.Revision ? ('<span class="rev-badge">版 ' + r.Revision + '</span>') : '';
-                    var draftTag = r.has_draft ? ' <span class="label label-info">暫存中</span>' : '';
-                    html += '<tr class="pk-row ' + rowPriClass(r.eff_priority) + '" data-fid="' + r.bom_ing_fid + '">' +
+                    var draftTag = r.has_draft ? ' <span class="label pk-draft-tag">暫存中</span>' : '';
+                    html += '<tr class="pk-row ' + rowPriClass(r.eff_priority) + (r.has_draft ? ' pk-draft' : '') + '" data-fid="' + r.bom_ing_fid + '">' +
                         '<td class="text-center"><i class="fa fa-bars pk-drag-handle" title="拖曳調整順序"></i></td>' +
                         '<td>' + dueCell(r.delivery_date, r.ship_date) + (r.order_cnt ? ' <span class="text-muted small">(綁定' + r.order_cnt + '張訂單)</span>' : '') + '</td>' +
                         '<td>' +
-                          '<select class="form-control input-sm pk-pri-select" onclick="event.stopPropagation();">' +
+                          '<select class="form-control input-sm pk-pri-select" onclick="event.stopPropagation();"' + (PK_CAN_REORDER ? '' : ' disabled title="需要「調整順序」權限才能更改緊急性"') + '>' +
                             '<option value="" ' + (r.eff_priority !== 'E' && r.eff_priority !== 'U' ? 'selected' : '') + '>一般</option>' +
                             '<option value="U" ' + (r.eff_priority === 'U' ? 'selected' : '') + '>急件</option>' +
                             '<option value="E" ' + (r.eff_priority === 'E' ? 'selected' : '') + '>特急</option>' +
@@ -2196,6 +2344,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         function initSortable() {
             var el = document.getElementById('bom-list');
             if (sortableInstance) { sortableInstance.destroy(); sortableInstance = null; }
+            if (!PK_CAN_REORDER) return;
             sortableInstance = new Sortable(el, {
                 handle: '.pk-drag-handle',
                 animation: 150,
@@ -2235,6 +2384,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         var PK_CAN_BACKFILL = <?= $PK_CAN_BACKFILL ? 'true' : 'false' ?>;
         var PK_CAN_BACKFILL_PACKER = <?= $PK_CAN_BACKFILL_PACKER ? 'true' : 'false' ?>;
         var PK_CAN_ADMIN = <?= $PK_CAN_ADMIN ? 'true' : 'false' ?>;
+        var PK_READONLY = <?= $PK_READONLY ? 'true' : 'false' ?>;
+        var PK_LOCK_ACTUAL = null;   // 已做過成品入庫時，實際入庫數量鎖定為此值（null＝不鎖）
+        var PK_CAN_REORDER = <?= $PK_CAN_REORDER ? 'true' : 'false' ?>;
+        var PK_CAN_LABEL = <?= $PK_CAN_LABEL ? 'true' : 'false' ?>;
+        if (PK_READONLY) document.body.classList.add('pk-readonly');
+        if (!PK_CAN_REORDER) document.body.classList.add('pk-noreorder');
         var PK_CAN_SETTING = <?= $PK_CAN_SETTING ? 'true' : 'false' ?>;
         var PK_CAN_UNLOCK = <?= $PK_CAN_UNLOCK ? 'true' : 'false' ?>;
         var PK_CUR_UID = <?= (int)$user_id ?>;
@@ -2259,8 +2414,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $('#f-proc').text(r.ProcessName || ('製程' + r.process_no));
             $('#f-delivery').text(r.delivery_date || '無');
             var rTotalQty0 = (r.bom_total_qty != null ? r.bom_total_qty : r.sqty) || 0;
-            $('#f-order-qty').val(r.good_qty != null ? r.good_qty : rTotalQty0);
+            currentGoodTotal = r.good_qty != null ? parseFloat(r.good_qty) : rTotalQty0;
+            currentPrevSum = 0;
+            $('#f-order-qty').val(currentGoodTotal);
             $('#f-order-qty-total').text(fmtNum(rTotalQty0));
+            $('#f-batch-wrap').hide(); $('#f-batch-table tbody').empty();
             $('#pk-win-sub').text('- ' + r.bom);
             currentBomTotalQty = (r.bom_total_qty != null) ? parseFloat(r.bom_total_qty) : (r.sqty != null ? parseFloat(r.sqty) : null);
 
@@ -2281,13 +2439,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $('#pkg-ship-now-qty').val('');
             $('#f-storage-wrap').show();
             $('#pkg-rows-container').empty();
+            $('#pkg-stock-rows').empty(); $('#pkg-stock-hint').text('');
             $('#f-confirm-password').val('');
+            PK_LOCK_ACTUAL = null; $('#pkg-actual-qty').prop('readonly', false);
             $('#f-unlock-fields').hide();
             currentIsBackfillRecord = false;
             $('#f-backfill-fields').toggle(mode === 'backfill');
             setFormReadOnly(mode === 'view');
             // 列印標籤：完成包裝（結案）儲存後才顯示，開啟已結案紀錄（檢視／解鎖修改）時才出現
-            $('#btn-print-label').toggle(mode === 'view' || mode === 'editClosed');
+            $('#btn-print-label').toggle(PK_CAN_LABEL && (mode === 'view' || mode === 'editClosed'));
             // 檢驗人員：先套用預設值（一般填寫＝本人／補登＝管理員設定的預設檢驗人員，嚴禁自動變成
             // 正在操作補登的人），若這筆製程已有既有紀錄（暫存續編／已結案解鎖修改）稍後由
             // fillFromRecord() 依既有紀錄覆蓋
@@ -2299,7 +2459,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             }
 
             // 載入外觀檢驗項目（先料號專用、無則預設模板）＋訂單綁定交期＋既有暫存紀錄
-            $.post(API, { action: 'get_form', bom: r.bom, bom_ing_fid: r.bom_ing_fid }, function (res) {
+            $.post(API, { action: 'get_form', bom: r.bom, bom_ing_fid: r.bom_ing_fid, exclude_id: r.edit_id || 0 }, function (res) {
                 if (!res.success) { alert('載入失敗: ' + res.message); return; }
                 currentItems = res.items || [];
                 currentDId = res.d_id || null;
@@ -2308,10 +2468,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 renderAppearance();
                 renderOrderBind(res.order_bind || []);
                 if (res.bom_total_qty != null && res.bom_total_qty !== '') {
-                    $('#f-order-qty').val(res.good_qty != null ? res.good_qty : res.bom_total_qty);
+                    currentGoodTotal = parseFloat(res.good_qty != null ? res.good_qty : res.bom_total_qty);
                     $('#f-order-qty-total').text(fmtNum(res.bom_total_qty));
                     currentBomTotalQty = parseFloat(res.bom_total_qty);
                 }
+                renderBatches(res.prev_batches || []);
+                $('#f-order-qty').val(currentPrevRemain());
+                checkQtyLimit();
                 addPkgRow();
                 if (mode === 'normal' && res.draft) {
                     fillFromRecord(res.draft, false);
@@ -2333,7 +2496,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     bom_ing_fid: row.bom_ing_fid, bom: row.bom, part_no: row.part_no || (hdr.part_no || ''),
                     Revision: hdr.Revision || '', Client_Name: row.customer_name,
                     process_no: hdr.process_no, ProcessName: hdr.ProcessName,
-                    delivery_date: null, bom_total_qty: row.bom_total_qty, sqty: row.order_qty
+                    delivery_date: null, bom_total_qty: row.bom_total_qty, sqty: row.order_qty,
+                    edit_id: row.packing_inspection_id
                 };
                 openWindow(r, unlock ? 'editClosed' : 'view');
                 // openWindow 是非同步載入題庫，等它做完再覆蓋成這筆紀錄的內容
@@ -2342,6 +2506,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     clearInterval(waitFill);
                     fillFromRecord(row, unlock);
                     if (!unlock) setFormReadOnly(true);
+                    if (unlock) {
+                        $('#f-unlock-fields label').text(PK_CAN_UNLOCK ? '此紀錄已包裝完成鎖定，輸入操作確認密碼才能存檔修改：' : '此紀錄已包裝完成鎖定，輸入你自己的登入密碼才能存檔修改（僅限本人建立的單據）：');
+                        $('#f-confirm-password').attr('placeholder', PK_CAN_UNLOCK ? '操作確認密碼' : '你的登入密碼');
+                        if ((row.received_qty * 1) > 0) {
+                            PK_LOCK_ACTUAL = parseFloat(row.warehouse_qty) || 0;
+                            $('#pkg-actual-qty').val(PK_LOCK_ACTUAL).prop('readonly', true);
+                            $('#pkg-total-now-hint').text('（已入庫 ' + row.received_qty + '，實際入庫數量鎖定；可改本次檢驗數與直接出貨數量）');
+                            calcActualQty();
+                        }
+                    }
                 }, 120);
             }, 'json');
         }
@@ -2349,8 +2523,39 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         function setFormReadOnly(ro) {
             var $scope = $('#pkWindow');
             $scope.find('input, select, textarea, button.pkg-remove, .pk-drag-handle').not('#f-confirm-password, #pkWindowClose, #pkWindowCancel').prop('disabled', ro);
-            $('#btn-save-draft, #btn-save-pkg, #btn-add-pkg-row').toggle(!ro);
+            $('#btn-save-draft, #btn-save-pkg, #btn-add-pkg-row, #btn-add-stock-row, #btn-add-blister').toggle(!ro);
+            // 已完成（唯讀檢視）時不可新增／刪除任何容器、泡殼列：移除圖示一律失效
+            $scope.toggleClass('pk-ro', !!ro);
         }
+
+        var currentGoodTotal = 0;   // 整張BOM良品總數（扣報廢後）
+        var currentPrevSum = 0;     // 本BOM其他批次已包裝檢驗的數量加總
+        function currentPrevRemain() { return Math.max(0, currentGoodTotal - currentPrevSum); }
+
+        function renderBatches(list) {
+            var $tb = $('#f-batch-table tbody').empty();
+            currentPrevSum = 0;
+            list.forEach(function (b) {
+                currentPrevSum += parseFloat(b.order_qty) || 0;
+                $tb.append('<tr><td>' + egFmtDate(b.inspection_date) + '</td><td class="text-right">' + fmtNum(b.order_qty) +
+                    '</td><td>' + (b.status === 'closed' ? '已完成' : '暫存中') + '</td></tr>');
+            });
+            $('#f-batch-wrap').toggle(list.length > 0);
+            if (list.length > 0) $('#f-order-bind-wrap').show();
+            $('#f-order-qty-good').text(fmtNum(currentGoodTotal));
+            $('#f-order-qty-prev').text(fmtNum(currentPrevSum));
+            $('#f-order-qty-suggest').text(fmtNum(currentPrevRemain()));
+        }
+
+        // 本次檢驗數＋本BOM已包裝 不可大於BOM總良品數
+        function checkQtyLimit() {
+            var v = parseFloat($('#f-order-qty').val()) || 0;
+            var over = currentGoodTotal > 0 && (currentPrevSum + v) > currentGoodTotal;
+            $('#f-order-qty').css('border-color', over ? '#DD5138' : '');
+            $('#f-order-qty-warn').toggle(over).text(over ? ('超過BOM總良品數：本次 ' + v + ' ＋ 已包裝 ' + currentPrevSum + ' ＞ ' + currentGoodTotal + '，本次最多只能填 ' + currentPrevRemain()) : '');
+            return !over;
+        }
+        $(document).on('input change', '#f-order-qty', checkQtyLimit);
 
         function renderOrderBind(rows) {
             var $tb = $('#f-order-bind-table tbody').empty();
@@ -2540,6 +2745,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $('#pkg-rows-container').empty();
             if (pd.rows && pd.rows.length) pd.rows.forEach(function (row) { addPkgRow(row); });
             else addPkgRow();
+            $('#pkg-stock-rows').empty();
+            if (pd.stock_rows && pd.stock_rows.length) pd.stock_rows.forEach(function (row) { addPkgRow(row, { stock: true }); });
+            checkStockQty();
 
             var shipNow = parseFloat(rec.ship_now_qty) || 0;
             $('#pkg-direct-ship').prop('checked', !!(rec.is_full_shipment * 1)).trigger('change');
@@ -2621,6 +2829,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $('#f-storage-wrap').show();
                 $('#f-storage-required').hide();
             }
+            if (PK_LOCK_ACTUAL !== null) {
+                warehouseQty = PK_LOCK_ACTUAL;
+                $('#pkg-actual-qty').val(PK_LOCK_ACTUAL).prop('readonly', true);
+            }
             var totalNow = shipNow + (parseFloat(warehouseQty) || 0);
             $('#pkg-total-now').text(totalNow);
             var hint = '';
@@ -2649,7 +2861,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             }
             var bomTotal = currentBomTotalQty;
             var orderQty = parseFloat($('#f-order-qty').val()) || 0;
-            var preKnownNg = (bomTotal != null) ? Math.max(0, bomTotal - orderQty) : 0;
+            var preKnownNg = (bomTotal != null) ? Math.max(0, bomTotal - currentGoodTotal) : 0;
             return { total: preKnownNg + appearanceNg, preKnownNg: preKnownNg, appearanceNg: appearanceNg, bomTotal: bomTotal, orderQty: orderQty };
         }
         function checkNgBreakdown(appearanceNg) {
@@ -2739,10 +2951,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         }
 
         // 容器列
-        function addPkgRow(data) {
+        // opts.stock＝入庫容器列（寫入 #pkg-stock-rows，來源沒有「客供」）
+        function addPkgRow(data, opts) {
             data = data || {};
+            opts = opts || {};
             var type = data.type || '';
-            var owner = data.owner || 'customer';
+            var owner = data.owner || (opts.stock ? 'internal' : 'customer');
+            // 有填「?號」的容器不可能是客供，舊資料或預設帶出時一律改成超正
+            if (owner === 'customer' && String(data.no == null ? '' : data.no).trim() !== '') owner = 'internal';
+            if (opts.stock && owner === 'customer') owner = 'internal';
             var qty = data.qty || '';
             var cno = String(data.no == null ? '' : data.no).replace(/"/g, '&quot;');
             var known = ['鐵桶', '塑膠桶', '紙箱', '蝴蝶籠', '鐵架', '木箱'];
@@ -2756,19 +2973,57 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 '</select> ' +
                 (isOther ? '<input type="text" class="form-control input-sm pkg-type-other" value="' + type + '" placeholder="輸入容器名稱"> ' : '') +
                 '<label style="margin-left:10px;">來源:</label> ' +
-                '<label class="radio-inline"><input type="radio" name="' + name + '" value="customer" ' + (owner === 'customer' ? 'checked' : '') + '> 客供</label> ' +
+                (opts.stock ? '' : '<label class="radio-inline"><input type="radio" name="' + name + '" value="customer" ' + (owner === 'customer' ? 'checked' : '') + '> 客供</label> ') +
                 '<label class="radio-inline"><input type="radio" name="' + name + '" value="internal" ' + (owner === 'internal' ? 'checked' : '') + '> 超正</label> ' +
                 '<label class="radio-inline"><input type="radio" name="' + name + '" value="noprint" ' + (owner === 'noprint' ? 'checked' : '') + '> 無印刷</label> ' +
+                '<label class="radio-inline"><input type="radio" name="' + name + '" value="recycle" ' + (owner === 'recycle' ? 'checked' : '') + '> 回收紙箱</label> ' +
                 '<input type="text" class="form-control input-sm pkg-no" value="' + cno + '" maxlength="10" placeholder="?"> 號 ' +
                 '<label style="margin-left:10px;">數量:<span class="text-danger">*</span></label> ' +
                 '<input type="number" class="form-control input-sm pkg-qty" value="' + qty + '" style="width:80px;"> ' +
                 '<i class="fa fa-times pkg-remove"></i>' +
                 '</div>';
-            $('#pkg-rows-container').append(html);
+            var $tgt = $(opts.stock ? '#pkg-stock-rows' : '#pkg-rows-container');
+            $tgt.append(html);
+            pkgSyncOwner($tgt.children('.pkg-row').last());
+        }
+        // 容器是「紙箱」且來源不是「回收紙箱」→ ? 號必填
+        function pkgNoMissing($row) {
+            if ($row.find('.pkg-type').val() !== '紙箱') return false;
+            if ($row.find('input[type=radio]:checked').val() === 'recycle') return false;
+            return $.trim($row.find('.pkg-no').val() || '') === '';
+        }
+        var PKG_NO_MSG = '紙箱的 ? 號為必填（客供不可填 ? 號，請改選超正／無印刷，或選「回收紙箱」）';
+        function pkgMarkNo($row) {
+            if (currentMode !== 'view') $row.find('.pkg-no').toggleClass('has-error-border', pkgNoMissing($row));
+        }
+        $(document).on('change', '.pkg-row .pkg-type, .pkg-row input[type=radio]', function () { var $r = $(this).closest('.pkg-row'); pkgMarkNo($r); checkContainerQty(); checkStockQty(); });
+        // 「?號」有填 → 來源不可為客供（停用客供選項；原本選客供則自動改成超正）
+        function pkgSyncOwner($row) {
+            var has = $.trim($row.find('.pkg-no').val() || '') !== '';
+            var $cus = $row.find('input[type=radio][value="customer"]');
+            if (!$cus.length) return;
+            if (has && $cus.is(':checked')) $row.find('input[type=radio][value="internal"]').prop('checked', true);
+            $cus.prop('disabled', has).closest('label').css('opacity', has ? 0.45 : 1).attr('title', has ? '有填 ? 號的容器來源不可為客供' : '');
+        }
+        $(document).on('input', '.pkg-no', function () { var $r = $(this).closest('.pkg-row'); pkgSyncOwner($r); pkgMarkNo($r); checkContainerQty(); checkStockQty(); });
+        $('#btn-add-stock-row').click(function () { addPkgRow({}, { stock: true }); checkStockQty(); });
+        // 入庫容器：列若存在，數量必填（即時標紅；結案當下才擋）
+        function checkStockQty() {
+            var ok = true, noBad = false;
+            $('#pkg-stock-rows .pkg-row').each(function () {
+                var $q = $(this).find('.pkg-qty');
+                var valid = ($q.val() !== '' && parseFloat($q.val()) > 0);
+                if (currentMode !== 'view') $q.toggleClass('has-error-border', !valid);
+                if (!valid) ok = false;
+                if (pkgNoMissing($(this))) noBad = true;
+                pkgMarkNo($(this));
+            });
+            $('#pkg-stock-hint').text(currentMode === 'view' ? '' : (!ok ? '入庫容器的數量為必填，請填寫或移除該列' : (noBad ? PKG_NO_MSG : '')));
+            return ok && !noBad;
         }
         $('#btn-add-pkg-row').click(function () { addPkgRow(); checkContainerQty(); });
-        $(document).on('click', '.pkg-remove', function () { $(this).closest('.pkg-row').remove(); checkContainerQty(); });
-        $(document).on('input', '.pkg-qty', function () { calcActualQty(); checkContainerQty(); });
+        $(document).on('click', '.pkg-remove', function () { if (currentMode === 'view') return; $(this).closest('.pkg-row').remove(); checkContainerQty(); checkStockQty(); });
+        $(document).on('input', '.pkg-qty', function () { calcActualQty(); checkContainerQty(); checkStockQty(); });
         $(document).on('change', '.pkg-type', function () {
             if ($(this).val() === '其他') {
                 if ($(this).next('.pkg-type-other').length === 0)
@@ -2783,7 +3038,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         // 暫存不受此限制，只有完成包裝（結案）當下才擋（見 doSave 的 complete 分支）。
         function checkContainerQty() {
             var $rows = $('#pkg-rows-container .pkg-row');
-            var ok = true;
+            var ok = true, noBad = false;
             $rows.each(function () {
                 var $qty = $(this).find('.pkg-qty');
                 var valid = ($qty.val() !== '' && $qty.val() !== null && parseFloat($qty.val()) > 0);
@@ -2791,11 +3046,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 // 判斷依據仍照算，但不干擾檢視畫面觀感
                 if (currentMode !== 'view') $qty.toggleClass('has-error-border', !valid);
                 if (!valid) ok = false;
+                if (pkgNoMissing($(this))) noBad = true;
+                pkgMarkNo($(this));
             });
             var $hint = $('#pkg-container-hint');
-            if (currentMode === 'view') { $hint.text(''); return ok; }
+            if (currentMode === 'view') { $hint.text(''); return ok && !noBad; }
             if (!$rows.length) { $hint.text('請至少新增一筆容器並填寫數量'); return false; }
             if (!ok) { $hint.text('容器的數量為必填，請填寫每一筆容器的數量'); return false; }
+            if (noBad) { $hint.text(PKG_NO_MSG); return false; }
             $hint.text('');
             return true;
         }
@@ -2860,6 +3118,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 
         // ---------- 儲存 ----------
         function doSave(complete) {
+            if (PK_READONLY) { alert('你的角色為唯讀，無法儲存'); return; }
             if (!currentRow) return;
 
             // 外觀資料
@@ -2889,6 +3148,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 if (type && qty) rows.push({ type: type, owner: owner, qty: qty, no: no });
             });
 
+            var stockRows = [];
+            $('#pkg-stock-rows .pkg-row').each(function () {
+                var type = $(this).find('.pkg-type').val();
+                if (type === '其他') type = $(this).find('.pkg-type-other').val();
+                var qty = $(this).find('.pkg-qty').val();
+                if (type && qty) stockRows.push({ type: type, owner: $(this).find('input[type=radio]:checked').val() || 'internal', qty: qty, no: $.trim($(this).find('.pkg-no').val() || '') });
+            });
+
             var rust = []; $('.pkg-rust:checked').each(function () { rust.push($(this).val()); });
             var collision = []; $('.pkg-collision:checked').each(function () { collision.push($(this).val()); });
 
@@ -2901,6 +3168,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 
             // 前端先擋一次（後端 save_result 同規則再擋一次＝鐵律8）
             // 容器數量必填只在「完成包裝」（結案）當下擋，暫存不受限制
+            if (complete && !checkStockQty()) {
+                alert($('#pkg-stock-hint').text() || '入庫容器資料不完整');
+                var $bq = $('#pkg-stock-rows .pkg-qty.has-error-border').first(); if ($bq.length) $bq.focus();
+                return;
+            }
             if (complete && !checkContainerQty()) {
                 alert($('#pkg-container-hint').text() || '容器的數量為必填，請填寫後再完成包裝');
                 var $badQty = $('#pkg-rows-container .pkg-qty.has-error-border').first();
@@ -2919,15 +3191,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 if (!$('#f-record-date').val()) { alert('請選擇補登日期'); $('#f-record-date').focus(); return; }
                 if (!$('#f-inspector-select').val()) { alert('請選擇檢驗人員'); $('#f-inspector-select').focus(); return; }
             }
+            if (PK_LOCK_ACTUAL !== null && isFullShip && Math.round(okQty - shipNowQty) !== Math.round(PK_LOCK_ACTUAL)) {
+                alert('此紀錄已做過成品入庫，實際入庫數量鎖定為 ' + PK_LOCK_ACTUAL + '。調整本次檢驗數或直接出貨數量後，「檢驗數 − NG − 出貨數」必須仍等於 ' + PK_LOCK_ACTUAL);
+                $('#pkg-ship-now-qty').focus();
+                return;
+            }
             if (currentIsClosed && !$('#f-confirm-password').val()) {
-                alert('此紀錄已結案鎖定，請輸入操作確認密碼才能存檔');
+                alert('此紀錄已包裝完成鎖定，請輸入' + (PK_CAN_UNLOCK ? '操作確認' : '你的登入') + '密碼才能存檔');
                 $('#f-confirm-password').focus();
+                return;
+            }
+
+            if (!checkQtyLimit()) {
+                alert('本次檢驗數 ＋ 本BOM已包裝檢驗數量 不可大於BOM總良品數（' + currentGoodTotal + '），本次最多只能填 ' + currentPrevRemain());
+                $('#f-order-qty').focus();
                 return;
             }
 
             var packagingData = {
                 appearance: appearance,
                 rows: rows,
+                stock_rows: stockRows,
                 rust: rust,
                 rust_other: $('.pkg-rust-other').val(),
                 collision: collision,
@@ -2977,6 +3261,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 if (res.success) {
                     hideWindow();
                     if (currentMode === 'editClosed') { loadClosedList(); }
+                    else if (complete) {
+                        // 完成包裝（結案）後自動跳到已包裝清單
+                        loadList();
+                        $('#pk-main-tabs li[data-tab="closed"]').trigger('click');
+                    }
                     else { loadList(); }
                 } else {
                     alert('儲存失敗: ' + res.message);
@@ -3222,7 +3511,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     var rc = (r.receipts || []).map(function (a) { return pkEsc(egFmtDate(a.received_date)) + '　' + pkEsc(a.location_code || '') + ' × ' + a.qty; }).join('<br>');
                     h += '<tr><td>' + egFmtDate(r.inspection_date) + '</td><td><span class="bom-code">' + pkEsc(r.bom) + '</span></td><td>' + pkEsc(r.customer_name || '') + '</td><td>' + pkEsc(r.part_no || '') + '</td>' +
                         '<td class="text-right">' + fmtNum(r.warehouse_qty) + (r.received_qty > 0 && r.remain_qty > 0 ? '<br><small class="text-muted">尚餘 ' + r.remain_qty + '</small>' : '') + '</td>' +
-                        '<td>' + pkEsc(r.note || '') + '</td><td>' + (INB_TAG[r.st] || '') + '</td><td style="font-size:12px;">' + (rc || '—') + '</td></tr>';
+                        '<td>' + pkEsc(r.note || '') + (r.stock_rows && r.stock_rows.length ? '<div style="font-size:12px;color:#7a4a12;">容器：' + r.stock_rows.map(function (x) { return pkEsc((x.type || '') + ' ' + ({ internal: '超正', noprint: '無印刷', recycle: '回收紙箱' }[x.owner] || '') + (x.no ? ' ' + x.no + '號' : '') + ' × ' + x.qty); }).join('；') + '</div>' : '') + '</td><td>' + (INB_TAG[r.st] || '') + '</td><td style="font-size:12px;">' + (rc || '—') + '</td></tr>';
                 });
                 $('#inb-list').html(h);
                 var pages = Math.ceil(res.total / 20), p = '';
@@ -3236,7 +3525,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         $('#inb-f-st').on('change', function () { loadInbound(1); });
         setTimeout(function () { $.post(API, { action: 'list_inbound', page: 1, per: 10, status: '' }, function (r) { if (r && r.success) { var c = r.counts || {}; $('#tab-inb-count').text(((c.pending || 0) + (c.partial || 0)) || ''); } }, 'json'); }, 800);
 
-        // ---------- 已結案清單 ----------
+        // ---------- 已包裝清單 ----------
         var clPage = 1;
         var clJudgeFilter = '';   // ''=全部 PASS/FAIL/PENDING＝判定結果快速篩選卡片
         var JUDGE_TAG = {
@@ -3277,7 +3566,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     var shipTxt = '';
                     if (r.is_full_shipment * 1 === 1) shipTxt = '出' + fmtNum(r.ship_now_qty) + (r.warehouse_qty > 0 ? ' / 入' + fmtNum(r.warehouse_qty) : '（全出貨）');
                     else shipTxt = '入' + fmtNum(r.warehouse_qty);
-                    html += '<tr>' +
+                    html += '<tr' + ((r.print_cnt * 1) === 0 ? ' class="cl-unprinted" title="尚未列印檢驗表"' : '') + '>' +
                         '<td>' + egFmtDate(r.inspection_date) + '</td>' +
                         '<td><span class="bom-code">' + r.bom + '</span></td>' +
                         '<td>' + (r.part_no || '') + '</td>' +
@@ -3291,7 +3580,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                         '<td class="text-right">' +
                             '<button class="btn btn-xs btn-default cl-view" data-id="' + r.packing_inspection_id + '" title="檢視"><i class="fa fa-eye"></i></button> ' +
                             '<button class="btn btn-xs btn-default cl-print" data-id="' + r.packing_inspection_id + '" title="列印檢驗表"><i class="fa fa-print"></i></button> ' +
-                            (PK_CAN_UNLOCK ? '<button class="btn btn-xs btn-warning cl-unlock" data-id="' + r.packing_inspection_id + '" title="解鎖修改"><i class="fa fa-unlock"></i></button>' : '') +
+                            ((PK_CAN_UNLOCK || (r.is_mine * 1 === 1 && !PK_READONLY)) ? '<button class="btn btn-xs btn-warning cl-unlock" data-id="' + r.packing_inspection_id + '" title="解鎖修改"><i class="fa fa-unlock"></i></button>' : '') +
                         '</td>' +
                         '</tr>';
                 });
@@ -3439,7 +3728,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 
             var ctTbody = '';
             (pd.rows || []).forEach(function (r) {
-                var ownerName = { customer: '客供', internal: '超正', noprint: '無印刷' }[r.owner] || (r.owner || '');
+                var ownerName = { customer: '客供', internal: '超正', noprint: '無印刷', recycle: '回收紙箱' }[r.owner] || (r.owner || '');
                 ctTbody += '<tr><td>' + pkEsc(r.type || '') + (r.no ? ' ' + pkEsc(r.no) + '號' : '') + '</td><td>' + pkEsc(ownerName) + '</td><td>' + fmtNum(r.qty) + '</td></tr>';
             });
             if (!ctTbody) ctTbody = '<tr><td colspan="3" style="padding:6px;color:#888;">無容器明細</td></tr>';
@@ -3539,35 +3828,90 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         });
 
         // ── 包裝標籤列印（70x50mm，無框線；頁尾左＝本公司全名、右＝綁定的 AS 編號）──────────
+        // 多列：每列「包裝數量＋每箱數量」；每箱數量空白＝此列只有一箱（每箱數量＝此列包裝數量）；
+        // 所有列的包裝數量加總不可超過總數，並顯示剩餘未包裝數量。
+        function lbRowHtml() {
+            return '<tr class="lb-row"><td><input type="number" class="form-control input-sm lb-q" min="1" data-eg-skip></td>' +
+                '<td><input type="number" class="form-control input-sm lb-p" min="1" data-eg-skip></td></tr>';
+        }
+        // 維持「最後一列恆為空白列」：最後一列填了數量就補一列；後面多出的空白列移除（只留一列）
+        function lbEnsureTrailing() {
+            var $rows = $('#lb-rows .lb-row');
+            var lastFilled = -1;
+            $rows.each(function (i) { if (($(this).find('.lb-q').val() || '') !== '' || ($(this).find('.lb-p').val() || '') !== '') lastFilled = i; });
+            $rows.each(function (i) { if (i > lastFilled + 1) $(this).remove(); });
+            if (lastFilled + 1 >= $('#lb-rows .lb-row').length) $('#lb-rows').append(lbRowHtml());
+        }
         function lbCalc() {
-            var total = parseInt($('#lb-total').val(), 10) || 0, per = parseInt($('#lb-per').val(), 10) || 0;
+            var total = parseInt($('#lb-total').val(), 10) || 0;
             var $c = $('#lb-calc'), $e = $('#lb-err'); $e.text('');
+            var groups = [], sum = 0, labels = 0, bad = '';
+            $('#lb-rows .lb-row').each(function (i) {
+                var q = parseInt($(this).find('.lb-q').val(), 10) || 0;
+                var pRaw = $(this).find('.lb-p').val();
+                var per = pRaw === '' ? q : (parseInt(pRaw, 10) || 0);
+                if (q <= 0) { if (pRaw !== '' && !bad) bad = '第 ' + (i + 1) + ' 列請先輸入包裝數量'; return; }
+                if (per <= 0) { if (!bad) bad = '第 ' + (i + 1) + ' 列每箱數量需大於 0'; return; }
+                if (per > q) { if (!bad) bad = '第 ' + (i + 1) + ' 列每箱數量不可大於該列包裝數量'; return; }
+                var full = Math.floor(q / per), rem = q % per;
+                groups.push({ qty: q, per: per, full: full, rem: rem });
+                sum += q; labels += full + (rem ? 1 : 0);
+            });
             if (total <= 0) { $c.text('請輸入總數量'); return null; }
-            if (per <= 0) { $c.text('請輸入每箱數量'); return null; }
-            var full = Math.floor(total / per), rem = total % per;
-            var txt = '滿箱 ' + full + ' 張（每張 ' + per + '）' + (rem ? '＋餘數 1 張（' + rem + '）' : '') + '，共 ' + (full + (rem ? 1 : 0)) + ' 張';
+            if (!groups.length && !bad) { $c.text('請輸入包裝數量'); return null; }
+            var left = total - sum;
+            var txt = '已包裝 ' + sum + ' ／ 總數 ' + total + '，' + (left >= 0 ? ('剩餘未包裝 ' + left) : ('超過總數 ' + (-left))) + '；共 ' + labels + ' 張標籤';
             $c.text(txt);
-            if (full > 200) { $e.text('標籤超過 200 張，請確認每箱數量是否填對'); return null; }
-            return { full: full, rem: rem, per: per };
+            if (bad) { $e.text(bad); return null; }
+            if (left < 0) { $e.text('包裝數量加總超過總數 ' + (-left) + '，請修正'); return null; }
+            if (labels > 200) { $e.text('標籤超過 200 張，請確認每箱數量是否填對'); return null; }
+            return { groups: groups, labels: labels };
         }
         $('#btn-print-label').click(function () {
             if (!currentRow) return;
             var t = parseFloat($('#pkg-total-now').text()) || 0;
             $('#lb-total').val(t > 0 ? t : ($('#f-order-qty').val() || ''));
-            $('#lb-per').val('');
+            $('#lb-rows').html(lbRowHtml());
             lbCalc();
-            $('#labelModal').modal('show');
-            setTimeout(function () { $('#lb-per').focus(); }, 300);
+            // 自製輕量視窗（不走 Bootstrap modal 狀態機：列印開新分頁後再開會卡住、輸入框點不到）
+            lbOpen();
         });
-        $('#lb-total, #lb-per').on('input', lbCalc);
-        $('#lb-per').on('keydown', function (e) { if (e.which === 13) { e.preventDefault(); $('#lb-print').click(); } });
+        // 開啟後游標落在第一列包裝數量（用 shown 事件：固定延遲會被 Bootstrap 的 focus 管理搶走，一秒後游標就消失）
+        var LB_DATA = null;   // 預載的標籤資料 {fid,res}
+        function lbOpen() {
+            $('#labelModal').css('display', 'block');
+            setTimeout(function () { $('#lb-rows .lb-q').first().focus(); }, 30);
+            var fid = currentRow.bom_ing_fid;
+            LB_DATA = null;
+            $.post(API, { action: 'get_label_data', bom_ing_fid: fid }, function (res) { if (res && res.success) LB_DATA = { fid: fid, res: res }; }, 'json');
+        }
+        // 從預覽分頁回到本頁時，若視窗還開著但沒有輸入框取得焦點，補回游標
+        $(window).on('focus', function () {
+            if (!$('#labelModal').is(':visible')) return;
+            if (!$(document.activeElement).closest('#labelModal').length) $('#lb-rows .lb-q').first().focus();
+        });
+        function lbClose() { $('#labelModal').css('display', 'none'); }
+        $(document).on('click', '#labelModal .lb-close', lbClose);
+        $('#labelModal').on('mousedown', function (e) { if (e.target === this) lbClose(); });
+        $(document).on('keydown', function (e) { if (e.which === 27 && $('#labelModal').is(':visible')) lbClose(); });
+        $('#lb-rows').on('mousedown', 'input', function () { $(this).focus(); });
+        $('#lb-total').on('input', lbCalc);
+        $('#lb-rows').on('input', '.lb-q, .lb-p', function () { lbEnsureTrailing(); lbCalc(); });
+        $('#lb-rows').on('keydown', '.lb-q, .lb-p', function (e) {
+            if (e.which !== 13) return;
+            e.preventDefault();
+            var $in = $(this);
+            if ($in.hasClass('lb-q')) { $in.closest('tr').find('.lb-p').focus(); return; }
+            var $next = $in.closest('tr').next('.lb-row');
+            if ($next.length) $next.find('.lb-q').focus(); else $('#lb-print').click();
+        });
         $('#lb-print').click(function () {
             var c = lbCalc();
-            if (!c) { if (!$('#lb-err').text()) $('#lb-err').text('請填寫每箱數量'); return; }
-            var w = window.open('', '_blank');
-            if (!w) { alert('請允許彈出視窗以列印'); return; }
-            $.post(API, { action: 'get_label_data', bom_ing_fid: currentRow.bom_ing_fid }, function (res) {
-                if (!res.success) { w.close(); alert(res.message || '載入標籤資料失敗'); return; }
+            if (!c) { if (!$('#lb-err').text()) $('#lb-err').text('請填寫包裝數量'); return; }
+            // 標籤資料在開啟視窗時已預先載入；有資料就「同步」開預覽分頁（不會被彈出視窗封鎖）。
+            // 預覽分頁用 noopener 開成獨立的瀏覽內容（內容以 Blob 網址載入）：
+            // 否則預覽分頁的列印對話框會卡住本頁同一個程序，使用者沒按列印就關掉預覽回來時，本頁輸入框會沒有游標、點不到。
+            var go = function (res) {
                 var d = String(res.date || '').replace(/-/g, '.');
                 var one = function (qty) {
                     return '<div class="lb"><div class="ln">料號：' + pkEsc(res.part_no) + '</div><div class="ln">製令：' + pkEsc(res.bom) + '</div>' +
@@ -3576,19 +3920,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                         '<div class="ft"><span class="co">' + pkEsc(res.company) + '</span><span class="no">' + pkEsc(res.doc_no_print || '') + '</span></div></div>';
                 };
                 var pages = '';
-                for (var i = 0; i < c.full; i++) pages += one(c.per);
-                if (c.rem) pages += one(c.rem);
+                c.groups.forEach(function (g) {
+                    for (var i = 0; i < g.full; i++) pages += one(g.per);
+                    if (g.rem) pages += one(g.rem);
+                });
                 var css = '@page{size:70mm 50mm;margin:0}*{box-sizing:border-box}html,body{margin:0;padding:0;font-family:"Microsoft JhengHei","PingFang TC",sans-serif;color:#000}' +
                     '.lb{width:70mm;height:50mm;padding:1.5mm 3mm 0;page-break-after:always;overflow:hidden;position:relative}.lb:last-child{page-break-after:auto}' +
                     '.ln{font-size:13pt;line-height:6.6mm;height:6.6mm;white-space:nowrap;overflow:hidden}' +
                     '.ft{position:absolute;left:3mm;right:3mm;bottom:1.5mm;border-top:0.8mm solid #000;padding-top:1mm;display:flex;justify-content:space-between;align-items:baseline;gap:2mm}' +
                     '.co{font-size:8.5pt;font-weight:bold;letter-spacing:.5mm;white-space:nowrap;overflow:hidden}.no{font-size:8pt;white-space:nowrap}';
-                w.document.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title>包裝標籤 ' + pkEsc(res.bom) + '</title><style>' + css + '</style></head><body>' + pages +
-                    '<scr' + 'ipt>window.onload=function(){setTimeout(function(){window.print();},250);};</scr' + 'ipt></body></html>');
-                w.document.close(); w.focus();
-                if (window.EGPrintLog) EGPrintLog.record({ source: 'packing_label', doc_name: '包裝標籤 ' + res.bom + '（' + (c.full + (c.rem ? 1 : 0)) + '張）', doc_kind: 'form', part_no: res.part_no });
-                $('#labelModal').modal('hide');
-            }, 'json').fail(function () { w.close(); alert('連線失敗'); });
+                var html = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>包裝標籤 ' + pkEsc(res.bom) + '</title><style>' + css + '</style></head><body>' + pages +
+                    '<scr' + 'ipt>window.onload=function(){setTimeout(function(){window.print();},250);};</scr' + 'ipt></body></html>';
+                var url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+                window.open(url, '_blank', 'noopener');
+                setTimeout(function () { URL.revokeObjectURL(url); }, 120000);
+                if (window.EGPrintLog) EGPrintLog.record({ source: 'packing_label', doc_name: '包裝標籤 ' + res.bom + '（' + c.labels + '張）', doc_kind: 'form', part_no: res.part_no });
+                lbClose();
+            };
+            if (LB_DATA && LB_DATA.fid === currentRow.bom_ing_fid) { go(LB_DATA.res); return; }
+            // 沒有預載資料（極少見）：先取資料再開，瀏覽器若擋彈出視窗請允許
+            $.post(API, { action: 'get_label_data', bom_ing_fid: currentRow.bom_ing_fid }, function (res) {
+                if (!res.success) { alert(res.message || '載入標籤資料失敗'); return; }
+                go(res);
+            }, 'json').fail(function () { alert('連線失敗'); });
         });
 
         // ── 檢驗表列印設定（AS 文件編號綁定＋包裝日期編號規則）：限管理員 ─────────────────────
@@ -3656,6 +4010,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $('#bf-result').html('<tr><td colspan="6" class="text-center text-muted">請輸入關鍵字搜尋</td></tr>');
             $('#backfillModal').modal('show');
         });
+        // 開啟後游標自動落在搜尋框（用 shown 事件，避免被 Bootstrap 的 focus 搶走）
+        $('#backfillModal').on('shown.bs.modal', function () { $('#bf-kw').focus(); });
         function bfSearch() {
             var kw = $('#bf-kw').val();
             $.post(API, { action: 'backfill_search', kw: kw }, function (res) {
@@ -3663,11 +4019,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 if (!res.data.length) {
                     var ex = res.existing || [];
                     if (ex.length) {
-                        // 查無「尚未有包裝紀錄」的候選，但關鍵字命中了已補登/已結案的舊紀錄——直接帶去已結案清單篩選出來，不要只回一句查無資料
+                        // 查無「尚未有包裝紀錄」的候選，但關鍵字命中了已補登/已結案的舊紀錄——直接帶去已包裝清單篩選出來，不要只回一句查無資料
                         var judgeName = { PASS: '合格', FAIL: '不合格', PENDING: '待判定' };
                         alert('「' + kw + '」已經有包裝紀錄了（共 ' + ex.length + ' 筆，' + ex.map(function (r) {
                             return r.bom + '/' + (r.part_no || '') + '(' + (judgeName[r.judgement] || r.judgement) + ')';
-                        }).join('、') + '），已為您切換到「已結案清單」並篩選出來。');
+                        }).join('、') + '），已為您切換到「已包裝清單」並篩選出來。');
                         $('#backfillModal').modal('hide');
                         $('#cl-f-kw').val(kw);
                         clJudgeFilter = '';
@@ -3687,7 +4043,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 res.data.forEach(function (r, i) {
                     html += '<tr><td>' + r.bom + '</td><td>' + (r.ProcessName || ('製程' + r.process_no)) + '</td><td>' +
                         (r.part_no || '') + (r.Revision ? (' <span class="rev-badge">版' + r.Revision + '</span>') : '') + '</td><td>' +
-                        (r.Client_Name || '') + '</td><td class="text-right">' + fmtNum(r.bom_total_qty != null ? r.bom_total_qty : r.sqty) + '</td>' +
+                        (r.Client_Name || '') + '</td><td class="text-right">' + fmtNum(r.bom_total_qty != null ? r.bom_total_qty : r.sqty) +
+                        ((r.packed_qty * 1) > 0 ? '<br><small class="text-muted">已包裝 ' + fmtNum(r.packed_qty) + '／尚餘 ' + fmtNum(Math.max(0, (r.bom_total_qty != null ? r.bom_total_qty : r.sqty) - r.packed_qty)) + '</small>' : '') + '</td>' +
                         '<td><button class="btn btn-xs btn-primary bf-pick" data-i="' + i + '">選擇</button></td></tr>';
                 });
                 $('#bf-result').html(html);
@@ -3714,6 +4071,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             ['pk_setting', '按鈕：包裝製程設定（含包裝人員部門範圍、預設檢驗人員）'],
             ['pk_template', '按鈕：外觀檢驗模板（全系統共用的預設檢驗項目）'],
             ['pk_print_setting', '按鈕：標籤／檢驗表列印設定（AS 文件編號綁定、包裝單號編碼）'],
+            ['pk_reorder', '可拖曳調整待包裝順序'],
+            ['pk_label', '可列印包裝標籤'],
+            ['pk_readonly', '唯讀（不能暫存／完成包裝，也不能調整順序與緊急性；管理員不受限）'],
             ['pk_unlock', '按鈕：解鎖修改已結案紀錄（需操作確認密碼）'],
             ['pk_role', '按鈕：角色與功能設定'],
             ['pk_admin', '管理員（以上全部功能）']
@@ -3790,5 +4150,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         loadList();
     });
     </script>
+<?php
+// 介面語系：依員工國籍（越南籍→vi）；?lang=vi|zh 僅供預覽、不寫入任何資料
+$__uiLang = eg_ui_lang($pdo, $user_id);
+if (isset($_GET['lang']) && in_array($_GET['lang'], ['vi', 'zh'], true)) $__uiLang = $_GET['lang'];
+?>
+<script>window.EG_UI_LANG = <?php echo json_encode($__uiLang); ?>;</script>
+<?php if ($__uiLang === 'vi'): ?>
+<script src="../../resource/js/eg_i18n.js?v=<?= @filemtime(__DIR__.'/../../resource/js/eg_i18n.js') ?>"></script>
+<script src="../../resource/js/eg_i18n_packing.js?v=<?= @filemtime(__DIR__.'/../../resource/js/eg_i18n_packing.js') ?>"></script>
+<?php endif; ?>
 </body>
 </html>

@@ -294,6 +294,10 @@ if ($hrUserPerm === 'R') {
                                     <div class="col-xs-12" style="margin-bottom:8px;">
                                         <button type="button" class="btn btn-default btn-sm" id="btn-refresh-online"
                                                 title="重新讀取目前有誰登入中">重新整理連線狀態</button>
+                                        <?php if ((string)$hrUserPerm !== 'R'): ?>
+                                        <button type="button" class="btn btn-default btn-sm" id="btn-nat-setting"
+                                                title="設定新增／編輯員工時可以選擇哪些國籍">國籍設定</button>
+                                        <?php endif; ?>
                                         <?php if (strpos((string)$hrUserPerm, 'A') !== false): ?>
                                         <button type="button" class="btn btn-sm btn-kick-all" id="btn-kick-all"
                                                 title="切斷所有人的登入連線（保留你自己），供系統維護或還原資料庫前清場">一鍵登出所有人</button>
@@ -313,6 +317,7 @@ if ($hrUserPerm === 'R') {
                                             <th>姓名</th>
                                             <th>主部門 / 職稱</th>
                                             <th>性別</th>
+                                            <th>國籍</th>
                                             <th class="emp-col-priv">最高學歷</th>
                                             <th>到職日</th>
                                             <th>特休天數</th>
@@ -337,6 +342,25 @@ if ($hrUserPerm === 'R') {
         <button class="scroll-to-top" onclick="scrollToTop()">回頂端</button>
 
         <!-- Employee Modal (Add/Edit) -->
+        <div class="modal fade" id="natSettingModal" tabindex="-1" role="dialog">
+            <div class="modal-dialog" style="width:420px;max-width:96%;" role="document">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <button type="button" class="close" data-dismiss="modal">&times;</button>
+                        <h4 class="modal-title">可選擇的國籍</h4>
+                    </div>
+                    <div class="modal-body">
+                        <p class="text-muted" style="font-size:12px;">勾選的國籍會出現在「新增／編輯員工」的國籍下拉。台灣為預設，不可取消。已有員工使用的國籍即使取消勾選，列表仍照常顯示。</p>
+                        <div id="natSettingList"></div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-default" data-dismiss="modal">取消</button>
+                        <button type="button" class="btn btn-primary" id="btn-nat-save">儲存</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
         <div class="modal fade" id="employeeModal" tabindex="-1" role="dialog" aria-labelledby="employeeModalLabel">
             <div class="modal-dialog modal-lg" role="document">
                 <div class="modal-content">
@@ -375,6 +399,13 @@ if ($hrUserPerm === 'R') {
                                         <option value="M">男</option>
                                         <option value="F">女</option>
                                     </select>
+                                </div>
+                                <div class="col-md-4 form-group">
+                                    <label for="nationality">國籍</label>
+                                    <select class="form-control" id="nationality" name="nationality">
+                                        <option value="TW">台灣</option>
+                                    </select>
+                                    <small class="text-muted">國籍為越南者，生產類頁面會以越南文為主、中文為小字顯示</small>
                                 </div>
                                 <div class="col-md-4 form-group emp-personal">
                                     <label for="phone">連絡電話</label>
@@ -898,6 +929,54 @@ $(document).ready(function() {
     }
 
     // --- 員工列表相關 ---
+    // ===== 國籍（2026-11-30）=====
+    var NAT_ALL = [];   // [{code,name,flag,enabled}]，含已停用者（列表要照常顯示）
+    function natLabelHtml(code) {
+        code = code || 'TW';
+        var n = NAT_ALL.filter(function (x) { return x.code === code; })[0];
+        if (!n) return escapeHtml(code);
+        return n.flag + ' ' + escapeHtml(n.name);
+    }
+    // 下拉只列「已啟用」的國籍；編輯時若此員工的國籍已被停用，仍保留該選項免得存檔被改掉
+    function fillNatSelect(cur) {
+        var $s = $('#nationality').empty();
+        NAT_ALL.forEach(function (n) {
+            if (n.enabled || n.code === cur) $s.append($('<option>').val(n.code).text(n.name));
+        });
+        if (!$s.children().length) $s.append($('<option>').val('TW').text('台灣'));
+        $s.val(cur || 'TW');
+    }
+    function loadNationalities(cb) {
+        callApi('get_nationality_settings', 'GET', {}, function (res) {
+            if (res && res.status === 'success') NAT_ALL = res.data || [];
+            if (cb) cb();
+        });
+    }
+    $(document).on('click', '#btn-nat-setting', function () {
+        loadNationalities(function () {
+            var h = '';
+            NAT_ALL.forEach(function (n) {
+                var tw = n.code === 'TW';
+                h += '<div class="checkbox"><label><input type="checkbox" class="nat-chk" value="' + n.code + '"' +
+                     (n.enabled || tw ? ' checked' : '') + (tw ? ' disabled' : '') + '> ' + n.flag + ' ' + escapeHtml(n.name) + '</label></div>';
+            });
+            $('#natSettingList').html(h);
+            $('#natSettingModal').modal('show');
+        });
+    });
+    $(document).on('click', '#btn-nat-save', function () {
+        var codes = ['TW'];
+        $('#natSettingList .nat-chk:checked').each(function () { if (codes.indexOf(this.value) < 0) codes.push(this.value); });
+        callApi('save_nationality_settings', 'POST', { codes: JSON.stringify(codes) }, function (res) {
+            if (res && res.status === 'success') {
+                $('#natSettingModal').modal('hide');
+                loadNationalities(function () { fillNatSelect($('#nationality').val() || 'TW'); });
+            } else {
+                alert((res && res.message) || '儲存失敗');
+            }
+        });
+    });
+
     function loadEmployees() {
         callApi('get_employees', 'GET', null, function(response) {
             if (response.status === 'success') {
@@ -966,6 +1045,7 @@ $(document).ready(function() {
                         <td>
                             ${genderLabel}
                         </td>
+                        <td style="white-space:nowrap;">${natLabelHtml(emp.nationality)}</td>
                         <td class="emp-col-priv">${eduLabel}</td>
                         <td>${escapeHtml(emp.hire_date || '')}</td>
                         <td>${escapeHtml(displayAnnualLeave)} 天${emp.annual_leave_note
@@ -1275,6 +1355,7 @@ $(document).ready(function() {
 
         if (action === 'add') {
             modal.find('.modal-title').text('新增員工');
+            fillNatSelect('TW');
             modal.find('#user_id_input').prop('readonly', false);
             modal.find('#user_uname').prop('readonly', false);
             modal.find('#password').prop('required', true);
@@ -1305,6 +1386,7 @@ $(document).ready(function() {
                     $('#phone').val(emp.phone);
                     $('#user_id_input').val(userId); // 將 ID 填入員工編號欄位
                     $('#gender').val(emp.gender);
+                    fillNatSelect(emp.nationality || 'TW');
                     $('#highest_education').val(emp.highest_education || '');
                     $('#second_education').val(emp.second_education || '');
                     $('#hire_date').val(emp.hire_date);
@@ -1936,7 +2018,7 @@ $(document).ready(function() {
 
     // 初始載入
     loadDepartmentFilters();
-    loadEmployees();
+    loadNationalities(function () { fillNatSelect('TW'); loadEmployees(); });
 });
 </script>
 </body>
