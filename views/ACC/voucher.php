@@ -347,10 +347,10 @@ function mPickedRender(keep){
   } else {
     var tot=0; M_ORDERS.forEach(function(o){ tot+=(+o.order_amt||0); });
     h='已選 <b>'+M_ORDERS.length+'</b> 張訂單（客戶 <b>'+esc(o0.client_display)+'</b>），訂單金額合計 <b>'+nf(tot)+'</b>。請填各訂單預收金額，或用下方自動分配（分配後仍可逐筆修改）：'
-      +'<div style="margin:6px 0;">預收總額 <input type="text" id="mAllocTot" placeholder="總額" autocomplete="off" data-eg-skip style="width:110px;text-align:right;"> '
+      +'<div style="margin:6px 0;">預收總額（含稅） <input type="text" id="mAllocTot" placeholder="總額" autocomplete="off" data-eg-skip style="width:110px;text-align:right;"> '
       +'<button class="btn-mini" type="button" id="btnAllocTot">依訂單金額比例分配</button>　或　訂單金額的 <input type="text" id="mAllocPct" value="30" autocomplete="off" data-eg-skip style="width:50px;text-align:right;"> % '
       +'<button class="btn-mini" type="button" id="btnAllocPct">套用比例</button></div>'
-      +'<table class="a-t" style="margin-top:4px;width:auto;"><thead><tr><th>訂單號</th><th>客戶單號</th><th>料號</th><th>數量</th><th>訂單金額</th><th>已預收</th><th>本次預收</th></tr></thead><tbody>';
+      +'<table class="a-t" style="margin-top:4px;width:auto;"><thead><tr><th>訂單號</th><th>客戶單號</th><th>料號</th><th>數量</th><th>訂單金額</th><th>已預收</th><th>本次預收（含稅）</th></tr></thead><tbody>';
     M_ORDERS.forEach(function(o,i){ h+='<tr><td>'+esc(o.Order_oo)+'</td><td>'+esc(o.c_order||'—')+'</td><td class="l">'+esc(o.d_id)+'</td><td class="r">'+nf(o.Qty)+'</td>'
       +'<td class="r">'+((+o.order_amt)?nf(o.order_amt):'<span style="color:#DD5138;">未開價</span>')+'</td><td>'+(+o.prepaid?nf(o.prepaid):'')+'</td>'
       +'<td><input type="text" class="m-oamt" data-i="'+i+'" value="'+esc(o.amt)+'" placeholder="預收金額" autocomplete="off" data-eg-skip style="width:110px;text-align:right;"></td></tr>'; });
@@ -366,11 +366,11 @@ function mBuildOrderLines(){
   if(M_ORDERS.length<2){ mDefaultLines(); return; }
   var tot=0, memo=mOrderRangeMemo();
   M_ORDERS.forEach(function(o){ tot+=mNum(o.amt); });
-  tot=Math.round(tot*100)/100;
-  // 借 應收帳款（含稅）／貸 預收貨款（未稅）＋貸 銷項稅額 5%；稅額可在分錄上手改
-  var tax=Math.round(tot*0.05);
-  M_LINES=[{code:'1144000',side:'D',amount:tot?String(tot+tax):'',memo:memo},
-           {code:'2251000',side:'C',amount:tot?String(tot):'',memo:memo},
+  tot=Math.round(tot);
+  // 各訂單本次預收為含稅金額；借 應收帳款＝預收總額／貸 預收貨款（未稅，四捨五入）＋貸 銷項稅額（差額）
+  var net=Math.round(tot/1.05), tax=tot-net;
+  M_LINES=[{code:'1144000',side:'D',amount:tot?String(tot):'',memo:memo},
+           {code:'2251000',side:'C',amount:tot?String(net):'',memo:memo},
            {code:'2281000',side:'C',amount:tot?String(tax):'',memo:memo}];
 }
 // 訂單號摘要：同前綴且尾碼連號合成區間（OO1150827001~OO1150827004、OO1150827009）
@@ -387,13 +387,13 @@ function mOrderRangeMemo(){
 }
 // 依訂單金額比例分配總額（最後一筆吃尾差；全部未開價則平均分）
 function mAllocate(total){
-  total=Math.round(total*100)/100; if(!(total>0)){ toast('請輸入大於 0 的金額',true); return; }
+  total=Math.round(total); if(!(total>0)){ toast('請輸入大於 0 的金額',true); return; }
   var w=M_ORDERS.map(function(o){ return +o.order_amt||0; }), sw=w.reduce(function(a,b){return a+b;},0);
   if(!(sw>0)) w=M_ORDERS.map(function(){ return 1; }), sw=w.length;
   var left=total;
   M_ORDERS.forEach(function(o,i){
-    var a=(i===M_ORDERS.length-1)?left:Math.round(total*w[i]/sw*100)/100;
-    left=Math.round((left-a)*100)/100; o.amt=a>0?String(a):'';
+    var a=(i===M_ORDERS.length-1)?left:Math.round(total*w[i]/sw);
+    left=left-a; o.amt=a>0?String(a):'';
   });
   mPickedRender(true); mBuildOrderLines(); mRender();
 }
@@ -402,7 +402,7 @@ $(document).on('click','#btnAllocPct',function(){
   var p=mNum($('#mAllocPct').val()); if(!(p>0&&p<=100)){ toast('比例請輸入 1~100',true); return; }
   var sw=0; M_ORDERS.forEach(function(o){ sw+=(+o.order_amt||0); });
   if(!(sw>0)){ toast('訂單皆未開價，無法依比例計算，請改輸入預收總額',true); return; }
-  $('#mAllocTot').val(Math.round(sw*p)/100); mAllocate(sw*p/100);
+  var t=Math.round(sw*1.05*p/100); $('#mAllocTot').val(t); mAllocate(t);   // 訂單金額為未稅，預收總額含稅
 });
 $(document).on('click','.m-pick',function(){ mUseOrders([window.M_ROWS[+$(this).data('i')]]); });
 $('#btnMUse').on('click',function(){ var l=[]; $('.m-chk:checked').each(function(){ l.push(window.M_ROWS[+$(this).data('i')]); }); if(l.length) mUseOrders(l); });

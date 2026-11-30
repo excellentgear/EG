@@ -1072,7 +1072,10 @@ function acc_voucher_create_manual(PDO $db, string $kind, array $orderAmts, stri
         $preSum = 0.0;
         foreach ($cl as $l) if ($l['code'] === ACC_VCH_PREPAY[0] && $l['side'] === 'C') $preSum += $l['amount'];
         if ($preSum <= 0) return ['success' => false, 'message' => '訂單預收傳票貸方須有 ' . ACC_VCH_PREPAY[0] . ' ' . ACC_VCH_PREPAY[1]];
-        if (abs($preSum - array_sum($oAmt)) > 0.009) return ['success' => false, 'message' => '各訂單預收金額合計（' . number_format(array_sum($oAmt), 2) . '）須等於分錄貸方預收貨款（' . number_format($preSum, 2) . '）'];
+        $taxSum = 0.0;   // 含稅預收：各訂單金額＝貸方預收貨款＋銷項稅額
+        foreach ($cl as $l) if ($l['code'] === '2281000' && $l['side'] === 'C') $taxSum += $l['amount'];
+        $oSum = array_sum($oAmt);
+        if (abs($preSum - $oSum) > 0.009 && abs($preSum + $taxSum - $oSum) > 0.009) return ['success' => false, 'message' => '各訂單預收金額合計（' . number_format($oSum, 2) . '）須等於分錄貸方預收貨款（' . number_format($preSum, 2) . '）' . ($taxSum > 0 ? '加銷項稅額（' . number_format($taxSum, 2) . '）' : '')];
     }
     try {
         $db->beginTransaction();
