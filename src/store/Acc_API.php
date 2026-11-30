@@ -337,7 +337,7 @@ case 'inv_candidates': {
     $s  = $_POST ?: $_GET;
     $bm = trim((string)($s['bm'] ?? ''));
     if (!preg_match('/^\d{4}-\d{2}$/', $bm)) acc_err('請指定帳款月份');
-    acc_out(acc_invoice_candidates($db, $bm));
+    acc_out(acc_invoice_candidates($db, $bm, ['doc_no' => acc_u8(trim((string)($s['doc_no'] ?? '')))]));
 }
 
 /* 建立發票（draft） */
@@ -348,7 +348,7 @@ case 'inv_create': {
 
     $sel = json_decode($_POST['sel'] ?? '[]', true);
     if (!is_array($sel) || !$sel) acc_err('沒有選取要開立的客戶');
-    foreach ($sel as &$x) if (isset($x['customer'])) $x['customer'] = acc_u8((string)$x['customer']);
+    foreach ($sel as &$x) { if (isset($x['customer'])) $x['customer'] = acc_u8((string)$x['customer']); if (isset($x['doc_no'])) $x['doc_no'] = acc_u8((string)$x['doc_no']); }
     unset($x);
 
     $r = acc_create_invoices($db, $sel, (string)$uid, !empty($_POST['split_by_src']));

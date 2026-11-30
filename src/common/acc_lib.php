@@ -2749,6 +2749,9 @@ function acc_invoice_candidates(PDO $db, string $bm, array $f = []): array
     $global = acc_global_cutoff($db);
     $rate   = acc_tax_rate($db);
     $used   = acc_invoiced_src_map($db);
+    // 指定單號（單筆開立）：只取該張出貨／退貨單，不受「已鎖帳對帳單」範圍與鎖帳要求限制
+    $docNo  = strtoupper(trim((string)($f['doc_no'] ?? '')));
+    $docOnly = ($docNo !== '');
 
     $cust = acc_customer_by_name($db);                  // 含別名
 
@@ -2819,7 +2822,8 @@ function acc_invoice_candidates(PDO $db, string $bm, array $f = []): array
         }
         if ($b !== $bm) continue;
         if (isset($used['IS-' . (int)$r['IS_id']])) continue;      // 已開過發票
-        if (isset($confSet[$name]) && !isset($confSet[$name]['IS-' . (int)$r['IS_id']])) continue;   // 已鎖帳的對帳單沒有這筆
+        if ($docOnly && strtoupper((string)$r['IS_number']) !== $docNo) continue;
+        if (!$docOnly && isset($confSet[$name]) && !isset($confSet[$name]['IS-' . (int)$r['IS_id']])) continue;   // 已鎖帳的對帳單沒有這筆
 
         $touch($name);
         [$aq, $ap, $aa] = $applyAdj($name, 'IS-' . (int)$r['IS_id'], (float)$r['Qty'], (float)$r['Unit_price'], $amt, false);
@@ -2856,7 +2860,8 @@ function acc_invoice_candidates(PDO $db, string $bm, array $f = []): array
         }
         if ($b !== $bm) continue;
         if (isset($used['IR-' . (int)$r['IR_id']])) continue;
-        if (isset($confSet[$name]) && !isset($confSet[$name]['IR-' . (int)$r['IR_id']])) continue;
+        if ($docOnly && strtoupper((string)$r['IR_no']) !== $docNo) continue;
+        if (!$docOnly && isset($confSet[$name]) && !isset($confSet[$name]['IR-' . (int)$r['IR_id']])) continue;
 
         $touch($name);
         [$aq, $ap, $aa] = $applyAdj($name, 'IR-' . (int)$r['IR_id'], -(float)$r['Qty'], (float)$r['Unit_price'], -$amt, true);
@@ -2871,7 +2876,7 @@ function acc_invoice_candidates(PDO $db, string $bm, array $f = []): array
 
     // 已鎖帳的對帳單：對帳單上的憑證即為開立依據。對帳單可能帶入「依結帳日屬於別的帳款月份」的單
     // （例：對帳區間延到 10/25 而納入 10/14 出貨），上面依帳款月份／掃描區間篩不到，這裡依 id 補進來
-    foreach ($confSet as $pName => $keys) {
+    foreach ($docOnly ? [] : $confSet as $pName => $keys) {
         $have = [];
         if (isset($groups[$pName])) foreach ($groups[$pName]['items'] as $it) $have[$it['src_type'] . '-' . $it['src_id']] = 1;
         foreach (array_keys($keys) as $k) {
@@ -2914,7 +2919,7 @@ function acc_invoice_candidates(PDO $db, string $bm, array $f = []): array
     foreach ($groups as $g) {
         if (!$g['items']) continue;
         // 對帳單尚未確認鎖帳＝還沒對完帳，不可開發票（先到對帳作業「確認正確（鎖帳）」）
-        if (!isset($confSet[$g['customer']])) $g['inv_ready'] = 'no_lock';
+        if (!$docOnly && !isset($confSet[$g['customer']])) $g['inv_ready'] = 'no_lock';
         $g['tax_amt']   = round($g['net_amt'] * $rate);
         $g['total_amt'] = $g['net_amt'] + $g['tax_amt'];
         $g['item_cnt']  = count($g['items']);
@@ -3193,7 +3198,7 @@ function acc_create_invoices(PDO $db, array $sel, string $userId, bool $splitByS
             if ($name === '' || !preg_match('/^\d{4}-\d{2}$/', $bm)) { $errors[] = "資料不完整，略過"; continue; }
 
             // 一律以資料庫當下狀態重算可開立項目，不信前端傳來的金額
-            $cand = acc_invoice_candidates($db, $bm);
+            $cand = acc_invoice_candidates($db, $bm, ['doc_no' => (string)($s['doc_no'] ?? '')]);
             $grp  = null;
             foreach ($cand['groups'] as $g) if ($g['customer'] === $name) { $grp = $g; break; }
             if (!$grp) { $errors[] = "{$name} {$bm}：已無可開立的憑證"; continue; }

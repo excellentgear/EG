@@ -211,6 +211,10 @@ table.a-t tbody tr.voided{color:#b09a86;text-decoration:line-through;}
         <input type="number" id="candAmtMax" placeholder="最大" style="width:110px;" min="0" step="1">
         <button id="btnCandFilterClear">清除篩選</button>
         <span id="candFilterInfo" style="color:#8a6d45;font-size:13px;"></span>
+        <label style="margin-left:8px;">出貨單號</label>
+        <input type="text" id="candDocNo" autocomplete="off" maxlength="30" style="width:170px;text-transform:uppercase;" data-eg-skip>
+        <button id="btnCandDoc" class="btn-warm"><i class="fa fa-search"></i> 單筆開立</button>
+        <span id="candDocMsg" style="color:#DD5138;font-size:12.5px;"></span>
         <?php if ($perms['canAdmin']): ?>
         <button id="btnEinvCfg" style="margin-left:auto;"><i class="fa fa-cog"></i> 電子發票設定</button>
         <?php endif; ?>
@@ -338,6 +342,16 @@ table.a-t tbody tr.voided{color:#b09a86;text-decoration:line-through;}
   <?php include '../partPage/footer.html' ?>
 </div>
 </div>
+
+<!-- 單筆開立：依單號列出尚未開發票的明細供勾選 -->
+<div class="a-mask" id="mkDoc"><div class="a-modal">
+  <div class="m-head"><i class="fa fa-file-text-o"></i>&nbsp;<span id="docTitle">單筆開立發票</span>
+    <span class="m-close" data-close="mkDoc">✕</span></div>
+  <div class="m-body" id="docBody"></div>
+  <div class="m-foot"><span id="docSum" style="margin-right:auto;color:#8A5A2B;"></span>
+    <?php if ($perms['canEdit']): ?><button id="btnDocCreate" class="btn-warm" disabled><i class="fa fa-file-text-o"></i> 產生發票草稿</button><?php endif; ?>
+    <button data-close="mkDoc">關閉</button></div>
+</div></div>
 
 <!-- 憑證明細 -->
 <div class="a-mask" id="mkItems"><div class="a-modal">
@@ -696,6 +710,62 @@ $('#cdChkAll').on('change',function(){
     $(this).closest('tr').toggleClass('on',on);
   });
   updateCdSel();
+});
+/* 單筆開立：輸入出貨／退貨單號 → 查出客戶與帳款月份 → 只列這張單尚未開發票的明細供勾選 */
+var DOCG=null;
+function findDocInv(){
+  var no=$.trim($('#candDocNo').val()).toUpperCase(); $('#candDocMsg').text('');
+  if(!no){ $('#candDocMsg').text('請輸入單號'); return; }
+  $.post(API+'?action=vch_find_doc',{no:no},function(f){
+    if(!f.ok){ $('#candDocMsg').text(f.error||'查詢失敗'); return; }
+    $.post(API+'?action=inv_candidates',{bm:f.bm,doc_no:f.no},function(r){
+      if(!r.ok){ $('#candDocMsg').text(r.error||'查詢失敗'); return; }
+      var g=(r.groups||[])[0];
+      if(!g || !(g.items||[]).length){ $('#candDocMsg').text(f.no+' 沒有尚未開發票的明細（可能已全數開立）'); return; }
+      DOCG={g:g,bm:f.bm,no:f.no,sel:{}};
+      g.items.forEach(function(it,i){ DOCG.sel[i]=1; });
+      renderDoc(); openMask('mkDoc');
+    },'json').fail(function(){ $('#candDocMsg').text('查詢失敗'); });
+  },'json').fail(function(){ $('#candDocMsg').text('查詢失敗'); });
+}
+function renderDoc(){
+  var g=DOCG.g, h='';
+  if(g.inv_ready!=='ok') h+='<div class="warn">此客戶發票資料不完整（'+esc(READY_LABEL[g.inv_ready]||g.inv_ready)+'），無法開立，請先到「客戶發票資料維護」補齊。</div>';
+  h+='<div style="margin-bottom:6px;"><b>'+esc(g.customer)+'</b>　帳款月份 '+esc(DOCG.bm)+'　單號 '+esc(DOCG.no)+'</div>'
+    +'<table class="a-t"><thead><tr><th></th><th>類型</th><th>單號</th><th>日期</th><th>料號</th><th>品名規格</th><th>數量</th><th>單價</th><th>金額</th></tr></thead><tbody>';
+  g.items.forEach(function(it,i){
+    var ret=(it.src_type==='IR');
+    h+='<tr'+(ret?' style="color:#DD5138;"':'')+'><td><input type="checkbox" class="doc-ck" data-i="'+i+'"'+(DOCG.sel[i]?' checked':'')+(g.inv_ready==='ok'&&CAN_EDIT?'':' disabled')+'></td>'
+      +'<td>'+(ret?'退貨':'出貨')+'</td><td>'+esc(it.src_no)+'</td><td>'+esc(it.src_date)+'</td>'
+      +'<td class="l">'+esc(it.product_id)+'</td><td class="l">'+esc((it.spec||'').substr(0,24))+'</td>'
+      +'<td class="r">'+nf(it.qty)+'</td><td class="r">'+np(it.unit_price)+'</td><td class="r">'+nf(it.amount)+'</td></tr>';
+  });
+  h+='</tbody></table>';
+  $('#docBody').html(h); updDoc();
+}
+function updDoc(){
+  var n=0, amt=0;
+  DOCG.g.items.forEach(function(it,i){ if(DOCG.sel[i]){ n++; amt+=Number(it.amount)||0; } });
+  $('#docSum').text('已選 '+n+' 筆，未稅 '+nf(amt)); $('#btnDocCreate').prop('disabled', !n || DOCG.g.inv_ready!=='ok');
+}
+$(document).on('change','.doc-ck',function(){ var i=$(this).data('i'); if(this.checked) DOCG.sel[i]=1; else delete DOCG.sel[i]; updDoc(); });
+$('#btnCandDoc').on('click',findDocInv);
+$('#candDocNo').on('keydown',function(e){ if(e.key==='Enter'){ e.preventDefault(); findDocInv(); } });
+$('#btnDocCreate').on('click',function(){
+  if(!DOCG) return;
+  var src=[]; DOCG.g.items.forEach(function(it,i){ if(DOCG.sel[i]) src.push({src_type:it.src_type,src_id:it.src_id}); });
+  if(!src.length) return;
+  if(!confirm('確定為所選 '+src.length+' 筆明細產生一張發票草稿？
+（單筆開立，不經對帳單鎖帳）')) return;
+  var $b=$(this).prop('disabled',true);
+  $.post(API+'?action=inv_create',{csrf:CSRF,sel:JSON.stringify([{customer:DOCG.g.customer,billing_month:DOCG.bm,doc_no:DOCG.no,src:src}]),split_by_src:0},function(r){
+    $b.prop('disabled',false);
+    if(!r.ok){ toast(esc(r.error||'產生失敗'), true); return; }
+    toast('<b>'+esc(r.message)+'</b>'); if(r.errors && r.errors.length) toast(r.errors.map(esc).join('<br>'), true);
+    closeMask('mkDoc'); invRows=[]; loadCand();
+    var ids=(r.invoices||[]).map(function(x){ return x.invoice_id; });
+    if(ids.length) openEinv(ids); else $('.tab-btn[data-tab=inv]').click();
+  },'json').fail(function(x){ $b.prop('disabled',false); var m='產生失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){} toast(esc(m), true); });
 });
 $('#btnCdAll').on('click',function(){ $('#cdChkAll').prop('checked',true).trigger('change'); });
 $('#btnCdNone').on('click',function(){ $('#cdChkAll').prop('checked',false).trigger('change'); candSel={}; renderCand(); });
