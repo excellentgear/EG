@@ -806,6 +806,141 @@ case 'list_adjust_log': {
     jout(['rows' => $rows]);
 }
 
+/* ── 「某週起」名單異動：新增/離開/調整順序，過去不動 ── */
+case 'plan_info': {
+    $id = (int)($_POST['board_id'] ?? 0);
+    $b = load_board_editable($pdo, $id, $MYID, $IS_ADMIN);
+    $laneId = (int)($_POST['lane_id'] ?? 0);
+    $date = $_POST['date'] ?? '';
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) jfail('日期格式錯誤');
+    $lanes = $pdo->prepare("SELECT * FROM roster_lane WHERE board_id=? ORDER BY sort_order,id");
+    $lanes->execute([$id]); $lanes = $lanes->fetchAll(PDO::FETCH_ASSOC);
+    $li = 0; $found = ($b['member_mode'] === 'shared_pool');
+    foreach ($lanes as $i => $l) if ((int)$l['id'] === $laneId) { $li = $i; $found = true; }
+    if (!$found) jfail('找不到輪值項目');
+    $horizon = (new DateTime('first day of this month'))->modify('+24 month')->modify('last day of this month')->format('Y-m-d');
+    $rs = roster_resolver($pdo, $b, $lanes, $horizon);
+    if (!$rs) jfail('此表沒有勤務日');
+    $S = $rs['snap']($date);
+    if (!$S) jfail('該日期之後沒有勤務日');
+    [$list, $holder] = $rs['list_at']($laneId, $li, $S);
+    $nm = roster_user_name_map($pdo, $list);
+    $members = array_map(fn($u) => ['id' => $u, 'name' => $nm[$u]['name'] ?? ('#' . $u)], $list);
+    $plans = $pdo->prepare("SELECT id, lane_id, effective_from, members_json, start_uid, note, created_at FROM roster_member_plan WHERE board_id=? ORDER BY effective_from DESC");
+    $plans->execute([$id]);
+    $pl = [];
+    foreach ($plans->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        if ($b['member_mode'] !== 'shared_pool' && (int)$r['lane_id'] !== $laneId) continue;
+        $ids = json_decode($r['members_json'], true) ?: [];
+        $pn = roster_user_name_map($pdo, array_merge($ids, [(int)$r['start_uid']]));
+        $pl[] = ['id' => (int)$r['id'], 'from' => $r['effective_from'], 'note' => $r['note'],
+                 'start' => $pn[(int)$r['start_uid']]['name'] ?? '', 'created_at' => substr($r['created_at'], 0, 16),
+                 'members' => array_map(fn($u) => $pn[(int)$u]['name'] ?? ('#' . $u), $ids)];
+    }
+    jout(['effective' => $S, 'members' => $members, 'holder' => $holder, 'plans' => $pl, 'shared' => ($b['member_mode'] === 'shared_pool')]);
+}
+
+case 'plan_save': {
+    $id = (int)($_POST['board_id'] ?? 0);
+    $b = load_board_editable($pdo, $id, $MYID, $IS_ADMIN);
+    $shared = ($b['member_mode'] === 'shared_pool');
+    $laneId = $shared ? 0 : (int)($_POST['lane_id'] ?? 0);
+    $date = $_POST['date'] ?? '';
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) jfail('生效日期格式錯誤');
+    $keep = json_decode($_POST['members'] ?? '[]', true);
+    $adds = json_decode($_POST['adds'] ?? '[]', true);
+    if (!is_array($keep) || !is_array($adds)) jfail('資料格式錯誤');
+    $keep = array_values(array_unique(array_map('intval', $keep)));
+    $startUid = (int)($_POST['start_uid'] ?? 0);
+    $note = mb_substr(trim($_POST['note'] ?? ''), 0, 200);
+
+    $lanes = $pdo->prepare("SELECT * FROM roster_lane WHERE board_id=? ORDER BY sort_order,id");
+    $lanes->execute([$id]); $lanes = $lanes->fetchAll(PDO::FETCH_ASSOC);
+    $li = 0; $found = $shared;
+    foreach ($lanes as $i => $l) if ((int)$l['id'] === $laneId) { $li = $i; $found = true; }
+    if (!$found) jfail('找不到輪值項目');
+
+    $horizon = (new DateTime('first day of this month'))->modify('+24 month')->modify('last day of this month')->format('Y-m-d');
+    $rs = roster_resolver($pdo, $b, $lanes, $horizon);
+    if (!$rs) jfail('此表沒有勤務日');
+    $S = $rs['snap']($date);
+    if (!$S) jfail('該日期之後沒有勤務日');
+    $todaySnap = $rs['snap'](date('Y-m-d'));
+    if ($todaySnap && $S < $todaySnap) jfail('只能從本週（含）之後異動，過去的排班已凍結');
+
+    [$oldList, $holder] = $rs['list_at']($laneId, $li, $S);
+
+    // 驗證人員都是在職者
+    $newIds = array_map(fn($a) => (int)($a['uid'] ?? 0), $adds);
+    $all = array_merge($keep, $newIds);
+    if (count($all) !== count(array_unique($all))) jfail('同一個人不能重複出現（保留名單與新增名單重疊）');
+    if ($all) {
+        $in = implode(',', array_map('intval', $all));
+        $okIds = array_map('intval', $pdo->query("SELECT id FROM user WHERE state IN (1,99) AND id IN ($in)")->fetchAll(PDO::FETCH_COLUMN));
+        foreach ($all as $u) if (!in_array($u, $okIds, true)) jfail('名單中有非在職人員（代號 ' . $u . '）');
+    }
+    foreach ($keep as $u) if (!in_array($u, $oldList, true)) jfail('保留名單中有不在目前輪值名單的人，請重新開啟視窗');
+
+    $list = $keep;
+    // 起始（該週由誰先值）：未指定→原本該週的人（已離開則順延到名單中的下一位）
+    if (!in_array($startUid, $list, true)) {
+        $startUid = 0;
+        $n0 = count($oldList); $h = array_search($holder, $oldList, true);
+        if ($h !== false && $n0) for ($k = 0; $k < $n0; $k++) { $c = $oldList[($h + $k) % $n0]; if (in_array($c, $list, true)) { $startUid = $c; break; } }
+        if (!$startUid && $list) $startUid = $list[0];
+    }
+    // 新人排入：有指定「首次輪到日」且為各欄獨立名單→算出位置；其餘排在最後
+    $dated = [];
+    foreach ($adds as $a) {
+        $u = (int)($a['uid'] ?? 0); $td = trim($a['turn_date'] ?? '');
+        if ($td !== '' && !$shared) {
+            if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $td)) jfail('首次輪到日格式錯誤');
+            if ($td < $S) jfail('新人首次輪到日不能早於生效週');
+            $fdT = $rs['first_duty']($td); $fdS = $rs['first_duty']($S);
+            if (!$fdT) jfail('首次輪到日之後沒有勤務日');
+            $dated[] = ['uid' => $u, 'd' => $rs['raw_bucket']($fdT) - $rs['raw_bucket']($fdS)];
+        } else {
+            $list[] = $u;
+        }
+    }
+    usort($dated, fn($x, $y) => $x['d'] <=> $y['d']);
+    foreach ($dated as $nw) {
+        $n = count($list);
+        if ($n === 0) { $list[] = $nw['uid']; $startUid = $nw['uid']; continue; }
+        $idx0 = array_search($startUid, $list, true); if ($idx0 === false) $idx0 = 0;
+        $d = $nw['d'];
+        if ($d === 0) { array_splice($list, $idx0, 0, [$nw['uid']]); $startUid = $nw['uid']; continue; }
+        if ($d > $n) jfail('新人的首次輪到日距離生效週超過一整輪（目前輪值共 ' . $n . ' 人，最多排在第 ' . $n . ' 個輪次後），請改選較早的日期');
+        $t = ($idx0 + $d <= $n) ? $idx0 + $d : $idx0 + $d - $n;
+        array_splice($list, $t, 0, [$nw['uid']]);
+    }
+    // 驗算：每位指定日期的新人，確實落在指定輪次
+    $n = count($list); $i0 = array_search($startUid, $list, true); if ($i0 === false) $i0 = 0;
+    foreach ($dated as $nw) { if ($n && $list[($i0 + $nw['d']) % $n] !== $nw['uid']) jfail('無法依指定日期排入新人（多位新人日期互相衝突），請拆成分次異動或調整日期'); }
+    if (!$list) jfail('異動後名單不能是空的');
+
+    $pdo->prepare("INSERT INTO roster_member_plan (board_id,lane_id,effective_from,members_json,start_uid,note,created_by) VALUES (?,?,?,?,?,?,?)
+                   ON DUPLICATE KEY UPDATE members_json=VALUES(members_json),start_uid=VALUES(start_uid),note=VALUES(note),created_by=VALUES(created_by),created_at=NOW()")
+        ->execute([$id, $laneId, $S, json_encode($list), $startUid, $note, $MYID]);
+    $pdo->prepare("INSERT INTO roster_board_log (board_id,board_name,action,detail,operator_id,operator_name) VALUES (?,?,'plan',?,?,?)")
+        ->execute([$id, $b['name'], mb_substr($S . ' 起異動名單' . ($note !== '' ? '：' . $note : ''), 0, 250), $MYID, $me['name']]);
+    $gen = roster_regenerate($pdo, $id);
+    jout(['effective' => $S, 'generated' => $gen['generated'] ?? 0]);
+}
+
+case 'plan_delete': {
+    $pid = (int)($_POST['id'] ?? 0);
+    $st = $pdo->prepare("SELECT * FROM roster_member_plan WHERE id=?");
+    $st->execute([$pid]); $p = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$p) jfail('異動不存在');
+    $b = load_board_editable($pdo, (int)$p['board_id'], $MYID, $IS_ADMIN);
+    $pdo->prepare("DELETE FROM roster_member_plan WHERE id=?")->execute([$pid]);
+    $pdo->prepare("INSERT INTO roster_board_log (board_id,board_name,action,detail,operator_id,operator_name) VALUES (?,?,'plan',?,?,?)")
+        ->execute([$b['id'], $b['name'], '取消 ' . $p['effective_from'] . ' 起的名單異動', $MYID, $me['name']]);
+    $gen = roster_regenerate($pdo, (int)$b['id']);
+    jout(['generated' => $gen['generated'] ?? 0]);
+}
+
 /* ── 手動重算 / 延長 ── */
 case 'regenerate': {
     $id = (int)($_POST['id'] ?? 0);

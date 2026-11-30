@@ -240,6 +240,145 @@ if (!function_exists('roster_month_ranges')) {
 
 /* ───────────────────── 輪值分配 ＋ 物化 ───────────────────── */
 
+/* ───────────────────── 「某週起」名單異動（member plan） ───────────────────── */
+
+if (!function_exists('roster_plan_ensure')) {
+    /** 建立異動表（DDL 會隱式 commit，呼叫端一律要在 beginTransaction 之前）。lane_id=0 代表共用池 */
+    function roster_plan_ensure(PDO $pdo): void {
+        static $done = false;
+        if ($done) return;
+        $done = true;
+        try {
+            if ($pdo->query("SHOW TABLES LIKE 'roster_member_plan'")->fetchColumn()) return;
+            $pdo->exec("CREATE TABLE roster_member_plan (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                board_id INT NOT NULL,
+                lane_id INT NOT NULL DEFAULT 0,
+                effective_from DATE NOT NULL,
+                members_json TEXT NOT NULL,
+                start_uid INT NOT NULL DEFAULT 0,
+                note VARCHAR(255) NOT NULL DEFAULT '',
+                created_by INT NOT NULL DEFAULT 0,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE KEY uq_plan (board_id, lane_id, effective_from)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        } catch (Throwable $e) { error_log('[roster] plan ensure: ' . $e->getMessage()); }
+    }
+}
+
+if (!function_exists('roster_resolver')) {
+    /**
+     * 輪值解析器：由「基本名單 ＋ 某週起的異動」算出任一天任一欄由誰值。
+     * 異動(roster_member_plan)＝從 effective_from 起改用新的有序名單，並指定該週由 start_uid 先值；
+     * 之後依原週期往下輪。沒有異動時結果與舊版完全相同。
+     * 回傳 null＝沒有任何勤務日。
+     */
+    function roster_resolver(PDO $pdo, array $board, array $lanes, string $horizon): ?array {
+        roster_plan_ensure($pdo);
+        $boardId = (int)$board['id'];
+        $laneCount = max(1, count($lanes));
+        $shared = ($board['member_mode'] === 'shared_pool');
+
+        $poolShared = null;
+        $baseMembers = function ($laneId) use ($pdo, $boardId, $shared, &$poolShared) {
+            if ($shared) {
+                if ($poolShared === null) {
+                    $q = $pdo->prepare("SELECT user_id FROM roster_member WHERE board_id=? AND lane_id IS NULL AND active=1 ORDER BY sort_order, id");
+                    $q->execute([$boardId]);
+                    $poolShared = array_map('intval', $q->fetchAll(PDO::FETCH_COLUMN));
+                }
+                return $poolShared;
+            }
+            $q = $pdo->prepare("SELECT user_id FROM roster_member WHERE board_id=? AND lane_id=? AND active=1 ORDER BY sort_order, id");
+            $q->execute([$boardId, $laneId]);
+            return array_map('intval', $q->fetchAll(PDO::FETCH_COLUMN));
+        };
+
+        // 勤務日：需從 start_date 全序列以維持輪值連續性（bucket 由日期決定，與過去用誰無關）
+        $ctxFull = roster_workday_context($pdo, $board['start_date'], $horizon);
+        $allDates = roster_generate_duty_dates($board, $board['start_date'], $horizon, $ctxFull);
+        if (empty($allDates)) return null;
+
+        $occ = array_flip($allDates);
+        $weekBucket = []; $weekSeen = []; $wc = 0;
+        $monBucket  = []; $monSeen  = []; $mc = 0;
+        foreach ($allDates as $d) {
+            $wk = (new DateTime($d))->format('o-W');
+            if (!isset($weekSeen[$wk])) { $weekSeen[$wk] = $wc++; }
+            $weekBucket[$d] = $weekSeen[$wk];
+            $mo = substr($d, 0, 7);
+            if (!isset($monSeen[$mo])) { $monSeen[$mo] = $mc++; }
+            $monBucket[$d] = $monSeen[$mo];
+        }
+        $rotate = $board['rotate_unit'] ?: 'each';
+        $rn = max(1, (int)($board['rotate_n'] ?? 1));
+        $rawBucket = function ($d) use ($rotate, $rn, $occ, $weekBucket, $monBucket) {
+            if ($rotate === 'week' || $rotate === 'weekly')       return intdiv($weekBucket[$d], $rn);
+            if ($rotate === 'month' || $rotate === 'monthly')     return intdiv($monBucket[$d], $rn);
+            if ($rotate === 'day')                                return intdiv($occ[$d], $rn);
+            return $occ[$d];
+        };
+        $bucketOf = function ($d, $li) use ($rawBucket, $shared, $laneCount) {
+            $b = $rawBucket($d);
+            return $shared ? $b * $laneCount + $li : $b;   // 共用池：跨欄再加位移
+        };
+        $firstDuty = function (string $d) use ($allDates): ?string {
+            foreach ($allDates as $x) if ($x >= $d) return $x;
+            return null;
+        };
+
+        // 異動：lane_id(0=共用) => [ ['from','members','start_uid'] … ]（依日期）
+        $segs = []; $alive = null;
+        $rows = $pdo->prepare("SELECT lane_id, effective_from, members_json, start_uid FROM roster_member_plan WHERE board_id=? ORDER BY effective_from");
+        $rows->execute([$boardId]);
+        $planRows = $rows->fetchAll(PDO::FETCH_ASSOC);
+        if ($planRows) {
+            $alive = array_flip(array_map('intval', $pdo->query("SELECT id FROM user WHERE state IN (1,99)")->fetchAll(PDO::FETCH_COLUMN)));
+            foreach ($planRows as $r) {
+                $list = json_decode($r['members_json'], true);
+                if (!is_array($list)) continue;
+                $list = array_values(array_filter(array_map('intval', $list), fn($u) => isset($alive[$u])));  // 離職者自動略過
+                $segs[(int)$r['lane_id']][] = ['from' => $r['effective_from'], 'members' => $list, 'start_uid' => (int)$r['start_uid']];
+            }
+        }
+        $segAt = function ($laneId, string $d) use (&$segs, $shared) {
+            $k = $shared ? 0 : (int)$laneId;
+            $hit = null;
+            foreach ($segs[$k] ?? [] as $s) { if ($s['from'] <= $d) $hit = $s; else break; }
+            return $hit;
+        };
+        $listAt = function ($laneId, int $li, string $d) use ($segAt, $baseMembers, $bucketOf, $firstDuty, $shared): array {
+            $seg = $segAt($laneId, $d);
+            if (!$seg) {
+                $list = $baseMembers($laneId);
+                $n = count($list);
+                if ($n === 0) return [[], 0];
+                return [$list, (int)$list[$bucketOf($d, $li) % $n]];
+            }
+            $list = $seg['members']; $n = count($list);
+            if ($n === 0) return [[], 0];
+            $fd = $firstDuty($seg['from']);
+            if ($fd === null) return [[], 0];
+            $si = array_search($seg['start_uid'], $list, true);
+            if ($si === false) $si = 0;
+            $idx = $si + ($shared ? $li : 0) + ($bucketOf($d, $li) - $bucketOf($fd, $li));
+            return [$list, (int)$list[(($idx % $n) + $n) % $n]];
+        };
+        $uidAt = function ($laneId, int $li, string $d) use ($listAt): int { return $listAt($laneId, $li, $d)[1]; };
+        // 把任一日期對齊到「所在輪值週期的第一個勤務日」（週輪＝該週第一個勤務日…）
+        $snap = function (string $d) use ($firstDuty, $rawBucket, $allDates): ?string {
+            $fd = $firstDuty($d);
+            if ($fd === null) return null;
+            $rb = $rawBucket($fd);
+            foreach ($allDates as $x) if ($rawBucket($x) === $rb) return $x;
+            return $fd;
+        };
+
+        return ['dates' => $allDates, 'base_members' => $baseMembers, 'uid_at' => $uidAt, 'list_at' => $listAt,
+                'raw_bucket' => $rawBucket, 'first_duty' => $firstDuty, 'snap' => $snap];
+    }
+}
+
 if (!function_exists('roster_regenerate')) {
     /**
      * 重算並物化 board 的未來排班。
@@ -277,50 +416,11 @@ if (!function_exists('roster_regenerate')) {
         if (empty($lanes)) return ['generated' => 0];
         $laneCount = count($lanes);
 
-        // 人員名單
-        $poolShared = null;
-        $loadMembers = function ($laneId) use ($pdo, $boardId, $board, &$poolShared) {
-            if ($board['member_mode'] === 'shared_pool') {
-                if ($poolShared === null) {
-                    $q = $pdo->prepare("SELECT user_id FROM roster_member WHERE board_id=? AND lane_id IS NULL AND active=1 ORDER BY sort_order, id");
-                    $q->execute([$boardId]);
-                    $poolShared = $q->fetchAll(PDO::FETCH_COLUMN);
-                }
-                return $poolShared;
-            }
-            $q = $pdo->prepare("SELECT user_id FROM roster_member WHERE board_id=? AND lane_id=? AND active=1 ORDER BY sort_order, id");
-            $q->execute([$boardId, $laneId]);
-            return $q->fetchAll(PDO::FETCH_COLUMN);
-        };
-
-        // 勤務日：需從 start_date 全序列以維持輪值連續性（bucket 由日期決定，與過去用誰無關）
-        $ctxFull = roster_workday_context($pdo, $board['start_date'], $horizon);
-        $allDates = roster_generate_duty_dates($board, $board['start_date'], $horizon, $ctxFull);
-        if (empty($allDates)) return ['generated' => 0];
-
-        // 建立 occurrence / week / month bucket 對照
-        $occ = array_flip($allDates); // date => index
-        $weekBucket = []; $weekSeen = []; $wc = 0;
-        $monBucket  = []; $monSeen  = []; $mc = 0;
-        foreach ($allDates as $d) {
-            $wk = (new DateTime($d))->format('o-W');
-            if (!isset($weekSeen[$wk])) { $weekSeen[$wk] = $wc++; }
-            $weekBucket[$d] = $weekSeen[$wk];
-            $mo = substr($d, 0, 7);
-            if (!isset($monSeen[$mo])) { $monSeen[$mo] = $mc++; }
-            $monBucket[$d] = $monSeen[$mo];
-        }
-        $rotate = $board['rotate_unit'] ?: 'each';
-        $rn = max(1, (int)($board['rotate_n'] ?? 1)); // 連續 N 個單位才換手
-        $bucketOf = function ($d, $laneIdx) use ($rotate, $rn, $occ, $weekBucket, $monBucket, $board, $laneCount) {
-            if ($rotate === 'week' || $rotate === 'weekly')       $b = intdiv($weekBucket[$d], $rn);
-            elseif ($rotate === 'month' || $rotate === 'monthly') $b = intdiv($monBucket[$d], $rn);
-            elseif ($rotate === 'day')                            $b = intdiv($occ[$d], $rn);
-            else                                                  $b = $occ[$d]; // each＝每次執行就換
-            // 共用池：跨欄再加位移，讓同組人輪流換到不同欄
-            if ($board['member_mode'] === 'shared_pool') return $b * $laneCount + $laneIdx;
-            return $b;
-        };
+        // 人員名單、勤務日、bucket、「某週起」異動 → 共用解析器（roster_resolver）
+        $rs = roster_resolver($pdo, $board, $lanes, $horizon);
+        if (!$rs) return ['generated' => 0];
+        $allDates = $rs['dates'];
+        $loadMembers = $rs['base_members'];
 
         // 只處理 regenFrom 之後的日期
         $futureDates = array_values(array_filter($allDates, fn($d) => $d >= $regenFrom));
@@ -342,19 +442,16 @@ if (!function_exists('roster_regenerate')) {
             $wanted = []; // lane|date => true
 
             foreach ($lanes as $li => $lane) {
-                $members = $loadMembers($lane['id']);
-                $poolSize = count($members);
                 foreach ($futureDates as $d) {
                     $key = $lane['id'] . '|' . $d;
                     $wanted[$key] = true;
                     $prev = $existing[$key] ?? null;
                     if ($prev && (int)$prev['is_adjusted'] === 1) continue; // 手動調班保留
-                    if ($poolSize === 0) { // 無人可排 → 移除既有自動格
+                    $uid = (int)$rs['uid_at']($lane['id'], $li, $d);
+                    if ($uid === 0) { // 無人可排 → 移除既有自動格
                         if ($prev) $del->execute([$prev['id']]);
                         continue;
                     }
-                    $pos = $bucketOf($d, $li) % $poolSize;
-                    $uid = (int)$members[$pos];
                     if ($prev) {
                         $upd->execute([$uid, $uid, $uid, $uid, $uid, $prev['id']]);
                     } else {

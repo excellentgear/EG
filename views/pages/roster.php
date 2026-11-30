@@ -228,6 +228,7 @@ $lanePalette = ['#C0392B', '#E0592B', '#F0872B', '#E0A400', '#9C6B30', '#C77D4A'
                                 <button class="btn btn-sm btn-default" onclick="R.openWeekPrint()" title="A4 直式・依週分段・逐日確認格，可選擇列印區間"><i class="fa fa-print"></i> 簽名表</button>
                                 <span id="ownerTools" style="display:none">
                                     <button class="btn btn-sm btn-default" onclick="R.openRange()" title="區間調班"><i class="fa fa-random"></i> 區間調班</button>
+                                    <button class="btn btn-sm btn-default" onclick="R.openPlan()" title="從某一週起：新人加入、人員離開、調整輪值順序（過去的排班不動）"><i class="fa fa-users"></i> 名單異動</button>
                                 </span>
                             </div>
                             <div class="legend" style="margin-bottom:8px;">
@@ -412,6 +413,32 @@ $lanePalette = ['#C0392B', '#E0592B', '#F0872B', '#E0A400', '#9C6B30', '#C77D4A'
         <div class="form-group"><label>備註</label><input type="text" id="rg_note" class="form-control" placeholder="例：兩人互調本週"></div>
     </div>
     <div class="modal-footer"><button class="btn btn-default" data-dismiss="modal">取消</button><button class="btn btn-warning" onclick="R.submitRange()">套用</button></div>
+</div></div></div>
+
+<!-- 名單異動（從某週起） modal -->
+<div class="modal fade" id="planModal" tabindex="-1"><div class="modal-dialog" style="width:720px;max-width:96%"><div class="modal-content">
+    <div class="modal-header"><button type="button" class="close" data-dismiss="modal">&times;</button><h4 class="modal-title">名單異動（從某一週起）</h4></div>
+    <div class="modal-body">
+        <p style="color:#8a7a63;font-size:12px;margin-top:0;">新人加入、有人離開、或調整輪值順序，<b>從選定的那一週起生效</b>；之前的排班（含已過去的）完全不動，之後依新的順序繼續輪。新人可指定「首次輪到日」，例如本週加入、但 12/14 那週才輪到他。</p>
+        <div class="row">
+            <div class="col-sm-6 form-group" id="pl_lane_wrap"><label>輪值項目</label><select id="pl_lane" class="form-control" onchange="R.planLoad()"></select></div>
+            <div class="col-sm-6 form-group"><label>生效日期（自動對齊到該輪值週期的第一天）</label><input type="date" id="pl_date" class="form-control" onchange="R.planLoad()"></div>
+        </div>
+        <div id="pl_info" style="font-size:12px;color:#b5651d;margin-bottom:6px;"></div>
+        <div style="font-weight:bold;color:#5a4632;margin-bottom:4px;">此週起的輪值名單（由上而下輪；選「先值」＝生效那一週由誰先值）</div>
+        <div id="pl_list" style="border:1px solid var(--warm-line);border-radius:5px;max-height:240px;overflow:auto;"></div>
+        <div style="margin-top:10px;padding:8px;border:1px dashed var(--warm-line);border-radius:5px;">
+            <div class="row">
+                <div class="col-sm-5 form-group" style="margin-bottom:4px"><label>新增人員</label><select id="pl_add_user" class="form-control input-sm" data-eg-filter="輸入姓名篩選…"></select></div>
+                <div class="col-sm-4 form-group" style="margin-bottom:4px"><label>首次輪到日（空白＝排在最後）</label><input type="date" id="pl_add_turn" class="form-control input-sm"></div>
+                <div class="col-sm-3 form-group" style="margin-bottom:4px"><label>&nbsp;</label><br><button class="btn btn-sm btn-default" onclick="R.planAdd()"><i class="fa fa-plus"></i> 加入</button></div>
+            </div>
+            <div id="pl_adds" style="font-size:12px;color:#5a4632;"></div>
+        </div>
+        <div class="form-group" style="margin-top:10px"><label>備註</label><input type="text" id="pl_note" class="form-control" placeholder="例：新進人員加入"></div>
+        <div id="pl_history" style="font-size:12px;color:#8a7a63;"></div>
+    </div>
+    <div class="modal-footer"><button class="btn btn-default" data-dismiss="modal">取消</button><button class="btn btn-warning" onclick="R.planSave()">套用從此週起的異動</button></div>
 </div></div></div>
 
 <!-- 簽名表列印（A4直式・依週分段）modal -->
@@ -909,6 +936,76 @@ var R = (function(){
             if(!r.success){alert(r.message);return;} $('#rangeModal').modal('hide');
             alert(r.mode==='done'?('已對調 '+(r.affected||0)+' 筆'):'已送出對調申請'); loadCalendar();
         });
+    }
+    /* ── 名單異動（從某週起）── */
+    var PL={members:[],adds:[],start:0,laneShared:false};
+    function openPlan(){
+        if(!curBoard||!calData) return;
+        PL.laneShared=(calData.board.member_mode==='shared_pool');
+        var lo=''; (calData.lanes||[]).forEach(function(l){ lo+='<option value="'+l.id+'">'+esc(l.lane_name)+'</option>'; });
+        $('#pl_lane').html(lo); $('#pl_lane_wrap').toggle(!PL.laneShared);
+        $('#pl_date').val(calData.today); $('#pl_note').val(''); $('#pl_add_turn').val('');
+        $('#pl_add_user').html('<option value="">請選擇</option>'+userOptions());
+        PL.adds=[]; planLoad(); $('#planModal').modal('show');
+    }
+    function planLoad(){
+        var d=$('#pl_date').val(); if(!d) return;
+        PL.adds=[];
+        post('plan_info',{board_id:curBoard.id,lane_id:PL.laneShared?0:$('#pl_lane').val(),date:d}).done(function(r){
+            if(!r.success){ alert(r.message); return; }
+            PL.members=r.members; PL.start=r.holder;
+            var hn=''; r.members.forEach(function(m){ if(m.id===r.holder) hn=m.name; });
+            $('#pl_info').html('異動將從 <b>'+egFmtDate(r.effective)+'</b> 這一週起生效'+(hn?'；此週原本由 <b>'+esc(hn)+'</b> 值班':'')+'。');
+            var h='';
+            if(r.plans&&r.plans.length){ h='<b>已設定的異動：</b>'; r.plans.forEach(function(p){
+                h+='<div>・'+egFmtDate(p.from)+' 起　先值：'+esc(p.start)+'　名單：'+esc(p.members.join('、'))+(p.note?'　（'+esc(p.note)+'）':'')
+                  +' <a href="#" onclick="R.planDel('+p.id+');return false;" style="color:#c0392b">取消這筆異動</a></div>'; }); }
+            $('#pl_history').html(h);
+            planRender();
+        });
+    }
+    function planRender(){
+        var h='<table class="table table-condensed" style="margin:0"><tbody>';
+        PL.members.forEach(function(m,i){
+            h+='<tr><td style="width:34px;text-align:center">'+(i+1)+'</td>'
+              +'<td><label style="margin:0;font-weight:400"><input type="radio" name="pl_start" value="'+m.id+'" '+(m.id===PL.start?'checked':'')+' onchange="R.planStart('+m.id+')"> 先值</label></td>'
+              +'<td>'+esc(m.name)+'</td>'
+              +'<td style="text-align:right;white-space:nowrap">'
+              +'<button class="btn btn-xs btn-default" onclick="R.planMove('+i+',-1)"'+(i===0?' disabled':'')+'>↑</button> '
+              +'<button class="btn btn-xs btn-default" onclick="R.planMove('+i+',1)"'+(i===PL.members.length-1?' disabled':'')+'>↓</button> '
+              +'<button class="btn btn-xs btn-default" style="color:#c0392b" onclick="R.planRemove('+i+')">離開</button></td></tr>';
+        });
+        if(!PL.members.length) h+='<tr><td style="color:#a08c72;padding:10px">（名單目前是空的，請在下方加入人員）</td></tr>';
+        $('#pl_list').html(h+'</tbody></table>');
+        var a=''; PL.adds.forEach(function(x,i){
+            a+='<div>＋新人 <b>'+esc(x.name)+'</b>　'+(x.turn?('首次輪到：'+egFmtDate(x.turn)):'排在名單最後')
+              +' <a href="#" onclick="R.planAddDel('+i+');return false;" style="color:#c0392b">移除</a></div>'; });
+        $('#pl_adds').html(a);
+    }
+    function planStart(id){ PL.start=id; }
+    function planMove(i,dir){ var j=i+dir; if(j<0||j>=PL.members.length) return; var t=PL.members[i]; PL.members[i]=PL.members[j]; PL.members[j]=t; planRender(); }
+    function planRemove(i){ var m=PL.members.splice(i,1)[0]; if(m&&m.id===PL.start) PL.start=0; planRender(); }
+    function planAdd(){
+        var u=+$('#pl_add_user').val(); if(!u){ alert('請先選要加入的人'); return; }
+        if(PL.members.some(function(m){return m.id===u;})||PL.adds.some(function(x){return x.uid===u;})){ alert('此人已在名單中'); return; }
+        var nm=''; RD.users.forEach(function(x){ if(+x.id===u) nm=x.user_cname; });
+        PL.adds.push({uid:u,name:nm,turn:$('#pl_add_turn').val()});
+        $('#pl_add_user').val(''); $('#pl_add_turn').val(''); planRender();
+    }
+    function planAddDel(i){ PL.adds.splice(i,1); planRender(); }
+    function planSave(){
+        if(!PL.members.length && !PL.adds.length){ alert('異動後名單不能是空的'); return; }
+        post('plan_save',{board_id:curBoard.id,lane_id:PL.laneShared?0:$('#pl_lane').val(),date:$('#pl_date').val(),
+            members:JSON.stringify(PL.members.map(function(m){return m.id;})),
+            adds:JSON.stringify(PL.adds.map(function(x){return {uid:x.uid,turn_date:x.turn||''};})),
+            start_uid:PL.start||0,note:$('#pl_note').val()}).done(function(r){
+            if(!r.success){ alert(r.message); return; }
+            $('#planModal').modal('hide'); alert('已套用：從 '+egFmtDate(r.effective)+' 起的名單異動'); loadCalendar();
+        });
+    }
+    function planDel(id){
+        if(!confirm('取消這筆名單異動？之後的排班會依異動前的順序重新排。')) return;
+        post('plan_delete',{id:id}).done(function(r){ if(!r.success){alert(r.message);return;} planLoad(); loadCalendar(); });
     }
     function posText(u){ var p=[u.position_name,u.department_name].filter(Boolean).join('・'); return p?'（'+p+'）':''; }
     // 留職停薪／育嬰留停者標記假別與期間（仍可排班，但班表上不顯示）
@@ -1887,6 +1984,7 @@ var R = (function(){
 
     return { loadBoards:loadBoards, switchScope:switchScope, selectBoard:selectBoard, loadCalendar:loadCalendar, onBsel:onBsel, reloadCal:reloadCal,
         openDay:openDay, sign:sign, openSwap:openSwap, swScope:swScope, swDays:swDays, cancelSwap:cancelSwap, respondSwap:respondSwap,
+        openPlan:openPlan, planLoad:planLoad, planStart:planStart, planMove:planMove, planRemove:planRemove, planAdd:planAdd, planAddDel:planAddDel, planSave:planSave, planDel:planDel,
         openRange:openRange, rgLaneChange:rgLaneChange, submitRange:submitRange, openEditor:openEditor, openEditorCurrent:openEditorCurrent, saveBoard:saveBoard, deleteBoard:deleteBoard, copyBoard:copyBoard,
         addLane:addLane, delLane:delLane, pickColor:pickColor, onModeChange:onModeChange, onCadenceChange:onCadenceChange, onRotateChange:onRotateChange,
         toggleWk:toggleWk, toggleMo:toggleMo, onAllVis:onAllVis, filterVis:filterVis, moveMonth:moveMonth, goToday:goToday, setView:setView,
