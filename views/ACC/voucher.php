@@ -364,11 +364,14 @@ function mPickedRender(keep){
 // 多張訂單：借 銀行存款 合計、貸 預收貨款 每張訂單一列（摘要帶訂單號）
 function mBuildOrderLines(){
   if(M_ORDERS.length<2){ mDefaultLines(); return; }
-  var tot=0; M_LINES=[{code:'1102000',side:'D',amount:'',memo:''}];
+  var tot=0, memo=mOrderRangeMemo();
   M_ORDERS.forEach(function(o){ tot+=mNum(o.amt); });
   tot=Math.round(tot*100)/100;
-  M_LINES.push({code:'2251000',side:'C',amount:tot?String(tot):'',memo:mOrderRangeMemo()});
-  M_LINES[0].amount=tot?String(tot):'';
+  // 借 應收帳款（含稅）／貸 預收貨款（未稅）＋貸 銷項稅額 5%；稅額可在分錄上手改
+  var tax=Math.round(tot*0.05);
+  M_LINES=[{code:'1144000',side:'D',amount:tot?String(tot+tax):'',memo:memo},
+           {code:'2251000',side:'C',amount:tot?String(tot):'',memo:memo},
+           {code:'2281000',side:'C',amount:tot?String(tax):'',memo:memo}];
 }
 // 訂單號摘要：同前綴且尾碼連號合成區間（OO1150827001~OO1150827004、OO1150827009）
 function mOrderRangeMemo(){
