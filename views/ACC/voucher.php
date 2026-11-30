@@ -945,7 +945,7 @@ function loadList(){
     r.rows.forEach(function(v){
       h+='<tr class="'+(v.status==='void'?'voided':'')+'"><td><b>'+esc(v.voucher_no||'')+'</b>'+(v.voucher_no?'':'<span class="lk">（未填）</span>')+'</td>'
         +'<td>'+dd(v.voucher_date)+'</td><td><span class="sd-pill '+(v.kind==='order'?'sd-ar">預收':(v.kind==='free'?'sd-ar" style="background:#B9793C;">無單據':(v.side==='ap'?'sd-ap">應付':'sd-ar">應收')))+'</span></td><td class="l">'+esc(v.party_name)+'</td>'
-        +'<td>'+esc(v.billing_month||'')+'</td><td class="r'+(v.side==='ap'?' amt-ap':'')+'">'+nf(v.total_amount)+'</td>'
+        +'<td>'+esc(v.billing_month||'')+'</td><td class="r'+(v.side==='ap'?' amt-ap':'')+'">'+nf(v.voucher_amount!=null?v.voucher_amount:v.total_amount)+'</td>'
         +'<td style="white-space:nowrap;">'+(v.att_invs?'<a href="#" class="att-open" data-inv="'+esc(v.att_invs)+'" title="點選開啟發票附件">'+esc(v.invoice_nos||'')+'</a>':esc(v.invoice_nos||''))
         +((v.kind==='order'&&v.status!=='void')?(v.pre_inv_id?(v.invoice_nos?'':'<span title="預收發票" style="color:#5C7A2E;">'+esc(v.pre_inv_no||('預收發票草稿 #'+v.pre_inv_id))+'</span>'):(CAN_EDIT?'<button class="btn-mini v-preinv" data-id="'+v.voucher_id+'">開預收發票</button>':'')):'')
         +' <span style="display:inline-block;width:20px;text-align:left;">'+(v.att_invs?'<a href="#" class="att-open" data-inv="'+esc(v.att_invs)+'" style="color:#B9793C;" title="有附件，點選開啟"><i class="fa fa-paperclip"></i></a>':'')+'</span></td>'

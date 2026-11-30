@@ -418,6 +418,7 @@ function acc_voucher_list(PDO $db, array $f): array
     $c = $db->prepare("SELECT COUNT(*) FROM acc_voucher v $ws"); $c->execute($p);
     $total = (int)$c->fetchColumn();
     $q = $db->prepare("SELECT v.*,
+                       COALESCE((SELECT SUM(l.amount) FROM acc_voucher_line l WHERE l.voucher_id=v.voucher_id AND l.side='D'), v.total_amount) AS voucher_amount,
                        (SELECT inv.invoice_id FROM acc_invoice_item pi JOIN acc_invoice inv ON inv.invoice_id=pi.invoice_id AND inv.status<>'void'
                          WHERE pi.src_type='PRE' AND pi.src_id=v.voucher_id LIMIT 1) AS pre_inv_id,
                        (SELECT inv.invoice_no FROM acc_invoice_item pi JOIN acc_invoice inv ON inv.invoice_id=pi.invoice_id AND inv.status<>'void'
