@@ -76,6 +76,12 @@ function acc_ensure_schema(PDO $db): void
             KEY idx_item_inv (invoice_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='會計-發票明細（參照出貨/退貨憑證）'");
 
+        // 預收發票的商品備註（可人工修改）存在 src_no，欄位由 20 放寬到 60
+        try {
+            $sc = $db->query("SHOW COLUMNS FROM acc_invoice_item LIKE 'src_no'")->fetch(PDO::FETCH_ASSOC);
+            if ($sc && stripos((string)$sc['Type'], 'varchar(20)') !== false) $db->exec("ALTER TABLE acc_invoice_item MODIFY src_no VARCHAR(60) DEFAULT NULL COMMENT '來源單號（顯示用快照）；預收發票為商品備註'");
+        } catch (Throwable $e) {}
+
         // 預收沖用：出貨發票扣除已開過預收發票的訂單預收（未稅），只開差額
         $db->exec("CREATE TABLE IF NOT EXISTS acc_prepay_deduct (
             id         INT NOT NULL AUTO_INCREMENT,
@@ -3079,9 +3085,12 @@ function acc_prepay_invoice_create(PDO $db, int $voucherId, string $userId): arr
     }
     $c = acc_customer_of_name($db, (string)$v['party_name']) ?? [];
     $cid = trim((string)($v['party_id'] ?? '')) !== '' ? (string)$v['party_id'] : (string)($c['customer_id'] ?? '');
-    $on = $db->prepare("SELECT order_no FROM acc_voucher_order WHERE voucher_id=? ORDER BY order_no"); $on->execute([$voucherId]);
-    $nos = $on->fetchAll(PDO::FETCH_COLUMN);
-    $spec = mb_substr('預收貨款 訂單 ' . implode('、', $nos), 0, 120);
+    $on = $db->prepare("SELECT order_no, c_order, part_no FROM acc_voucher_order WHERE voucher_id=? ORDER BY order_no"); $on->execute([$voucherId]);
+    $ors = $on->fetchAll(PDO::FETCH_ASSOC);
+    $uniq = function (string $k) use ($ors) { $o = []; foreach ($ors as $r) { $x = trim((string)$r[$k]); if ($x !== '') $o[$x] = 1; } return array_keys($o); };
+    // 預設品名＝料號、商品備註＝首次交易 客戶訂單編號 訂金 ?%（都可在預覽人工修改）；數量固定 1、單價＝未稅金額
+    $spec = mb_substr(implode('、', $uniq('part_no')) ?: '預收貨款', 0, 120);
+    $note = mb_substr('首次交易 ' . implode('、', $uniq('c_order')) . ' 訂金 ?%', 0, 40);
     try {
         $db->beginTransaction();
         $db->prepare("DELETE it FROM acc_invoice_item it JOIN acc_invoice i ON i.invoice_id=it.invoice_id AND i.status='void' WHERE it.src_type='PRE' AND it.src_id=?")->execute([$voucherId]);
@@ -3091,7 +3100,7 @@ function acc_prepay_invoice_create(PDO $db, int $voucherId, string $userId): arr
                       mb_substr('預收發票 傳票 ' . $v['voucher_no'], 0, 200), $userId]);
         $iid = (int)$db->lastInsertId();
         $db->prepare("INSERT INTO acc_invoice_item (invoice_id, src_type, src_id, src_no, src_date, product_id, spec, qty, unit_price, amount)
-                      VALUES (?,?,?,?,?,NULL,?,1,?,?)")->execute([$iid, 'PRE', $voucherId, $v['voucher_no'], $v['voucher_date'], $spec, $net, $net]);
+                      VALUES (?,?,?,?,?,NULL,?,1,?,?)")->execute([$iid, 'PRE', $voucherId, $note, $v['voucher_date'], $spec, $net, $net]);
         $db->commit();
     } catch (Throwable $e) {
         if ($db->inTransaction()) $db->rollBack();
@@ -3100,6 +3109,25 @@ function acc_prepay_invoice_create(PDO $db, int $voucherId, string $userId): arr
     $warn = trim((string)($c['tax_id'] ?? '')) === '' ? '（此客戶主檔沒有統一編號，匯出前請補齊）' : '';
     return ['success' => true, 'invoice_id' => $iid, 'billing_month' => (string)$v['billing_month'], 'net' => $net, 'tax' => $tax, 'total' => $net + $tax,
             'message' => '已建立預收發票草稿 #' . $iid . '，含稅 ' . number_format($net + $tax) . $warn . '。請到「發票開立」匯出電子發票檔，發票日期可與傳票日期不同'];
+}
+
+/** 預收發票明細人工修改：品名／數量／商品備註；單價＝未稅金額 ÷ 數量（金額固定不變） */
+function acc_pre_item_edit(PDO $db, int $itemId, array $f): array
+{
+    $q = $db->prepare("SELECT it.*, i.status inv_status FROM acc_invoice_item it JOIN acc_invoice i ON i.invoice_id=it.invoice_id WHERE it.item_id=? AND it.src_type='PRE'");
+    $q->execute([$itemId]); $it = $q->fetch(PDO::FETCH_ASSOC);
+    if (!$it) return ['success' => false, 'message' => '找不到預收發票明細'];
+    if (!in_array($it['inv_status'], ['draft', 'exported'], true)) return ['success' => false, 'message' => '此發票已開立或作廢，不可修改明細'];
+    $spec = isset($f['spec']) ? trim((string)$f['spec']) : (string)$it['spec'];
+    $note = isset($f['note']) ? trim((string)$f['note']) : (string)$it['src_no'];
+    $qty  = isset($f['qty']) ? (int)$f['qty'] : (int)$it['qty'];
+    if ($spec === '') return ['success' => false, 'message' => '品名不可空白'];
+    if (mb_strlen($spec) > 120) return ['success' => false, 'message' => '品名最多 120 字'];
+    if (mb_strlen($note) > 40) return ['success' => false, 'message' => '商品備註最多 40 字'];
+    if ($qty < 1) return ['success' => false, 'message' => '數量須為 1 以上的整數'];
+    $price = round((float)$it['amount'] / $qty, 4);
+    $db->prepare("UPDATE acc_invoice_item SET spec=?, src_no=?, qty=?, unit_price=? WHERE item_id=?")->execute([$spec, $note, $qty, $price, $itemId]);
+    return ['success' => true, 'item' => ['item_id' => $itemId, 'spec' => $spec, 'note' => $note, 'qty' => $qty, 'unit_price' => $price, 'amount' => (float)$it['amount']]];
 }
 
 /**

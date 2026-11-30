@@ -579,10 +579,25 @@ case 'inv_einv_xlsx': {
     $built = acc_einv_build($db, $ids, $d, $tm);
     if (!$built['rows']) acc_err('沒有可匯出的發票明細');
     if ($action === 'inv_einv_preview') {
-        acc_out(['header' => $built['header'], 'rows' => $built['rows'],
+        $pq = $db->prepare("SELECT it.item_id, it.invoice_id, it.spec, it.src_no note, it.qty, it.unit_price, it.amount, i.status inv_status
+                            FROM acc_invoice_item it JOIN acc_invoice i ON i.invoice_id=it.invoice_id
+                            WHERE it.src_type='PRE' AND it.invoice_id IN (" . implode(',', $ids) . ") ORDER BY it.item_id");
+        $pq->execute();
+        acc_out(['header' => $built['header'], 'rows' => $built['rows'], 'pre_items' => $pq->fetchAll(PDO::FETCH_ASSOC),
                  'invoices' => $built['invoices'], 'range' => acc_einv_date_range($db), 'settings' => acc_einv_settings($db)]);
     }
     acc_einv_send_xlsx($built, acc_einv_file_name($built));
+}
+
+case 'inv_pre_edit': {
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') acc_err('必須用 POST', 405);
+    if (!$perms['canEdit']) acc_err('無會計登錄權限', 403);
+    if (!acc_csrf_ok($_POST['csrf'] ?? '')) acc_err('CSRF 驗證失敗，請重新整理頁面');
+    $f = [];
+    foreach (['spec', 'note', 'qty'] as $k) if (array_key_exists($k, $_POST)) $f[$k] = $k === 'qty' ? $_POST[$k] : acc_u8((string)$_POST[$k]);
+    $r = acc_pre_item_edit($db, (int)($_POST['item_id'] ?? 0), $f);
+    if (!$r['success']) acc_err($r['message']);
+    acc_out($r);
 }
 
 case 'inv_einv_range': {

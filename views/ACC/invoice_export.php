@@ -381,6 +381,7 @@ table.a-t tbody tr.voided{color:#b09a86;text-decoration:line-through;}
       <span id="einvRange" style="color:#8a6d45;font-size:13px;"></span>
     </div>
     <div id="einvWarn"></div>
+    <div id="einvPre"></div>
     <div id="einvSum" style="margin-bottom:6px;font-size:13px;color:#5b3a1e;"></div>
     <div style="overflow:auto;max-height:52vh;"><table class="a-t" id="tblEinv"></table></div>
     <div style="margin-top:8px;font-size:12px;color:#8a6d45;">
@@ -754,6 +755,32 @@ $('#btnCdCreate').on('click',function(){
 /* 電子發票匯入檔預覽／下載 */
 var einvIds=[], CAN_CFG=false;
 setTimeout(function(){ if(/[?&]open=einv/.test(location.search)) $('#btnEinvCfg').click(); },1200);   // 由「會計設定」頁連過來
+/* 預收發票明細可人工修改：品名（預設料號）、數量（預設 1）、商品備註（預設 首次交易 客戶訂單編號 訂金 ?%）；
+   單價＝未稅金額 ÷ 數量，改數量立即由後端重算；每次修改即存檔並重新預覽 */
+function renderEinvPre(items){
+  if(!items.length){ $('#einvPre').html(''); return; }
+  var h='<div style="border:1px solid #E8C9A0;background:#FFF8EC;border-radius:6px;padding:8px 10px;margin-bottom:8px;"><b>預收發票明細（可修改）</b>　<span style="font-size:12px;color:#8a6d45;">品名預設為料號；數量預設 1，單價＝金額 ÷ 數量自動計算；商品備註最多 40 字，「?%」請填入實際訂金比例</span>'
+    +'<table class="a-t" style="margin-top:6px;width:100%;"><thead><tr><th>品名</th><th style="width:80px;">數量</th><th style="width:130px;">單價(未稅)</th><th style="width:130px;">小計(未稅)</th><th>商品備註</th></tr></thead><tbody>';
+  items.forEach(function(it){
+    var ed=(it.inv_status==='draft'||it.inv_status==='exported')&&CAN_EDIT, dis=ed?'':' disabled';
+    h+='<tr data-item="'+it.item_id+'"><td><input type="text" class="pre-f" data-k="spec" maxlength="120" value="'+esc(it.spec||'')+'"'+dis+' data-eg-skip style="width:100%;box-sizing:border-box;"></td>'
+      +'<td><input type="text" class="pre-f" data-k="qty" value="'+esc(String(it.qty))+'"'+dis+' data-eg-skip style="width:100%;box-sizing:border-box;text-align:right;"></td>'
+      +'<td class="r pre-price">'+esc(String(Number(it.unit_price)))+'</td><td class="r">'+esc(String(Number(it.amount)))+'</td>'
+      +'<td><input type="text" class="pre-f" data-k="note" maxlength="40" value="'+esc(it.note||'')+'"'+dis+' data-eg-skip style="width:100%;box-sizing:border-box;"></td></tr>';
+  });
+  $('#einvPre').html(h+'</tbody></table><div class="pre-err" style="color:#DD5138;font-size:12.5px;"></div></div>');
+}
+$(document).on('change','.pre-f',function(){
+  var $tr=$(this).closest('tr'), data={csrf:CSRF,item_id:$tr.data('item')}, $e=$('#einvPre .pre-err').text('');
+  data.spec=$tr.find('[data-k=spec]').val(); data.note=$tr.find('[data-k=note]').val(); data.qty=$.trim($tr.find('[data-k=qty]').val());
+  if(!$.trim(data.spec)){ $e.text('品名不可空白'); return; }
+  if(!/^\d+$/.test(data.qty)||+data.qty<1){ $e.text('數量須為 1 以上的整數'); return; }
+  if(data.note.length>40){ $e.text('商品備註最多 40 字'); return; }
+  $.post(API+'?action=inv_pre_edit',data,function(r){
+    if(!r.ok){ $e.text(r.error||'儲存失敗'); return; }
+    einvLoad();   // 重新預覽（單價、下方預覽表一併更新）
+  },'json').fail(function(x){ var m='儲存失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){} $e.text(m); });
+});
 function einvLoad(){
   var d=$('#einvDate').val(), tm=$.trim($('#einvTime').val());
   if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(tm)){ $('#btnEinvDl').prop('disabled',true); toast('發票時間格式須為 HH:MM（例 18:30）', true); return; }
@@ -767,6 +794,7 @@ function einvLoad(){
         return '<td class="'+((i===14||i===16||i===17)?'r':'l')+'">'+esc(v==null?'':v)+'</td>'; }).join('')+'</tr>';
     });
     $('#tblEinv').html(h+'</tbody>');
+    renderEinvPre(r.pre_items||[]);
     var noMail=r.invoices.filter(function(x){ return x.no_email; });
     $('#einvWarn').html(noMail.length
       ? '<div class="warn">買方電子信箱固定帶入客戶主檔標記為「本公司」的電子發票信箱，目前尚未設定（買方電子信箱會是空白）。請到客戶主檔編輯「本公司」那一筆，在「發票收件」填入電子發票信箱。</div>' : '');

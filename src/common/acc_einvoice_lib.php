@@ -190,7 +190,7 @@ function acc_einv_build(PDO $db, array $ids, string $invDate, string $invTime = 
             $specOnly = in_array($it['src_type'], ['DISC', 'PRE', 'PRP'], true);   // 折扣／預收／扣除預收列：品名直接用說明文字
             if ($specOnly) { $part = ''; $tag = null; }
             $lines[] = ['part' => $part, 'desc' => $specOnly ? (string)$it['spec'] : acc_einv_desc_of_tag($tag), 'qty' => (float)$it['qty'],
-                        'amt' => (float)$it['amount'], 'no' => (string)$it['src_no'], 'merged' => 1, 'ret' => $isRet];
+                        'amt' => (float)$it['amount'], 'no' => (string)$it['src_no'], 'merged' => 1, 'ret' => $isRet, 'pre' => ($it['src_type'] === 'PRE')];
         }
         $rawCnt = count($lines);
         $mode = '';
@@ -206,7 +206,7 @@ function acc_einv_build(PDO $db, array $ids, string $invDate, string $invTime = 
                 $g[$k]['merged']++;
                 $g[$k]['nos'][$l['no']] = 1;
             }
-            foreach ($g as &$x) { if (empty($x['ret'])) $x['no'] = ''; } unset($x);   // 退貨保留退貨單號供備註
+            foreach ($g as &$x) { if (empty($x['ret']) && empty($x['pre'])) $x['no'] = ''; } unset($x);   // 退貨保留退貨單號供備註
             $lines = array_values($g); $mode = 'merge_part';
         }
         // 3) 有頁數上限且仍超出 → 同出貨單同料號同數量的金額加總（數量不加總）
