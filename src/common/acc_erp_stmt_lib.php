@@ -299,6 +299,51 @@ function acc_erp_stmt_apply(PDO $db, array $stash, array $isIds, string $userNam
 }
 
 /**
+ * 套用退貨單更新（ir_track）。網頁退貨單 Qty／Unit_price 一律存正數（金額＝-數量×單價由各處自行取負），
+ * ERP 對帳單的退貨列是「數量負、單價正」，相乘＝負金額，所以寫入時取絕對值。
+ * 新值取自伺服器暫存；已有傳票／已開發票／所屬對帳單鎖帳／資料已被改過的一律略過。
+ */
+function acc_erp_stmt_apply_returns(PDO $db, array $stash, array $irIds, string $userName): array
+{
+    $want = array_flip(array_map('intval', $irIds));
+    $invMap = acc_invoiced_src_map($db);
+    $vMap = function_exists('acc_voucher_src_map') ? acc_voucher_src_map($db) : [];
+    $done = []; $skip = [];
+    try {
+        $db->beginTransaction();
+        $sel = $db->prepare("SELECT IR_id, IR_no, d_id, Qty, Unit_price FROM ir_track WHERE IR_id=? FOR UPDATE");
+        $upd = $db->prepare("UPDATE ir_track SET Qty=?, Unit_price=?, Modified_By=?, Modified_At=NOW() WHERE IR_id=?");
+        $seen = [];
+        foreach ($stash['entries'] as $e) {
+            if (($e['kind'] ?? '') !== 'return' || !in_array($e['status'], ['price', 'qty'], true) || empty($e['ir_id'])) continue;
+            $id = (int)$e['ir_id'];
+            if (!isset($want[$id]) || isset($seen[$id])) continue;
+            $seen[$id] = 1;
+            $label = $e['no'] . ' ' . $e['site_part'];
+            if (isset($vMap['IR-' . $id])) { $skip[] = $label . '：已有傳票，不可修改'; continue; }
+            if (acc_sheet_locked_src($db, 'IR', $id)) { $skip[] = $label . '：所屬對帳單已確認鎖帳，不可修改'; continue; }
+            if (isset($invMap['IR-' . $id]) && $invMap['IR-' . $id]['status'] !== 'draft') { $skip[] = $label . '：發票已轉出／開立，不可修改'; continue; }
+            $sel->execute([$id]);
+            $cur = $sel->fetch(PDO::FETCH_ASSOC);
+            if (!$cur) { $skip[] = $label . '：退貨明細已不存在'; continue; }
+            if (abs(abs((float)$cur['Qty']) - abs((float)$e['site_qty'])) > 0.0001
+                || abs((float)$cur['Unit_price'] - (float)$e['site_price']) > 0.00005) {
+                $skip[] = $label . '：網頁資料在比對後已被修改，請重新匯入比對'; continue;
+            }
+            $newQty = abs((float)$e['erp_qty']); $newPrice = abs((float)$e['erp_price']);
+            $upd->execute([$newQty, $newPrice, $userName, $id]);
+            $done[] = $label;
+        }
+        $db->commit();
+    } catch (Throwable $ex) {
+        if ($db->inTransaction()) $db->rollBack();
+        return ['success' => false, 'message' => '更新失敗：' . $ex->getMessage()];
+    }
+    return ['success' => true, 'updated' => count($done), 'skipped' => $skip,
+            'message' => '已更新 ' . count($done) . ' 筆退貨' . ($skip ? '，略過 ' . count($skip) . ' 筆' : '')];
+}
+
+/**
  * 帶到對帳作業的「對方紙本合計」：ERP 檔的本期應收合計，扣掉「人工加項」（如 3%折扣）。
  * 這些列網頁沒有對應的出貨明細（折扣在開發票時才依客戶設定自動建立），不扣掉的話
  * 對帳作業永遠差這一筆而無法確認鎖帳。$keepAdj＝使用者取消排除、要保留在合計內的 ERP 列號。
