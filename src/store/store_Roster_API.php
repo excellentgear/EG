@@ -406,7 +406,7 @@ case 'get_calendar': {
         $lv = $leaveMap[$uid . '|' . $r['duty_date']] ?? null;
         $cells[$r['duty_date']][] = [
             'aid' => (int)$r['id'], 'lane_id' => (int)$r['lane_id'], 'user_id' => $uid,
-            'name' => $names[$uid]['name'] ?? ('#' . $uid), 'left' => $names[$uid]['left'] ?? false,
+            'name' => $names[$uid]['name'] ?? ('#' . $uid), 'fname' => $names[$uid]['fname'] ?? '', 'left' => $names[$uid]['left'] ?? false,
             'sign' => (int)$r['sign_status'], 'signed_at' => $r['signed_at'] ? substr($r['signed_at'], 0, 16) : null,
             'adjusted' => (int)$r['is_adjusted'], 'mine' => ($uid === $MYID),
             'pending' => $r['pending_swap_id'] ? (int)$r['pending_swap_id'] : 0,
@@ -478,7 +478,7 @@ case 'get_print_range': {
         $uid = (int)$r['user_id'];
         $cells[$r['duty_date']][] = [
             'lane_id' => (int)$r['lane_id'], 'user_id' => $uid,
-            'name' => $names[$uid]['name'] ?? ('#' . $uid), 'left' => $names[$uid]['left'] ?? false,
+            'name' => $names[$uid]['name'] ?? ('#' . $uid), 'fname' => $names[$uid]['fname'] ?? '', 'left' => $names[$uid]['left'] ?? false,
         ];
     }
     $ctx = roster_workday_context($pdo, $gridFrom, $gridTo);
@@ -544,7 +544,7 @@ case 'get_calendar_multi': {
     $nm = roster_user_name_map($pdo, $allUids);
     $leaveMap = roster_leave_map($pdo, $allUids, $from, $to);
     foreach ($cells as $d => &$arr) { foreach ($arr as &$c) {
-        $c['name'] = $nm[$c['user_id']]['name'] ?? ('#' . $c['user_id']); $c['left'] = $nm[$c['user_id']]['left'] ?? false;
+        $c['name'] = $nm[$c['user_id']]['name'] ?? ('#' . $c['user_id']); $c['fname'] = $nm[$c['user_id']]['fname'] ?? ''; $c['left'] = $nm[$c['user_id']]['left'] ?? false;
         $lv = $leaveMap[$c['user_id'] . '|' . $d] ?? null;
         $c['leave'] = $lv['label'] ?? null; $c['leave_full'] = $lv ? (bool)$lv['full'] : false;
     } unset($c); } unset($arr);
@@ -611,7 +611,10 @@ case 'request_swap': {
             roster_notify($pdo, '【已為你調班】' . $a['board_name'],
                 $me['name'] . ' 已將 ' . $a['duty_date'] . ' 與 ' . $t['duty_date'] . ' 的班對調（表：' . $a['board_name'] . '）。'
                 . ($note !== '' ? "\n備註：" . $note : '') . "\n請至「輪值排班表」確認你的新班表。",
-                [(int)$a['user_id'], (int)$t['user_id']], $MYID);
+                [(int)$a['user_id'], (int)$t['user_id']], $MYID, [
+                    'title' => '【Đã đổi ca cho bạn】' . $a['board_name'],
+                    'content' => $me['name'] . ' đã đổi ca ngày ' . $a['duty_date'] . ' với ngày ' . $t['duty_date'] . ' (bảng: ' . $a['board_name'] . ').'
+                        . ($note !== '' ? "\nGhi chú: " . $note : '') . "\nVui lòng vào「Bảng phân công trực」(輪值排班表) để xác nhận lịch mới."]);
         } catch (Exception $e) {}
         jout(['mode' => 'done']);
     }
@@ -632,7 +635,10 @@ case 'request_swap': {
             . '・你的班：' . $t['duty_date'] . "\n"
             . '（表：' . $a['board_name'] . '）' . ($note !== '' ? "\n備註：" . $note : '')
             . "\n\n請至「輪值排班表」上方「調班申請」區按「同意」或「不同意」。",
-            [(int)$t['user_id']], $MYID);
+            [(int)$t['user_id']], $MYID, [
+                'title' => '【Yêu cầu đổi ca】' . $me['name'] . ' muốn đổi ca với bạn',
+                'content' => $me['name'] . " xin đổi ca với bạn:\n・Ca của đối phương: " . $a['duty_date'] . "\n・Ca của bạn: " . $t['duty_date'] . "\n(Bảng: " . $a['board_name'] . ')' . ($note !== '' ? "\nGhi chú: " . $note : '')
+                    . "\n\nVui lòng vào「Bảng phân công trực」(輪值排班表), mục「調班申請」để bấm「同意」(đồng ý) hoặc「不同意」(không đồng ý)."]);
     } catch (Exception $e) {}
     jout(['mode' => 'pending']);
 }
@@ -688,7 +694,10 @@ case 'request_swap_range': {
             $me['name'] . ' 申請與你對調 ' . $df . ' ~ ' . $dt . ' 這段期間的班（表：' . $bd['name'] . '）。'
             . ($note !== '' ? "\n備註：" . $note : '')
             . "\n\n請至「輪值排班表」上方「調班申請」區按「同意」或「不同意」。",
-            [$counterpart], $MYID);
+            [$counterpart], $MYID, [
+                'title' => '【Yêu cầu đổi ca】' . $me['name'] . ' muốn đổi ca cả giai đoạn với bạn',
+                'content' => $me['name'] . ' xin đổi ca với bạn trong giai đoạn ' . $df . ' ~ ' . $dt . ' (bảng: ' . $bd['name'] . ').' . ($note !== '' ? "\nGhi chú: " . $note : '')
+                    . "\n\nVui lòng vào「Bảng phân công trực」(輪值排班表), mục「調班申請」để bấm「同意」(đồng ý) hoặc「不同意」(không đồng ý)."]);
     } catch (Exception $e) {}
     jout(['mode' => 'pending']);
 }
@@ -732,7 +741,10 @@ case 'respond_swap': {
             '【調班' . ($agree ? '已同意' : '未同意') . '】' . $me['name'] . ' ' . ($agree ? '同意' : '婉拒') . '了你的調班申請',
             $me['name'] . ' ' . ($agree ? '已同意' : '不同意') . '你申請的調班（' . $period . '）。'
             . ($agree ? "\n班表已更新，請至「輪值排班表」確認。" : "\n原排班維持不變，可再與其他同組人員協調。"),
-            [(int)$r['requester_id']], $MYID);
+            [(int)$r['requester_id']], $MYID, [
+                'title' => '【' . ($agree ? 'Đã đồng ý đổi ca' : 'Không đồng ý đổi ca') . '】' . $me['name'] . ($agree ? ' đã đồng ý' : ' đã từ chối') . ' yêu cầu đổi ca của bạn',
+                'content' => $me['name'] . ($agree ? ' đã đồng ý' : ' không đồng ý') . ' yêu cầu đổi ca của bạn (' . $period . ').'
+                    . ($agree ? "\nBảng ca đã được cập nhật, vui lòng vào「Bảng phân công trực」(輪值排班表) để xác nhận." : "\nLịch ca ban đầu giữ nguyên, bạn có thể thương lượng với đồng nghiệp khác.")]);
     } catch (Exception $e) {}
     jout(['status' => ($decision === 'agree' ? 'agreed' : 'rejected')]);
 }
@@ -1058,7 +1070,7 @@ case 'get_shift_calendar': {
         $s = $shiftMap[$sid] ?? null;
         $cells[$r['work_date']][] = [
             'aid' => (int)$r['id'], 'lane_id' => $sid, 'shift_id' => $sid, 'user_id' => $uid,
-            'name' => $names[$uid]['name'] ?? ('#' . $uid), 'left' => $names[$uid]['left'] ?? false,
+            'name' => $names[$uid]['name'] ?? ('#' . $uid), 'fname' => $names[$uid]['fname'] ?? '', 'left' => $names[$uid]['left'] ?? false,
             'color' => $s['color'] ?: '#C0762C', 'lane_name' => $s ? $s['name'] : '', 'board_name' => $s ? $s['name'] : '',
             'time' => $s ? (substr($s['start_time'], 0, 5) . '~' . substr($s['end_time'], 0, 5)) : '',
             'sign' => (int)$r['sign_status'], 'signed_at' => $r['signed_at'] ? substr($r['signed_at'], 0, 16) : null,

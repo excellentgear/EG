@@ -1287,6 +1287,7 @@ var R = (function(){
           +'.key span{display:inline-block;margin-right:12px;white-space:nowrap}'
           +'.key i{display:inline-block;width:10px;height:10px;border-radius:2px;vertical-align:middle;margin-right:4px}'
           +'.it.grp{font-weight:bold;background:#f6ead8}'
+          +'.it small.fn{display:block;font-size:8px;color:#7a6a52;line-height:1.1;font-weight:normal}'
           +'.it.sub{border-left:none;padding-left:12px;color:#4a3a28}'
           +'</style></head><body>'+bodyHtml+'</body></html>');
         w.document.close();
@@ -1294,6 +1295,7 @@ var R = (function(){
         setTimeout(function(){ try{ w.focus(); w.print(); }catch(e){} }, 600);
     }
     // 依「班別/項目」分組輸出：班別當小標，其下列人名；該班別只有一人時併成一行
+    function fnOf(c){ return c.fname?'<small class="fn">'+esc(c.fname)+'</small>':''; }
     function pdfGrouped(list, keyOf, colOf, nameOf, extraOf){
         var grp={}, ord=[];
         list.forEach(function(c){ var k=keyOf(c); if(!grp[k]){ grp[k]={col:colOf(c), items:[]}; ord.push(k); } grp[k].items.push(c); });
@@ -1301,10 +1303,10 @@ var R = (function(){
         ord.forEach(function(k){
             var g=grp[k];
             if(g.items.length===1){
-                s+='<span class="it" style="border-left-color:'+g.col+'">'+esc(k)+'　'+esc(nameOf(g.items[0]))+extraOf(g.items[0])+'</span>';
+                s+='<span class="it" style="border-left-color:'+g.col+'">'+esc(k)+'　'+esc(nameOf(g.items[0]))+extraOf(g.items[0])+fnOf(g.items[0])+'</span>';
             } else {
                 s+='<span class="it grp" style="border-left-color:'+g.col+'">'+esc(k)+'（'+g.items.length+'）</span>';
-                g.items.forEach(function(c){ s+='<span class="it sub">'+esc(nameOf(c))+extraOf(c)+'</span>'; });
+                g.items.forEach(function(c){ s+='<span class="it sub">'+esc(nameOf(c))+extraOf(c)+fnOf(c)+'</span>'; });
             }
         });
         return s;
@@ -1425,20 +1427,20 @@ var R = (function(){
             var span=weeks[wk].dates, assigned=[];
             span.forEach(function(ds){
                 var list=cellsByDate[ds]||[];
-                for(var i=0;i<list.length;i++){ if(+list[i].lane_id===+laneId){ assigned.push({date:ds,uid:list[i].user_id,name:list[i].name,left:list[i].left}); break; } }
+                for(var i=0;i<list.length;i++){ if(+list[i].lane_id===+laneId){ assigned.push({date:ds,uid:list[i].user_id,name:list[i].name,fname:list[i].fname||'',left:list[i].left}); break; } }
             });
             if(!assigned.length) return;   // 這週此項目完全沒排班（如表尚未開始），略過
             var uidSet={}; assigned.forEach(function(a){ uidSet[a.uid]=a; });
             var uidKeys=Object.keys(uidSet);
             if(uidKeys.length===1){
                 var p=uidSet[uidKeys[0]], rs1=span[0], re1=span[span.length-1];
-                rows.push({start:rs1, end:re1, name:p.name, left:p.left, days:mkDays(span,rs1,re1)});
+                rows.push({start:rs1, end:re1, name:p.name, fname:p.fname, left:p.left, days:mkDays(span,rs1,re1)});
             } else {
                 var i=0;
                 while(i<assigned.length){
                     var j=i; while(j+1<assigned.length && assigned[j+1].uid===assigned[i].uid) j++;
                     var rs=assigned[i].date, re=assigned[j].date;
-                    rows.push({start:rs, end:re, name:assigned[i].name, left:assigned[i].left, days:mkDays(span,rs,re)});
+                    rows.push({start:rs, end:re, name:assigned[i].name, fname:assigned[i].fname, left:assigned[i].left, days:mkDays(span,rs,re)});
                     i=j+1;
                 }
             }
@@ -1502,7 +1504,7 @@ var R = (function(){
                         return '<div class="cbox'+(dd.hol?' hol':'')+'"><span class="cd">'+mmddFmt(dd.date)+'</span>'+(dd.hol?'<span class="cm">休</span>':'')+'</div>';
                     }).join('');
                     body+='<tr><td class="dr">'+wpRangeLabel(rw.start,rw.end)+'</td>'
-                        +'<td class="pn">'+esc(rw.name)+(rw.left?'（已離職）':'')+'</td>'
+                        +'<td class="pn">'+esc(rw.name)+(rw.left?'（已離職）':'')+(rw.fname?'<div class="fn">'+esc(rw.fname)+'</div>':'')+'</td>'
                         +'<td class="cf"><div class="confirm-grid">'+gridHtml+'</div></td></tr>';
                 });
                 body+='</tbody></table>';
@@ -1532,6 +1534,7 @@ var R = (function(){
           +'td.dr,td.pn{padding:9px 8px}'
           +'td.dr{font-size:16px;white-space:nowrap}'
           +'td.pn{font-size:16px;font-weight:bold}'
+          +'.fn{font-size:11px;font-weight:normal;color:#7a6a52;margin-top:1px}'
           +'td.cf{padding:0}'
           +'.confirm-grid{display:flex;min-height:46px}'
           +'.cbox{flex:1 1 0;min-width:0;border-right:1px solid #c9b99f;position:relative}'

@@ -611,7 +611,7 @@ if (!function_exists('roster_notify')) {
      * 測試用表（名稱含 __）不發通知，遵守 testing_discipline。
      * @param int[] $userIds 收件人（去重、剔除 0 與 actor 本人）
      */
-    function roster_notify(PDO $pdo, string $title, string $content, array $userIds, int $actorId = 0): ?int {
+    function roster_notify(PDO $pdo, string $title, string $content, array $userIds, int $actorId = 0, ?array $vi = null): ?int {
         if (strpos($title, '__') !== false || strpos($content, '__') !== false) return null; // 測試資料不發
         $userIds = array_values(array_unique(array_filter(array_map('intval', $userIds),
             fn($u) => $u > 0 && $u !== $actorId)));
@@ -624,6 +624,18 @@ if (!function_exists('roster_notify')) {
             $tg = $pdo->prepare("INSERT INTO live_event_target (live_event_id, target_type, target_id, mode) VALUES (?, 'user', ?, 'read')");
             foreach ($userIds as $u) $tg->execute([$eventId, $u]);
         } catch (Throwable $e) { return null; }
+        // 越南籍收件人：存越南文版（Web Push／Telegram／鈴鐺會自動對越南籍改發此版），下方附中文原文
+        if ($vi && !empty($vi['title'])) {
+            try {
+                require_once __DIR__ . '/nationality_lib.php';
+                require_once __DIR__ . '/notice_i18n_lib.php';
+                if (eg_nat_vi_user_ids($pdo, $userIds)) {
+                    $h = nl2br(htmlspecialchars((string)$vi['content'], ENT_QUOTES, 'UTF-8'))
+                       . '<br><br>————————<br>' . nl2br(htmlspecialchars($title . "\n" . $content, ENT_QUOTES, 'UTF-8'));
+                    ni_save($pdo, $eventId, 'vi', (string)$vi['title'], $h, (int)$actorId);
+                }
+            } catch (Throwable $e) { error_log('[roster] vi notice: ' . $e->getMessage()); }
+        }
         try {
             $lib = __DIR__ . '/../push/push_send.php';
             if (is_file($lib)) { require_once $lib; if (function_exists('eg_push_event_notify')) eg_push_event_notify($pdo, $eventId, $userIds); }
@@ -711,6 +723,7 @@ if (!function_exists('roster_notify_shift_blocks')) {
             // 個別通知
             if (!$mark('shiftblock', $b['shift_type_id'] . '|' . $b['user_id'] . '|' . $b['from'])) continue;
             $period = ($b['from'] === $b['to']) ? $b['from'] : ($b['from'] . ' ~ ' . $b['to'] . '（共 ' . $b['days'] . ' 天）');
+            $periodVi = ($b['from'] === $b['to']) ? $b['from'] : ($b['from'] . ' ~ ' . $b['to'] . ' (tổng ' . $b['days'] . ' ngày)');
             $sent += roster_notify($pdo,
                 '【班別通知】' . $b['shift_name'] . '　' . $period,
                 '你的班別安排：' . "\n"
@@ -718,7 +731,9 @@ if (!function_exists('roster_notify_shift_blocks')) {
                 . '・時間：' . $b['time'] . "\n"
                 . '・期間：' . $period . "\n\n"
                 . '（此為整段一次性通知，期間內不再重複提醒）',
-                [$b['user_id']]) ? 1 : 0;
+                [$b['user_id']], 0, [
+                    'title' => '【Thông báo ca làm việc】' . $b['shift_name'] . '　' . $periodVi,
+                    'content' => "Lịch ca của bạn:\n・Ca: " . $b['shift_name'] . "\n・Thời gian: " . $b['time'] . "\n・Giai đoạn: " . $periodVi . "\n\n(Đây là thông báo một lần cho cả giai đoạn, sẽ không nhắc lại.)"]) ? 1 : 0;
         }
 
         // 集體通知：一則列出所有人員
@@ -727,6 +742,7 @@ if (!function_exists('roster_notify_shift_blocks')) {
             $b = $g['b'];
             $uids = array_values(array_unique($g['uids']));
             $period = ($b['from'] === $b['to']) ? $b['from'] : ($b['from'] . ' ~ ' . $b['to'] . '（共 ' . $b['days'] . ' 天）');
+            $periodVi = ($b['from'] === $b['to']) ? $b['from'] : ($b['from'] . ' ~ ' . $b['to'] . ' (tổng ' . $b['days'] . ' ngày)');
             $list = [];
             foreach ($uids as $u) $list[] = '・' . ($names[$u]['name'] ?? ('#' . $u));
             $sent += roster_notify($pdo,
@@ -737,7 +753,9 @@ if (!function_exists('roster_notify_shift_blocks')) {
                 . '・期間：' . $period . "\n\n"
                 . "【人員名單】\n" . implode("\n", $list) . "\n\n"
                 . '（此為整段一次性通知，期間內不再重複提醒）',
-                $uids) ? 1 : 0;
+                $uids, 0, [
+                    'title' => '【Thông báo ca làm việc】' . $b['shift_name'] . '　' . $periodVi . '　' . count($uids) . ' người',
+                    'content' => "Danh sách nhân sự của ca này:\n・Ca: " . $b['shift_name'] . "\n・Thời gian: " . $b['time'] . "\n・Giai đoạn: " . $periodVi . "\n\n【Danh sách】\n" . implode("\n", $list) . "\n\n(Đây là thông báo một lần cho cả giai đoạn, sẽ không nhắc lại.)"]) ? 1 : 0;
         }
         return $sent;
     }
@@ -788,7 +806,9 @@ if (!function_exists('roster_daily_reminders')) {
                 $out['duty'] += roster_notify($pdo,
                     '【值勤提醒】明天(' . $tom . ')輪到你',
                     "明天你有以下值勤：\n" . implode("\n", $lines) . "\n\n完成後請到「輪值排班表」點選簽核。",
-                    [$uid]) ? 1 : 0;
+                    [$uid], 0, [
+                        'title' => '【Nhắc trực】Ngày mai (' . $tom . ') đến lượt bạn',
+                        'content' => "Ngày mai bạn có ca trực sau:\n" . implode("\n", $lines) . "\n\nSau khi hoàn thành, vui lòng vào「Bảng phân công trực」(輪值排班表) để xác nhận."]) ? 1 : 0;
             }
         } catch (Throwable $e) {}
 
@@ -965,11 +985,12 @@ if (!function_exists('roster_user_name_map')) {
         $ids = array_values(array_unique(array_map('intval', array_filter($ids))));
         if (empty($ids)) return [];
         $in = implode(',', array_fill(0, count($ids), '?'));
-        $st = $pdo->prepare("SELECT id, user_cname, state FROM user WHERE id IN ($in)");
+        try { require_once __DIR__ . '/nationality_lib.php'; eg_nat_ensure($pdo); } catch (Throwable $e) {}
+        $st = $pdo->prepare("SELECT id, user_cname, state, foreign_name FROM user WHERE id IN ($in)");
         $st->execute($ids);
         $map = [];
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
-            $map[(int)$r['id']] = ['name' => $r['user_cname'], 'left' => ((int)$r['state'] === 0)];
+            $map[(int)$r['id']] = ['name' => $r['user_cname'], 'fname' => trim((string)($r['foreign_name'] ?? '')), 'left' => ((int)$r['state'] === 0)];
         }
         return $map;
     }
