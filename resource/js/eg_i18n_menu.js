@@ -2,6 +2,10 @@
 if (window.EGI18N) EGI18N.add({
     // 選單群組
     '首頁': 'Trang chủ',
+    '修改個人資料': 'Sửa thông tin cá nhân',
+    '登出': 'Đăng xuất',
+    '個人資料': 'Thông tin cá nhân',
+    '通知': 'Thông báo',
     '測試功能': 'Chức năng thử nghiệm',
     '測試頁面': 'Trang thử nghiệm',
     'HR管理': 'Quản lý nhân sự',
