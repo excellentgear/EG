@@ -365,8 +365,22 @@ function mPickedRender(keep){
 function mBuildOrderLines(){
   if(M_ORDERS.length<2){ mDefaultLines(); return; }
   var tot=0; M_LINES=[{code:'1102000',side:'D',amount:'',memo:''}];
-  M_ORDERS.forEach(function(o){ var a=mNum(o.amt); tot+=a; M_LINES.push({code:'2251000',side:'C',amount:a?String(a):'',memo:('訂單 '+o.Order_oo+(o.c_order?' '+o.c_order:'')).slice(0,100)}); });
-  M_LINES[0].amount=tot?String(Math.round(tot*100)/100):'';
+  M_ORDERS.forEach(function(o){ tot+=mNum(o.amt); });
+  tot=Math.round(tot*100)/100;
+  M_LINES.push({code:'2251000',side:'C',amount:tot?String(tot):'',memo:mOrderRangeMemo()});
+  M_LINES[0].amount=tot?String(tot):'';
+}
+// 訂單號摘要：同前綴且尾碼連號合成區間（OO1150827001~OO1150827004、OO1150827009）
+function mOrderRangeMemo(){
+  var L=M_ORDERS.map(function(o){ var m=/^(.*?)(\d+)$/.exec(String(o.Order_oo||'')); return {no:String(o.Order_oo||''),p:m?m[1]:null,n:m?m[2]:null}; });
+  L.sort(function(a,b){ if(a.p!==b.p) return a.no<b.no?-1:1; if(a.n.length!==b.n.length) return a.n.length-b.n.length; return a.n<b.n?-1:(a.n>b.n?1:0); });
+  var out=[], i=0;
+  while(i<L.length){
+    var j=i;
+    while(j+1<L.length && L[i].p!==null && L[j+1].p===L[i].p && L[j+1].n.length===L[j].n.length && +L[j+1].n===+L[j].n+1) j++;
+    out.push(j>i+0 ? L[i].no+'~'+L[j].no : L[i].no); i=j+1;
+  }
+  return ('訂單 '+out.join('、')).slice(0,100);
 }
 // 依訂單金額比例分配總額（最後一筆吃尾差；全部未開價則平均分）
 function mAllocate(total){
