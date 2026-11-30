@@ -20,8 +20,10 @@
     if (window.EGI18N) return;
     var lang = window.EG_UI_LANG || 'zh';
     var D = {};
+    var N = {};   // 人名：中文 => 外文姓名（員工資料的外文姓名欄）
     window.EGI18N = {
         lang: lang,
+        addNames: function (o) { for (var k in o) { if (Object.prototype.hasOwnProperty.call(o, k)) N[k] = o[k]; } if (ready) scan(document.body); },
         add: function (o) { for (var k in o) { if (Object.prototype.hasOwnProperty.call(o, k)) D[k] = o[k]; } if (ready) scan(document.body); }
     };
     if (lang !== 'vi') return;
@@ -41,6 +43,7 @@
         var t = raw.replace(/\s+/g, ' ').trim();
         if (!t) return null;
         if (D[t] !== undefined) return { vi: D[t], zh: t };
+        if (N[t] !== undefined) return { vi: N[t], zh: t };
         var m = t.match(/^(.+?)\s*([：:])$/);
         if (m && D[m[1]] !== undefined) return { vi: D[m[1]] + ':', zh: t };
         // 「部門-職稱」「部門-職稱(兼任)」這類組合字串：每一段都查得到才翻
@@ -90,6 +93,17 @@
         if (el.nodeName === 'OPTION' && !el.hasAttribute('data-vi-opt')) {
             var r2 = lookup(el.textContent);
             if (r2) { el.setAttribute('data-vi-opt', el.textContent); el.textContent = r2.vi + '（' + r2.zh + '）'; }
+            else {
+                // 「部門 職稱 姓名」這類以空白分隔的選項：部門／職稱翻越南文，人名顯示「外文姓名（中文）」
+                var raw = el.textContent, hit = false;
+                var out = raw.split(/(\s+)/).map(function (tok) {
+                    if (!tok.trim()) return tok;
+                    if (N[tok] !== undefined) { hit = true; return N[tok] + '（' + tok + '）'; }
+                    if (D[tok] !== undefined) { hit = true; return D[tok]; }
+                    return tok;
+                }).join('');
+                if (hit) { el.setAttribute('data-vi-opt', raw); el.textContent = out; }
+            }
         }
     }
 

@@ -1501,7 +1501,7 @@ try {
 ";
         echo '<script src="../../resource/js/eg_i18n_menu.js?v=' . @filemtime(__DIR__ . '/../../resource/js/eg_i18n_menu.js') . '"></script>' . "
 ";
-        if ($__names) echo '<script>EGI18N.add(' . json_encode($__names, JSON_UNESCAPED_UNICODE) . ');</script>' . "
+        if ($__names) echo '<script>EGI18N.addNames(' . json_encode($__names, JSON_UNESCAPED_UNICODE) . ');</script>' . "
 ";
     }
 } catch (Throwable $e) { error_log('sidebar i18n: ' . $e->getMessage()); }
