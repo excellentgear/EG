@@ -153,6 +153,14 @@ try {
     error_log('[order_ma] tick hook failed: ' . $e->getMessage());
 }
 
+// === 輪值排班提醒 順路觸發（有人登入網站任一頁就偵測，不必開 roster.php；10 分鐘最多檢查一次）===
+try {
+    require_once __DIR__ . '/roster_tick.php';
+    eg_roster_tick();
+} catch (Throwable $e) {
+    error_log('[roster] tick hook failed: ' . $e->getMessage());
+}
+
 // === AS 文件排程提醒 順路觸發（2026-09-30 新增；做法同上，免工作排程器）===
 // 距上次檢查超過 3600 秒才背景啟動；掃描本年度到期/逾期的 AS 週期文件並通知負責課室
 // （站內通知＋Web Push＋Telegram）。刻意不對「系統查不到完成紀錄」的文件發提醒——

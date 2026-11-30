@@ -39,3 +39,4 @@ erp_move_*.log
 views/pm/migrations/2026-11-03_erp_to_as9100/erp_move_*
 
 src/common/tool_inq_last_check.txt
+/src/common/roster_last_check.txt
