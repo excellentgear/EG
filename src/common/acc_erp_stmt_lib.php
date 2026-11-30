@@ -111,6 +111,12 @@ function acc_erp_stmt_ensure(PDO $db): void
  */
 function acc_erp_stmt_match(PDO $db, array $lines): array
 {
+    // ERP 有些明細（如「退修重交」）單價欄仍印原價、但金額欄是 0＝實際不收費。以金額為準，視為單價 0，
+    // 否則比對判成「一致」，網頁卻按原價計入，對帳作業會比 ERP 多出 數量×單價。
+    foreach ($lines as &$ln) {
+        if ((float)$ln['price'] > 0 && (float)$ln['qty'] != 0 && abs((float)$ln['amount']) < 0.005) $ln['price'] = 0.0;
+    }
+    unset($ln);
     $nos = array_values(array_unique(array_map(fn($l) => $l['no'], $lines)));
     $site = [];
     if ($nos) {
