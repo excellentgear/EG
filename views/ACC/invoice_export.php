@@ -123,6 +123,7 @@ table.a-t tbody tr.voided{color:#b09a86;text-decoration:line-through;}
 .no-in{width:112px;height:25px;text-align:center;border:1px solid var(--a-line2);border-radius:4px;
   font-size:12.5px;text-transform:uppercase;color:var(--a-ink);}
 .no-in.bad{border-color:var(--a-bad);background:#FDECE7;}
+#ivBody tr.fill-ok td{background:#DDEBC8 !important;}   /* 剛回填發票號碼的那一筆（淺綠，方便快速確認） */
 .dt-in{width:126px;height:25px;border:1px solid var(--a-line2);border-radius:4px;font-size:12.5px;color:var(--a-ink);}
 
 .a-mask{display:none;position:fixed;top:0;left:0;right:0;bottom:0;width:100%;height:100%;
@@ -926,6 +927,7 @@ function loadInv(){
   },'json').fail(function(){ toast('查詢失敗', true); });
 }
 
+var FILL_OK_ID=0;   // 剛回填發票號碼的發票 ID（該列以淺綠底色標示）
 function renderInv(){
   if(!invRows.length){
     $('#ivBody').html('<tr><td colspan="16" style="padding:22px;color:#8a6d45;">'
@@ -936,7 +938,7 @@ function renderInv(){
   invRows.forEach(function(v,i){
     var id=v.invoice_id, isAllow=(v.doc_type==='ALLOWANCE'), isVoid=(v.status==='void');
     var canEditNo = CAN_EDIT && (v.status==='draft' || v.status==='exported');
-    h+='<tr data-i="'+i+'" data-id="'+id+'" class="'+(invSel[id]?'on ':'')+(isVoid?'voided':'')+'">'
+    h+='<tr data-i="'+i+'" data-id="'+id+'" class="'+(invSel[id]?'on ':'')+(isVoid?'voided ':'')+(+id===FILL_OK_ID?'fill-ok':'')+'">'
       +'<td><input type="checkbox" class="iv-ck"'+(invSel[id]?' checked':'')+(isVoid?' disabled':'')+'></td>'
       +'<td>'+(isAllow?'<span class="pill dt-ALLOWANCE">折讓單</span>':'發票')+'</td>'
       +'<td><span class="pill st-'+v.status+'">'+esc(STATUS_LABEL[v.status]||v.status)+'</span></td>'
@@ -966,6 +968,7 @@ function renderInv(){
   });
   $('#ivBody').html(h);
   updateIvSel();
+  if(FILL_OK_ID){ var el=$('#ivBody tr.fill-ok')[0]; if(el&&el.scrollIntoView) el.scrollIntoView({block:'nearest'}); }
 }
 
 function renderIvPager(){
@@ -1152,7 +1155,7 @@ $(document).on('blur','.no-in', function(){
     function(r){
       if(!r.ok){ toast(esc(r.error||'回填失敗'), true); return; }
       if(r.errors && r.errors.length){ toast(r.errors.map(esc).join('<br>'), true); return; }
-      toast(esc(r.message)); loadInv();
+      FILL_OK_ID=+id; toast(esc(r.message)); loadInv();
     },'json').fail(function(x){
       var m='回填失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){}
       toast(esc(m), true);
