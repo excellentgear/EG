@@ -3274,7 +3274,7 @@ function acc_invoice_list(PDO $db, array $f): array
                              WHERE a.invoice_id = i.invoice_id), 0) AS paid_amt
             FROM acc_invoice i
             $ws
-            ORDER BY i.billing_month DESC, i.customer_name, i.invoice_id DESC";
+            ORDER BY (i.status IN ('draft','exported') AND (i.invoice_no IS NULL OR i.invoice_no='')) DESC, i.billing_month DESC, i.customer_name, i.invoice_id DESC";
     $st = $db->prepare($sql);
     $st->execute($params);
     $rows = $st->fetchAll(PDO::FETCH_ASSOC);
