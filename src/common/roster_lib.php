@@ -604,6 +604,27 @@ if (!function_exists('roster_load_pickers')) {
     }
 }
 
+if (!function_exists('roster_vi_name')) {
+    /** 排班表／班別／區域名稱 → 越南文（供越南籍通知用）。先整串比對，再依關鍵字逐段替換；對不到的字維持原文。 */
+    function roster_vi_name(string $s): string {
+        static $exact = [
+            '打掃排班表-廁所' => 'Bảng phân công dọn vệ sinh - Nhà vệ sinh',
+            '一廠女廁' => 'Nhà vệ sinh nữ xưởng 1',
+            '一廠男廁' => 'Nhà vệ sinh nam xưởng 1',
+            '二廠' => 'Xưởng 2',
+            '三廠' => 'Xưởng 3',
+        ];
+        if (isset($exact[$s])) return $exact[$s];
+        static $parts = [
+            '打掃排班表' => 'Bảng phân công dọn vệ sinh', '打掃' => 'Dọn vệ sinh', '廁所' => 'Nhà vệ sinh',
+            '女廁' => 'Nhà vệ sinh nữ', '男廁' => 'Nhà vệ sinh nam',
+            '一廠' => 'Xưởng 1', '二廠' => 'Xưởng 2', '三廠' => 'Xưởng 3',
+            '夜班' => 'Ca đêm', '日班' => 'Ca ngày', '輪值' => 'Trực', '排班表' => 'Bảng phân công',
+        ];
+        return strtr($s, $parts);
+    }
+}
+
 if (!function_exists('roster_notify')) {
     /**
      * 輪值排班通知：建立 live_event(ref_type='ROSTER') + live_event_target(user/read)，
@@ -732,7 +753,7 @@ if (!function_exists('roster_notify_shift_blocks')) {
                 . '・期間：' . $period . "\n\n"
                 . '（此為整段一次性通知，期間內不再重複提醒）',
                 [$b['user_id']], 0, [
-                    'title' => '【Thông báo ca làm việc】' . $b['shift_name'] . '　' . $periodVi,
+                    'title' => '【Thông báo ca làm việc】' . roster_vi_name($b['shift_name']) . '　' . $periodVi,
                     'content' => "Lịch ca của bạn:\n・Ca: " . $b['shift_name'] . "\n・Thời gian: " . $b['time'] . "\n・Giai đoạn: " . $periodVi . "\n\n(Đây là thông báo một lần cho cả giai đoạn, sẽ không nhắc lại.)"]) ? 1 : 0;
         }
 
@@ -754,7 +775,7 @@ if (!function_exists('roster_notify_shift_blocks')) {
                 . "【人員名單】\n" . implode("\n", $list) . "\n\n"
                 . '（此為整段一次性通知，期間內不再重複提醒）',
                 $uids, 0, [
-                    'title' => '【Thông báo ca làm việc】' . $b['shift_name'] . '　' . $periodVi . '　' . count($uids) . ' người',
+                    'title' => '【Thông báo ca làm việc】' . roster_vi_name($b['shift_name']) . '　' . $periodVi . '　' . count($uids) . ' người',
                     'content' => "Danh sách nhân sự của ca này:\n・Ca: " . $b['shift_name'] . "\n・Thời gian: " . $b['time'] . "\n・Giai đoạn: " . $periodVi . "\n\n【Danh sách】\n" . implode("\n", $list) . "\n\n(Đây là thông báo một lần cho cả giai đoạn, sẽ không nhắc lại.)"]) ? 1 : 0;
         }
         return $sent;
@@ -803,12 +824,14 @@ if (!function_exists('roster_daily_reminders')) {
                 if (!$mark('duty', $tom . '|' . $uid)) continue;
                 $lines = [];
                 foreach ($items as $it) $lines[] = '・' . $it['board_name'] . ($it['item_name'] ? '（' . $it['item_name'] . '）' : '');
+                $linesVi = [];
+                foreach ($items as $it) $linesVi[] = '・' . roster_vi_name($it['board_name']) . ($it['item_name'] ? ' (' . roster_vi_name($it['item_name']) . ')' : '');
                 $out['duty'] += roster_notify($pdo,
                     '【值勤提醒】明天(' . $tom . ')輪到你',
                     "明天你有以下值勤：\n" . implode("\n", $lines) . "\n\n完成後請到「輪值排班表」點選簽核。",
                     [$uid], 0, [
                         'title' => '【Nhắc trực】Ngày mai (' . $tom . ') đến lượt bạn',
-                        'content' => "Ngày mai bạn có ca trực sau:\n" . implode("\n", $lines) . "\n\nSau khi hoàn thành, vui lòng vào「Bảng phân công trực」(輪值排班表) để xác nhận."]) ? 1 : 0;
+                        'content' => "Ngày mai bạn có ca trực sau:\n" . implode("\n", $linesVi) . "\n\nSau khi hoàn thành, vui lòng vào「Bảng phân công trực」(輪值排班表) để xác nhận."]) ? 1 : 0;
             }
         } catch (Throwable $e) {}
 
