@@ -440,6 +440,7 @@ if ($isSuperadmin) {
     <!-- Custom Theme Scripts -->
     <script src="../../resource/js/custom.min.js"></script>
     <script src="../../resource/js/eg_input_rules.js?v=<?= @filemtime(__DIR__.'/../../resource/js/eg_input_rules.js') ?>"></script>
+    <script src="../../resource/js/eg_i18n_user.js?v=<?= @filemtime(__DIR__.'/../../resource/js/eg_i18n_user.js') ?>"></script>
 
     <script>
         // 前端即時檢查：新密碼與確認密碼是否一致
@@ -449,7 +450,7 @@ if ($isSuperadmin) {
                 var cp = $('#confirm_password').val();
                 if (np !== cp) {
                     e.preventDefault();
-                    alert('新密碼與確認密碼不一致');
+                    alert(window.EG_UI_LANG === 'vi' ? 'Mật khẩu mới và mật khẩu xác nhận không khớp' : '新密碼與確認密碼不一致');
                     $('#confirm_password').focus();
                 }
             });
@@ -458,7 +459,7 @@ if ($isSuperadmin) {
                 var cp = $('#cp_confirm_password').val();
                 if (np !== cp) {
                     e.preventDefault();
-                    alert('新密碼與確認密碼不一致');
+                    alert(window.EG_UI_LANG === 'vi' ? 'Mật khẩu mới và mật khẩu xác nhận không khớp' : '新密碼與確認密碼不一致');
                     $('#cp_confirm_password').focus();
                 }
             });
