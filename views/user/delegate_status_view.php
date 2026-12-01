@@ -67,31 +67,6 @@ include ("../../src/common/DBConnection.php");
                         </div>
                     </div>
 
-                    <!-- 2. 職稱代理設定區塊 -->
-                    <div class="col-md-12 col-sm-12 col-xs-12">
-                        <div class="x_panel">
-                            <div class="x_title">
-                                <h2>職稱代理規則</h2>
-                                <ul class="nav navbar-right panel_toolbox">
-                                    <li><a class="collapse-link"><i class="fa fa-chevron-up"></i></a></li>
-                                </ul>
-                                <div class="clearfix"></div>
-                            </div>
-                            <div class="x_content">
-                                <table class="table table-striped table-hover">
-                                    <thead>
-                                        <tr>
-                                            <th style="width: 25%;">主職稱</th>
-                                            <th>代理職稱 (依順序)</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody id="position-delegate-table-body">
-                                        <!-- JS 動態載入 -->
-                                    </tbody>
-                                </table>
-                            </div>
-                        </div>
-                    </div>
                 </div>
             </div>
         </div>
@@ -201,42 +176,8 @@ include ("../../src/common/DBConnection.php");
             });
         }
 
-        // --- 職稱代理 ---
-        function loadPositionDelegates() {
-            callApi(DEPT_JOB_API_URL, 'get_position_delegates', 'GET', null, function(response) {
-                if (response.status === 'success') {
-                    const tableBody = $('#position-delegate-table-body');
-                    tableBody.empty();
-                    
-                    const grouped = response.data.reduce((acc, item) => {
-                        if (!acc[item.position_id]) {
-                            acc[item.position_id] = { name: item.position_name, delegates: [] };
-                        }
-                        acc[item.position_id].delegates.push(item);
-                        return acc;
-                    }, {});
-
-                    for (const mainPosId in grouped) {
-                        const mainPos = grouped[mainPosId];
-                        const delegatesHtml = mainPos.delegates
-                            .map(d => `<span class="badge" style="background-color: #3498db; margin: 2px; font-size: 13px; display: inline-block;">${d.priority}. ${escapeHtml(d.delegate_position_name)}</span>`)
-                            .join('');
-
-                        const row = `<tr>
-                            <td>${escapeHtml(mainPos.name)}</td>
-                            <td style="line-height: 1.8;">${delegatesHtml}</td>
-                        </tr>`;
-                        tableBody.append(row);
-                    }
-                } else {
-                    alert('讀取職稱代理規則失敗: ' + response.message);
-                }
-            });
-        }
-
         // 初始載入
         loadUsersAndDelegates();
-        loadPositionDelegates();
     });
 </script>
 </body>
