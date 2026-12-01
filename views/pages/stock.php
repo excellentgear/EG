@@ -4836,6 +4836,7 @@ label{font-size:13px;font-weight:600;color:var(--primary);margin-bottom:3px}
 <body class="nav-sm">
 <div class="container body"><div class="main_container">
 <?php include '../partPage/sideAndTopBarMenu.html'; ?>
+<script src="../../resource/js/eg_i18n_stock.js?v=<?= @filemtime(__DIR__.'/../../resource/js/eg_i18n_stock.js') ?>"></script>
 <div class="right_col" role="main">
 
 <!-- 頁頭 -->
@@ -5105,12 +5106,12 @@ label{font-size:13px;font-weight:600;color:var(--primary);margin-bottom:3px}
 <!-- ══ 領庫印標籤分頁 ══ -->
 <div id="tab-olb" style="display:none;">
   <div style="display:flex;gap:10px;align-items:center;margin-bottom:12px;flex-wrap:wrap;">
-    <h4 style="margin:0;font-weight:700;color:var(--primary);"><i class="fa fa-tag"></i> 領庫印標籤 <small class="text-muted">（近 30 天出庫紀錄）</small></h4>
+    <h4 style="margin:0;font-weight:700;color:var(--primary);"><i class="fa fa-tag"></i> <span>領庫印標籤</span> <small class="text-muted">（近 30 天出庫紀錄）</small></h4>
     <div style="margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
       <input type="text" id="olb-client" class="form-control input-sm" style="width:190px;" placeholder="客戶ID或名稱（可模糊）" data-eg-skip>
       <input type="text" id="olb-part" class="form-control input-sm" style="width:190px;" placeholder="料號（可模糊）" data-eg-skip>
 <?php if (stk_can('stock_req_print_setting')): ?>      <button class="btn btn-sm btn-default" onclick="openReqPrintSetting()" title="綁定領庫標籤的 AS 文件編號"><i class="fa fa-cog"></i> 列印設定</button>
-<?php endif; ?>      <button class="btn btn-sm btn-warning" id="olb-print-btn" onclick="olbOpenPrint()" disabled><i class="fa fa-tag"></i> 列印標籤（<span id="olb-sel-cnt">0</span>）</button>
+<?php endif; ?>      <button class="btn btn-sm btn-warning" id="olb-print-btn" onclick="olbOpenPrint()" disabled><i class="fa fa-tag"></i> <span>列印標籤</span> (<span id="olb-sel-cnt">0</span>)</button>
     </div>
   </div>
   <div style="overflow-x:auto;">
@@ -5121,7 +5122,7 @@ label{font-size:13px;font-weight:600;color:var(--primary);margin-bottom:3px}
   </div>
 </div>
 <div class="modal fade" id="olbModal" tabindex="-1" role="dialog" style="z-index:10100;"><div class="modal-dialog modal-lg"><div class="modal-content">
-  <div class="modal-header"><button type="button" class="close" data-dismiss="modal">&times;</button><h4 class="modal-title"><i class="fa fa-tag"></i> 列印領庫標籤（70 x 50 mm）</h4></div>
+  <div class="modal-header"><button type="button" class="close" data-dismiss="modal">&times;</button><h4 class="modal-title"><i class="fa fa-tag"></i> <span>列印領庫標籤</span> (70 x 50 mm)</h4></div>
   <div class="modal-body">
     <p class="text-muted" style="font-size:12px;">總數量可修改；每箱數量留空＝整筆印 1 張。已印過的仍可重印，每次列印都會寫入列印紀錄。</p>
     <table class="table table-condensed"><thead><tr><th>客戶</th><th>料號</th><th width="130">總數量</th><th width="130">每箱數量</th><th>張數</th></tr></thead><tbody id="olb-modal-body"></tbody></table>
@@ -8697,28 +8698,29 @@ function switchTab(tab, btn){
 
 // ── 領庫印標籤 ─────────────────────────────────
 var OLB = { rows: [], company: '', timer: null };
+var OLB_VI = (window.EG_UI_LANG === 'vi');
 $(document).on('input', '#olb-client,#olb-part', function(){ clearTimeout(OLB.timer); OLB.timer = setTimeout(olbLoad, 350); });
 $(document).on('change', '#olb-all', function(){ $('.olb-chk').prop('checked', this.checked); olbSelCount(); });
 $(document).on('change', '.olb-chk', olbSelCount);
 function olbSelCount(){ var n=$('.olb-chk:checked').length; $('#olb-sel-cnt').text(n); $('#olb-print-btn').prop('disabled', !n); }
 function olbLoad(){
     ajx({action:'get_out_label_list', client:$('#olb-client').val(), part:$('#olb-part').val()}, function(r){
-        if(!r.success){ $('#olb-tbody').html('<tr><td colspan="6" class="text-center text-danger">'+esc(r.message||'載入失敗')+'</td></tr>'); return; }
+        if(!r.success){ $('#olb-tbody').html('<tr><td colspan="6" class="text-center text-danger">'+esc(r.message||(OLB_VI?'Tải thất bại':'載入失敗'))+'</td></tr>'); return; }
         OLB.rows = r.rows||[]; OLB.company = r.company||'';
         var h='';
         OLB.rows.forEach(function(x,i){
             var lg = parseInt(x.print_cnt)>0
-                ? '<a href="#" onclick="olbShowLog('+x.txn_id+');return false;">已印 '+x.print_cnt+' 次</a><span class="text-muted" style="font-size:12px;"> 最近 '+esc(String(x.last_at||'').substr(0,16).replace(/-/g,'.'))+' '+esc(x.last_by||'')+'</span>'
-                : '<span class="text-muted">未印</span>';
+                ? '<a href="#" onclick="olbShowLog('+x.txn_id+');return false;">'+(OLB_VI?'Đã in '+x.print_cnt+' lần':'已印 '+x.print_cnt+' 次')+'</a><span class="text-muted" style="font-size:12px;"> '+(OLB_VI?'Gần nhất':'最近')+' '+esc(String(x.last_at||'').substr(0,16).replace(/-/g,'.'))+' '+esc(x.last_by||'')+'</span>'
+                : '<span class="text-muted">'+(OLB_VI?'Chưa in':'未印')+'</span>';
             h+='<tr><td><input type="checkbox" class="olb-chk" data-i="'+i+'"></td><td>'+esc(String(x.txn_date||'').substr(0,10).replace(/-/g,'.'))+'</td><td>'+esc(x.client_name||'')+'</td><td>'+esc(x.part_no||'')+'</td><td>'+esc(fmt(x.qty))+'</td><td>'+lg+'</td></tr>';
         });
-        $('#olb-tbody').html(h||'<tr><td colspan="6" class="text-center text-muted">近 30 天沒有符合的出庫紀錄</td></tr>');
+        $('#olb-tbody').html(h||'<tr><td colspan="6" class="text-center text-muted">'+(OLB_VI?'Không có phiếu xuất kho phù hợp trong 30 ngày qua':'近 30 天沒有符合的出庫紀錄')+'</td></tr>');
         $('#olb-all').prop('checked',false); olbSelCount();
     });
 }
 function olbShowLog(id){
     ajx({action:'get_out_label_logs', txn_id:id}, function(r){
-        var h='<table class="table table-condensed"><thead><tr><th>時間</th><th>列印人</th><th>總數</th><th>每箱</th><th>張數</th></tr></thead><tbody>';
+        var h='<table class="table table-condensed"><thead><tr><th>'+(OLB_VI?'Thời gian':'時間')+'</th><th>'+(OLB_VI?'Người in':'列印人')+'</th><th>'+(OLB_VI?'Tổng số':'總數')+'</th><th>'+(OLB_VI?'Mỗi thùng':'每箱')+'</th><th>'+(OLB_VI?'Số tem':'張數')+'</th></tr></thead><tbody>';
         (r.rows||[]).forEach(function(l){ h+='<tr><td>'+esc(String(l.printed_at).substr(0,16).replace(/-/g,'.'))+'</td><td>'+esc(l.printed_by_name||'')+'</td><td>'+fmt(l.total_qty)+'</td><td>'+(l.per_box?fmt(l.per_box):'—')+'</td><td>'+l.label_cnt+'</td></tr>'; });
         $('#olb-log-body').html(h+'</tbody></table>'); $('#olbLogModal').modal('show');
     });
@@ -8745,8 +8747,8 @@ function olbDoPrint(){
     var jobs=[], bad='';
     $('#olb-modal-body tr').each(function(){
         var tr=$(this), pl=olbPlan(tr), x=OLB.rows[tr.data('i')];
-        if(!pl){ bad='請填寫總數量'; return false; }
-        if(pl.parts.length>200){ bad='標籤超過 200 張，請確認每箱數量'; return false; }
+        if(!pl){ bad=OLB_VI?'Vui lòng nhập tổng số lượng':'請填寫總數量'; return false; }
+        if(pl.parts.length>200){ bad=OLB_VI?'Vượt quá 200 tem, vui lòng kiểm tra số lượng mỗi thùng':'標籤超過 200 張，請確認每箱數量'; return false; }
         jobs.push({x:x,pl:pl});
     });
     if(bad){ $('#olb-err').text(bad); return; }
