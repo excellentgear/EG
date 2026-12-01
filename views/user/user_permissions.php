@@ -1611,7 +1611,7 @@ $_quotDepts = array_keys($_deptSet);
                         rs_of('business_trip'), rsu_of('business_trip'), $admins, $_quotDepts, $canEdit);
 
                     eg_render_role_section('memo', 'memo_request', '簽呈', 'fa-pencil-square-o', '#b06f27',
-                        '為每位使用者指派「簽呈」頁（2-MM-01-15）的角色。<strong>所有在職員工不需要指派任何角色</strong>，就能開立／檢視／列印<strong>自己的</strong>簽呈，並批示指派給自己的關卡（部門主管、總經理、會辦單位）。此處只指派兩種加值角色：<strong>簽呈檢閱</strong>＝可查看全部「一般」等級的簽呈（唯讀，<span style="color:#b06f27;">看不到機密／極機密</span>）；<strong>簽呈管理員</strong>＝查看全部（含機密）＋代其他人開單、修改編號、刪除、模組設定（AS 文件綁定／是否需總經理批示／簽核順序／批示圖章）。機密與極機密簽呈只有提簽人、簽核關卡上的人與管理員看得到。管理者固定擁有全部權限。',
+                        '為每位使用者指派「簽呈」頁（2-MM-01-15）的角色。<strong>所有在職員工不需要指派任何角色</strong>，就能開立／檢視／列印<strong>自己的</strong>簽呈，並批示指派給自己的關卡（部門主管、總經理、會辦單位）。可指派三種角色：<strong>簽呈使用者</strong>＝明確指派的一般使用者（開立／查看自己的簽呈、批示自己的關卡，<span style="color:#b06f27;">不能更動任何設定</span>）；<strong>簽呈檢閱</strong>＝可查看全部「一般」等級的簽呈（唯讀，<span style="color:#b06f27;">看不到機密／極機密</span>）；<strong>簽呈管理員</strong>＝查看全部（含機密）＋代其他人開單、修改編號、刪除、模組設定（AS 文件綁定／是否需總經理批示／簽核順序／批示圖章）。機密與極機密簽呈只有提簽人、簽核關卡上的人與管理員看得到。管理者固定擁有全部權限。',
                         rs_of('memo_request'), rsu_of('memo_request'), $admins, $_quotDepts, $canEdit);
 
                     eg_render_role_section('ivw', 'interview_record', '訪談記錄', 'fa-comments-o', '#b06f27',

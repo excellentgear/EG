@@ -13,6 +13,7 @@
  *   會辦單位＝提簽人指定的人，沒指定人就取該部門主管；一律再過 delegate_lib 的 eg_resolve_signer()（ai-rules/11）。
  *   提簽人本人就是該關簽核人（例如課級最高主管、最高決策者）→ 該關自動略過並註記，不會自己簽自己。
  * 角色（module='memo_request'）：全體在職員工不需角色即可開自己的單；
+ *   memo_user＝簽呈使用者（可開單／查自己的單／簽自己的關卡，不能改任何設定，與全體員工預設權限相同，僅供明確指派）；
  *   memo_view_all＝檢閱全部（唯讀，不含機密／極機密）；memo_admin＝管理員（看全部含機密、代開、改編號、刪除、設定）。
  * 機密等級：「機密／極機密」只有提簽人、簽核關卡的人、管理員看得到，檢閱角色也看不到。
  */
@@ -111,7 +112,7 @@ function memo_ensure_schema(PDO $db): void
         if (!$has) $db->exec("ALTER TABLE memo_request ADD COLUMN route_id INT NULL COMMENT '送簽模式'");
         $has = $db->query("SHOW COLUMNS FROM memo_request LIKE 'src_memo_id'")->fetch();
         if (!$has) $db->exec("ALTER TABLE memo_request ADD COLUMN src_memo_id INT NULL COMMENT '調查結果簽呈：原啟動調查簽呈 memo_id'");
-        foreach ([['memo_view_all', '簽呈檢閱'], ['memo_admin', '簽呈管理員']] as $r) {
+        foreach ([['memo_user', '簽呈使用者'], ['memo_view_all', '簽呈檢閱'], ['memo_admin', '簽呈管理員']] as $r) {
             $st = $db->prepare("SELECT 1 FROM roles WHERE role_code=? AND module='memo_request' LIMIT 1");
             $st->execute([$r[0]]);
             if (!$st->fetchColumn()) {
