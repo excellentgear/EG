@@ -771,6 +771,17 @@ case 'erp_stmt_sync': {
     acc_out($r);
 }
 
+case 'erp_stmt_tl_cands': {   // 網頁查無的 J 單：回傳可綁定的 BOM 候選（自動綁定或請使用者挑）
+    require_once $document_root . '/EGsystem/src/common/acc_erp_stmt_lib.php';
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') acc_err('必須用 POST', 405);
+    if (!$perms['canEdit']) acc_err('無會計登錄權限', 403);
+    require_once $document_root . '/EGsystem/src/common/acc_erp_batch_lib.php';
+    $stash = acc_erp_stash_get((string)($_POST['token'] ?? ''), $uid);
+    if (!$stash) acc_err('比對結果已逾時，請重新上傳檔案');
+    $ix = json_decode((string)($_POST['idx'] ?? '[]'), true);
+    acc_out(['cands' => acc_erp_stmt_tl_candidates($db, $stash, is_array($ix) ? array_map('intval', $ix) : [])]);
+}
+
 case 'erp_stmt_keys': {
     require_once $document_root . '/EGsystem/src/common/acc_erp_stmt_lib.php';
     require_once $document_root . '/EGsystem/src/common/acc_erp_batch_lib.php';
@@ -817,6 +828,12 @@ case 'erp_stmt_apply': {
         $r5 = acc_erp_stmt_create_missing_purc($db, $stash, (int)$uid, $uname, $newIdx);
         $r['created'] = (int)$r['created'] + (int)$r5['created'];
         $r['skipped'] = array_merge($r['skipped'] ?? [], $r5['skipped']);
+    }
+    $tlPick = json_decode((string)($_POST['tl_pick'] ?? '{}'), true); if (!is_array($tlPick)) $tlPick = [];
+    if ($newIdx) {   // 網頁查無的 J 單：綁定 BOM 後新增製程移轉憑單
+        $r6 = acc_erp_stmt_create_missing_tlog($db, $stash, $uname, $newIdx, $tlPick);
+        $r['created'] = (int)$r['created'] + (int)$r6['created'];
+        $r['skipped'] = array_merge($r['skipped'] ?? [], $r6['skipped']);
     }
     if ($tlIds || $puIds || $newIdx) {
         $r['message'] = '已更新 ' . (int)$r['updated'] . ' 筆，新增 ' . (int)$r['created'] . ' 筆' . ($r['skipped'] ? '，略過 ' . count($r['skipped']) . ' 筆' : '');

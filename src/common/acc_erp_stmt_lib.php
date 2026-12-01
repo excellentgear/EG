@@ -684,3 +684,90 @@ function acc_erp_stmt_create_missing_purc(PDO $db, array $stash, int $uid, strin
     }
     return ['created' => $created, 'skipped' => $skip];
 }
+
+/**
+ * ERP 有、網頁查無的 J 單（製程移轉憑單）→ 可新增的前置：找出可綁定的 BOM 製程。
+ * ERP 對帳單沒有 BOM 號碼，所以用「ERP 檔頭的廠商（＝發包給哪家）＋料號」去 bom_ing 找：
+ *   bom_ing.maker_id_no＝該廠商、bom.d_id（料號）＝ERP 品名開頭。找到剛好一筆（或數量相同且尚未開過移轉單的剛好一筆）就自動綁定，
+ *   否則（沒有或多筆）回傳候選清單，由使用者挑。
+ * @return array idx => ['part','auto'=>['bom','sn']|null,'cands'=>[{bom,sn,part,sqty,process_no,process_name,od,logged,qty_match}]]
+ */
+function acc_erp_stmt_tl_candidates(PDO $db, array $stash, array $idxs): array
+{
+    $vendor = trim((string)($stash['customer_id'] ?? ''));
+    $out = [];
+    $q = $db->prepare("SELECT bi.bom, bi.bom_sn, bi.sqty, bi.process_no, pn.ProcessName, b.d_id AS part, b.Client_Name,
+                              DATE_FORMAT(bi.outsource_date,'%Y-%m-%d') AS od,
+                              (SELECT COUNT(*) FROM bom_ing_transfer_log t WHERE t.bom=bi.bom AND t.bom_sn=bi.bom_sn) AS logged
+                       FROM bom_ing bi JOIN bom b ON b.bom=bi.bom
+                       LEFT JOIN process_no pn ON pn.ProcessNo=bi.process_no
+                       WHERE bi.maker_id_no=? AND b.d_id<>'' AND ? LIKE CONCAT(b.d_id,'%')
+                       ORDER BY bi.outsource_date DESC, bi.bom DESC LIMIT 60");
+    foreach ($idxs as $i) {
+        $e = $stash['entries'][$i] ?? null;
+        if (!$e || ($e['kind'] ?? '') !== 'tlog' || ($e['status'] ?? '') !== 'erp_only' || (float)$e['erp_qty'] <= 0) continue;
+        $cands = [];
+        if ($vendor !== '') {
+            $q->execute([$vendor, trim((string)$e['erp_spec'])]);
+            $rows = $q->fetchAll(PDO::FETCH_ASSOC);
+            $maxLen = 0; foreach ($rows as $r) $maxLen = max($maxLen, mb_strlen((string)$r['part']));
+            foreach ($rows as $r) {   // 料號取最長的前綴（A736 與 A7364142 同時符合時只留 A7364142）
+                if (mb_strlen((string)$r['part']) !== $maxLen) continue;
+                $cands[] = ['bom' => $r['bom'], 'sn' => (int)$r['bom_sn'], 'part' => $r['part'], 'sqty' => (int)$r['sqty'],
+                            'process_no' => $r['process_no'], 'process_name' => (string)$r['ProcessName'], 'od' => (string)$r['od'],
+                            'logged' => (int)$r['logged'], 'client' => (string)$r['Client_Name'],
+                            'qty_match' => abs((float)$r['sqty'] - (float)$e['erp_qty']) < 0.0001];
+            }
+        }
+        $auto = null;
+        $fresh = array_values(array_filter($cands, fn($c) => $c['qty_match'] && !$c['logged']));
+        if (count($fresh) === 1) $auto = $fresh[0];
+        elseif (count($cands) === 1) $auto = $cands[0];
+        $out[$i] = ['no' => $e['no'], 'spec' => $e['erp_spec'], 'qty' => $e['erp_qty'], 'price' => $e['erp_price'],
+                    'auto' => $auto ? ['bom' => $auto['bom'], 'sn' => $auto['sn']] : null, 'cands' => $cands];
+    }
+    return $out;
+}
+
+/**
+ * 新增網頁查無的 J 單（製程移轉憑單）。$picks＝使用者挑的 BOM：[idx => 'BOM號|製程序']；沒挑就用自動綁定，兩者都沒有則略過回報。
+ * 挑的 BOM 一律回頭驗證必須在候選清單內（不信前端）。一個 J 單號只能一列（transfer_no 唯一）。
+ */
+function acc_erp_stmt_create_missing_tlog(PDO $db, array $stash, string $userName, array $onlyIdx, array $picks): array
+{
+    $cands = acc_erp_stmt_tl_candidates($db, $stash, $onlyIdx);
+    if (!$cands) return ['created' => 0, 'skipped' => []];
+    $vendor = trim((string)($stash['customer_id'] ?? ''));
+    $rate = acc_tax_rate($db);
+    $ex = $db->prepare("SELECT 1 FROM bom_ing_transfer_log WHERE transfer_no=?");
+    $ins = $db->prepare("INSERT INTO bom_ing_transfer_log (bom,bom_sn,maker_from,sqty,transfer_date,transfer_no,product_id,transfer_qty,loss_qty,price,
+                                                            process_amount,tax_amount,paid_qty,note,changed_by,created_at,modified_at)
+                         VALUES (?,?,?,?,?,?,?,?,0,?,?,?,?,?,?,NOW(),NOW())");
+    $log = $db->prepare("INSERT INTO acc_erp_stmt_log (batch_token,file_name,is_id,is_number,part_no,old_qty,new_qty,old_price,new_price,applied_by) VALUES (?,?,?,?,?,NULL,?,NULL,?,?)");
+    $created = 0; $skip = [];
+    foreach ($cands as $i => $c) {
+        $e = $stash['entries'][$i];
+        $label = $e['no'] . ' ' . $e['erp_spec'];
+        $sel = null;
+        $pk = (string)($picks[$i] ?? '');
+        if ($pk === '-') { $skip[] = $label . '：已選擇略過，未新增'; continue; }
+        if ($pk !== '') {
+            foreach ($c['cands'] as $x) if ($x['bom'] . '|' . $x['sn'] === $pk) { $sel = $x; break; }
+            if (!$sel) { $skip[] = $label . '：挑選的 BOM 不在候選清單內，未新增'; continue; }
+        } elseif ($c['auto']) {
+            foreach ($c['cands'] as $x) if ($x['bom'] === $c['auto']['bom'] && $x['sn'] === $c['auto']['sn']) { $sel = $x; break; }
+        }
+        if (!$sel) { $skip[] = $label . '：' . ($c['cands'] ? '有多筆 BOM 可對應，請挑選 BOM' : '找不到可對應的 BOM（廠商＋料號）') . '，未新增'; continue; }
+        $ex->execute([$e['no']]);
+        if ($ex->fetchColumn()) { $skip[] = $label . '：網頁已有這張移轉單號（一張 J 單只能一列），未新增'; continue; }
+        $qty = (int)round((float)$e['erp_qty']); $pr = (float)$e['erp_price'];
+        $amt = round($qty * $pr, 2);
+        try {
+            $ins->execute([$sel['bom'], $sel['sn'], $vendor, $sel['sqty'], $e['erp_date'], $e['no'], $sel['part'], $qty,
+                           $pr, $amt, round($amt * $rate), $qty, '匯入ERP對帳單新增', mb_substr($userName, 0, 30)]);
+            $log->execute([$stash['token'], $stash['file_name'], (int)$db->lastInsertId(), $e['no'], $sel['part'], $qty, $pr, $userName]);
+            $created++;
+        } catch (Throwable $ex) { $skip[] = $label . '：新增失敗（' . $ex->getMessage() . '）'; }
+    }
+    return ['created' => $created, 'skipped' => $skip];
+}

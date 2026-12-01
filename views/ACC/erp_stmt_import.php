@@ -122,6 +122,14 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
 </div>
 </div>
 
+<div class="a-mask" id="mkTl"><div class="a-modal" style="width:1100px;">
+  <div class="m-head"><i class="fa fa-link"></i>&nbsp;選擇要綁定的 BOM（製程移轉憑單）<span class="m-close" data-close="mkTl">✕</span></div>
+  <div class="m-body" style="max-height:68vh;overflow:auto;">
+    <div class="info" style="margin-bottom:8px;">ERP 對帳單沒有 BOM 號碼。系統用「這份對帳單的廠商＋料號」找可對應的 BOM 製程；剛好一筆的已自動綁定，下列是<b>沒有或有多筆</b>、需要你挑選的。每列只挑一個；不想新增就選「略過」。</div>
+    <div id="tlList"></div>
+  </div>
+  <div class="m-foot"><button data-close="mkTl">取消</button> <button id="btnTlOk" class="btn-warm"><i class="fa fa-check"></i> 確定並新增</button></div>
+</div></div>
 <div class="a-mask" id="mkHelp"><div class="a-modal narrow">
   <div class="m-head"><i class="fa fa-question-circle"></i>&nbsp;使用說明<span class="m-close" data-close="mkHelp">✕</span></div>
   <div class="m-body help-doc">
@@ -279,7 +287,7 @@ function visible(){
   });
 }
 function canPick(e){
-  if((e.kind==='ship'||e.kind==='purc') && e.status==='erp_only' && e.erp_qty>0) return true;   // 網頁查無：勾選後自動新增出貨明細／補登進貨單
+  if((e.kind==='ship'||e.kind==='purc'||e.kind==='tlog') && e.status==='erp_only' && e.erp_qty>0) return true;   // 網頁查無：勾選後自動新增出貨明細／補登進貨單
   if(e.lock || !(e.status==='price'||e.status==='qty')) return false;
   if(e.kind==='return') return !!e.ir_id;
   if(e.kind==='tlog') return !!e.tl_id;
@@ -300,7 +308,7 @@ function render(){
         +'<br><span style="font-weight:400;">人工加項：給客戶對帳用，網頁出貨單沒有這筆；折扣會在開立發票時依客戶設定自動建立，勾排除才不會因此差額鎖不了帳</span>';
     }
     if(e.kind==='tlog' && !e.lock){
-      note=(st==='erp_only'?'網頁沒有這張製程移轉憑單（來自 ERP 匯入，不能在這裡新增）':(st==='site_only'?'網頁有、ERP 對帳單沒有':(st==='same'?'':'製程移轉憑單：勾選後可「以 ERP 為準更新」單價'+(st==='qty'?'與數量':''))));
+      note=(st==='erp_only'?(e.erp_qty>0?'網頁沒有這張製程移轉憑單，勾選後按「以 ERP 為準更新」可新增（自動綁定廠商與料號；BOM 只有一筆符合時自動綁，否則請你挑）':'這一列沒有品名／數量／單價（品名欄只有「'+esc(e.erp_spec)+'」，疑似備註或小計列），不新增；ERP 金額欄是 '+nf(e.erp_amount)+'，請對照 ERP 原檔確認'):(st==='site_only'?'網頁有、ERP 對帳單沒有':(st==='same'?'':'製程移轉憑單：勾選後可「以 ERP 為準更新」單價'+(st==='qty'?'與數量':''))));
     }
     if(e.kind==='purc' && !e.lock){
       note=(st==='erp_only'?'網頁沒有這張進貨單，勾選後按「以 ERP 為準更新」會補登成「無申請單據」的進貨單':(st==='site_only'?'網頁有、ERP 對帳單沒有':(st==='same'?'':(st==='qty'?'數量不同，請到申請採購頁修改進貨':'採購進貨單：勾選後可「以 ERP 為準更新」單價'))));
@@ -398,7 +406,9 @@ $('#btnApply').on('click',function(){
     +(q?('其中 '+q+' 筆是「數量不同」，數量與單價都會改成 ERP 的值。\n'):'')
     +'（已鎖定或網頁資料已被改過的會自動略過）\n確定執行？')) return;
   var $b=$(this).prop('disabled',true);
-  $.post(API+'?action=erp_stmt_apply',{csrf:CSRF,token:TOKEN,is_ids:JSON.stringify(ids),ir_ids:JSON.stringify(irIds),tl_ids:JSON.stringify(tlIds),rcpt_ids:JSON.stringify(puIds),new_idx:JSON.stringify(newIdx)},function(r){
+  var nTl=newIdx.filter(function(i){ return ENT[i].kind==='tlog'; });
+  var doApply=function(picks){
+  $.post(API+'?action=erp_stmt_apply',{csrf:CSRF,token:TOKEN,tl_pick:JSON.stringify(picks||{}),is_ids:JSON.stringify(ids),ir_ids:JSON.stringify(irIds),tl_ids:JSON.stringify(tlIds),rcpt_ids:JSON.stringify(puIds),new_idx:JSON.stringify(newIdx)},function(r){
     $b.prop('disabled',false);
     if(!r.ok){ toast(esc(r.error||'更新失敗'), true); return; }
     toast('<b>'+esc(r.message)+'</b>'+((r.skipped&&r.skipped.length)?'<br>'+r.skipped.map(esc).join('<br>'):''), !!(r.skipped&&r.skipped.length&&!r.updated));
@@ -416,7 +426,44 @@ $('#btnApply').on('click',function(){
     });
     SEL={}; render();
   },'json').fail(function(x){ $b.prop('disabled',false); var m='更新失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){} toast(esc(m), true); });
+  };
+  if(!nTl.length){ doApply({}); return; }
+  // 新增 J 單前先找 BOM：剛好一筆的後端自動綁定；沒有或多筆的請使用者挑
+  $.post(API+'?action=erp_stmt_tl_cands',{csrf:CSRF,token:TOKEN,idx:JSON.stringify(nTl)},function(r){
+    if(!r.ok){ $b.prop('disabled',false); toast(esc(r.error||'查詢 BOM 失敗'), true); return; }
+    var need=Object.keys(r.cands||{}).filter(function(i){ return !r.cands[i].auto; });
+    if(!need.length){ doApply({}); return; }
+    openTlPicker(r.cands, need, doApply, function(){ $b.prop('disabled',false); });
+  },'json').fail(function(x){ $b.prop('disabled',false); var m='查詢 BOM 失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){} toast(esc(m), true); });
 });
+var TLPICK={ ok:null, cancel:null };
+function openTlPicker(cands, need, onOk, onCancel){
+  var h='';
+  need.forEach(function(i){
+    var c=cands[i], rows='';
+    (c.cands||[]).forEach(function(x){
+      rows+='<tr><td><input type="radio" name="tlp'+i+'" value="'+esc(x.bom+'|'+x.sn)+'"></td>'
+        +'<td>'+esc(x.bom)+'</td><td>'+esc(x.part)+'</td><td class="r'+(x.qty_match?'':' chg')+'">'+nf(x.sqty)+'</td>'
+        +'<td>'+esc((x.process_name||'')+(x.process_no!=null?'（'+x.process_no+'）':''))+'</td><td>'+esc(x.od||'')+'</td><td>'+esc(x.client||'')+'</td>'
+        +'<td class="l">'+(x.qty_match?'數量相符 ':'')+(x.logged?'已有 '+x.logged+' 張移轉單':'')+'</td></tr>';
+    });
+    if(!rows) rows='<tr><td colspan="8" class="l" style="color:#8a6d45;">找不到可對應的 BOM（這份對帳單的廠商＋料號在 BOM 製程裡沒有符合的），只能略過</td></tr>';
+    h+='<div style="margin:0 0 12px;"><div style="font-weight:600;margin-bottom:4px;">'+esc(c.no)+'　'+esc(c.spec)+'　數量 '+nf(c.qty)+' × 單價 '+np(c.price)+'　'+(c.cands.length?('共 '+c.cands.length+' 筆可對應'):'')+'</div>'
+      +'<table class="a-t"><thead><tr><th style="width:30px;"></th><th>BOM 號碼</th><th>料號</th><th>數量</th><th>製程</th><th>發包日</th><th>客戶</th><th>備註</th></tr></thead><tbody>'+rows
+      +'<tr><td><input type="radio" name="tlp'+i+'" value="-"'+((c.cands||[]).length?'':' checked')+'></td><td colspan="7" class="l">略過這一列（不新增）</td></tr></tbody></table></div>';
+  });
+  $('#tlList').html(h);
+  TLPICK.ok=function(){
+    var picks={}, miss=0;
+    need.forEach(function(i){ var v=$('input[name=tlp'+i+']:checked').val(); if(v==null) miss++; else picks[i]=v; });
+    if(miss){ toast('還有 '+miss+' 筆沒有選擇 BOM（不想新增請選「略過」）', true); return; }
+    closeMask('mkTl'); TLPICK.cancel=null; onOk(picks);
+  };
+  TLPICK.cancel=onCancel;
+  openMask('mkTl');
+}
+$('#btnTlOk').on('click',function(){ if(TLPICK.ok) TLPICK.ok(); });
+$(document).on('click','#mkTl [data-close]',function(){ if(TLPICK.cancel){ var f=TLPICK.cancel; TLPICK.cancel=null; f(); } });
 /* ═══ 批次 ═══ */
 var BR=[], TODAY=(function(){var d=new Date();return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2);})();
 function bPost(act,data,cb,fail){
