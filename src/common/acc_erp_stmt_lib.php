@@ -117,7 +117,7 @@ function acc_erp_stmt_match(PDO $db, array $lines): array
         if ((float)$ln['price'] > 0 && (float)$ln['qty'] != 0 && abs((float)$ln['amount']) < 0.005) $ln['price'] = 0.0;
     }
     unset($ln);
-    $nos = array_values(array_unique(array_map(fn($l) => $l['no'], $lines)));
+    $nos = array_values(array_unique(array_map(fn($l) => $l['no'], array_filter($lines, fn($l) => !preg_match('/^(J-?\d|II\d)/i', (string)$l['no'])))));
     $site = [];
     if ($nos) {
         for ($o = 0; $o < count($nos); $o += 500) {
@@ -136,6 +136,9 @@ function acc_erp_stmt_match(PDO $db, array $lines): array
     // 它不是退貨，更不能把同單號的出貨明細一起拖成退貨。折扣／折讓列＝'adj'（ERP 對帳單人工加上，網頁沒有這種出貨明細）。
     $kindOf = function (array $l): string {
         if (preg_match('/折扣|折讓/u', (string)$l['spec']) && !preg_match('/^IR/i', (string)$l['no'])) return 'adj';
+        // 單號開頭決定帳的種類：IS／IR＝應收，J（製程移轉憑單）／II（採購進貨單）＝應付
+        if (preg_match('/^J-?\d/i', (string)$l['no'])) return 'tlog';
+        if (preg_match('/^II\d/i', (string)$l['no'])) return 'purc';
         return ($l['qty'] < 0 || $l['amount'] < 0 || preg_match('/^IR/i', (string)$l['no'])) ? 'return' : 'ship';
     };
     $retNos = [];
@@ -155,6 +158,33 @@ function acc_erp_stmt_match(PDO $db, array $lines): array
                 'Qty' => -(float)$r['Qty'], 'Unit_price' => $r['Unit_price'], 'Client_name' => $r['Client_name'],
                 'd' => $r['d'], 'bind_locked' => 0, '_ret' => 1];
         }
+    }
+    // 應付：J＝製程移轉憑單（bom_ing_transfer_log）、II＝採購進貨單（purchase_receipt.erp_rcpt_no）。
+    $tlNos = []; $puNos = [];
+    foreach ($lines as $l) { $k0 = $kindOf($l); if ($k0 === 'tlog') $tlNos[$l['no']] = 1; elseif ($k0 === 'purc') $puNos[strtoupper($l['no'])] = 1; }
+    $siteTl = []; $sitePu = [];
+    foreach (array_chunk(array_keys($tlNos), 500) as $part) {
+        $ph = implode(',', array_fill(0, count($part), '?'));
+        $st = $db->prepare("SELECT transfer_id, transfer_no, product_id, transfer_qty, COALESCE(NULLIF(modified_unit_price,0), price) AS up, maker_from,
+                                   DATE_FORMAT(transfer_date,'%Y-%m-%d') AS d
+                            FROM bom_ing_transfer_log WHERE transfer_no IN ($ph) ORDER BY transfer_id");
+        $st->execute($part);
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r)
+            $siteTl[$r['transfer_no']][] = ['IS_id' => null, 'TL_id' => (int)$r['transfer_id'], 'Product_id' => $r['product_id'],
+                'Qty' => (float)$r['transfer_qty'], 'Unit_price' => $r['up'], 'Client_name' => $r['maker_from'], 'd' => $r['d'], 'bind_locked' => 0, '_tl' => 1];
+    }
+    foreach (array_chunk(array_keys($puNos), 500) as $part) {
+        $ph = implode(',', array_fill(0, count($part), '?'));
+        $st = $db->prepare("SELECT rc.rcpt_id, rc.req_id, rc.pr_item_id, rc.erp_rcpt_no, rc.qty, pi.item_name, pi.spec_text, pi.unit_price,
+                                   r.vendor_name, DATE_FORMAT(rc.rcpt_date,'%Y-%m-%d') AS d
+                            FROM purchase_receipt rc JOIN purchase_request_item pi ON pi.pr_item_id=rc.pr_item_id
+                            JOIN purchase_request r ON r.req_id=rc.req_id AND r.is_active=1
+                            WHERE UPPER(rc.erp_rcpt_no) IN ($ph) ORDER BY rc.rcpt_id");
+        $st->execute($part);
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r)
+            $sitePu[strtoupper($r['erp_rcpt_no'])][] = ['IS_id' => null, 'PU_id' => (int)$r['rcpt_id'], 'PU_req' => (int)$r['req_id'], 'PU_item' => (int)$r['pr_item_id'],
+                'Product_id' => $r['item_name'], 'Qty' => (float)$r['qty'], 'Unit_price' => $r['unit_price'],
+                'Client_name' => $r['vendor_name'], 'd' => $r['d'], 'bind_locked' => 0, '_pu' => 1];
     }
     $invMap = acc_invoiced_src_map($db);
     $vMap = function_exists('acc_voucher_src_map') ? acc_voucher_src_map($db) : [];
@@ -176,7 +206,18 @@ function acc_erp_stmt_match(PDO $db, array $lines): array
     $startsWith = function (string $spec, string $part): bool {
         return $part !== '' && stripos($spec, $part) === 0;
     };
-    $lockOf = function (array $row) use ($invMap, $vMap): string {
+    $lockOf = function (array $row) use ($invMap, $vMap, $db): string {
+        if (!empty($row['_tl'])) {
+            $vk = 'TLOG-' . (int)$row['TL_id'];
+            if (isset($vMap[$vk])) return '已有傳票 ' . ($vMap[$vk]['voucher_no'] ?: '(未填號)');
+            return acc_sheet_locked_src($db, 'TLOG', (int)$row['TL_id']) ? '所屬對帳單已確認鎖帳' : '';
+        }
+        if (!empty($row['_pu'])) {
+            $vk = 'PURC-' . (int)$row['PU_req'];
+            if (isset($vMap[$vk])) return '已有傳票 ' . ($vMap[$vk]['voucher_no'] ?: '(未填號)');
+            require_once __DIR__ . '/purchase_lib.php';
+            return purchase_acc_locked($db, (int)$row['PU_req']) ? '所屬對帳單已確認鎖帳' : '';
+        }
         $k = 'IS-' . (int)$row['IS_id'];
         if (isset($vMap[$k])) return '已有傳票 ' . ($vMap[$k]['voucher_no'] ?: '(未填號)');
         // 只要掛在有效發票上（草稿也算）就鎖定價格／數量，避免與發票金額對不起來
@@ -189,23 +230,30 @@ function acc_erp_stmt_match(PDO $db, array $lines): array
     foreach ($group as $gk => $erpLines) {
         [$no, $gKind] = explode('|', $gk, 2);
         $isRet = ($gKind === 'return');
-        $srows = $isRet ? ($siteRet[$no] ?? []) : ($site[$no] ?? []);
+        $srows = $isRet ? ($siteRet[$no] ?? [])
+               : ($gKind === 'tlog' ? ($siteTl[$no] ?? [])
+               : ($gKind === 'purc' ? ($sitePu[strtoupper($no)] ?? []) : ($site[$no] ?? [])));
         $usedS = []; $usedE = [];
         // 每一條 ERP 明細可對應的網頁列（依料號開頭）
         $cand = [];
         foreach ($erpLines as $ei => $e) {
             foreach ($srows as $si => $s)
-                if ($startsWith($e['spec'], trim((string)$s['Product_id']))) $cand[$ei][] = $si;
+                if ($startsWith($e['spec'], trim((string)$s['Product_id']))
+                    // 採購進貨單的品名是自由文字，ERP 品名不一定以它開頭：數量相同也視為可對應
+                    || ($gKind === 'purc' && abs((float)$s['Qty'] - abs($e['qty'])) < 0.0001)) $cand[$ei][] = $si;
         }
-        $emit = function (string $status, int $ei, ?int $si, string $lock = '') use (&$entries, &$sum, $erpLines, $srows, $no, $isRet) {
+        $emit = function (string $status, int $ei, ?int $si, string $lock = '') use (&$entries, &$sum, $erpLines, $srows, $no, $isRet, $gKind) {
             $e = $ei >= 0 ? $erpLines[$ei] : null;
             $s = $si !== null ? $srows[$si] : null;
             $entries[] = [
                 'no' => $no, 'status' => $status,
                 'erp_row' => $e['row'] ?? null, 'erp_date' => $e['date'] ?? '', 'erp_spec' => $e['spec'] ?? '',
                 'erp_qty' => $e['qty'] ?? null, 'erp_price' => $e['price'] ?? null, 'erp_amount' => $e['amount'] ?? null,
-                'kind' => $isRet ? 'return' : 'ship', 'ir_id' => ($s && $isRet) ? (int)$s['IR_id'] : null,
-                'is_id' => ($s && !$isRet) ? (int)$s['IS_id'] : null, 'site_part' => $s['Product_id'] ?? '',
+                'kind' => $gKind, 'ir_id' => ($s && $isRet) ? (int)$s['IR_id'] : null,
+                'tl_id' => ($s && $gKind === 'tlog') ? (int)$s['TL_id'] : null,
+                'rcpt_id' => ($s && $gKind === 'purc') ? (int)$s['PU_id'] : null, 'req_id' => ($s && $gKind === 'purc') ? (int)$s['PU_req'] : null,
+                'pr_item_id' => ($s && $gKind === 'purc') ? (int)$s['PU_item'] : null,
+                'is_id' => ($s && $gKind === 'ship') ? (int)$s['IS_id'] : null, 'site_part' => $s['Product_id'] ?? '',
                 'site_client' => $s['Client_name'] ?? '', 'site_date' => $s['d'] ?? '',
                 'site_qty' => $s ? (float)$s['Qty'] : null, 'site_price' => $s ? (float)$s['Unit_price'] : null,
                 'lock' => $lock,
@@ -370,7 +418,7 @@ function acc_erp_stmt_their_total(array $stash, array $keepAdj = []): ?float
 function acc_erp_stmt_recon_target(PDO $db, array $stash, array $keepAdj = []): array
 {
     $ids = [];
-    foreach ($stash['entries'] as $e) if (empty($e['kind']) || $e['kind'] !== 'return') if (!empty($e['is_id'])) $ids[(int)$e['is_id']] = 1;
+    foreach ($stash['entries'] as $e) if (($e['kind'] ?? 'ship') === 'ship') if (!empty($e['is_id'])) $ids[(int)$e['is_id']] = 1;
     if (!$ids) return ['success' => false, 'message' => '這份 ERP 對帳單沒有對應到任何網頁出貨明細，無法帶到對帳作業'];
     $ids = array_keys($ids);
     $global = acc_global_cutoff($db);
@@ -420,13 +468,13 @@ function acc_erp_stmt_checked_keys(PDO $db, array $stash): array
             if (($e['status'] ?? '') === 'same' && !empty($e['ir_id'])) $keys[] = 'IR-' . (int)$e['ir_id'];
             continue;
         }
-        if (!empty($e['is_id']) && in_array($e['status'], ['same', 'price'], true)) $isIds[(int)$e['is_id']] = $e;
+        if (($e['kind'] ?? 'ship') === 'ship' && !empty($e['is_id']) && in_array($e['status'], ['same', 'price'], true)) $isIds[(int)$e['is_id']] = $e;
     }
     // 「網頁查無」且已由匯入自動新增進 is_list 的明細：ERP 與網頁必然一致，也算已對到
     $fnd = $db->prepare("SELECT IS_id FROM is_list WHERE IS_number=? AND Qty=? AND ABS(Unit_price-?)<0.00005
                          AND Note LIKE '匯入ERP自動新增%' AND ? LIKE CONCAT(Product_id,'%') LIMIT 1");
     foreach ($stash['entries'] as $e) {
-        if (($e['kind'] ?? '') === 'return' || ($e['status'] ?? '') !== 'erp_only' || (float)($e['erp_qty'] ?? 0) <= 0) continue;
+        if (($e['kind'] ?? '') !== 'ship' || ($e['status'] ?? '') !== 'erp_only' || (float)($e['erp_qty'] ?? 0) <= 0) continue;
         $fnd->execute([$e['no'], (int)round($e['erp_qty']), (float)$e['erp_price'], (string)$e['erp_spec']]);
         $nid = $fnd->fetchColumn();
         if ($nid) $keys[] = 'IS-' . (int)$nid;
@@ -478,11 +526,15 @@ function acc_erp_stmt_sync(PDO $db, array $stash, string $userName): array
 }
 
 /** ERP 有、網頁查無的出貨明細 → 新增進 is_list（註記匯入ERP自動新增）。料號對不到主檔的略過並回報。 */
-function acc_erp_stmt_create_missing(PDO $db, array $stash, string $userName): array
+function acc_erp_stmt_create_missing(PDO $db, array $stash, string $userName, ?array $onlyIdx = null): array
 {
+    // $onlyIdx：使用者手動勾選的明細（stash entries 索引）。手動勾選時料號對不到主檔（如「模具費」）也照建（d_setting_id 留空）。
     $created = 0; $skip = [];
     $cands = [];
-    foreach ($stash['entries'] as $e) if (($e['kind'] ?? '') !== 'return' && ($e['status'] ?? '') === 'erp_only' && (float)$e['erp_qty'] > 0) $cands[] = $e;
+    foreach ($stash['entries'] as $i => $e) {
+        if ($onlyIdx !== null && !in_array($i, $onlyIdx, true)) continue;
+        if (($e['kind'] ?? '') === 'ship' && ($e['status'] ?? '') === 'erp_only' && (float)$e['erp_qty'] > 0) $cands[] = $e;
+    }
     if (!$cands) return ['created' => 0, 'skipped' => []];
     // 同一張出貨單的客戶：優先沿用網頁同單號其他明細的客戶，其次 ERP 檔頭的客戶編號
     $clientOf = [];
@@ -506,19 +558,129 @@ function acc_erp_stmt_create_missing(PDO $db, array $stash, string $userName): a
         $pick->execute([$e['erp_spec'], $hdrCid, $hdrCid, $hdrCid]);
         $d = $pick->fetch(PDO::FETCH_ASSOC);
         $client = $clientOf[$e['no']] ?? $hdrClient;
-        if (!$d) { $skip[] = $label . '：料號對不到主檔，未新增'; continue; }
+        if (!$d && $onlyIdx === null) { $skip[] = $label . '：料號對不到主檔，未新增'; continue; }
         if ($client === '') { $skip[] = $label . '：查不到客戶，未新增'; continue; }
-        $pid = (string)$d['D_Setting_Id'];
+        $pid = $d ? (string)$d['D_Setting_Id'] : mb_substr(trim((string)$e['erp_spec']), 0, 30);
+        if ($pid === '') { $skip[] = $label . '：品名為空，未新增'; continue; }
         $dup->execute([$e['no'], $pid, (int)round($e['erp_qty']), (float)$e['erp_price']]);
         if ($dup->fetchColumn()) continue;
         $rest = trim(mb_substr((string)$e['erp_spec'], mb_strlen($pid)));
         try {
-            $ins->execute([$e['erp_date'], $e['no'], $client, (int)$d['d_id'], $pid, mb_substr($rest, 0, 80),
+            $ins->execute([$e['erp_date'], $e['no'], $client, $d ? (int)$d['d_id'] : null, $pid, mb_substr($rest, 0, 80),
                            (int)round($e['erp_qty']), (float)$e['erp_price'], '總倉庫', '匯入ERP自動新增', mb_substr($userName, 0, 11)]);
             $newId = (int)$db->lastInsertId();
             $log->execute([$stash['token'], $stash['file_name'], $newId, $e['no'], $pid, $e['erp_qty'], $e['erp_price'], $userName]);
             $created++;
         } catch (Throwable $ex) { $skip[] = $label . '：新增失敗（' . $ex->getMessage() . '）'; }
+    }
+    return ['created' => $created, 'skipped' => $skip];
+}
+
+/**
+ * 應付側更新：J＝製程移轉憑單（bom_ing_transfer_log）、II＝採購進貨單的單價（purchase_request_item）。
+ * 新值一律取自伺服器暫存；網頁資料在比對後被改過、已有傳票、所屬對帳單已鎖帳的略過並回報。
+ * J 單走 acc_edit_doc（自動重算加工費／稅額並寫稽核）；II 單只改單價（數量不同要回採購頁處理）。
+ * @param array $tlIds   J 單 transfer_id 清單
+ * @param array $rcptIds II 單 purchase_receipt.rcpt_id 清單
+ */
+function acc_erp_stmt_apply_ap(PDO $db, array $stash, array $tlIds, array $rcptIds, string $userName, ?array $user): array
+{
+    require_once __DIR__ . '/purchase_lib.php';
+    $wantT = array_flip(array_map('intval', $tlIds));
+    $wantP = array_flip(array_map('intval', $rcptIds));
+    $vMap = function_exists('acc_voucher_src_map') ? acc_voucher_src_map($db) : [];
+    $done = 0; $skip = [];
+    $touchedReq = [];
+    foreach ($stash['entries'] as $e) {
+        $kind = $e['kind'] ?? '';
+        if (!in_array($e['status'] ?? '', ['price', 'qty'], true)) continue;
+        $label = $e['no'] . ' ' . $e['site_part'];
+        if ($kind === 'tlog' && !empty($e['tl_id']) && isset($wantT[(int)$e['tl_id']])) {
+            $id = (int)$e['tl_id'];
+            if (isset($vMap['TLOG-' . $id])) { $skip[] = $label . '：已有傳票，不可修改'; continue; }
+            $st = $db->prepare("SELECT transfer_qty, COALESCE(NULLIF(modified_unit_price,0), price) AS up FROM bom_ing_transfer_log WHERE transfer_id=?");
+            $st->execute([$id]);
+            $cur = $st->fetch(PDO::FETCH_ASSOC);
+            if (!$cur) { $skip[] = $label . '：移轉憑單已不存在'; continue; }
+            if (abs((float)$cur['transfer_qty'] - (float)$e['site_qty']) > 0.0001 || abs((float)$cur['up'] - (float)$e['site_price']) > 0.00005) {
+                $skip[] = $label . '：網頁資料在比對後已被修改，請重新匯入比對'; continue;
+            }
+            $f = ['modified_unit_price' => (float)$e['erp_price']];
+            if ($e['status'] === 'qty') {
+                if (abs((float)$e['erp_qty'] - round((float)$e['erp_qty'])) > 0.0001) { $skip[] = $label . '：ERP 數量不是整數，不更新'; continue; }
+                $f['transfer_qty'] = (int)round((float)$e['erp_qty']);
+            }
+            $r = acc_edit_doc($db, 'TLOG', $id, $f, '匯入ERP對帳單更正 ' . $e['no'], $user);
+            if (!empty($r['success'])) $done++; else $skip[] = $label . '：' . ($r['message'] ?? '更新失敗');
+        } elseif ($kind === 'purc' && !empty($e['rcpt_id']) && isset($wantP[(int)$e['rcpt_id']])) {
+            if ($e['status'] !== 'price') { $skip[] = $label . '：數量與 ERP 不同，請到申請採購頁修改進貨'; continue; }
+            $reqId = (int)$e['req_id']; $itemId = (int)$e['pr_item_id'];
+            if (isset($vMap['PURC-' . $reqId])) { $skip[] = $label . '：已有傳票，不可修改'; continue; }
+            if (purchase_acc_locked($db, $reqId)) { $skip[] = $label . '：所屬對帳單已確認鎖帳，不可修改'; continue; }
+            $st = $db->prepare("SELECT unit_price FROM purchase_request_item WHERE pr_item_id=? AND req_id=?");
+            $st->execute([$itemId, $reqId]);
+            $old = $st->fetchColumn();
+            if ($old === false) { $skip[] = $label . '：進貨明細已不存在'; continue; }
+            if (abs((float)$old - (float)$e['site_price']) > 0.00005) { $skip[] = $label . '：網頁資料在比對後已被修改，請重新匯入比對'; continue; }
+            try {
+                $db->beginTransaction();
+                $np = (float)$e['erp_price'];
+                $db->prepare("UPDATE purchase_request_item SET unit_price=?, amount=ROUND(COALESCE(buy_qty, qty_requested) * ?, 2) WHERE pr_item_id=? AND req_id=?")
+                   ->execute([$np, $np, $itemId, $reqId]);
+                $rq = $db->prepare("SELECT tax_type, req_no FROM purchase_request WHERE req_id=?");
+                $rq->execute([$reqId]);
+                $rqr = $rq->fetch(PDO::FETCH_ASSOC);
+                $tt = purchase_calc_totals($db, $reqId, (string)($rqr['tax_type'] ?: 'taxable'));
+                $db->prepare("UPDATE purchase_request SET subtotal=?, tax_amount=?, grand_total=? WHERE req_id=?")
+                   ->execute([$tt['subtotal'], $tt['tax_amount'], $tt['grand_total'], $reqId]);
+                acc_audit($db, 'ACC_EDIT', 'purchase_request_item', $itemId, (string)$rqr['req_no'],
+                          ['unit_price' => ['old' => $old, 'new' => $np]], '匯入ERP對帳單更正 ' . $e['no'], $user);
+                $db->commit();
+                $done++;
+            } catch (Throwable $ex) {
+                if ($db->inTransaction()) $db->rollBack();
+                $skip[] = $label . '：更新失敗（' . $ex->getMessage() . '）';
+            }
+        }
+    }
+    return ['success' => true, 'updated' => $done, 'skipped' => $skip];
+}
+
+/**
+ * ERP 有、網頁查無的採購進貨單（II）→ 補登成「無申請單據」的進貨單（同一個 II 單號一張，明細逐列）。
+ * 廠商取自 ERP 檔頭的客戶編號（對帳單上方的「客戶編號」其實是該廠商編號，要在廠商主檔裡）。
+ * $onlyIdx＝使用者勾選的明細（stash entries 索引）。
+ */
+function acc_erp_stmt_create_missing_purc(PDO $db, array $stash, int $uid, string $uname, array $onlyIdx): array
+{
+    require_once __DIR__ . '/purchase_lib.php';
+    purchase_ensure_schema($db);   // no_doc 欄位要先存在（DDL 在交易外）
+    $by = [];
+    foreach ($stash['entries'] as $i => $e) {
+        if (!in_array($i, $onlyIdx, true)) continue;
+        if (($e['kind'] ?? '') !== 'purc' || ($e['status'] ?? '') !== 'erp_only' || (float)$e['erp_qty'] <= 0) continue;
+        $by[strtoupper($e['no'])][] = $e;
+    }
+    if (!$by) return ['created' => 0, 'skipped' => []];
+    $vendor = trim((string)($stash['customer_id'] ?? ''));
+    $skip = []; $created = 0;
+    $dup = $db->prepare("SELECT 1 FROM purchase_receipt rc JOIN purchase_request_item pi ON pi.pr_item_id=rc.pr_item_id
+                         JOIN purchase_request r ON r.req_id=rc.req_id AND r.no_doc=1 AND r.is_active=1
+                         WHERE UPPER(rc.erp_rcpt_no)=? AND rc.qty=? AND ABS(COALESCE(pi.unit_price,0)-?)<0.00005 AND pi.item_name=? LIMIT 1");
+    foreach ($by as $no => $es) {
+        $lines = [];
+        foreach ($es as $e) {
+            $nm = mb_substr(trim((string)$e['erp_spec']), 0, 120);
+            $dup->execute([$no, $e['erp_qty'], (float)$e['erp_price'], $nm]);
+            if ($dup->fetchColumn()) continue;   // 已補登過
+            $lines[] = ['name' => $nm, 'qty' => (float)$e['erp_qty'], 'price' => (float)$e['erp_price']];
+        }
+        if (!$lines) continue;
+        if ($vendor === '') { $skip[] = $no . '：ERP 檔頭沒有廠商編號，無法補登'; continue; }
+        try {
+            purchase_create_nodoc_receipt($db, $vendor, $no, (string)$es[0]['erp_date'], $lines, $uid, $uname);
+            $created += count($lines);
+        } catch (Throwable $ex) { $skip[] = $no . '：補登失敗（' . $ex->getMessage() . '）'; }
     }
     return ['created' => $created, 'skipped' => $skip];
 }

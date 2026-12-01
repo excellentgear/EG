@@ -533,6 +533,54 @@ case 'inv_backfill_csv': {
 }
 
 /* 作廢發票 */
+/* 無單據發票：沒有出貨／退貨單據也能開票；開立發票號碼前必須先有傳票（見 acc_invoice_backfill） */
+case 'inv_manual_create': {
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') acc_err('必須用 POST', 405);
+    if (!$perms['canEdit']) acc_err('無會計登錄權限', 403);
+    if (!acc_csrf_ok($_POST['csrf'] ?? '')) acc_err('CSRF 驗證失敗，請重新整理頁面');
+    $items = json_decode(acc_u8((string)($_POST['items'] ?? '[]')), true);
+    if (!is_array($items)) acc_err('資料格式錯誤');
+    $r = acc_manual_invoice_create($db, acc_u8(trim((string)($_POST['customer'] ?? ''))), trim((string)($_POST['billing_month'] ?? '')),
+                                   $items, acc_u8((string)($_POST['reason'] ?? '')), (string)$uid);
+    if (!$r['success']) acc_err($r['message']);
+    acc_out($r);
+}
+
+case 'inv_manual_voucher': {
+    require_once $document_root . '/EGsystem/src/common/acc_voucher_lib.php';
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') acc_err('必須用 POST', 405);
+    if (!$perms['canEdit']) acc_err('無會計登錄權限', 403);
+    if (!acc_csrf_ok($_POST['csrf'] ?? '')) acc_err('CSRF 驗證失敗，請重新整理頁面');
+    $r = acc_manual_invoice_voucher($db, (int)($_POST['invoice_id'] ?? 0), trim((string)($_POST['voucher_date'] ?? '')),
+                                    acc_u8((string)($_POST['voucher_no'] ?? '')), acc_u8((string)($_POST['note'] ?? '')), (string)($_SESSION['userName'] ?? $uid));
+    if (!$r['success']) acc_err($r['message']);
+    acc_out($r);
+}
+
+/* 刪除「剛建立、尚未轉出的草稿」（不留作廢紀錄）：只限 draft、無發票號碼、無附件／預收沖抵／收款沖帳 */
+case 'inv_draft_delete': {
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') acc_err('必須用 POST', 405);
+    if (!$perms['canEdit']) acc_err('無會計登錄權限', 403);
+    if (!acc_csrf_ok($_POST['csrf'] ?? '')) acc_err('CSRF 驗證失敗，請重新整理頁面');
+    $iid = (int)($_POST['invoice_id'] ?? 0);
+    $st = $db->prepare("SELECT status, invoice_no FROM acc_invoice WHERE invoice_id=?");
+    $st->execute([$iid]);
+    $iv = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$iv) acc_err('找不到這張發票');
+    if ($iv['status'] !== 'draft' || trim((string)$iv['invoice_no']) !== '') acc_err('只有尚未轉出、無發票號碼的草稿可以刪除');
+    foreach (['acc_invoice_attach', 'acc_prepay_deduct', 'acc_receipt_alloc'] as $t) {
+        $c = $db->prepare("SELECT COUNT(*) FROM $t WHERE invoice_id=?"); $c->execute([$iid]);
+        if ((int)$c->fetchColumn() > 0) acc_err('這張草稿已有附件／預收沖抵／收款資料，不可直接刪除');
+    }
+    try {
+        $db->beginTransaction();
+        $db->prepare("DELETE FROM acc_invoice_item WHERE invoice_id=?")->execute([$iid]);
+        $db->prepare("DELETE FROM acc_invoice WHERE invoice_id=? AND status='draft'")->execute([$iid]);
+        $db->commit();
+    } catch (Throwable $e) { if ($db->inTransaction()) $db->rollBack(); acc_err('刪除失敗：' . $e->getMessage()); }
+    acc_out(['message' => '已刪除草稿，明細回到待開立']);
+}
+
 case 'inv_void': {
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') acc_err('必須用 POST', 405);
     if (!$perms['canEdit']) acc_err('需要會計登錄權限才能作廢發票', 403);
@@ -744,10 +792,35 @@ case 'erp_stmt_apply': {
     $irIds = json_decode($_POST['ir_ids'] ?? '[]', true);
     if (!is_array($ids)) $ids = [];
     if (!is_array($irIds)) $irIds = [];
-    if (!$ids && !$irIds) acc_err('沒有勾選要更新的明細');
+    $newIdx = json_decode($_POST['new_idx'] ?? '[]', true);
+    if (!is_array($newIdx)) $newIdx = [];
+    $newIdx = array_map('intval', $newIdx);
+    $tlIds = json_decode($_POST['tl_ids'] ?? '[]', true); if (!is_array($tlIds)) $tlIds = [];
+    $puIds = json_decode($_POST['rcpt_ids'] ?? '[]', true); if (!is_array($puIds)) $puIds = [];
+    if (!$ids && !$irIds && !$newIdx && !$tlIds && !$puIds) acc_err('沒有勾選要更新的明細');
     $uname = (string)($_SESSION['userName'] ?? $uid);
     $r = $ids ? acc_erp_stmt_apply($db, $stash, $ids, $uname) : ['success' => true, 'updated' => 0, 'skipped' => []];
     if (!$r['success']) acc_err($r['message']);
+    $r['created'] = 0;
+    if ($newIdx) {   // 網頁查無的明細：依勾選新增出貨明細
+        $r3 = acc_erp_stmt_create_missing($db, $stash, $uname, $newIdx);
+        $r['created'] = (int)$r3['created'];
+        $r['skipped'] = array_merge($r['skipped'] ?? [], $r3['skipped']);
+        $r['message'] = '已更新 ' . (int)$r['updated'] . ' 筆，新增 ' . $r['created'] . ' 筆' . ($r['skipped'] ? '，略過 ' . count($r['skipped']) . ' 筆' : '');
+    }
+    if ($tlIds || $puIds) {   // 應付：J 製程移轉憑單／II 採購進貨單的單價
+        $r4 = acc_erp_stmt_apply_ap($db, $stash, $tlIds, $puIds, $uname, $u ?? null);
+        $r['updated'] = (int)$r['updated'] + (int)$r4['updated'];
+        $r['skipped'] = array_merge($r['skipped'] ?? [], $r4['skipped']);
+    }
+    if ($newIdx) {   // 網頁查無的 II 進貨單：補登成無申請單據的進貨單
+        $r5 = acc_erp_stmt_create_missing_purc($db, $stash, (int)$uid, $uname, $newIdx);
+        $r['created'] = (int)$r['created'] + (int)$r5['created'];
+        $r['skipped'] = array_merge($r['skipped'] ?? [], $r5['skipped']);
+    }
+    if ($tlIds || $puIds || $newIdx) {
+        $r['message'] = '已更新 ' . (int)$r['updated'] . ' 筆，新增 ' . (int)$r['created'] . ' 筆' . ($r['skipped'] ? '，略過 ' . count($r['skipped']) . ' 筆' : '');
+    }
     if ($irIds) {
         $r2 = acc_erp_stmt_apply_returns($db, $stash, $irIds, $uname);
         if (!$r2['success']) acc_err($r2['message']);
@@ -861,6 +934,20 @@ case 'erp_batch_lock': case 'erp_batch_invoice': case 'erp_batch_voucher': {
 }
 
 /* ══ 傳票（請款） ═════════════════════════════════════════════════════ */
+/* 無單據開立「對象」自動完成：客戶簡稱＋編號、廠商名稱＋編號（只讀） */
+case 'vch_party_names': {
+    $out = [];
+    foreach (acc_customer_options($db) as $c) {
+        $out[] = ['name' => (string)$c['customer'], 'id' => (string)$c['customer_id']];
+    }
+    try {
+        foreach ($db->query("SELECT maker_id_no, maker_id FROM maker_list ORDER BY maker_id")->fetchAll(PDO::FETCH_ASSOC) as $m) {
+            $out[] = ['name' => (string)$m['maker_id'], 'id' => (string)$m['maker_id_no']];
+        }
+    } catch (Throwable $e) {}
+    acc_out(['names' => $out]);
+}
+
 case 'vch_parties': {
     require_once $document_root . '/EGsystem/src/common/acc_voucher_lib.php';
     $s = $_POST ?: $_GET;
@@ -901,6 +988,15 @@ case 'vch_candidates': {
     $bm = trim((string)($s['bm'] ?? ''));
     if ($pid === '' || !preg_match('/^\d{4}-\d{2}$/', $bm)) acc_err('缺少對象或帳款月份');
     acc_out(acc_voucher_candidates($db, $side, $pid, $bm, acc_u8(trim((string)($s['doc_no'] ?? '')))));
+}
+
+case 'vch_other_invoices': {
+    require_once $document_root . '/EGsystem/src/common/acc_voucher_lib.php';
+    $s = $_POST ?: $_GET;
+    $pid = acc_u8(trim((string)($s['party_id'] ?? '')));
+    $bm = trim((string)($s['bm'] ?? ''));
+    if ($pid === '' || !preg_match('/^\d{4}-\d{2}$/', $bm)) acc_err('缺少對象或帳款月份');
+    acc_out(['items' => acc_voucher_other_month_items($db, $pid, $bm)]);
 }
 
 case 'vch_find_doc': {

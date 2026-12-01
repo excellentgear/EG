@@ -409,7 +409,9 @@ function renderList(r) {
             '<td>' + pill(x.status) + '</td>' +
             '<td><span class="pill ' + (x.pay_status === 'paid' ? 'paid' : 'unpaid') + '">' +
                 (x.pay_status === 'paid' ? '已付' : '未付') + '</span></td>' +
-            '<td>' + esc(applyDateOf(x)) + backTagHtml(x) + '</td>' +
+            '<td>' + (parseInt(x.no_doc, 10) === 1
+                ? '<button type="button" class="pq-btn op-detail" data-id="' + x.req_id + '" title="ERP 進貨單補登（' + esc(applyDateOf(x)) + '），沒有對應的採購申請單據；點開檢視" style="background:#F0A24B;color:#fff;border-color:#F0A24B;height:24px;padding:0 10px;">無單據</button>'
+                : esc(applyDateOf(x)) + backTagHtml(x)) + '</td>' +
             '<td class="no-print"><button class="pq-btn op-detail" data-id="' + x.req_id + '">檢視</button></td></tr>';
     });
     $('#listBody').html(h);

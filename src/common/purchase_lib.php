@@ -305,6 +305,7 @@ function purchase_ensure_schema(PDO $db): void
                                     "skip_quote TINYINT NOT NULL DEFAULT 0 COMMENT '1=免詢價直接核價'",
                                     "total_adjust DECIMAL(12,2) NOT NULL DEFAULT 0 COMMENT '含稅總額調整（廠商四捨五入／無條件捨去的差額）'",
                                     "order_date DATE NULL COMMENT '下訂日期'",
+                                    "no_doc TINYINT NOT NULL DEFAULT 0 COMMENT '1=無申請單據的補登進貨單（ERP對帳單匯入）'",
                                     "proxy_by_id INT NULL COMMENT '補單人（代申請人填單者）'", 'proxy_by_name VARCHAR(60) NULL'],
         'stock_items'           => ["source VARCHAR(20) NULL COMMENT 'purchase=採購進貨'"],
         'stock_item_categories' => ["party_label VARCHAR(10) NOT NULL DEFAULT '客戶' COMMENT '列表「客戶」欄顯示名稱：客戶／廠商'"],
@@ -804,6 +805,48 @@ function purchase_next_req_no(PDO $db): string
     $last = $st->fetchColumn();
     $seq  = $last ? ((int)substr((string)$last, -3) + 1) : 1;
     return sprintf('PR-%s-%03d', $today, $seq);
+}
+
+/**
+ * 補登「無申請單據」的進貨單（ERP 對帳單的 II 單號、網頁查無時用）。
+ * 做法：建一張 no_doc=1 的採購單（狀態直接＝已到貨），每個 ERP 明細一筆品項＋一筆到貨（service＝不入庫、不動庫存），
+ * 到貨紀錄帶 ERP 進貨單號，所以之後仍走一般的應付／對帳（PURC）。列表上申請日顯示「無單據」按鈕。
+ * $lines＝[{name,qty,price,unit}]；呼叫端不可在交易內呼叫（本函式自己開交易）。
+ * @return int 新採購單 req_id
+ */
+function purchase_create_nodoc_receipt(PDO $db, string $vendorNo, string $erpNo, string $date, array $lines, int $uid, string $uname): int
+{
+    purchase_ensure_schema($db);   // DDL 一律在交易外
+    $vn = $db->prepare("SELECT maker_id FROM maker_list WHERE maker_id_no=? AND status <> 'X'");
+    $vn->execute([$vendorNo]);
+    $vendName = $vn->fetchColumn();
+    if ($vendName === false) throw new RuntimeException('廠商 ' . $vendorNo . ' 在主檔找不到');
+    if (!$lines) throw new RuntimeException('沒有明細');
+    $db->beginTransaction();
+    try {
+        $reqNo = purchase_next_req_no($db);
+        $db->prepare("INSERT INTO purchase_request (req_no,title,requester_id,requester_name,reason,status,vendor_id,vendor_name,tax_type,
+                      approved_at,ordered_at,order_date,apply_date,pay_status,no_doc,Created_By)
+                      VALUES (?,?,?,?,?,'received',?,?,'taxable',NOW(),NOW(),?,?, 'unpaid',1,?)")
+           ->execute([$reqNo, 'ERP進貨單 ' . $erpNo, $uid ?: null, $uname, '由 ERP 對帳單匯入補登（無申請單據）',
+                      $vendorNo, $vendName, $date, $date, $uid ?: null]);
+        $reqId = (int)$db->lastInsertId();
+        $insI = $db->prepare("INSERT INTO purchase_request_item (req_id,item_name,qty_requested,buy_qty,qty_received,unit_price,amount,receive_mode,sort_order)
+                              VALUES (?,?,?,?,?,?,?,'service',?)");
+        $insR = $db->prepare("INSERT INTO purchase_receipt (req_id,pr_item_id,rcpt_date,qty,receive_mode,remark,Created_By,vendor_id,vendor_name,erp_rcpt_no)
+                              VALUES (?,?,?,?, 'service', ?, ?,?,?,?)");
+        $i = 0;
+        foreach ($lines as $l) {
+            $q = (float)$l['qty']; $pr = (float)$l['price'];
+            $insI->execute([$reqId, mb_substr((string)$l['name'], 0, 120), $q, $q, $q, $pr, round($q * $pr, 2), ++$i]);
+            $insR->execute([$reqId, (int)$db->lastInsertId(), $date, $q, '匯入ERP對帳單補登', $uid ?: null, $vendorNo, $vendName, $erpNo]);
+        }
+        $tt = purchase_calc_totals($db, $reqId, 'taxable');
+        $db->prepare("UPDATE purchase_request SET subtotal=?, tax_amount=?, grand_total=? WHERE req_id=?")
+           ->execute([$tt['subtotal'], $tt['tax_amount'], $tt['grand_total'], $reqId]);
+        $db->commit();
+        return $reqId;
+    } catch (Throwable $e) { if ($db->inTransaction()) $db->rollBack(); throw $e; }
 }
 
 /** 品項編碼：類別碼(無則PU)-4位流水 */
