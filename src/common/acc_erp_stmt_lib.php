@@ -49,7 +49,8 @@ function acc_erp_stmt_parse(string $path): array
         $res['sheet'] = $ws->getTitle();
         for ($i = 0; $i < $hdr; $i++) {
             $r = $rows[$i];
-            if (trim((string)($r[0] ?? '')) === '客戶編號：') {
+            // 應收版檔頭是「客戶編號：」，應付（廠商）版是「廠商編號：」
+            if (in_array(trim((string)($r[0] ?? '')), ['客戶編號：', '廠商編號：'], true)) {
                 $res['customer_id'] = trim((string)($r[1] ?? ''));
                 $res['customer_name'] = trim((string)($r[2] ?? ''));
             }
@@ -59,8 +60,10 @@ function acc_erp_stmt_parse(string $path): array
         for ($i = $hdr + 1; $i < count($rows); $i++) {
             $r = $rows[$i];
             $c0 = trim((string)($r[0] ?? ''));
-            if (mb_strpos($c0, '累計預收') === 0 || mb_strpos((string)($r[4] ?? ''), '本期應收合計') !== false
-                || mb_strpos((string)($r[2] ?? ''), '本期應收合計') !== false) {
+            // 結尾列：應收版「累計預收／本期應收合計」，應付版「累計預付／本期應付合計」
+            $tailRe = '/本期應(收|付)合計/u';
+            if (mb_strpos($c0, '累計預收') === 0 || mb_strpos($c0, '累計預付') === 0 || preg_match($tailRe, (string)($r[4] ?? ''))
+                || preg_match($tailRe, (string)($r[3] ?? '')) || preg_match($tailRe, (string)($r[2] ?? ''))) {
                 foreach ([6, 4] as $k) if (isset($r[$k]) && is_numeric(str_replace(',', '', (string)$r[$k]))) { $res['total_declared'] = acc_erp_num($r[$k]); break; }
                 break;
             }
