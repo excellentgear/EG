@@ -7218,12 +7218,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $hasCv = false;
                 foreach ($pdo->query("SHOW COLUMNS FROM dict_maker_proc_label")->fetchAll(PDO::FETCH_ASSOC) as $_c) { if ($_c['Field'] === 'choice_values') $hasCv = true; }
                 if (!$hasCv) $pdo->exec("ALTER TABLE dict_maker_proc_label ADD COLUMN choice_values VARCHAR(200) NULL DEFAULT NULL COMMENT '文字型標籤的固定選項（逗號分隔）；#int＝限填整數'");
+                $hasCo = false;
+                foreach ($pdo->query("SHOW COLUMNS FROM dict_maker_proc_label")->fetchAll(PDO::FETCH_ASSOC) as $_c) { if ($_c['Field'] === 'count_of_label_id') $hasCo = true; }
+                if (!$hasCo) $pdo->exec("ALTER TABLE dict_maker_proc_label ADD COLUMN count_of_label_id INT NULL DEFAULT NULL COMMENT '台數欄位：掛在哪個群組標籤的標題列（整數輸入，不需勾選）'");
             } catch (Exception $_e) {}
             $pdo->exec("SET SESSION lock_wait_timeout = 5");
             $op2 = $_POST['op'];
             if ($op2 === 'list') {
                 try {
-                    $stmt = $pdo->prepare("SELECT d.proc_label_id, d.label_name, d.input_type, d.numeric_type, d.unit, d.sort_order, d.choice_values, COALESCE(d.is_repeatable,0) AS is_repeatable, GROUP_CONCAT(pm.parent_label_id ORDER BY pm.parent_label_id SEPARATOR ',') AS parent_label_ids, GROUP_CONCAT(pl.label_name ORDER BY pm.parent_label_id SEPARATOR ',') AS parent_label_names FROM dict_maker_proc_label d LEFT JOIN dict_maker_proc_label_parent_map pm ON pm.sub_label_id=d.proc_label_id LEFT JOIN dict_maker_proc_label pl ON pl.proc_label_id=pm.parent_label_id AND pl.is_active=1 WHERE d.is_active=1 GROUP BY d.proc_label_id ORDER BY d.sort_order, d.proc_label_id");
+                    $stmt = $pdo->prepare("SELECT d.proc_label_id, d.label_name, d.input_type, d.numeric_type, d.unit, d.sort_order, d.choice_values, d.count_of_label_id, COALESCE(d.is_repeatable,0) AS is_repeatable, GROUP_CONCAT(pm.parent_label_id ORDER BY pm.parent_label_id SEPARATOR ',') AS parent_label_ids, GROUP_CONCAT(pl.label_name ORDER BY pm.parent_label_id SEPARATOR ',') AS parent_label_names FROM dict_maker_proc_label d LEFT JOIN dict_maker_proc_label_parent_map pm ON pm.sub_label_id=d.proc_label_id LEFT JOIN dict_maker_proc_label pl ON pl.proc_label_id=pm.parent_label_id AND pl.is_active=1 WHERE d.is_active=1 GROUP BY d.proc_label_id ORDER BY d.sort_order, d.proc_label_id");
                     $stmt->execute();
                     $data = $stmt->fetchAll(PDO::FETCH_ASSOC);
                 } catch (Exception $e) {
@@ -7264,6 +7267,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                         $choice_values = $cvList ? implode(',', $cvList) : null;
                     }
                 }
+                // 台數欄位：只有「文字＋整數」的頂層標籤可掛到某個群組標題列；掛的對象必須是存在的頂層標籤
+                $count_of = null;
+                $coRaw = intval($_POST['count_of_label_id'] ?? 0);
+                if ($coRaw > 0 && $choice_values === '#int' && !$is_sub && $coRaw !== $id) {
+                    $coChk = $pdo->prepare("SELECT COUNT(*) FROM dict_maker_proc_label WHERE proc_label_id=? AND is_active=1 AND parent_label_id IS NULL");
+                    $coChk->execute([$coRaw]);
+                    if ((int)$coChk->fetchColumn() > 0) $count_of = $coRaw;
+                }
                 if (empty($name)) throw new Exception('標籤名稱不可為空');
                 $dup = $pdo->prepare("SELECT COUNT(*) FROM dict_maker_proc_label WHERE LOWER(label_name)=LOWER(?) AND is_active=1 AND proc_label_id<>?");
                 $dup->execute([$name,$id]);
@@ -7271,12 +7282,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $uid2 = $_SESSION['user_id']??null; $op2n = _get_operator($pdo,$uid2);
                 if ($id) {
                     $old = $pdo->prepare("SELECT label_name,input_type,numeric_type,unit,parent_label_id,is_repeatable FROM dict_maker_proc_label WHERE proc_label_id=?"); $old->execute([$id]); $oldRow = $old->fetch(PDO::FETCH_ASSOC);
-                    $pdo->prepare("UPDATE dict_maker_proc_label SET label_name=?,input_type=?,numeric_type=?,unit=?,parent_label_id=?,is_repeatable=?,choice_values=? WHERE proc_label_id=?")->execute([$name,$itype,$ntype,$unit,$parent_id_bc,$is_rep,$choice_values,$id]);
+                    $pdo->prepare("UPDATE dict_maker_proc_label SET label_name=?,input_type=?,numeric_type=?,unit=?,parent_label_id=?,is_repeatable=?,choice_values=?,count_of_label_id=? WHERE proc_label_id=?")->execute([$name,$itype,$ntype,$unit,$parent_id_bc,$is_rep,$choice_values,$count_of,$id]);
                     $newRow = ['label_name'=>$name,'input_type'=>$itype,'numeric_type'=>$ntype,'unit'=>$unit,'parent_label_id'=>$parent_id_bc,'is_repeatable'=>$is_rep];
                     $ch=_diff_rows($oldRow??[],$newRow,array_keys($newRow)); if(!empty($ch)) _log_audit($pdo,'update','dict','maker-proc-label:'.$id,$name,$ch,$uid2,$op2n);
                 } else {
                     $max = $pdo->query("SELECT COALESCE(MAX(sort_order),0)+1 FROM dict_maker_proc_label")->fetchColumn();
-                    $pdo->prepare("INSERT INTO dict_maker_proc_label (label_name,input_type,numeric_type,unit,sort_order,parent_label_id,is_repeatable,choice_values) VALUES (?,?,?,?,?,?,?,?)")->execute([$name,$itype,$ntype,$unit,$max,$parent_id_bc,$is_rep,$choice_values]);
+                    $pdo->prepare("INSERT INTO dict_maker_proc_label (label_name,input_type,numeric_type,unit,sort_order,parent_label_id,is_repeatable,choice_values,count_of_label_id) VALUES (?,?,?,?,?,?,?,?,?)")->execute([$name,$itype,$ntype,$unit,$max,$parent_id_bc,$is_rep,$choice_values,$count_of]);
                     $id = (int)$pdo->lastInsertId();
                     _log_audit($pdo,'insert','dict','maker-proc-label:'.$id,$name,null,$uid2,$op2n);
                 }
@@ -21629,6 +21640,16 @@ function loadMakerProcLabelUI(existingLabels) {
                 topLabels.push(d);
             }
         });
+        // 台數欄位（count_of_label_id）：不當獨立標籤，改掛在所屬群組標題列、直接輸入「?台」
+        var countByParent = {};
+        topLabels = topLabels.filter(function(d) {
+            var co = parseInt(d.count_of_label_id, 10);
+            if (co && topLabels.some(function(p){ return parseInt(p.proc_label_id,10) === co && p !== d; })) {
+                countByParent[co] = d;
+                return false;
+            }
+            return true;
+        });
 
         // Parse existing instance data
         var existTopInsts = [], existSubsByParentMapId = {};
@@ -21705,6 +21726,14 @@ function loadMakerProcLabelUI(existingLabels) {
                 if (chipActive && isRep) html += '<span class="mpl-count" style="font-size:10px;background:rgba(0,0,0,0.12);border-radius:8px;padding:0 5px;margin-left:2px;">×'+existInsts.length+'</span>';
                 html += '</span>';
                 if (isRep && chipActive) html += '<button type="button" class="btn btn-xs btn-default mpl-add-btn" onclick="addProcInstance(\''+lid+'\')" style="padding:2px 7px;font-size:11px;">+ 新增一組</button>';
+                var cDef = countByParent[parseInt(lid,10)];
+                if (cDef) {
+                    var cEx = (existInstByLid[String(cDef.proc_label_id)] || [])[0];
+                    var cVal = cEx && cEx.inst.text_value !== null && cEx.inst.text_value !== undefined ? cEx.inst.text_value : '';
+                    html += '<span style="display:inline-flex;align-items:center;gap:3px;margin-left:4px;" title="'+escAttr(cDef.label_name)+'">'
+                         + '<input type="number" class="form-control input-sm mpl-count-val" data-lid="'+cDef.proc_label_id+'" min="0" step="1" placeholder="?" style="width:62px;" value="'+escAttr(String(cVal))+'" oninput="syncMakerProcLabels()">'
+                         + '<span style="font-size:12px;color:#555;">台(總數)</span></span>';
+                }
                 html += '</div>';
                 var instStyle = hasInsts ? 'display:flex;flex-direction:column;gap:4px;margin-top:5px;' : 'display:none;margin-top:5px;';
                 html += '<div class="mpl-instances" data-parent-lid="'+lid+'" style="'+instStyle+'">';
@@ -21927,6 +21956,11 @@ function syncMakerProcLabels() {
             if (tv) e.input_value = tv.value;
         }
         result.push(e);
+    });
+    // 群組標題列的「?台(總數)」：有填才存，空白＝不存
+    document.querySelectorAll('#mf-proc-label-area .mpl-count-val').forEach(function(inp) {
+        if (String(inp.value).trim() === '') return;
+        result.push({ proc_label_id: inp.dataset.lid, tmp_id: 'ss'+(++autoN), parent_tmp_id: null, input_value: String(inp.value).trim() });
     });
     // Complex instances
     document.querySelectorAll('#mf-proc-label-area .mpl-inst').forEach(function(inst) {
@@ -22977,6 +23011,8 @@ var dictConfig = {
             html += '<select id="dict-f-unit" class="form-control input-sm" style="width:70px;"><option value="mm">mm</option><option value="kg">kg</option></select></div>';
             html += '<div id="dict-f-choice-wrap" style="display:none;"><label style="font-size:11px;color:#888;margin-bottom:3px;">固定選項（逗號分隔，留白＝自由填寫；填 #整數＝限填整數）</label>';
             html += '<input type="text" id="dict-f-choice" class="form-control input-sm" style="width:230px;" maxlength="200" placeholder="例：3,3.5,4.5,5"></div>';
+            html += '<div id="dict-f-countof-wrap" style="display:none;"><label style="font-size:11px;color:#888;margin-bottom:3px;">台數欄位掛在哪個群組（固定選項填 #整數 才有效）</label>';
+            html += '<select id="dict-f-countof" class="form-control input-sm" style="width:170px;"><option value="">不掛（一般標籤）</option></select></div>';
             html += '<div id="dict-f-rep-wrap" style="display:flex;align-items:flex-end;padding-bottom:5px;"><label style="font-size:11px;color:#888;display:flex;align-items:center;gap:4px;cursor:pointer;margin:0;">';
             html += '<input type="checkbox" id="dict-f-is-rep" style="margin:0;"> 可多組</label></div>';
             html += dictSaveBtn('maker-proc-label');
@@ -23015,6 +23051,9 @@ var dictConfig = {
                 if (rep) rep.checked = !!parseInt(d.is_repeatable,10);
                 var cvEl = document.getElementById('dict-f-choice');
                 if (cvEl) cvEl.value = (d.choice_values === '#int') ? '#整數' : (d.choice_values || '');
+                window._dplCountOf = String(d.count_of_label_id || '');
+                var coEl = document.getElementById('dict-f-countof');
+                if (coEl) coEl.value = window._dplCountOf;
             }, 50);
         },
         getData: function() {
@@ -23027,7 +23066,7 @@ var dictConfig = {
             var isRep = parentIds.length ? 0 : ((document.getElementById('dict-f-is-rep')||{}).checked ? 1 : 0);
             var id = $('#dict-edit-id').val();
             if (!name) { showToast('請填寫標籤名稱','error'); return null; }
-            return { action:'manage_maker_proc_labels', op:'save', proc_label_id:id, label_name:name, input_type:itype, numeric_type:ntype, unit:unit, parent_label_ids:parentIds.join(','), is_repeatable:isRep, choice_values: (itype === 'text' ? ((document.getElementById('dict-f-choice')||{}).value||'') : '') };
+            return { action:'manage_maker_proc_labels', op:'save', proc_label_id:id, label_name:name, input_type:itype, numeric_type:ntype, unit:unit, parent_label_ids:parentIds.join(','), is_repeatable:isRep, choice_values: (itype === 'text' ? ((document.getElementById('dict-f-choice')||{}).value||'') : ''), count_of_label_id: (itype === 'text' ? ((document.getElementById('dict-f-countof')||{}).value||'') : '') };
         },
         getDeleteId: function(d){ return d.proc_label_id; }
     },
@@ -23152,6 +23191,8 @@ function dictProcLabelTypeChange(val) {
     if (uw) uw.style.display = (val === 'numeric') ? '' : 'none';
     var cw = document.getElementById('dict-f-choice-wrap');
     if (cw) cw.style.display = (val === 'text') ? '' : 'none';
+    var cow = document.getElementById('dict-f-countof-wrap');
+    if (cow) cow.style.display = (val === 'text') ? '' : 'none';
 }
 function dictProcLabelParentChange() {
     var anyChecked = !!document.querySelector('#dict-proc-parent-checkboxes .dpl-parent-chk input:checked');
@@ -23178,6 +23219,14 @@ function dictLoadProcLabelParents(data) {
     wrap.querySelectorAll('.dpl-parent-chk input:checked').forEach(function(cb){ existChecked.push(cb.value); });
     // Only top-level labels (no parent_label_ids) can be parents
     var topLabels = (data || []).filter(function(d){ return !d.parent_label_ids; });
+    var coSel = document.getElementById('dict-f-countof');
+    if (coSel) {
+        var coKeep = coSel.value || window._dplCountOf || '';
+        var coH = '<option value="">不掛（一般標籤）</option>';
+        topLabels.forEach(function(l){ if (String(l.proc_label_id) !== editId) coH += '<option value="'+l.proc_label_id+'">'+escHtml(l.label_name)+'</option>'; });
+        coSel.innerHTML = coH;
+        coSel.value = coKeep;
+    }
     if (!topLabels.length) {
         wrap.innerHTML = '<span style="color:#aaa;font-size:11px;">尚無頂層標籤可選</span>';
         return;
