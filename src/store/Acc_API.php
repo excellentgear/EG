@@ -1763,7 +1763,7 @@ case 'payment_list': {
 case 'ap_unpaid': {
     require_once $document_root . '/EGsystem/src/common/acc_payment_voucher_lib.php';
     $s = $_POST ?: $_GET;
-    acc_out(['rows' => acc_ap_unpaid_overview($db, acc_u8(trim((string)($s['vendor_id'] ?? ''))))]);
+    acc_out(['rows' => acc_ap_unpaid_overview($db, acc_u8(trim((string)($s['vendor_id'] ?? ''))), (string)($s['lock'] ?? ''))]);
 }
 
 /* 某廠商還沒付完的採購單（挑要沖哪幾張用） */

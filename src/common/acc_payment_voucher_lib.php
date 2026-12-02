@@ -176,63 +176,79 @@ function acc_pv_attach(PDO $db, array &$rows): void
 
 /**
  * 全部廠商「還沒付完」的應付清單（採購／進貨單 PURC ＋ 加工移轉整月 TLOG）。
- * 每列附：發票金額（含稅總額）、傳票金額（未作廢傳票明細合計）、已付、未付。
- * 勾選登錄付款只限同廠商，由前端與 payment_save／alloc_save 的廠商檢查把關。
+ * 每列附：發票金額（含稅總額）、傳票金額（未作廢傳票明細合計）、已付、未付、是否鎖帳。
+ * $lock：'1'＝只列已鎖帳（對帳單已確認鎖帳）、'0'＝只列未鎖帳、''＝全部。
+ * 全部用批次查詢，不逐筆下 SQL（廠商與月份多時才不會慢）。
  */
-function acc_ap_unpaid_overview(PDO $db, string $vendorId = ''): array
+function acc_ap_unpaid_overview(PDO $db, string $vendorId = '', string $lock = ''): array
 {
+    // 已鎖帳對照：廠商×帳款月份、以及採購單明細
+    $lkMonth = []; $lkPurc = [];
+    foreach ($db->query("SELECT party_id, billing_month FROM acc_recon_sheet WHERE side='ap' AND status='confirmed'")->fetchAll(PDO::FETCH_ASSOC) as $x)
+        $lkMonth[trim((string)$x['party_id']) . '|' . $x['billing_month']] = true;
+    foreach ($db->query("SELECT DISTINCT l.src_id FROM acc_recon_line l JOIN acc_recon_sheet s ON s.sheet_id=l.sheet_id
+                         WHERE s.side='ap' AND s.status='confirmed' AND l.src_type='PURC'")->fetchAll(PDO::FETCH_COLUMN) as $id)
+        $lkPurc[(int)$id] = true;
+    $names = [];
+    foreach ($db->query("SELECT maker_id_no, maker_id FROM maker_list WHERE maker_id_no IS NOT NULL AND maker_id_no <> ''")->fetchAll(PDO::FETCH_ASSOC) as $x)
+        $names[trim((string)$x['maker_id_no'])] = (string)$x['maker_id'];
+
     $out = [];
     // ── 採購／進貨單 ──
     $rows = acc_purc_rows($db, ['only_open' => true] + ($vendorId !== '' ? ['vendor_id' => $vendorId] : []));
     $vch = [];
     if ($rows) {
-        $ids = array_map('intval', array_column($rows, 'req_id'));
-        $in  = implode(',', $ids);
+        $in = implode(',', array_map('intval', array_column($rows, 'req_id')));
         foreach ($db->query("SELECT i.src_id, SUM(i.amount) AS amt, MIN(v.voucher_no) AS vno
                              FROM acc_voucher_item i JOIN acc_voucher v ON v.voucher_id=i.voucher_id AND v.status<>'void'
                              WHERE i.src_type='PURC' AND i.src_id IN ($in) GROUP BY i.src_id")->fetchAll(PDO::FETCH_ASSOC) as $x)
             $vch[(int)$x['src_id']] = $x;
     }
     foreach ($rows as $r) {
+        $vid = trim((string)$r['vendor_id']);
+        $lk  = isset($lkPurc[(int)$r['req_id']]) || isset($lkMonth[$vid . '|' . $r['billing_month']]);
+        if (($lock === '1' && !$lk) || ($lock === '0' && $lk)) continue;
         $v = $vch[(int)$r['req_id']] ?? null;
         $out[] = ['src' => 'PURC', 'req_id' => (int)$r['req_id'], 'req_no' => $r['req_no'], 'title' => $r['title'],
-                  'vendor_id' => trim((string)$r['vendor_id']), 'vendor_name' => $r['vendor_name'],
-                  'billing_month' => $r['billing_month'], 'invoice_no' => (string)$r['invoice_no'],
+                  'vendor_id' => $vid, 'vendor_name' => ($names[$vid] ?? '') !== '' ? $names[$vid] : (string)$r['vendor_name'],
+                  'billing_month' => $r['billing_month'], 'invoice_no' => (string)$r['invoice_no'], 'locked' => $lk ? 1 : 0,
                   'subtotal' => (float)$r['subtotal'], 'grand_total' => (float)$r['grand_total'],
                   'voucher_amt' => $v ? round((float)$v['amt'], 2) : null, 'voucher_no' => $v['vno'] ?? '',
                   'paid_amt' => (float)$r['paid_amt'], 'open_amt' => (float)$r['open_amt']];
     }
-    // ── 加工移轉（逐廠商逐月）──
-    $q = "SELECT t.maker_from AS vid,
-                 COALESCE(NULLIF(t.bill_ym,''), DATE_FORMAT(t.transfer_date,'%Y%m')) AS ym,
-                 COUNT(*) AS cnt, SUM(COALESCE(t.process_amount,0)) AS sub, SUM(COALESCE(t.tax_amount,0)) AS tax,
-                 GROUP_CONCAT(t.transfer_id) AS tids
-          FROM bom_ing_transfer_log t
-          WHERE COALESCE(t.process_amount,0) <> 0 AND COALESCE(t.maker_from,'') <> ''"
-       . ($vendorId !== '' ? " AND t.maker_from = " . $db->quote($vendorId) : '') . " GROUP BY vid, ym";
-    foreach ($db->query($q)->fetchAll(PDO::FETCH_ASSOC) as $g) {
-        $vid = trim((string)$g['vid']); $ym = (int)$g['ym'];
+    // ── 加工移轉（逐廠商逐月；一次查完）──
+    $ymx = "COALESCE(NULLIF(t.bill_ym,''), DATE_FORMAT(t.transfer_date,'%Y%m'))";
+    $vw  = $vendorId !== '' ? " AND t.maker_from = " . $db->quote($vendorId) : '';
+    $grp = $db->query("SELECT TRIM(t.maker_from) AS vid, $ymx AS ym, COUNT(*) AS cnt,
+                              SUM(COALESCE(t.process_amount,0)) AS sub, SUM(COALESCE(t.tax_amount,0)) AS tax
+                       FROM bom_ing_transfer_log t
+                       WHERE COALESCE(t.process_amount,0) <> 0 AND t.maker_from IS NOT NULL AND t.maker_from <> '' $vw
+                       GROUP BY vid, ym")->fetchAll(PDO::FETCH_ASSOC);
+    $paid = [];
+    foreach ($db->query("SELECT TRIM(p.vendor_id) AS vid, a.src_id, SUM(a.amount) AS amt FROM acc_payment_alloc a
+                         JOIN acc_payment p ON p.payment_id=a.payment_id WHERE a.src_type='TLOG' GROUP BY vid, a.src_id")->fetchAll(PDO::FETCH_ASSOC) as $x)
+        $paid[$x['vid'] . '|' . (int)$x['src_id']] = (float)$x['amt'];
+    $tv = [];
+    foreach ($db->query("SELECT TRIM(t.maker_from) AS vid, $ymx AS ym, SUM(i.amount) AS amt, MIN(v.voucher_no) AS vno
+                         FROM acc_voucher_item i JOIN acc_voucher v ON v.voucher_id=i.voucher_id AND v.status<>'void'
+                         JOIN bom_ing_transfer_log t ON t.transfer_id=i.src_id
+                         WHERE i.src_type='TLOG' $vw GROUP BY vid, ym")->fetchAll(PDO::FETCH_ASSOC) as $x)
+        $tv[$x['vid'] . '|' . (int)$x['ym']] = $x;
+    foreach ($grp as $g) {
+        $vid = (string)$g['vid']; $ym = (int)$g['ym'];
         $gt  = round((float)$g['sub'] + (float)$g['tax'], 2);
-        $st  = $db->prepare("SELECT COALESCE(SUM(a.amount),0) FROM acc_payment_alloc a JOIN acc_payment p ON p.payment_id=a.payment_id
-                             WHERE a.src_type='TLOG' AND a.src_id=? AND p.vendor_id=?");
-        $st->execute([$ym, $vid]);
-        $paid = (float)$st->fetchColumn();
-        $open = round($gt - $paid, 2);
+        $pd  = $paid[$vid . '|' . $ym] ?? 0.0;
+        $open = round($gt - $pd, 2);
         if ($open <= 0.005) continue;
-        $tids = array_filter(array_map('intval', explode(',', (string)$g['tids'])));
-        $vamt = null; $vno = '';
-        if ($tids) {
-            $x = $db->query("SELECT SUM(i.amount) AS amt, MIN(v.voucher_no) AS vno FROM acc_voucher_item i
-                             JOIN acc_voucher v ON v.voucher_id=i.voucher_id AND v.status<>'void'
-                             WHERE i.src_type='TLOG' AND i.src_id IN (" . implode(',', $tids) . ")")->fetch(PDO::FETCH_ASSOC);
-            if ($x && $x['amt'] !== null) { $vamt = round((float)$x['amt'], 2); $vno = (string)$x['vno']; }
-        }
-        $nm = $db->prepare("SELECT maker_id FROM maker_list WHERE maker_id_no=? LIMIT 1"); $nm->execute([$vid]);
         $ymS = substr((string)$ym, 0, 4) . '-' . substr((string)$ym, 4, 2);
+        $lk  = isset($lkMonth[$vid . '|' . $ymS]);
+        if (($lock === '1' && !$lk) || ($lock === '0' && $lk)) continue;
+        $v = $tv[$vid . '|' . $ym] ?? null;
         $out[] = ['src' => 'TLOG', 'req_id' => $ym, 'req_no' => '加工移轉 ' . $ymS, 'title' => 'J單 ' . (int)$g['cnt'] . ' 筆',
-                  'vendor_id' => $vid, 'vendor_name' => (string)($nm->fetchColumn() ?: $vid), 'billing_month' => $ymS,
-                  'invoice_no' => '', 'subtotal' => round((float)$g['sub'], 2), 'grand_total' => $gt,
-                  'voucher_amt' => $vamt, 'voucher_no' => $vno, 'paid_amt' => $paid, 'open_amt' => $open];
+                  'vendor_id' => $vid, 'vendor_name' => $names[$vid] ?? $vid, 'billing_month' => $ymS,
+                  'invoice_no' => '', 'locked' => $lk ? 1 : 0, 'subtotal' => round((float)$g['sub'], 2), 'grand_total' => $gt,
+                  'voucher_amt' => $v ? round((float)$v['amt'], 2) : null, 'voucher_no' => $v['vno'] ?? '',
+                  'paid_amt' => $pd, 'open_amt' => $open];
     }
     usort($out, fn($a, $b) => [$a['vendor_name'], $a['billing_month'], $a['req_no']] <=> [$b['vendor_name'], $b['billing_month'], $b['req_no']]);
     return $out;

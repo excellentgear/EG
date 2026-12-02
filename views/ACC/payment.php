@@ -217,7 +217,8 @@ table.a-t tbody tr:hover{background:#F6EBDA;}
       <?php if ($perms['canEdit']): ?>
       <button id="btnBatchVch" class="btn-warm" title="勾選多張付款單（可不同廠商），合併開成一張傳票"><i class="fa fa-files-o"></i> 合併開傳票（<span id="selCnt">0</span>）</button>
       <?php endif; ?>
-      <button id="btnUnpaid" class="btn-warm" title="列出所有還沒付款的應付（發票金額／傳票金額），可勾選同廠商一起登錄付款"><i class="fa fa-exclamation-circle"></i> 未付款應付</button>
+      <button id="btnUnpaid" class="btn-warm" data-lock="1" title="對帳單已確認鎖帳、但還沒付款的應付（發票金額／傳票金額），可勾選同廠商一起登錄付款"><i class="fa fa-lock"></i> 已鎖帳未付款</button>
+      <button id="btnUnpaid0" class="btn-warm" data-lock="0" title="對帳單還沒鎖帳的未付款應付"><i class="fa fa-unlock"></i> 未鎖帳未付款</button>
       <button id="btnExport"><i class="fa fa-file-text-o"></i> 匯出CSV</button>
       <button id="btnPrint"><i class="fa fa-print"></i> 列印／PDF</button>
       <a href="ap_statement.php" style="text-decoration:none;">
@@ -228,7 +229,7 @@ table.a-t tbody tr:hover{background:#F6EBDA;}
 
     <div id="upPanel" class="a-wrap" style="display:none;margin-bottom:12px;padding:8px;">
       <div class="a-bar" style="padding:6px 8px;">
-        <b>未付款應付</b>
+        <b id="upTitle">未付款應付</b>
         <input type="text" id="upKw" placeholder="廠商／單號／發票號碼" style="width:200px;">
         <span id="upSum" style="margin-left:auto;font-size:13px;"></span>
         <?php if ($perms['canEdit']): ?>
@@ -239,10 +240,10 @@ table.a-t tbody tr:hover{background:#F6EBDA;}
       <table class="a-t" id="upTbl">
         <thead><tr><?php if ($perms['canEdit']): ?><th style="width:28px;"></th><?php endif; ?>
           <th>廠商</th><th>單號</th><th>標題</th><th>帳款月份</th><th>發票號碼</th>
-          <th>發票金額<br>(含稅)</th><th>傳票金額</th><th>傳票號</th><th>已付</th><th>未付</th></tr></thead>
+          <th>發票金額<br>(含稅)</th><th>傳票金額<br>(未稅)</th><th>傳票號</th><th>已付</th><th>未付</th></tr></thead>
         <tbody id="upBody"></tbody>
       </table></div>
-      <div class="a-hint">傳票金額＝該單據在未作廢傳票中的明細合計；「—」代表尚未開傳票。勾選後按「勾選登錄付款」，會帶入廠商與未付合計，存檔即自動沖帳到所勾選的單據。</div>
+      <div class="a-hint">傳票金額＝該單據在未作廢傳票中的明細合計（未稅，與單據未稅小計不同時標紅）；「—」代表尚未開傳票。勾選後按「勾選登錄付款」，會帶入廠商與未付合計，存檔即自動沖帳到所勾選的單據。</div>
     </div>
 
     <div class="a-stat">
@@ -824,11 +825,11 @@ if(CAN_EDIT){
 
 
 /* ══ 未付款應付清單 ══ */
-var UP = [], UPSEL = {}, pendingAlloc = null;
+var UP = [], UPSEL = {}, pendingAlloc = null, UPLOCK = '1';
 function upKey(r){ return r.src+':'+r.req_id+':'+r.vendor_id; }
 function upLoad(){
   $('#upBody').html('<tr><td colspan="11" style="padding:14px;color:#7d6242;">載入中…</td></tr>');
-  $.post(API+'?action=ap_unpaid',{},function(r){
+  $.post(API+'?action=ap_unpaid',{lock:UPLOCK},function(r){
     if(!r.ok){ $('#upBody').html('<tr><td colspan="11">'+esc(r.error||'載入失敗')+'</td></tr>'); return; }
     UP=r.rows||[]; UPSEL={}; upRender();
   },'json').fail(function(){ $('#upBody').html('<tr><td colspan="11">載入失敗</td></tr>'); });
@@ -839,20 +840,22 @@ function upRender(){
     var hay=(r.vendor_name+' '+r.vendor_id+' '+r.req_no+' '+(r.title||'')+' '+(r.invoice_no||'')).toLowerCase();
     if(kw && hay.indexOf(kw)<0) return;
     n++; tot.g+=r.grand_total; tot.v+=Number(r.voucher_amt)||0; tot.o+=r.open_amt;
-    var diff = r.voucher_amt!==null && Math.abs(r.voucher_amt-r.grand_total)>0.5;
+    var diff = r.voucher_amt!==null && Math.abs(r.voucher_amt-r.subtotal)>0.5;
     h+='<tr>'+(CAN_EDIT?'<td><input type="checkbox" class="up-sel" data-i="'+i+'"'+(UPSEL[upKey(r)]?' checked':'')+'></td>':'')
       +'<td class="l">'+esc(r.vendor_name)+'</td><td><b>'+esc(r.req_no)+'</b></td>'
       +'<td class="l">'+esc((r.title||'').substr(0,18))+'</td><td>'+esc(r.billing_month)+'</td>'
       +'<td>'+esc(r.invoice_no||'—')+'</td><td class="r">'+nf(r.grand_total)+'</td>'
-      +'<td class="r"'+(diff?' style="color:#C0392B;" title="傳票金額與發票金額不同"':'')+'>'+(r.voucher_amt===null?'—':nf(r.voucher_amt))+'</td>'
+      +'<td class="r"'+(diff?' style="color:#C0392B;" title="傳票金額與單據未稅金額不同"':'')+'>'+(r.voucher_amt===null?'—':nf(r.voucher_amt))+'</td>'
       +'<td>'+esc(r.voucher_no||'')+'</td><td class="r">'+(r.paid_amt>0.005?nf(r.paid_amt):'')+'</td>'
       +'<td class="r"><b style="color:#C0392B;">'+nf(r.open_amt)+'</b></td></tr>';
   });
   $('#upBody').html(h||'<tr><td colspan="11" style="padding:14px;color:#7d6242;">沒有未付款的應付</td></tr>');
   $('#upSum').html('共 <b>'+n+'</b> 筆　發票 '+nf(tot.g)+'　傳票 '+nf(tot.v)+'　未付 <b style="color:#C0392B;">'+nf(tot.o)+'</b>');
 }
-$('#btnUnpaid').on('click',function(){
-  var $p=$('#upPanel'); if($p.is(':visible')){ $p.hide(); return; } $p.show(); upLoad();
+$('#btnUnpaid,#btnUnpaid0').on('click',function(){
+  var lk=String($(this).data('lock')), $p=$('#upPanel');
+  if($p.is(':visible') && UPLOCK===lk){ $p.hide(); return; }
+  UPLOCK=lk; $('#upTitle').text(lk==='1'?'已鎖帳・未付款應付':'未鎖帳・未付款應付'); $p.show(); upLoad();
 });
 $('#upKw').on('input',upRender);
 $(document).on('change','.up-sel',function(){
