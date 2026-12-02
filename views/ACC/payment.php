@@ -238,12 +238,12 @@ table.a-t tbody tr:hover{background:#F6EBDA;}
       </div>
       <div style="max-height:380px;overflow:auto;">
       <table class="a-t" id="upTbl">
-        <thead><tr><?php if ($perms['canEdit']): ?><th style="width:28px;"></th><?php endif; ?>
+        <thead><tr><?php if ($perms['canEdit']): ?><th style="width:28px;"><input type="checkbox" id="upAll" title="全選（目前篩選的全部）"></th><?php endif; ?>
           <th>廠商</th><th>單號</th><th>標題</th><th>帳款月份</th><th>發票號碼</th>
-          <th>發票金額<br>(含稅)</th><th>傳票金額<br>(未稅)</th><th>傳票號</th><th>已付</th><th>未付</th></tr></thead>
+          <th>發票金額<br>(含稅)</th><th>傳票金額<br>(含稅)</th><th>傳票號</th><th>已付</th><th>未付</th></tr></thead>
         <tbody id="upBody"></tbody>
       </table></div>
-      <div class="a-hint">傳票金額＝該單據在未作廢傳票中的明細合計（未稅，與單據未稅小計不同時標紅）；「—」代表尚未開傳票。勾選後按「勾選登錄付款」，會帶入廠商與未付合計，存檔即自動沖帳到所勾選的單據。</div>
+      <div class="a-hint">傳票金額＝該單據在未作廢傳票中的明細合計，依單據稅率換算為含稅（與發票金額不同時標紅）；「—」代表尚未開傳票。勾選後按「勾選登錄付款」，會帶入廠商與未付合計，存檔即自動沖帳到所勾選的單據。</div>
     </div>
 
     <div class="a-stat">
@@ -341,6 +341,23 @@ table.a-t tbody tr:hover{background:#F6EBDA;}
     <button data-close="mkPy">取消</button>
     <button class="go" id="btnPySave"><i class="fa fa-check"></i> 存檔</button>
   </div>
+</div></div>
+
+<!-- 多廠商批次登錄付款 -->
+<div class="a-mask" id="mkMulti"><div class="a-modal narrow">
+  <div class="m-head"><i class="fa fa-credit-card"></i>&nbsp;<span>批次登錄付款（每家廠商一張付款單）</span>
+    <span class="m-close" data-close="mkMulti">✕</span></div>
+  <div class="m-body">
+    <table class="a-t"><thead><tr><th>廠商</th><th>單據</th><th>付款金額（未付合計）</th></tr></thead><tbody id="mtBody"></tbody></table>
+    <div class="frm" style="margin-top:8px;">
+      <label>出帳日</label><input type="date" id="mtDate">
+      <label>付款方式</label><select id="mtMethod"><option>匯款</option><option>支票</option><option>現金</option><option>其他</option></select>
+    </div>
+    <div class="a-hint">每家廠商建立一張付款單，金額＝所勾選單據的未付合計，並自動沖帳。匯費、銀行等日後可到各付款單按「修改」補。</div>
+    <div id="mtMsg" style="color:#C0392B;font-size:13px;"></div>
+  </div>
+  <div class="m-foot"><button data-close="mkMulti">取消</button>
+    <button class="go" id="btnMtSave"><i class="fa fa-check"></i> 建立付款單並沖帳</button></div>
 </div></div>
 
 <!-- 沖帳 -->
@@ -612,7 +629,7 @@ if(CAN_EDIT){
     var sel=Object.keys(UPSEL).map(function(k){ return UPSEL[k]; });
     if(!sel.length){ toast('請先勾選要付款的單據', true); return; }
     var vids={}; sel.forEach(function(r){ vids[r.vendor_id||r.vendor_name]=1; });
-    if(Object.keys(vids).length>1){ toast('只能勾選同一家廠商的單據一起登錄付款', true); return; }
+    if(Object.keys(vids).length>1){ openMulti(sel); return; }
     var sum=0; sel.forEach(function(r){ sum+=r.open_amt; });
     pendingAlloc = {name:sel[0].vendor_name, vid:sel[0].vendor_id, allocs:sel.map(function(r){ return {req_id:r.req_id, src:r.src, amount:r.open_amt}; })};
     openPy(null);
@@ -621,6 +638,39 @@ if(CAN_EDIT){
     $('#pyNote').val('沖 '+sel.map(function(r){ return r.req_no; }).join('、').substr(0,150));
     vVendor(); vAmount();
   });
+  /* 勾了多家廠商：每家廠商各建一張付款單，金額＝該廠商勾選單據的未付合計，並自動沖帳 */
+  var multiGroups=[];
+  function openMulti(sel){
+    var g={}; sel.forEach(function(r){ var k=r.vendor_id||r.vendor_name; (g[k]=g[k]||{vid:r.vendor_id,name:r.vendor_name,sum:0,allocs:[]});
+      g[k].sum+=r.open_amt; g[k].allocs.push({req_id:r.req_id,src:r.src,amount:r.open_amt}); });
+    multiGroups=Object.keys(g).map(function(k){ g[k].sum=Math.round(g[k].sum*100)/100; return g[k]; });
+    var tot=0, h=multiGroups.map(function(x){ tot+=x.sum; return '<tr><td class="l">'+esc(x.name)+'</td><td>'+x.allocs.length+' 張</td><td class="r"><b>'+nf(x.sum)+'</b></td></tr>'; }).join('');
+    $('#mtBody').html(h+'<tr><td colspan="2" class="r"><b>合計</b></td><td class="r"><b>'+nf(tot)+'</b></td></tr>');
+    $('#mtDate').val(new Date().toISOString().slice(0,10)); $('#mtMsg').text('');
+    openMask('mkMulti');
+  }
+  $('#btnMtSave').on('click',function(){
+    var date=$('#mtDate').val(), method=$('#mtMethod').val();
+    if(!date){ $('#mtMsg').text('請填出帳日'); return; }
+    var $b=$(this).prop('disabled',true), i=0, ok=0, errs=[];
+    (function next(){
+      if(i>=multiGroups.length){
+        $b.prop('disabled',false); closeMask('mkMulti');
+        toast('已建立並沖帳 '+ok+' 張付款單'+(errs.length?'；失敗：'+esc(errs.join('；')):''), errs.length>0);
+        load(); upLoad(); return;
+      }
+      var x=multiGroups[i++]; $('#mtMsg').text('處理中 '+i+'/'+multiGroups.length+'：'+x.name);
+      $.post(API+'?action=payment_save',{csrf:CSRF,payment_id:0,vendor_id:x.vid,vendor_name:x.name,pay_date:date,method:method,amount:x.sum,fee:0,
+        note:'批次登錄付款（'+x.allocs.length+' 張）'},function(r){
+        if(!r.ok){ errs.push(x.name+'：'+(r.error||'建立失敗')); next(); return; }
+        $.post(API+'?action=payment_alloc_save',{csrf:CSRF,payment_id:r.payment_id,allocs:JSON.stringify(x.allocs)},function(r2){
+          if(!r2.ok) errs.push(x.name+'：付款單已建立但沖帳失敗（'+(r2.error||'')+'）'); else ok++;
+          next();
+        },'json').fail(function(){ errs.push(x.name+'：沖帳失敗'); next(); });
+      },'json').fail(function(){ errs.push(x.name+'：建立失敗'); next(); });
+    })();
+  });
+
   /* ══ 沖帳 ══ */
   function openAlloc(pid){
     $('#alHead').html(''); $('#alBox').html('<div style="padding:14px;color:#7d6242;">載入中…</div>');
@@ -840,12 +890,12 @@ function upRender(){
     var hay=(r.vendor_name+' '+r.vendor_id+' '+r.req_no+' '+(r.title||'')+' '+(r.invoice_no||'')).toLowerCase();
     if(kw && hay.indexOf(kw)<0) return;
     n++; tot.g+=r.grand_total; tot.v+=Number(r.voucher_amt)||0; tot.o+=r.open_amt;
-    var diff = r.voucher_amt!==null && Math.abs(r.voucher_amt-r.subtotal)>0.5;
+    var diff = r.voucher_amt!==null && Math.abs(r.voucher_amt-r.grand_total)>0.5;
     h+='<tr>'+(CAN_EDIT?'<td><input type="checkbox" class="up-sel" data-i="'+i+'"'+(UPSEL[upKey(r)]?' checked':'')+'></td>':'')
       +'<td class="l">'+esc(r.vendor_name)+'</td><td><b>'+esc(r.req_no)+'</b></td>'
       +'<td class="l">'+esc((r.title||'').substr(0,18))+'</td><td>'+esc(r.billing_month)+'</td>'
       +'<td>'+esc(r.invoice_no||'—')+'</td><td class="r">'+nf(r.grand_total)+'</td>'
-      +'<td class="r"'+(diff?' style="color:#C0392B;" title="傳票金額與單據未稅金額不同"':'')+'>'+(r.voucher_amt===null?'—':nf(r.voucher_amt))+'</td>'
+      +'<td class="r"'+(diff?' style="color:#C0392B;" title="傳票金額（含稅）與發票金額不同"':'')+'>'+(r.voucher_amt===null?'—':nf(r.voucher_amt))+'</td>'
       +'<td>'+esc(r.voucher_no||'')+'</td><td class="r">'+(r.paid_amt>0.005?nf(r.paid_amt):'')+'</td>'
       +'<td class="r"><b style="color:#C0392B;">'+nf(r.open_amt)+'</b></td></tr>';
   });
@@ -858,6 +908,15 @@ $('#btnUnpaid,#btnUnpaid0').on('click',function(){
   UPLOCK=lk; $('#upTitle').text(lk==='1'?'已鎖帳・未付款應付':'未鎖帳・未付款應付'); $p.show(); upLoad();
 });
 $('#upKw').on('input',upRender);
+$(document).on('change','#upAll',function(){
+  var on=this.checked, kw=$.trim($('#upKw').val()).toLowerCase();
+  UP.forEach(function(r){
+    var hay=(r.vendor_name+' '+r.vendor_id+' '+r.req_no+' '+(r.title||'')+' '+(r.invoice_no||'')).toLowerCase();
+    if(kw && hay.indexOf(kw)<0) return;
+    if(on) UPSEL[upKey(r)]=r; else delete UPSEL[upKey(r)];
+  });
+  $('.up-sel').prop('checked',on);
+});
 $(document).on('change','.up-sel',function(){
   var r=UP[parseInt($(this).data('i'),10)]; if(this.checked) UPSEL[upKey(r)]=r; else delete UPSEL[upKey(r)];
 });

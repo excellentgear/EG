@@ -219,7 +219,7 @@ function acc_ap_unpaid_overview(PDO $db, string $vendorId = '', string $lock = '
                   'vendor_id' => $vid, 'vendor_name' => $nameOf($vid, trim((string)$r['vendor_name'])),
                   'billing_month' => $r['billing_month'], 'invoice_no' => (string)$r['invoice_no'], 'locked' => $lk ? 1 : 0,
                   'subtotal' => (float)$r['subtotal'], 'grand_total' => (float)$r['grand_total'],
-                  'voucher_amt' => $v ? round((float)$v['amt'], 2) : null, 'voucher_no' => $v['vno'] ?? '',
+                  'voucher_amt' => $v ? acc_ap_gross((float)$v['amt'], (float)$r['subtotal'], (float)$r['grand_total']) : null, 'voucher_no' => $v['vno'] ?? '',
                   'paid_amt' => (float)$r['paid_amt'], 'open_amt' => (float)$r['open_amt']];
     }
     // ── 加工移轉（逐廠商逐月；一次查完）──
@@ -253,9 +253,17 @@ function acc_ap_unpaid_overview(PDO $db, string $vendorId = '', string $lock = '
         $out[] = ['src' => 'TLOG', 'req_id' => $ym, 'req_no' => '加工移轉 ' . $ymS, 'title' => 'J單 ' . (int)$g['cnt'] . ' 筆',
                   'vendor_id' => $vid, 'vendor_name' => $nameOf($vid), 'billing_month' => $ymS,
                   'invoice_no' => '', 'locked' => $lk ? 1 : 0, 'subtotal' => round((float)$g['sub'], 2), 'grand_total' => $gt,
-                  'voucher_amt' => $v ? round((float)$v['amt'], 2) : null, 'voucher_no' => $v['vno'] ?? '',
+                  'voucher_amt' => $v ? acc_ap_gross((float)$v['amt'], (float)$g['sub'], $gt) : null, 'voucher_no' => $v['vno'] ?? '',
                   'paid_amt' => $pd, 'open_amt' => $open];
     }
     usort($out, fn($a, $b) => [$a['vendor_name'], $a['billing_month'], $a['req_no']] <=> [$b['vendor_name'], $b['billing_month'], $b['req_no']]);
     return $out;
+}
+
+/** 傳票明細是未稅金額；依該單據的稅率換成含稅（整張都開傳票時恰好等於含稅總額） */
+function acc_ap_gross(float $net, float $sub, float $gt): float
+{
+    if ($sub <= 0.005) return round($net, 2);
+    if (abs($net - $sub) < 0.5) return round($gt, 2);
+    return round($net * $gt / $sub, 2);
 }
