@@ -192,7 +192,7 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
     <input type="hidden" id="jRound" value="round">
     <div style="margin-bottom:6px;font-size:12.5px;color:#8a6d45;">金額一律逐列四捨五入至整數，稅額以四捨五入後的未稅金額計算</div>
     <div id="jExp" class="info" style="display:none;margin-bottom:6px;"></div>
-    <table class="a-t" id="tblJ"><thead><tr><th style="width:110px;">會計科目</th><th>科目名稱</th><th style="width:210px;">摘要</th><th style="width:130px;">借方金額</th><th style="width:130px;">貸方金額</th><th style="width:60px;"></th></tr></thead>
+    <table class="a-t" id="tblJ"><thead><tr><th style="width:150px;min-width:150px;">會計科目</th><th style="min-width:110px;white-space:nowrap;">科目名稱</th><th style="width:210px;">摘要</th><th style="width:130px;">借方金額</th><th style="width:130px;">貸方金額</th><th style="width:60px;"></th></tr></thead>
       <tbody id="jBody"></tbody>
       <tfoot><tr><td colspan="3"style="text-align:right;font-weight:700;">合計</td><td class="r" id="jDsum" style="font-weight:700;">0</td><td class="r" id="jCsum" style="font-weight:700;">0</td><td id="jBal"></td></tr></tfoot></table>
     <div class="a-bar" style="margin-top:6px;">
@@ -667,7 +667,7 @@ function apBuild(){
   order.forEach(function(inv,gi){
     var its=groups[inv], memo=(mode==='split'&&inv)?('發票 '+inv):'', g={}, go=[], posAll=0, negAll=0, tb=0, sumA=0, sumTA=0, nos=[];
     its.forEach(function(it){ var v=Number(it.amount)||0;
-      if(String(it.src_type).toUpperCase()==='APA'){ sumA+=Math.abs(v); sumTA+=Number(it.apa_tax)||0; nos.push(it.src_no); return; }
+      if(String(it.src_type).toUpperCase()==='APA'){ sumA+=Math.abs(v); if(!isTaxFree(it)) sumTA+=Number(it.apa_tax)||0; nos.push(it.src_no); return; }   // 折讓單取消「計稅」＝不記折讓稅額
       var r=ruleFor(it.src_no), k=r?r.prefix:''; if(!g[k]){ g[k]={key:k,rule:r,pos:0,neg:0}; go.push(k); }
       if(v>=0){ g[k].pos+=v; posAll+=v; } else { g[k].neg+=-v; negAll+=-v; }
       if(!isTaxFree(it)) tb+=v; });

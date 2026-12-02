@@ -1148,7 +1148,12 @@ function acc_vch_ap_build(PDO $db, array $pick, callable $rf, array $taxFree, ar
         $grp = []; $posAll = 0.0; $negAll = 0.0; $tb = 0.0; $sumA = 0.0; $sumTA = 0.0; $nos = [];
         foreach ($its as $k => $it) {
             $v = (float)$it['amount'];
-            if (strtoupper((string)$it['src_type']) === 'APA') { $sumA += abs($v); $sumTA += (float)($it['apa_tax'] ?? 0); $nos[] = (string)$it['src_no']; continue; }
+            if (strtoupper((string)$it['src_type']) === 'APA') {
+                $sumA += abs($v);
+                $apaFree = array_key_exists($k, $taxFree) ? !empty($taxFree[$k]) : !empty($it['tax_free']);   // 折讓單取消「計稅」＝不記折讓稅額
+                if (!$apaFree) $sumTA += (float)($it['apa_tax'] ?? 0);
+                $nos[] = (string)$it['src_no']; continue;
+            }
             $rule = acc_vch_rule_for($rules, (string)$it['src_no']);
             $gk = $rule ? (string)$rule['prefix'] : '';
             if (!isset($grp[$gk])) $grp[$gk] = ['rule' => $rule, 'pos' => 0.0, 'neg' => 0.0];
