@@ -1773,8 +1773,10 @@ case 'payment_alloc_options': {
     $pay['amount'] = (float)$pay['amount'];
     $pay['fee']    = (float)$pay['fee'];
 
+    $purc = array_map(function ($r) { $r['src'] = 'PURC'; return $r; },
+                      acc_open_purchases($db, (string)$pay['vendor_id'], $pid));
     acc_out(['payment'   => $pay,
-             'purchases' => acc_open_purchases($db, (string)$pay['vendor_id'], $pid),
+             'purchases' => array_merge(acc_open_tlog($db, trim((string)$pay['vendor_id']), $pid), $purc),
              'allocs'    => acc_payment_allocs($db, $pid)]);
 }
 

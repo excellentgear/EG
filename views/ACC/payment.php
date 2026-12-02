@@ -660,19 +660,20 @@ if(CAN_EDIT){
   function renderAlloc(){
     var ps=alData.purchases||[], allocs=alData.allocs||[];
     var cur={};
-    allocs.forEach(function(a){ cur[a.req_id]=Number(a.amount)||0; });
+    ps.forEach(function(v){ if(Number(v.this_paid)>0.005) cur[v.src+':'+v.req_id]=Number(v.this_paid); });
 
     if(!ps.length){
-      $('#alBox').html('<div class="warn">這家廠商目前沒有未付完的月結採購單。<br>'
+      $('#alBox').html('<div class="warn">這家廠商目前沒有未付完的月結採購單、進貨單或加工移轉憑單。<br>'
         +'可能原因：採購單還沒下單（詢價／簽核中不算應付）、已經付清、'
         +'或被判定成現金／零用金（到「應付對帳單」頁按「現金／零用金（未列入）」可查看並改判）。</div>');
       updateTally(); return;
     }
-    var h='<table class="a-t"><thead><tr><th>採購單號</th><th>標題</th><th>帳款月份</th><th>發票號碼</th>'
+    var h='<table class="a-t"><thead><tr><th>單號（採購／進貨／加工）</th><th>標題</th><th>帳款月份</th><th>發票號碼</th>'
         +'<th>含稅總額</th><th>已付(其他)</th><th>可沖額度</th><th>本次沖帳<br>未稅</th><th>稅額</th><th>本次沖帳<br>含稅</th></tr></thead><tbody>';
     ps.forEach(function(v,i){
       var other=Number(v.paid_amt)-Number(v.this_paid);
-      h+='<tr><td><b>'+esc(v.req_no)+'</b></td>'
+      var ck=v.src+':'+v.req_id;
+      h+='<tr><td><b>'+esc(v.req_no)+'</b>'+(v.src==='TLOG'?' <span style="font-size:11px;color:#8A5A2B;">（整月）</span>':'')+'</td>'
         +'<td class="l">'+esc((v.title||'').substr(0,18))+'</td>'
         +'<td>'+esc(v.billing_month)+'</td>'
         +'<td>'+esc(v.invoice_no||'—')+'</td>'
@@ -680,11 +681,11 @@ if(CAN_EDIT){
         +'<td class="r">'+(Math.abs(other)>0.005?nf(other):'')+'</td>'
         +'<td class="r"><b>'+nf(v.available)+'</b></td>'
         +'<td><input type="number" class="alloc-net" data-i="'+i+'" step="0.01" value="'
-          +(cur[v.req_id]!==undefined?netOf(v,cur[v.req_id]):'')+'"></td>'
+          +(cur[ck]!==undefined?netOf(v,cur[ck]):'')+'"></td>'
         +'<td class="r alloc-tax" data-i="'+i+'">'
-          +(cur[v.req_id]!==undefined?nf(Math.round((cur[v.req_id]-netOf(v,cur[v.req_id]))*100)/100):'')+'</td>'
-        +'<td><input type="number" class="alloc-in" data-i="'+i+'" data-id="'+v.req_id+'" step="0.01" value="'
-          +(cur[v.req_id]!==undefined?cur[v.req_id]:'')+'"></td></tr>';
+          +(cur[ck]!==undefined?nf(Math.round((cur[ck]-netOf(v,cur[ck]))*100)/100):'')+'</td>'
+        +'<td><input type="number" class="alloc-in" data-i="'+i+'" data-id="'+v.req_id+'" data-src="'+v.src+'" step="0.01" value="'
+          +(cur[ck]!==undefined?cur[ck]:'')+'"></td></tr>';
     });
     $('#alBox').html(h+'</tbody></table>');
     updateTally();
@@ -761,7 +762,7 @@ if(CAN_EDIT){
     var allocs=[];
     $('.alloc-in').each(function(){
       var v=parseFloat(this.value);
-      if(!isNaN(v) && Math.abs(v)>0.005) allocs.push({req_id:Number($(this).data('id')), amount:v});
+      if(!isNaN(v) && Math.abs(v)>0.005) allocs.push({req_id:Number($(this).data('id')), src:$(this).data('src'), amount:v});
     });
     var $b=$(this).prop('disabled',true).html('<i class="fa fa-spinner fa-spin"></i> 儲存中…');
     $.post(API+'?action=payment_alloc_save',
