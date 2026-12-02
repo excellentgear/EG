@@ -410,7 +410,7 @@ table.a-t tbody tr.voided{color:#b09a86;text-decoration:line-through;}
       折扣與預收扣除依新發票重算；<b>傳票以出貨憑證為依據，不需要重開</b>（稅額若因四捨五入有差會提示）。已有收款沖帳的發票要先取消沖帳。</div>
     <div style="margin:8px 0;"><button type="button" id="rgAll">全部合成一張</button> <button type="button" id="rgEach">每筆各一張</button>
       　拆併原因：<input type="text" id="rgReason" style="width:280px;" placeholder="例：客戶要求合併開立"></div>
-    <div id="rgKeepBox" style="margin:6px 0;display:none;"><label style="cursor:pointer;"><input type="checkbox" id="rgKeep"> <b>不作廢原發票</b>：第 1 組留在原發票（原發票明細改成只剩第 1 組），第 2 組起開成新發票草稿（僅限單張發票；已開立者需另行更正電子發票）</label></div>
+    <div id="rgKeepBox" style="margin:6px 0;display:none;"><label style="cursor:pointer;"><input type="checkbox" id="rgKeep"> <b>不作廢原發票</b>：留在原發票的是第 <input type="number" min="1" step="1" id="rgKeepG" value="1" style="width:56px;"> 組（原發票號碼保留在該組），其餘各組開成新發票草稿（僅限單張發票；已開立者需另行更正電子發票）</label></div>
     <div id="rgBody"></div>
   </div>
   <div class="m-foot"><button data-close="mkRegroup">取消</button><button class="go" id="btnRgOk"><i class="fa fa-check"></i> <span id="rgOkTxt">作廢原發票並重開</span></button></div>
@@ -1243,7 +1243,7 @@ var RG_IDS=[], RG_ITEMS=[];
 $('#btnRegroup').on('click',function(){
   RG_IDS=Object.keys(invSel).map(Number); RG_ITEMS=[];
   $('#rgBody').html('<div style="padding:12px;color:#8a6d45;">載入中…</div>'); $('#rgReason').val('');
-  $('#rgKeep').prop('checked',false); $('#rgKeepBox').toggle(RG_IDS.length===1); rgKeepTxt(); openMask('mkRegroup');
+  $('#rgKeep').prop('checked',RG_IDS.length===1); $('#rgKeepG').val(1); $('#rgKeepBox').toggle(RG_IDS.length===1); rgKeepTxt(); openMask('mkRegroup');
   var left=RG_IDS.length, bad='';
   RG_IDS.forEach(function(id){
     $.post(API+'?action=inv_items',{invoice_id:id},function(r){
@@ -1255,34 +1255,40 @@ $('#btnRegroup').on('click',function(){
 function rgRender(bad){
   if(bad){ $('#rgBody').html('<div style="color:#DD5138;padding:12px;">'+esc(bad)+'</div>'); return; }
   RG_ITEMS.sort(function(a,b){ return String(a.src_date).localeCompare(String(b.src_date))||a.item_id-b.item_id; });
-  var h='<table class="a-t"><thead><tr><th>組別</th><th>原發票</th><th>類型</th><th>來源單號</th><th>日期</th><th>料號</th><th>品名規格</th><th>數量</th><th>金額</th></tr></thead><tbody>';
+  var h='<table class="a-t"><thead><tr><th>組別</th><th>歸屬</th><th>原發票</th><th>類型</th><th>來源單號</th><th>日期</th><th>料號</th><th>品名規格</th><th>數量</th><th>金額</th></tr></thead><tbody>';
   RG_ITEMS.forEach(function(it,i){
-    h+='<tr><td><input type="number" min="1" step="1" class="rg-g" data-i="'+i+'" value="1" style="width:56px;"></td><td>'+esc(it.inv)+'</td>'
+    h+='<tr><td><input type="number" min="1" step="1" class="rg-g" data-i="'+i+'" value="1" style="width:56px;"></td><td class="rg-own"></td><td>'+esc(it.inv)+'</td>'
       +'<td>'+(it.src_type==='IR'?'退貨':'出貨')+'</td><td>'+esc(it.src_no)+'</td><td>'+esc(it.src_date)+'</td><td class="l">'+esc(it.product_id)+'</td>'
       +'<td class="l">'+esc((it.spec||'').substr(0,24))+'</td><td class="r">'+nf(it.qty)+'</td><td class="r">'+nf(it.amount)+'</td></tr>';
   });
   $('#rgBody').html(h+'</tbody></table><div id="rgSum" style="text-align:right;margin-top:6px;"></div>'); rgSum();
 }
 function rgGroups(){ var m={}; $('.rg-g').each(function(){ var g=parseInt($(this).val(),10)||0, it=RG_ITEMS[$(this).data('i')]; (m[g]=m[g]||[]).push(it); }); return m; }
+function rgKeepNo(){ return $('#rgKeep').is(':checked')&&RG_IDS.length===1 ? (parseInt($('#rgKeepG').val(),10)||1) : 0; }
 function rgSum(){
-  var m=rgGroups(), t=[];
-  Object.keys(m).sort(function(a,b){return a-b;}).forEach(function(g){ var s=0; m[g].forEach(function(x){ s+=Number(x.amount); }); t.push('第 '+g+' 組 '+m[g].length+' 筆　未稅 '+nf(s)); });
+  var m=rgGroups(), t=[], kg=rgKeepNo(), nm=RG_ITEMS.length?RG_ITEMS[0].inv:'';
+  Object.keys(m).sort(function(a,b){return a-b;}).forEach(function(g){ var s=0; m[g].forEach(function(x){ s+=Number(x.amount); }); t.push('第 '+g+' 組 '+(kg&&Number(g)===kg?'【留原發票 '+esc(nm)+'】':'')+m[g].length+' 筆　未稅 '+nf(s)); });
+  $('.rg-g').each(function(){ var g=parseInt($(this).val(),10)||0, c=$(this).closest('tr').find('.rg-own');
+    if(!g) c.text(''); else if(kg) c.html(g===kg?'<b style="color:#DD5138;">留原發票</b>':'新發票'); else c.text('新發票'); });
   $('#rgSum').html(t.join('　｜　'));
 }
-function rgKeepTxt(){ $('#rgOkTxt').text($('#rgKeep').is(':checked')?'修改原發票並新開發票':'作廢原發票並重開'); }
-$('#rgKeep').on('change',rgKeepTxt);
+function rgKeepTxt(){ rgSum(); $('#rgOkTxt').text($('#rgKeep').is(':checked')?'修改原發票並新開發票':'作廢原發票並重開'); }
+$('#rgKeep').on('change',rgKeepTxt); $('#rgKeepG').on('input',rgSum);
 $(document).on('input','.rg-g',rgSum);
 $('#rgAll').on('click',function(){ $('.rg-g').val(1); rgSum(); });
 $('#rgEach').on('click',function(){ $('.rg-g').each(function(i){ $(this).val(i+1); }); rgSum(); });
 $('#btnRgOk').on('click',function(){
   var m=rgGroups(), groups=[];
   if(m[0]){ toast('每筆明細都要填大於 0 的組別', true); return; }
-  Object.keys(m).sort(function(a,b){return a-b;}).forEach(function(g){ groups.push(m[g].map(function(x){ return Number(x.item_id); })); });
+  var kg=rgKeepNo(), keptArr=null;
+  if(kg&&!m[kg]){ toast('第 '+kg+' 組沒有任何明細，無法留原發票', true); return; }
+  Object.keys(m).sort(function(a,b){return a-b;}).forEach(function(g){ var arr=m[g].map(function(x){ return Number(x.item_id); }); if(kg&&Number(g)===kg) keptArr=arr; else groups.push(arr); });
+  if(keptArr) groups.unshift(keptArr);
   var reason=$.trim($('#rgReason').val()); if(!reason){ toast('請填寫拆併原因', true); $('#rgReason').focus(); return; }
   var keep=$('#rgKeep').is(':checked')&&RG_IDS.length===1;
   if(keep){
     if(groups.length<2){ toast('不作廢原發票時，至少要分成 2 組（第 1 組留在原發票）', true); return; }
-    if(!confirm('原發票保留並修改為第 1 組（'+groups[0].length+' 筆），其餘拆出 '+(groups.length-1)+' 張新發票草稿。確定？')) return;
+    if(!confirm('原發票保留並修改為第 '+kg+' 組（'+groups[0].length+' 筆），其餘拆出 '+(groups.length-1)+' 張新發票草稿。確定？')) return;
   } else if(!confirm('原發票 '+RG_IDS.length+' 張將作廢，重開成 '+groups.length+' 張新發票草稿。確定？\n（已開立並上傳電子發票平台的，需另行辦理作廢／折讓）')) return;
   $.post(API+'?action=inv_regroup',{csrf:CSRF,ids:JSON.stringify(RG_IDS),groups:JSON.stringify(groups),reason:reason,keep:keep?1:0},function(r){
     if(!r.ok){ toast(esc(r.error||'拆併失敗'), true); return; }
