@@ -199,7 +199,7 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
       <input type="text" id="jCode" list="dlAcct" maxlength="10" placeholder="科目代號" style="width:110px;" autocomplete="off">
       <input type="text" id="jName" readonly tabindex="-1" data-eg-skip placeholder="科目名稱（輸入代號自動帶入）" style="width:200px;background:#f3ece0;cursor:default;" autocomplete="off">
       <input type="text" id="jAmt" placeholder="金額" style="width:110px;text-align:right;" autocomplete="off">
-      <select id="jSide" style="display:none;"><option value="D">借方</option><option value="C">貸方</option></select>
+      <select id="jSide" title="借貸方向：依科目代號自動帶入預設，可更改"><option value="D">借方</option><option value="C">貸方</option></select>
       <input type="text" id="jMemo" maxlength="100" placeholder="備註（選填）" style="width:150px;" autocomplete="off">
       <button id="btnJAdd"><i class="fa fa-plus"></i> 加入科目</button>
       <span id="jErr" style="color:#DD5138;font-size:12.5px;"></span>
@@ -864,7 +864,7 @@ function journalRender(){
       ? (CAN_EDIT?'<input type="text" class="j-amemo" data-ai="'+l.ai+'" data-sys="'+esc(l.sysmemo||'')+'" maxlength="100" value="'+esc(l.memo||'')+'" data-eg-skip style="width:100%;box-sizing:border-box;">':esc(l.memo||''))
       : esc(l.memo||'');
     var amtIn=(l.auto&&!l.pp&&CAN_EDIT&&!l.del)?'<input type="text" class="j-aamt" data-ai="'+l.ai+'" value="'+esc(String(l.amount))+'" data-eg-skip title="可直接改金額（借貸須平衡，例如用來調整尾差；開立後留有修改紀錄）" style="width:96px;text-align:right;box-sizing:border-box;'+(l.amtEdited?'background:#FFF3D1;':'')+'">':null;
-    h+='<tr'+(l.del?' style="opacity:.45;text-decoration:line-through;"':'')+'><td>'+(l.auto&&CAN_EDIT&&!lock&&!l.del?'<input type="text" class="j-acode" list="dlAcct" data-ai="'+l.ai+'" value="'+esc(l.code)+'" maxlength="40" autocomplete="off" data-eg-skip title="可直接改：輸入科目代號或名稱，從清單選擇" style="width:100%;box-sizing:border-box;'+(l.edited?'background:#FFF3D1;':'')+'">':esc(l.code))+'</td><td class="l" style="'+(l.side==='C'?'padding-left:26px;':'')+'">'+esc(l.name)+(lock?' <span class="lk">🔒</span>':'')+(l.auto?'':' <span class="lk">（追加）</span>'+($('#vSide').val()==='ap'?' <label style="font-weight:400;cursor:pointer;white-space:nowrap;"><input type="checkbox" class="jxtax" data-i="'+l.ix+'"'+(l.tax?' checked':'')+'> 計稅</label>':''))+'</td>'
+    h+='<tr'+(l.del?' style="opacity:.45;text-decoration:line-through;"':'')+'><td>'+(l.auto&&CAN_EDIT&&!lock&&!l.del?'<input type="text" class="j-acode" list="dlAcct" data-ai="'+l.ai+'" value="'+esc(l.code)+'" maxlength="40" autocomplete="off" data-eg-skip title="可直接改：輸入科目代號或名稱，從清單選擇" style="width:100%;box-sizing:border-box;'+(l.edited?'background:#FFF3D1;':'')+'">':esc(l.code))+'</td><td class="l" style="'+(l.side==='C'?'padding-left:26px;':'')+'">'+esc(l.name)+(lock?' <span class="lk">🔒</span>':'')+(l.auto?'':' <span class="lk">（追加）</span> <select class="jxside" data-i="'+l.ix+'" title="借貸方向，可更改" style="font-size:12px;"><option value="D"'+(l.side==='D'?' selected':'')+'>借</option><option value="C"'+(l.side==='C'?' selected':'')+'>貸</option></select>'+($('#vSide').val()==='ap'?' <label style="font-weight:400;cursor:pointer;white-space:nowrap;"><input type="checkbox" class="jxtax" data-i="'+l.ix+'"'+(l.tax?' checked':'')+'> 計稅</label>':''))+'</td>'
       +'<td>'+memoCell+'</td>'
       +'<td class="r">'+(l.side==='D'?(amtIn||nf2(l.amount)):'')+'</td><td class="r">'+(l.side==='C'?(amtIn||nf2(l.amount)):'')+'</td>'
       +'<td>'+(l.auto?(l.man&&CAN_EDIT?(l.del?'<button class="btn-mini j-aundo" data-ai="'+l.ai+'">還原</button>':'<button class="btn-mini j-adel" data-ai="'+l.ai+'" title="無單據發票通常不是一般銷貨收入，不需要的列可刪除">刪除</button>'):''):'<button class="btn-mini j-del" data-i="'+l.ix+'">移除</button>')+'</td></tr>';
@@ -880,7 +880,7 @@ $('#jRound').on('change',function(){ journalRender(); });
 $('#jCode').on('input change',function(){
   var code=$.trim(this.value), a=ACCT.filter(function(x){ return x.code===code; })[0];
   $('#jName').val(a?a.name:'');
-  $('#jSide').toggle(code.length>=4 && !sideOfCode(code));
+  var sd=sideOfCode(code); if(sd) $('#jSide').val(sd);
 });
 $('#btnJAdd').on('click',function(){
   var code=$.trim($('#jCode').val()), name=$.trim($('#jName').val()), amt=parseFloat(String($('#jAmt').val()).replace(/,/g,''));
@@ -889,11 +889,12 @@ $('#btnJAdd').on('click',function(){
   else if(!(amt>0)) e='金額須大於 0';
   else { var a=ACCT.filter(function(x){ return x.code===code; })[0]; if(!a) e='科目 '+code+' 不在科目表，請先到科目表新增'; else name=a.name; }
   $('#jErr').text(e); if(e) return;
-  JX.push({code:code,name:name,side:sideOfCode(code)||$('#jSide').val(),amount:Math.round(amt*100)/100,memo:$.trim($('#jMemo').val())});
-  $('#jCode,#jName,#jAmt,#jMemo').val(''); $('#jSide').hide(); journalRender();
+  JX.push({code:code,name:name,side:$('#jSide').val(),amount:Math.round(amt*100)/100,memo:$.trim($('#jMemo').val())});
+  $('#jCode,#jName,#jAmt,#jMemo').val(''); $('#jSide').val('D'); journalRender();
 });
-$('#jCode,#jAmt,#jMemo').on('keydown',function(e){ if(e.key==='Enter'){ e.preventDefault(); e.stopPropagation(); if(this.id==='jCode'){ $('#jAmt').focus().select(); return; } $('#btnJAdd').trigger('click'); if(!$('#jErr').text()) $('#jCode').focus(); } });
+$('#jCode,#jAmt,#jMemo').on('keydown',function(e){ if(e.key==='Enter'){ e.preventDefault(); e.stopPropagation(); if(this.id==='jCode'){ $('#jAmt').focus().select(); return; } if(this.id==='jAmt'){ $('#jMemo').focus().select(); return; } $('#btnJAdd').trigger('click'); if(!$('#jErr').text()) $('#jCode').focus(); } });
 $(document).on('change','.jxtax',function(){ var x=JX[+$(this).data('i')]; if(x){ x.tax=this.checked?1:0; journalRender(); } });
+$(document).on('change','.jxside',function(){ var x=JX[+$(this).data('i')]; if(x){ x.side=this.value; journalRender(); } });
 $(document).on('click','.j-del',function(){ JX.splice(+$(this).data('i'),1); journalRender(); });
 var CATS=[];
 function catOpts(sel){ var h=''; CATS.forEach(function(c){ h+='<option value="'+esc(c.code)+'"'+(c.code===sel?' selected':'')+'>'+esc(c.code+' '+c.name)+'</option>'; }); return h; }
