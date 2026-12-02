@@ -439,6 +439,17 @@ function acc_voucher_create(PDO $db, string $side, string $partyId, string $bm, 
         $pick[$k] = $by[$k];
     }
     if (!$pick) return ['success' => false, 'message' => '沒有可開傳票的明細' . ($skip ? '（' . implode('；', $skip) . '）' : '')];
+    // 應收：傳票金額以整張發票計，所以勾到發票其中一筆時，同一張發票的其餘明細一併帶入，傳票明細才與發票一致
+    if ($side === 'ar') {
+        $invIds = [];
+        foreach ($pick as $it) { $iid = (int)($it['invoice_id'] ?? 0); if ($iid > 0) $invIds[$iid] = true; }
+        if ($invIds) {
+            foreach ($by as $k => $it) {
+                if (isset($pick[$k]) || $it['locked']) continue;
+                if (isset($invIds[(int)($it['invoice_id'] ?? 0)])) $pick[$k] = $it;
+            }
+        }
+    }
     if ($no !== '') {
         $q = $db->prepare("SELECT voucher_id FROM acc_voucher WHERE voucher_no=? LIMIT 1");
         $q->execute([$no]);
