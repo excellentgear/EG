@@ -591,6 +591,19 @@ case 'inv_void': {
     acc_out($r);
 }
 
+/* 發票拆併重開：選的發票作廢，明細依組別重新開成新發票草稿 */
+case 'inv_regroup': {
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') acc_err('必須用 POST', 405);
+    if (!$perms['canEdit']) acc_err('需要會計登錄權限才能拆併發票', 403);
+    if (!acc_csrf_ok($_POST['csrf'] ?? '')) acc_err('CSRF 驗證失敗，請重新整理頁面');
+    $ids = json_decode($_POST['ids'] ?? '[]', true);
+    $grp = json_decode($_POST['groups'] ?? '[]', true);
+    if (!is_array($ids) || !is_array($grp)) acc_err('參數格式錯誤');
+    $r = acc_invoice_regroup($db, $ids, $grp, acc_u8(trim((string)($_POST['reason'] ?? ''))), (string)$uid);
+    if (!$r['success']) acc_err($r['message']);
+    acc_out($r);
+}
+
 /* 折讓單：可選的原發票與可折讓退貨 */
 case 'allow_options': {
     $s  = $_POST ?: $_GET;
@@ -1099,7 +1112,7 @@ case 'vch_create': {
         (string)($_SESSION['userName'] ?? $uid), $extra, (string)($_POST['rounding'] ?? 'none'),
         (array)json_decode((string)($_POST['exp_choice'] ?? '[]'), true),
         (array)json_decode((string)($_POST['auto_ovr'] ?? '[]'), true), acc_u8(trim((string)($_POST['doc_no'] ?? ''))),
-        (array)json_decode((string)($_POST['tax_free'] ?? '[]'), true), (string)($_POST['ap_mode'] ?? 'auto'));
+        (array)json_decode((string)($_POST['tax_free'] ?? '[]'), true), (string)($_POST['ap_mode'] ?? 'auto'), (string)($_POST['apa_mode'] ?? 'merge'));
     if (!$r['success']) acc_err($r['message']);
     acc_out($r);
 }

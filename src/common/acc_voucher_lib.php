@@ -404,7 +404,7 @@ function acc_vch_net_partition(array $items, array $rest, array $invs, float $ra
 
 /** 建立傳票。$sel＝[{src_type,src_id}]；明細內容一律以當下資料庫重算，不信前端金額 */
 function acc_voucher_create(PDO $db, string $side, string $partyId, string $bm, string $date, ?string $no,
-                            string $note, array $sel, string $userName, array $extra = [], string $rounding = 'none', array $expChoice = [], array $autoOvr = [], string $docNo = '', array $taxFree = [], string $apMode = 'auto'): array
+                            string $note, array $sel, string $userName, array $extra = [], string $rounding = 'none', array $expChoice = [], array $autoOvr = [], string $docNo = '', array $taxFree = [], string $apMode = 'auto', string $apaMode = 'merge'): array
 {
     acc_voucher_ensure($db);   // DDL 在交易外
     if (!in_array($apMode, ['auto', 'merge', 'split'], true)) $apMode = 'auto';
@@ -543,7 +543,7 @@ function acc_voucher_create(PDO $db, string $side, string $partyId, string $bm, 
     $exNet = 0.0;
     if ($side === 'ap') foreach ($extraLines as $xl) $exNet += $xl['side'] === 'D' ? $xl['amount'] : -$xl['amount'];
     if ($side === 'ap') {
-        $autoLines = acc_vch_ap_build($db, $pick, $rf, $taxFree, $extraLines, $expChoice, $apMode, acc_vch_vinv_gross($db, $partyId, $bm));
+        $autoLines = acc_vch_ap_build($db, $pick, $rf, $taxFree, $extraLines, $expChoice, $apMode, acc_vch_vinv_gross($db, $partyId, $bm), $apaMode === 'split' ? 'split' : 'merge');
         acc_vch_account_upsert($db, '5204000', '進貨折讓');
     } else
     $autoLines = acc_vch_auto_lines($db, $side, $total, ['ship' => $shipT, 'ret' => $retT, 'disc' => $discAmt, 'disc_pct' => $discPct, 'groups' => $invGroups, 'tax_base' => $taxBase, 'extra_net' => round($exNet, 2)], $expGroups);
@@ -1132,13 +1132,15 @@ function acc_vch_rule_for(array $rules, string $srcNo): ?array
  * 折讓單（APA）：借貸對調——貸「進貨折讓」5204000、貸「進項稅額」1281000（折讓單自己的稅額），並從應付帳款扣除。
  * 前端 voucher.php 的 apBuild() 要維持同一規則（列順序相同，手改科目才對得上）。
  */
-function acc_vch_ap_build(PDO $db, array $pick, callable $rf, array $taxFree, array $extraLines, array $expChoice, string $mode, array $vinvGross = []): array
+function acc_vch_ap_build(PDO $db, array $pick, callable $rf, array $taxFree, array $extraLines, array $expChoice, string $mode, array $vinvGross = [], string $apaMode = 'merge'): array
 {
     $cfg = acc_vch_acct_cfg($db);
     $rate = acc_tax_rate($db);
     $rules = acc_vch_prefix_rules($db);
     $groups = [];
+    $apaItems = [];   // 折讓單不併進發票分組：依 $apaMode 合併成一組，或每張折讓單各自一組分錄
     foreach ($pick as $k => $it) {
+        if (strtoupper((string)$it['src_type']) === 'APA') { $apaItems[$k] = $it; continue; }
         $inv = ($mode === 'split') ? strtoupper(trim((string)($it['invoice_no'] ?? ''))) : '';
         $groups[$inv][$k] = $it;
     }
@@ -1201,6 +1203,21 @@ function acc_vch_ap_build(PDO $db, array $pick, callable $rf, array $taxFree, ar
         $L[] = ['code' => $cfg['ap_tax']['code'], 'name' => $cfg['ap_tax']['name'], 'side' => 'C', 'amount' => round($sumTA, 2), 'auto' => 1, 'memo' => $nos ? '折讓稅額 ' . mb_substr(implode('、', $nos), 0, 80) : ''];
         $payTot += ($neg ? -1 : 1) * ($abs + $tax) - $sumA - $sumTA + ($first ? $exNet : 0);   // 應付帳款全部合併成一行
         $first = false;
+    }
+    if ($apaItems) {
+        $mk = function (array $its, string $label) use (&$L, &$payTot, $cfg, $taxFree) {
+            $sA = 0.0; $sT = 0.0; $nos = [];
+            foreach ($its as $k => $it) {
+                $sA += abs((float)$it['amount']); $nos[] = (string)$it['src_no'];
+                $free = array_key_exists($k, $taxFree) ? !empty($taxFree[$k]) : !empty($it['tax_free']);   // 取消「計稅」＝不記折讓稅額
+                if (!$free) $sT += (float)($it['apa_tax'] ?? 0);
+            }
+            $L[] = ['code' => '5204000', 'name' => '進貨折讓', 'side' => 'C', 'amount' => round($sA, 2), 'auto' => 1, 'memo' => mb_substr($label, 0, 100)];
+            $L[] = ['code' => $cfg['ap_tax']['code'], 'name' => $cfg['ap_tax']['name'], 'side' => 'C', 'amount' => round($sT, 2), 'auto' => 1, 'memo' => '折讓稅額 ' . mb_substr($label, 0, 80)];
+            $payTot -= $sA + $sT;
+        };
+        if ($apaMode === 'split') { foreach ($apaItems as $k => $it) $mk([$k => $it], (string)$it['src_no']); }
+        else $mk($apaItems, implode('、', array_map(fn($it) => (string)$it['src_no'], $apaItems)));
     }
     $L[] = ['code' => $cfg['ap_pay']['code'], 'name' => $cfg['ap_pay']['name'], 'side' => $payTot < 0 ? 'D' : 'C', 'amount' => round(abs($payTot), 2), 'auto' => 1, 'memo' => ''];
     return array_values(array_filter($L, fn($l) => $l['amount'] > 0.004));

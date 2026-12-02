@@ -192,7 +192,7 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
     <input type="hidden" id="jRound" value="round">
     <div style="margin-bottom:6px;font-size:12.5px;color:#8a6d45;">金額一律逐列四捨五入至整數，稅額以四捨五入後的未稅金額計算</div>
     <div id="jExp" class="info" style="display:none;margin-bottom:6px;"></div>
-    <table class="a-t" id="tblJ"><thead><tr><th style="width:150px;min-width:150px;">會計科目</th><th style="min-width:110px;white-space:nowrap;">科目名稱</th><th style="width:210px;">摘要</th><th style="width:130px;">借方金額</th><th style="width:130px;">貸方金額</th><th style="width:60px;"></th></tr></thead>
+    <table class="a-t" id="tblJ"><thead><tr><th style="width:120px;">會計科目</th><th style="white-space:nowrap;">科目名稱</th><th style="width:190px;">摘要</th><th style="width:105px;">借方金額</th><th style="width:105px;">貸方金額</th><th style="width:60px;"></th></tr></thead>
       <tbody id="jBody"></tbody>
       <tfoot><tr><td colspan="3"style="text-align:right;font-weight:700;">合計</td><td class="r" id="jDsum" style="font-weight:700;">0</td><td class="r" id="jCsum" style="font-weight:700;">0</td><td id="jBal"></td></tr></tfoot></table>
     <div class="a-bar" style="margin-top:6px;">
@@ -637,7 +637,9 @@ function renderExp(){
   if($('#vSide').val()!=='ap'){ $('#jExp').hide().empty(); return; }
   if(APMODE===null) APMODE=apInvCount()>1?'split':'merge';
   var h='<div style="margin:4px 0 8px;"><b>應付分錄</b>：<select id="jApMode" style="width:auto;"><option value="split"'+(APMODE==='split'?' selected':'')+'>依廠商發票分開（每張發票各自的進貨、進項稅額、應付帳款）</option><option value="merge"'+(APMODE==='merge'?' selected':'')+'>全部合併加總（一組進貨／進項稅額／應付帳款）</option></select>'
-    +(apInvCount()?'<span style="color:#8a6d45;margin-left:6px;">本次涉及 '+apInvCount()+' 張發票；折讓單貸「進貨折讓 5204000」與進項稅額 1281000</span>':'')+'</div>';
+    +(apInvCount()?'<span style="color:#8a6d45;margin-left:6px;">本次涉及 '+apInvCount()+' 張發票</span>':'')+'</div>';
+  var nApa=Object.keys(SEL).filter(function(i){ return String(items[i].src_type).toUpperCase()==='APA'; }).length;
+  if(nApa) h+='<div style="margin:4px 0 8px;"><b>折讓分錄</b>：<select id="jApaMode" style="width:auto;"><option value="merge"'+(APAMODE==='merge'?' selected':'')+'>合併（全部折讓單一組：進貨折讓 5204000、折讓稅額）</option><option value="split"'+(APAMODE==='split'?' selected':'')+'>分開（每張折讓單各自一組，摘要寫折讓單號）</option></select><span style="color:#8a6d45;margin-left:6px;">本次 '+nApa+' 張折讓單</span></div>';
   // 免稅（不計進項稅額）：代購、廠商沒開發票稅額的明細取消「計稅」
   var tk=Object.keys(SEL);
   if(tk.length){
@@ -653,12 +655,14 @@ function renderExp(){
 $(document).on('change','.jexp',function(){ EXPSEL[$(this).data('k')]=this.value; journalRender(); });
 $(document).on('change','.jtax',function(){ TAXFREE[itKey(items[+$(this).data('i')])]=this.checked?0:1; journalRender(); });
 /* 應付自動分錄（與後端 acc_vch_ap_build 同一規則）：merge 合併一組；split 依廠商發票號碼各一組；折讓單貸 5204000 與進項稅額 */
-var APMODE=null;
+var APMODE=null, APAMODE='merge';
+$(document).on('change','#jApaMode',function(){ APAMODE=this.value; journalRender(); });
 function apInvCount(){ var m={}; Object.keys(SEL).forEach(function(i){ var v=$.trim(items[i].invoice_no||'').toUpperCase(); if(v) m[v]=1; }); return Object.keys(m).length; }
 function apBuild(){
   var mode=APMODE||'merge', rate=TAXR, L=[], rm=$('#jRound').val(), f=function(n){ return rm==='round'?Math.round(n):(rm==='floor'?Math.floor(n+1e-9):n); };
-  var groups={}, order=[], payTot=0;
-  Object.keys(SEL).forEach(function(i){ var it=items[i], inv=(mode==='split')?$.trim(it.invoice_no||'').toUpperCase():''; if(!groups[inv]){ groups[inv]=[]; order.push(inv); } groups[inv].push(it); });
+  var groups={}, order=[], payTot=0, apaIts=[];
+  Object.keys(SEL).forEach(function(i){ var it=items[i]; if(String(it.src_type).toUpperCase()==='APA'){ apaIts.push(it); return; }   // 折讓單另依「折讓分錄」設定合併或分開
+    var inv=(mode==='split')?$.trim(it.invoice_no||'').toUpperCase():''; if(!groups[inv]){ groups[inv]=[]; order.push(inv); } groups[inv].push(it); });
   if(order.length>1 && order.indexOf('')>=0) order=order.filter(function(x){ return x!==''; }).concat(['']);
   // 對帳單登錄的發票金額（每張都在本次勾選內）：分錄直接依發票未稅／稅額，不依明細歸屬（與後端同一規則）
   var useV=false, vk=Object.keys(VINVG||{});
@@ -685,6 +689,14 @@ function apBuild(){
     L.push({code:A('ap_tax').code,name:A('ap_tax').name,side:'C',amount:Math.round(sumTA*100)/100,memo:nos.length?('折讓稅額 '+nos.join('、').slice(0,80)):''});
     payTot+=(neg?-1:1)*(abs+tax)-sumA-sumTA+(gi===0?exNet:0);   // 應付帳款全部合併成一行
   });
+  if(apaIts.length){
+    var mkA=function(its,label){ var sA=0, sT=0; its.forEach(function(it){ sA+=Math.abs(Number(it.amount)||0); if(!isTaxFree(it)) sT+=Number(it.apa_tax)||0; });
+      L.push({code:'5204000',name:'進貨折讓',side:'C',amount:Math.round(sA*100)/100,memo:label.slice(0,100)});
+      L.push({code:(ACFG.ap_tax||{}).code||'',name:(ACFG.ap_tax||{}).name||'',side:'C',amount:Math.round(sT*100)/100,memo:'折讓稅額 '+label.slice(0,80)});
+      payTot-=sA+sT; };
+    if(APAMODE==='split') apaIts.forEach(function(it){ mkA([it],String(it.src_no||'')); });
+    else mkA(apaIts,apaIts.map(function(it){ return it.src_no; }).join('、'));
+  }
   L.push({code:(ACFG.ap_pay||{}).code||'',name:(ACFG.ap_pay||{}).name||'',side:payTot<0?'D':'C',amount:Math.round(Math.abs(payTot)*100)/100,memo:''});
   return L;
 }
@@ -826,7 +838,7 @@ function journalRender(){
       : l.auto
       ? (CAN_EDIT?'<input type="text" class="j-amemo" data-ai="'+l.ai+'" data-sys="'+esc(l.sysmemo||'')+'" maxlength="100" value="'+esc(l.memo||'')+'" data-eg-skip style="width:100%;box-sizing:border-box;">':esc(l.memo||''))
       : esc(l.memo||'');
-    var amtIn=(l.auto&&!l.pp&&CAN_EDIT&&!l.del)?'<input type="text" class="j-aamt" data-ai="'+l.ai+'" value="'+esc(String(l.amount))+'" data-eg-skip title="可直接改金額（借貸須平衡，例如用來調整尾差；開立後留有修改紀錄）" style="width:110px;text-align:right;box-sizing:border-box;'+(l.amtEdited?'background:#FFF3D1;':'')+'">':null;
+    var amtIn=(l.auto&&!l.pp&&CAN_EDIT&&!l.del)?'<input type="text" class="j-aamt" data-ai="'+l.ai+'" value="'+esc(String(l.amount))+'" data-eg-skip title="可直接改金額（借貸須平衡，例如用來調整尾差；開立後留有修改紀錄）" style="width:96px;text-align:right;box-sizing:border-box;'+(l.amtEdited?'background:#FFF3D1;':'')+'">':null;
     h+='<tr'+(l.del?' style="opacity:.45;text-decoration:line-through;"':'')+'><td>'+(l.auto&&CAN_EDIT&&!lock&&!l.del?'<input type="text" class="j-acode" list="dlAcct" data-ai="'+l.ai+'" value="'+esc(l.code)+'" maxlength="40" autocomplete="off" data-eg-skip title="可直接改：輸入科目代號或名稱，從清單選擇" style="width:100%;box-sizing:border-box;'+(l.edited?'background:#FFF3D1;':'')+'">':esc(l.code))+'</td><td class="l" style="'+(l.side==='C'?'padding-left:26px;':'')+'">'+esc(l.name)+(lock?' <span class="lk">🔒</span>':'')+(l.auto?'':' <span class="lk">（追加）</span>'+($('#vSide').val()==='ap'?' <label style="font-weight:400;cursor:pointer;white-space:nowrap;"><input type="checkbox" class="jxtax" data-i="'+l.ix+'"'+(l.tax?' checked':'')+'> 計稅</label>':''))+'</td>'
       +'<td>'+memoCell+'</td>'
       +'<td class="r">'+(l.side==='D'?(amtIn||nf2(l.amount)):'')+'</td><td class="r">'+(l.side==='C'?(amtIn||nf2(l.amount)):'')+'</td>'
@@ -1099,7 +1111,7 @@ $('#btnVCreate').on('click',function(){
   if(noE){ toast('傳票號碼：'+esc(noE), true); $('#vNo').focus(); return; }
   JX=[]; AOVR={}; $('#jErr').text('');
   $('#jTitle').text('確認傳票 '+noV);
-  $('#jRound').val('round'); EXPSEL={}; TAXFREE={}; APMODE=null; renderExp();
+  $('#jRound').val('round'); EXPSEL={}; TAXFREE={}; APMODE=null; APAMODE='merge'; renderExp();
   $('#jHead').html('<b>'+esc($('#vParty option:selected').text().split('　')[0])+'</b>　帳款月份 '+esc($('#vBm').val())+'　傳票日期 '+dd(d)+'　共 '+k.length+' 筆憑證、未稅合計 '+nf2(selNet()));
   PP_AVAIL=0; PP_NOS='';
   journalRender(); openMask('mkJ');
@@ -1118,7 +1130,7 @@ $('#btnJConfirm').on('click',function(){
   var sel=k.map(function(i){ return {src_type:items[i].src_type, src_id:items[i].src_id}; });
   var $b=$(this).prop('disabled',true);
   $.post(API+'?action=vch_create',{csrf:CSRF,side:$('#vSide').val(),party_id:$('#vParty').val(),bm:$('#vBm').val(),
-    voucher_date:d,voucher_no:noV,doc_no:DOCNO,note:$('#vNote').val(),sel:JSON.stringify(sel),extra:JSON.stringify(JX),auto_ovr:JSON.stringify(AOVR),rounding:$('#jRound').val(),exp_choice:JSON.stringify(EXPSEL),tax_free:JSON.stringify(TAXFREE),ap_mode:($('#vSide').val()==='ap'?(APMODE||'merge'):'auto')},function(r){
+    voucher_date:d,voucher_no:noV,doc_no:DOCNO,note:$('#vNote').val(),sel:JSON.stringify(sel),extra:JSON.stringify(JX),auto_ovr:JSON.stringify(AOVR),rounding:$('#jRound').val(),exp_choice:JSON.stringify(EXPSEL),tax_free:JSON.stringify(TAXFREE),ap_mode:($('#vSide').val()==='ap'?(APMODE||'merge'):'auto'),apa_mode:APAMODE},function(r){
     $b.prop('disabled',false);
     if(!r.ok){ toast(esc(r.error||'開立失敗'), true); return; }
     closeMask('mkJ'); toast('<b>'+esc(r.message)+'</b>　可到「傳票查詢」列印或看明細');
