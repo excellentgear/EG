@@ -191,7 +191,13 @@ function acc_ap_unpaid_overview(PDO $db, string $vendorId = '', string $lock = '
         $lkPurc[(int)$id] = true;
     $names = [];
     foreach ($db->query("SELECT maker_id_no, maker_id FROM maker_list WHERE maker_id_no IS NOT NULL AND maker_id_no <> ''")->fetchAll(PDO::FETCH_ASSOC) as $x)
-        $names[trim((string)$x['maker_id_no'])] = (string)$x['maker_id'];
+        { $k = trim((string)$x['maker_id_no']); $names[$k] = (string)$x['maker_id']; $names['~' . strtolower($k)] ??= (string)$x['maker_id']; }
+    // 廠商代號大小寫與主檔不一致時（JIA／jia）也要對得到名稱；主檔真的沒有才標「未建主檔」
+    $nameOf = function (string $vid, string $fallback = '') use (&$names): string {
+        $n = $names[$vid] ?? $names['~' . strtolower($vid)] ?? '';
+        if ($n !== '') return $n;
+        return ($fallback !== '' ? $fallback : $vid) . '（未建主檔）';
+    };
 
     $out = [];
     // ── 採購／進貨單 ──
@@ -210,7 +216,7 @@ function acc_ap_unpaid_overview(PDO $db, string $vendorId = '', string $lock = '
         if (($lock === '1' && !$lk) || ($lock === '0' && $lk)) continue;
         $v = $vch[(int)$r['req_id']] ?? null;
         $out[] = ['src' => 'PURC', 'req_id' => (int)$r['req_id'], 'req_no' => $r['req_no'], 'title' => $r['title'],
-                  'vendor_id' => $vid, 'vendor_name' => ($names[$vid] ?? '') !== '' ? $names[$vid] : (string)$r['vendor_name'],
+                  'vendor_id' => $vid, 'vendor_name' => $nameOf($vid, trim((string)$r['vendor_name'])),
                   'billing_month' => $r['billing_month'], 'invoice_no' => (string)$r['invoice_no'], 'locked' => $lk ? 1 : 0,
                   'subtotal' => (float)$r['subtotal'], 'grand_total' => (float)$r['grand_total'],
                   'voucher_amt' => $v ? round((float)$v['amt'], 2) : null, 'voucher_no' => $v['vno'] ?? '',
@@ -245,7 +251,7 @@ function acc_ap_unpaid_overview(PDO $db, string $vendorId = '', string $lock = '
         if (($lock === '1' && !$lk) || ($lock === '0' && $lk)) continue;
         $v = $tv[$vid . '|' . $ym] ?? null;
         $out[] = ['src' => 'TLOG', 'req_id' => $ym, 'req_no' => '加工移轉 ' . $ymS, 'title' => 'J單 ' . (int)$g['cnt'] . ' 筆',
-                  'vendor_id' => $vid, 'vendor_name' => $names[$vid] ?? $vid, 'billing_month' => $ymS,
+                  'vendor_id' => $vid, 'vendor_name' => $nameOf($vid), 'billing_month' => $ymS,
                   'invoice_no' => '', 'locked' => $lk ? 1 : 0, 'subtotal' => round((float)$g['sub'], 2), 'grand_total' => $gt,
                   'voucher_amt' => $v ? round((float)$v['amt'], 2) : null, 'voucher_no' => $v['vno'] ?? '',
                   'paid_amt' => $pd, 'open_amt' => $open];
