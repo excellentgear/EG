@@ -220,7 +220,7 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
 <div class="a-mask" id="mkAcct"><div class="a-modal" style="width:1180px;max-width:96vw;">
   <div class="m-head"><i class="fa fa-cog"></i>&nbsp;預設會計科目<span class="m-close" data-close="mkAcct">✕</span></div>
   <div class="m-body" id="acctBody" style="overflow-x:hidden;"></div>
-  <div class="m-foot"><button data-close="mkAcct">關閉</button><?php if ($perms['canAdmin']): ?><button class="go" id="btnAcctSave"><i class="fa fa-check"></i> 儲存預設科目</button><?php endif; ?><?php if ($perms['canAdmin']): ?><button class="go" id="btnAcctListSave"><i class="fa fa-check"></i> 儲存科目表</button><?php endif; ?></div>
+  <div class="m-foot"><button data-close="mkAcct">關閉</button><?php if ($perms['canAdmin']): ?><button class="go" id="btnAcctSaveAll"><i class="fa fa-check"></i> 儲存（只存有變動的部分）</button><?php endif; ?></div>
 </div></div>
 <div class="a-mask" id="mkV"><div class="a-modal">
   <div class="m-head"><i class="fa fa-book"></i>&nbsp;<span id="mvTitle">傳票</span><span class="m-close" data-close="mkV">✕</span></div>
@@ -972,10 +972,10 @@ $('#btnAcctCfg').on('click',function(){
       +'<div class="a-hint" style="margin-bottom:4px;">明細單號以「單號開頭」起頭時，傳票的進貨借方科目改用這裡設定的科目；設多個科目時，確認傳票時可下拉選擇（第一個為預設）。沒有符合的單號開頭，仍用上方「應付：進貨」。每行一個科目：代號 名稱（名稱可省略，會從科目表帶入）。</div>'
       +'<table class="a-t"><thead><tr><th style="width:110px;">單號開頭</th><th>會計科目（一行一個）</th>'+(CAN_ADMIN?'<th style="width:60px;">刪除</th>':'')+'</tr></thead><tbody id="prBody">';
     PRULES.forEach(function(x){ h+=prRow(x); });
-    h+='</tbody></table>'+(CAN_ADMIN?'<div class="a-bar" style="margin-top:6px;"><button id="btnPrAdd"><i class="fa fa-plus"></i> 新增單號開頭</button><button class="go" id="btnPrSave"><i class="fa fa-check"></i> 儲存單號對應科目</button></div>':'');
+    h+='</tbody></table>'+(CAN_ADMIN?'<div class="a-bar" style="margin-top:6px;"><button id="btnPrAdd"><i class="fa fa-plus"></i> 新增單號開頭</button></div>':'');
     PBIND=r.proc_bind||[]; PLISTS=r.proc_lists||{types:[],procs:[]};
     h+=pbSection(r.all_accounts||[]);
-    $('#acctBody').html(h); openMask('mkAcct');
+    $('#acctBody').html(h); openMask('mkAcct'); acSnapNow();
   });
 });
 var PLISTS={types:[],procs:[]};
@@ -990,53 +990,25 @@ function pbSection(accts){
   var dis=CAN_ADMIN?'':' disabled', A=accts.filter(function(a){ return String(a.category||String(a.code).substr(0,2))==='54' && Number(a.active)!==0; });
   var h='<div style="font-weight:700;margin:14px 0 4px;">⑤ 加工費科目（類別 54）對應製程'+(CAN_ADMIN?'':'<span style="font-weight:400;color:#8a6d45;font-size:12.5px;">　僅會計管理員可修改</span>')+'</div>'
    +'<div class="a-hint" style="margin-bottom:4px;">傳票遇到加工移轉單（J 單號）時，依該單的製程自動選借方科目：<b>製程小類</b>優先，其次<b>製程大類</b>，都沒綁的歸<b>剩餘製程</b>科目（只能設一個）。在「新增」欄打字篩選或直接下拉選取，已設定的項目顯示在該科目上方，點 × 移除。同一個項目可綁在多個科目（複合製程），傳票取最前面的科目；不綁定的科目仍可手動追加。</div>'
-   +'<datalist id="dlPb">'+PLISTS.types.map(function(t){ return '<option value="大類：'+esc(t.name)+'"></option>'; }).join('')+PLISTS.procs.map(function(p){ return '<option value="小類：'+esc(p.no+' '+(p.name||''))+'"></option>'; }).join('')+'</datalist>'
+
    +'<table class="a-t" style="table-layout:fixed;width:100%;"><colgroup><col style="width:170px;"><col><col style="width:70px;"></colgroup><thead><tr><th>科目</th><th>已設定的製程（大類／小類）＋新增</th><th>剩餘製程</th></tr></thead><tbody id="pbBody">';
   A.forEach(function(a){ var b=(PBIND.filter(function(x){ return x.code===a.code; })[0])||{types:[],procs:[],rest:0};
     h+='<tr class="pb-row" data-code="'+esc(a.code)+'"><td class="l">'+esc(a.code+' '+a.name)+'</td><td style="text-align:left;"><div class="pb-chips">'
       +(b.types||[]).map(function(i){ return pbChip('t',i); }).join('')+(b.procs||[]).map(function(i){ return pbChip('p',i); }).join('')+'</div>'
-      +(CAN_ADMIN?'<input type="text" class="pb-add" list="dlPb" placeholder="新增：打字篩選或下拉選取製程大類／小類" autocomplete="off" style="width:100%;margin-top:3px;">':'')+'</td>'
+      +(CAN_ADMIN?'<input type="text" class="pb-add" placeholder="點一下選製程，或打字篩選（可連續點選多個）" autocomplete="off" style="width:100%;margin-top:3px;">':'')+'</td>'
       +'<td style="text-align:center;"><input type="checkbox" class="pb-r"'+(Number(b.rest)?' checked':'')+dis+'></td></tr>'; });
   if(!A.length) h+='<tr><td colspan="3" style="color:#8a6d45;">科目表裡還沒有類別 54 的科目</td></tr>';
-  h+='</tbody></table>'+(CAN_ADMIN?'<div class="a-bar" style="margin-top:6px;"><button class="go" id="btnPbSave"><i class="fa fa-check"></i> 儲存製程對應科目</button></div>':'');
+  h+='</tbody></table>'+(CAN_ADMIN?'<div class="a-bar" style="margin-top:6px;"></div>':'');
   return h;
 }
 $(document).on('change','.pb-r',function(){ if(this.checked) $('.pb-r').not(this).prop('checked',false); });   // 剩餘製程只能一個科目
 $(document).on('click','.pb-x',function(){ $(this).closest('.pb-chip').remove(); });
-$(document).on('input change','.pb-add',function(){
-  var v=$.trim(this.value), m=v.match(/^(大類|小類)：(.*)$/); if(!m) return;
-  var kind=(m[1]==='大類')?'t':'p', id=0;
-  if(kind==='t'){ var t=PLISTS.types.filter(function(x){ return x.name===m[2]; })[0]; id=t?t.id:0; }
-  else { id=parseInt(m[2],10)||0; if(!PLISTS.procs.some(function(p){ return Number(p.no)===id; })) id=0; }
-  if(!id) return;
-  var $c=$(this).closest('td').find('.pb-chips');
-  if(!$c.find('.pb-chip[data-k='+kind+'][data-id='+id+']').length) $c.append(pbChip(kind,id));
-  this.value='';
-});
-$(document).on('click','#btnPbSave',function(){
-  var rows=[]; $('#pbBody .pb-row').each(function(){ var $t=$(this), ty=[], pr=[];
-    $t.find('.pb-chip').each(function(){ var id=+$(this).data('id'); if($(this).data('k')==='t') ty.push(id); else pr.push(id); });
-    rows.push({code:$t.data('code'), types:ty, procs:pr, rest:$t.find('.pb-r').is(':checked')?1:0}); });
-  $.post(API+'?action=vch_proc_bind_save',{csrf:CSRF,rows:JSON.stringify(rows)},function(r){
-    if(!r.ok){ toast(esc(r.error||'儲存失敗'), true); return; }
-    toast(esc(r.message)); loadAcct(); $('#btnAcctCfg').click();
-  },'json').fail(function(x){ failMsg(x,'儲存失敗'); });
-});
 function prRow(x){
   var dis=CAN_ADMIN?'':' disabled', t=(x.accounts||[]).map(function(a){ return a.code+' '+a.name; }).join('\n');
   return '<tr class="pr-row"><td><input type="text" class="pr-pf" maxlength="10" value="'+esc(x.prefix||'')+'" style="width:90px;"'+dis+'></td>'
     +'<td><textarea class="pr-acc" rows="2" style="width:100%;" list="dlAcct"'+dis+'>'+esc(t)+'</textarea></td>'+(CAN_ADMIN?'<td style="text-align:center;"><input type="checkbox" class="pr-del"></td>':'')+'</tr>';
 }
 $(document).on('click','#btnPrAdd',function(){ $('#prBody').append(prRow({prefix:'',accounts:[]})); });
-$(document).on('click','#btnPrSave',function(){
-  var rules=[]; $('#prBody .pr-row').each(function(){ var $t=$(this); if($t.find('.pr-del').is(':checked')) return;
-    var accs=[]; String($t.find('.pr-acc').val()).split(/\n/).forEach(function(ln){ ln=$.trim(ln); if(!ln) return; var m=ln.match(/^(\d+)\s*(.*)$/); accs.push(m?{code:m[1],name:m[2]}:{code:ln,name:''}); });
-    rules.push({prefix:$.trim($t.find('.pr-pf').val()), accounts:accs}); });
-  $.post(API+'?action=vch_prefix_rules_save',{csrf:CSRF,rules:JSON.stringify(rules)},function(r){
-    if(!r.ok){ toast(esc(r.error||'儲存失敗'), true); return; }
-    toast(esc(r.message)); loadAcct(); $('#btnAcctCfg').click();
-  },'json').fail(function(x){ failMsg(x,'儲存失敗'); });
-});
 function catRow(c){
   var dis=CAN_ADMIN?'':' disabled';
   return '<tr data-code="'+esc(c.code)+'"><td>'+esc(c.code)+'</td><td><input type="text" class="ct-name" maxlength="60" value="'+esc(c.name)+'" '+IN+dis+'></td><td><input type="text" class="ct-note" maxlength="200" value="'+esc(c.note||'')+'" '+IN+dis+'></td><td style="text-align:center;">'+(c.n||0)+'</td>'
@@ -1057,25 +1029,61 @@ $(document).on('click','#btnAlAdd',function(){
   $('#acListBody').append(acRow({code:c,name:n}));
   $('#alNewCode,#alNewName').val('');
 });
-$('#btnAcctListSave').on('click',function(){
-  if(!CAN_ADMIN) return;
+/* ── 預設會計科目彈窗：一顆「儲存」，只送有變動的區塊（科目表→預設科目→單號對應→製程對應） ── */
+function acCollect(){
+  var cfg={}; $('.ac-code').each(function(){ var k=$(this).data('k'); cfg[k]={code:$.trim(this.value), name:$.trim($('.ac-name[data-k='+k+']').val())}; });
   var rows=[], delA=[]; $('#acListBody tr').each(function(){ var $t=$(this); if($t.find('.al-del').is(':checked')){ delA.push(String($t.find('.al-code').val())); return; } rows.push({code:$t.find('.al-code').val(), category:$t.find('.al-cat').val(), name:$.trim($t.find('.al-name').val()), summary:$.trim($t.find('.al-sum').val()), note:$.trim($t.find('.al-note').val()), parent_code:$.trim($t.find('.al-par').val()), active:$t.find('.al-on').is(':checked')?1:0}); });
   var cats=[], del=[]; $('#catBody tr').each(function(){ var $t=$(this), c=$t.data('code'); if($t.find('.ct-del').is(':checked')) del.push(String(c)); else cats.push({code:String(c), name:$.trim($t.find('.ct-name').val()), note:$.trim($t.find('.ct-note').val())}); });
-  $.post(API+'?action=vch_categories_save',{csrf:CSRF,rows:JSON.stringify(cats),del:JSON.stringify(del)},function(r0){
-    if(!r0.ok){ toast(esc(r0.error||'分類儲存失敗'), true); return; }
-    $.post(API+'?action=vch_accounts_save',{csrf:CSRF,rows:JSON.stringify(rows),del:JSON.stringify(delA)},function(r){
-      if(!r.ok){ toast(esc(r.error||'儲存失敗'), true); return; }
-      toast('已儲存科目表與科目分類'); loadAcct(); $('#btnAcctCfg').click();
-    },'json').fail(function(x){ failMsg(x,'儲存失敗'); });
-  },'json').fail(function(x){ failMsg(x,'儲存失敗'); });
+  var rules=[]; $('#prBody .pr-row').each(function(){ var $t=$(this); if($t.find('.pr-del').is(':checked')) return;
+    var accs=[]; String($t.find('.pr-acc').val()).split(/\n/).forEach(function(ln){ ln=$.trim(ln); if(!ln) return; var m=ln.match(/^(\d+)\s*(.*)$/); accs.push(m?{code:m[1],name:m[2]}:{code:ln,name:''}); });
+    rules.push({prefix:$.trim($t.find('.pr-pf').val()), accounts:accs}); });
+  var pb=[]; $('#pbBody .pb-row').each(function(){ var $t=$(this), ty=[], pr=[];
+    $t.find('.pb-chip').each(function(){ var id=+$(this).data('id'); if($(this).data('k')==='t') ty.push(id); else pr.push(id); });
+    pb.push({code:$t.data('code'), types:ty, procs:pr, rest:$t.find('.pb-r').is(':checked')?1:0}); });
+  return {cfg:cfg, list:{rows:rows,del:delA,cats:cats,catdel:del}, pr:rules, pb:pb};
+}
+var ACSNAP=null;
+function acSnapNow(){ var a=acCollect(); ACSNAP={cfg:JSON.stringify(a.cfg), list:JSON.stringify(a.list), pr:JSON.stringify(a.pr), pb:JSON.stringify(a.pb)}; }
+$('#btnAcctSaveAll').on('click',function(){
+  if(!CAN_ADMIN) return;
+  var a=acCollect(), S=ACSNAP||{}, jobs=[], $b=$(this);
+  if(JSON.stringify(a.list)!==S.list) jobs.push(function(nx){
+    $.post(API+'?action=vch_categories_save',{csrf:CSRF,rows:JSON.stringify(a.list.cats),del:JSON.stringify(a.list.catdel)},function(r0){
+      if(!r0.ok){ toast(esc(r0.error||'科目分類儲存失敗'), true); return; }
+      $.post(API+'?action=vch_accounts_save',{csrf:CSRF,rows:JSON.stringify(a.list.rows),del:JSON.stringify(a.list.del)},function(r){ if(!r.ok){ toast(esc(r.error||'科目表儲存失敗'), true); return; } nx(); },'json').fail(function(x){ failMsg(x,'科目表儲存失敗'); });
+    },'json').fail(function(x){ failMsg(x,'科目分類儲存失敗'); }); });
+  if(JSON.stringify(a.cfg)!==S.cfg) jobs.push(function(nx){ $.post(API+'?action=vch_acct_cfg_save',{csrf:CSRF,cfg:JSON.stringify(a.cfg)},function(r){ if(!r.ok){ toast(esc(r.error||'預設科目儲存失敗'), true); return; } nx(); },'json').fail(function(x){ failMsg(x,'預設科目儲存失敗'); }); });
+  if(JSON.stringify(a.pr)!==S.pr) jobs.push(function(nx){ $.post(API+'?action=vch_prefix_rules_save',{csrf:CSRF,rules:JSON.stringify(a.pr)},function(r){ if(!r.ok){ toast(esc(r.error||'單號對應科目儲存失敗'), true); return; } nx(); },'json').fail(function(x){ failMsg(x,'單號對應科目儲存失敗'); }); });
+  if(JSON.stringify(a.pb)!==S.pb) jobs.push(function(nx){ $.post(API+'?action=vch_proc_bind_save',{csrf:CSRF,rows:JSON.stringify(a.pb)},function(r){ if(!r.ok){ toast(esc(r.error||'製程對應科目儲存失敗'), true); return; } nx(); },'json').fail(function(x){ failMsg(x,'製程對應科目儲存失敗'); }); });
+  if(!jobs.length){ toast('沒有變動'); return; }
+  $b.prop('disabled',true);
+  (function run(i){ if(i>=jobs.length){ $b.prop('disabled',false); toast('已儲存（'+jobs.length+' 個區塊有變動）'); loadAcct(); $('#btnAcctCfg').click(); return; }
+    jobs[i](function(){ run(i+1); }); })(0);
+  setTimeout(function(){ $b.prop('disabled',false); },15000);
 });
-$('#btnAcctSave').on('click',function(){
-  var cfg={}; $('.ac-code').each(function(){ var k=$(this).data('k'); cfg[k]={code:$.trim(this.value), name:$.trim($('.ac-name[data-k='+k+']').val())}; });
-  $.post(API+'?action=vch_acct_cfg_save',{csrf:CSRF,cfg:JSON.stringify(cfg)},function(r){
-    if(!r.ok){ toast(esc(r.error||'儲存失敗'), true); return; }
-    toast(esc(r.message)); closeMask('mkAcct'); loadAcct();
-  },'json').fail(function(x){ failMsg(x,'儲存失敗'); });
-});/* 傳票列印（隱藏 iframe，不開新分頁） */
+/* 製程挑選：自訂清單（可打字篩選、可連續點選加入／取消） */
+var $pbPop=null, pbCur=null;
+function pbPopShow($inp){
+  pbCur=$inp; var q=$.trim($inp.val()).toLowerCase(), $td=$inp.closest('td');
+  var has=function(k,id){ return $td.find('.pb-chip[data-k='+k+'][data-id='+id+']').length>0; };
+  var T=PLISTS.types.filter(function(t){ return !q||String(t.name).toLowerCase().indexOf(q)>=0; });
+  var P=PLISTS.procs.filter(function(p){ return !q||(p.no+' '+(p.name||'')).toLowerCase().indexOf(q)>=0; });
+  var it=function(k,id,txt){ var on=has(k,id); return '<div class="pb-opt" data-k="'+k+'" data-id="'+id+'" style="padding:4px 10px;cursor:pointer;white-space:nowrap;'+(on?'background:#F7E0BD;':'')+'">'+(on?'✔ ':'　')+esc(txt)+'</div>'; };
+  var h=(T.length?'<div style="padding:3px 10px;font-weight:700;color:#8a6d45;background:#faf3e6;">製程大類</div>'+T.map(function(t){ return it('t',t.id,t.name); }).join(''):'')
+       +(P.length?'<div style="padding:3px 10px;font-weight:700;color:#8a6d45;background:#faf3e6;">製程小類</div>'+P.map(function(p){ return it('p',p.no,p.no+' '+(p.name||'')); }).join(''):'');
+  if(!h) h='<div style="padding:8px 10px;color:#8a6d45;">沒有符合的製程</div>';
+  if(!$pbPop){ $pbPop=$('<div id="pbPop" style="position:fixed;z-index:100000;max-height:260px;overflow:auto;background:#fff;border:1px solid #c9a56a;box-shadow:0 4px 14px rgba(0,0,0,.25);font-size:13px;"></div>').appendTo('body'); }
+  var r=$inp[0].getBoundingClientRect(), below=window.innerHeight-r.bottom, up=below<270 && r.top>below;
+  $pbPop.html(h).css({left:r.left,width:Math.max(r.width,320),top:up?'auto':r.bottom+2,bottom:up?(window.innerHeight-r.top+2):'auto'}).show();
+}
+$(document).on('focus input click','.pb-add',function(){ pbPopShow($(this)); });
+$(document).on('mousedown','.pb-opt',function(e){ e.preventDefault();
+  if(!pbCur) return; var k=$(this).data('k'), id=+$(this).data('id'), $c=pbCur.closest('td').find('.pb-chips'), $x=$c.find('.pb-chip[data-k='+k+'][data-id='+id+']');
+  if($x.length) $x.remove(); else $c.append(pbChip(k,id));
+  pbPopShow(pbCur); });
+$(document).on('mousedown',function(e){ if($pbPop && !$(e.target).closest('#pbPop,.pb-add').length) $pbPop.hide(); });
+$(document).on('keydown','.pb-add',function(e){ if(e.key==='Escape'||e.key==='Tab'){ if($pbPop) $pbPop.hide(); } });
+/* 傳票列印（隱藏 iframe，不開新分頁） */
 function voucherPrintHtml(r){
   var v=r.voucher, jd=0, jc=0, rows='';
   (r.lines||[]).forEach(function(l){ var D=(l.side==='D'), a=Number(l.amount)||0; if(D) jd+=a; else jc+=a;
