@@ -1321,7 +1321,8 @@ function acc_vch_clean_extra(PDO $db, array $extra): array
         if ($name === '') return [[], "追加科目第 {$n} 列：科目 {$code} 不在科目表，請先到科目表新增"];
         if (mb_strlen($name) > 40) return [[], "追加科目第 {$n} 列：科目名稱過長"];
         if ($amt <= 0) return [[], "追加科目第 {$n} 列：金額須大於 0"];
-        $side = acc_vch_side_of_code($code) ?? (in_array($e['side'] ?? '', ['D', 'C'], true) ? $e['side'] : null);
+        // 使用者在畫面選的借貸方向優先（例：進貨退出 5203000 要記貸方），沒選才依科目首碼判定
+        $side = in_array($e['side'] ?? '', ['D', 'C'], true) ? $e['side'] : acc_vch_side_of_code($code);
         if ($side === null) return [[], "追加科目第 {$n} 列：科目 {$code} 無法由編號判定借貸，請選擇借方或貸方"];
         $out[] = ['code' => $code, 'name' => $name, 'side' => $side, 'amount' => $amt, 'auto' => 0, 'tax' => !empty($e['tax']) ? 1 : 0, 'memo' => mb_substr(trim((string)($e['memo'] ?? '')), 0, 100)];
     }

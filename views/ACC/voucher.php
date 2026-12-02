@@ -810,7 +810,7 @@ $(document).on('change','.j-aamt',function(){
   var taxCode=($('#vSide').val()==='ap'?(ACFG.ap_tax||{}).code:(ACFG.ar_tax||{}).code)||'';
   if(cur && taxCode && cur.code!==taxCode){
     var nx=null; L.forEach(function(l){ if(l.ai===ai+1) nx=l; });
-    if(nx && nx.code===taxCode && nx.side===cur.side && !nx.pp && !nx.del){
+    if(nx && nx.code===taxCode && String(nx.name||'').indexOf('稅額')>=0 && nx.side===cur.side && !nx.pp && !nx.del){
       var tv=Math.round(o.amt*TAXR*100)/100;
       if(tv>0.004){ var tt=$.extend({},AOVR[nx.ai]||{}); tt.amt=tv; AOVR[nx.ai]=tt; L=autoLines(); L.forEach(function(l){ if(l.ai===ai) cur=l; }); }
     }
