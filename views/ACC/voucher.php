@@ -806,6 +806,15 @@ $(document).on('change','.j-aamt',function(){
   // 改完金額立即自動平衡：差額自動落在「應付／應收帳款」列（改的就是該列時，改落在對側金額最大的一列）
   var L=autoLines(), cur=null, d=0, c=0;
   L.forEach(function(l){ if(l.ai===ai) cur=l; });
+  // 稅額連動：改的是未稅金額列（費用／折讓／銷貨），緊接其後同方向的稅額列（1281000 等）依稅率重算
+  var taxCode=($('#vSide').val()==='ap'?(ACFG.ap_tax||{}).code:(ACFG.ar_tax||{}).code)||'';
+  if(cur && taxCode && cur.code!==taxCode){
+    var nx=null; L.forEach(function(l){ if(l.ai===ai+1) nx=l; });
+    if(nx && nx.code===taxCode && nx.side===cur.side && !nx.pp && !nx.del){
+      var tv=Math.round(o.amt*TAXR*100)/100;
+      if(tv>0.004){ var tt=$.extend({},AOVR[nx.ai]||{}); tt.amt=tv; AOVR[nx.ai]=tt; L=autoLines(); L.forEach(function(l){ if(l.ai===ai) cur=l; }); }
+    }
+  }
   JX.forEach(function(l){ if(l.side==='D') d+=l.amount; else c+=l.amount; });
   L.forEach(function(l){ if(l.del) return; if(l.side==='D') d+=l.amount; else c+=l.amount; });
   var diff=Math.round((d-c)*100)/100;
