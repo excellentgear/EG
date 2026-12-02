@@ -83,8 +83,9 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
       <div class="a-stat" id="sumStat"></div>
       <div id="sumWarn"></div>
       <div class="a-bar" style="background:#fff7e8;">
-        <button id="btnToRecon" class="btn-warm"><i class="fa fa-balance-scale"></i> 帶到對帳作業核對</button>
-        <span style="color:#8a6d45;font-size:13px;">自動開啟這家客戶、這個帳款月份的對帳底稿，把 ERP 對帳單的「本期應收合計」填入「對方紙本合計」，並把與 ERP 一致的明細自動標成「已對到」後暫存；核對無誤再按「確認正確」。建議先把單價／數量差異更新完再帶過去。</span>
+        <button id="btnToRecon" class="btn-warm" data-side="ar"><i class="fa fa-balance-scale"></i> 帶到對帳作業核對</button>
+        <button id="btnToReconAp" class="btn-warm" data-side="ap" style="display:none;"><i class="fa fa-balance-scale"></i> 帶到應付對帳核對</button>
+        <span id="reconTip" style="color:#8a6d45;font-size:13px;">自動開啟這家客戶、這個帳款月份的對帳底稿，把 ERP 對帳單的「本期應收合計」填入「對方紙本合計」，並把與 ERP 一致的明細自動標成「已對到」後暫存；核對無誤再按「確認正確」。建議先把單價／數量差異更新完再帶過去。</span>
       </div>
       <div class="a-bar" style="background:var(--a-bg2);">
         <label>狀態</label>
@@ -139,7 +140,7 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
     <b>一致</b>：不需處理。<b>單價不同</b>：料號與數量相同、單價不同，預設可勾選更新。<b>數量不同</b>：只有料號對得上，數量（與單價）都不同，請確認後再勾選。<b>網頁查無</b>：ERP 有、網頁找不到這張出貨單或料號，可勾選後按「以 ERP 為準更新」自動新增出貨明細（料號對不到主檔如「模具費」，以品名建立）。<b>ERP 沒有</b>：網頁有、ERP 對帳單沒有，只提示。<b>已鎖定</b>：已有傳票，或發票已轉出／開立，不可修改。
     <h5>退貨單</h5>對帳單裡數量／金額為負、或單號 IR 開頭的明細視為退貨，會跟網頁退貨單（依單號＋料號＋數量）核對並標「退貨」。退貨單每天由 ERP 自動同步，數量為負、單價為正，金額＝數量×單價（負數）；單價或數量有差異時可勾選後按「以 ERP 為準更新」（網頁退貨單內部數量、單價存正數，金額由系統取負）；若顯示「網頁查無」，代表同步可能漏掉那筆退貨。
     <h5>應收與應付（依單號開頭自動分流）</h5>同一份 ERP 對帳單可同時含應收與應付，系統依單號開頭自動辨識，不必分開匯入：<b>IS／IR</b>＝應收（出貨單／退貨單）；<b>J</b>＝應付，對應「製程移轉憑單」（加工費）；<b>II</b>＝應付，對應採購進貨單（以進貨單上填的 ERP 進貨單號對應）。同時是客戶也是廠商的對象，兩種帳各自處理、互不混合。
-    J 單可更新單價（數量不同時一併更新，加工費與稅額自動重算並留稽核）；II 單只更新單價，數量不同請回「申請採購」頁修改進貨；已有傳票或所屬對帳單已鎖帳的一律鎖定。J 單網頁查無時不會自動新增（移轉憑單來自 ERP 匯入）；II 單網頁查無時，勾選後按「以 ERP 為準更新」會補登成「無申請單據」的進貨單（在申請採購的單據列表，申請日欄會顯示「無單據」）。目前「帶到對帳作業核對」只處理應收部分。
+    J 單可更新單價（數量不同時一併更新，加工費與稅額自動重算並留稽核）；II 單只更新單價，數量不同請回「申請採購」頁修改進貨；已有傳票或所屬對帳單已鎖帳的一律鎖定。J 單網頁查無時不會自動新增（移轉憑單來自 ERP 匯入）；II 單網頁查無時，勾選後按「以 ERP 為準更新」會補登成「無申請單據」的進貨單（在申請採購的單據列表，申請日欄會顯示「無單據」）。「帶到對帳作業核對」兩邊都支援：應收開客戶對帳底稿；應付（只有 J／II 時）開廠商應付對帳底稿，同一份檔兩種都有時會多一顆「帶到應付對帳核對」。帶過去前會先依 ERP 更正 J／II 單價、補登網頁查無的 II 進貨單（J 單只在 BOM 能唯一綁定時新增），並把與 ERP 數量與單價一致的移轉憑單與進貨單自動勾成「已對到」。
     <h5>帶到對帳作業</h5>比對完（或更新完）按「帶到對帳作業核對」，會自動開啟該客戶、該帳款月份的對帳底稿，並把 ERP 檔的「本期應收合計」填入「對方紙本合計」，差額一目了然；核對無誤再按「確認正確」鎖帳。對帳底稿的帳款月份依客戶結帳日自動判定。
     <h5>注意</h5>更新只改出貨明細的數量與單價；若該筆還在「草稿發票」中，草稿發票的金額會同步更新。每次更新都會留下紀錄（舊值→新值）。
     <h5>權限</h5>檢閱可上傳比對（不需寫入），更新需「會計登錄」以上。
@@ -236,10 +237,17 @@ $(document).on('click','.a-mask',function(e){ if(e.target===this) $(this).remove
 $('#btnHelp').on('click',function(){ openMask('mkHelp'); });
 $.getJSON(API,{action:'meta'},function(r){ if(r.ok) CSRF=r.csrf; });
 
+/* 重新選檔就清空上一份比對結果，避免誤以為新檔已上傳比對 */
+function clearResult(){
+  TOKEN=''; ENT=[]; SEL={}; KEEP={};
+  $('#sumBox').hide(); $('#sumStat,#sumWarn,#eBody').empty(); $('#ckAll').prop('checked',false); upd();
+}
+$('#stmtFile').on('change',clearResult);
 $('#btnUpload').on('click',function(){
   var f=$('#stmtFile')[0].files[0];
   if(!f){ toast('請先選擇 ERP 對帳單檔案', true); return; }
   if(!/\.xlsx?$/i.test(f.name)){ toast('只接受 .xls 或 .xlsx 檔案', true); return; }
+  clearResult();
   var fd=new FormData(); fd.append('file',f); fd.append('csrf',CSRF);
   var $b=$(this).prop('disabled',true).html('<i class="fa fa-spinner fa-spin"></i> 比對中…');
   $.ajax({url:API+'?action=erp_stmt_upload',method:'POST',data:fd,processData:false,contentType:false,dataType:'json'})
@@ -266,7 +274,8 @@ $('#btnUpload').on('click',function(){
     if(r.declared_total!=null && Math.abs(r.declared_total-r.lines_amount)<=0.5)
       w+='<div class="info">檔案明細合計 '+nf(r.lines_amount)+' 與「本期應收合計」相符，涵蓋 '+nf(r.is_numbers)+' 張出貨單。</div>';
     $('#sumWarn').html(w);
-    $('#sumBox').show(); render();
+    ENT.forEach(function(e,i){ if(canPick(e)) SEL[i]=1; });   // 比對完自動勾選全部差異，直接按「以 ERP 為準更新」
+    $('#sumBox').show(); render(); paintReconBtns();
   }).fail(function(x){
     $b.prop('disabled',false).html('<i class="fa fa-search"></i> 上傳並比對');
     var m='比對失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){} toast(esc(m), true);
@@ -337,10 +346,26 @@ function upd(){
 }
 $('#fStatus,#fKw').on('input change',render);
 // 只更新 Qty／Unit_price，不碰任何綁定（訂單／製令／報價對應）；數量不同的可能牽動綁定分配，不自動改
+/* 這份檔有哪些帳：IS／IR＝應收、J／II＝應付。兩種都有就出現兩顆「帶到對帳」鈕，只有應付時預設鈕改帶應付 */
+function reconSides(){
+  return {ar:ENT.some(function(e){ return e.kind==='ship'||e.kind==='return'; }), ap:ENT.some(function(e){ return e.kind==='tlog'||e.kind==='purc'; })};
+}
+function paintReconBtns(){
+  var s=reconSides(), onlyAp=s.ap&&!s.ar;
+  $('#btnToRecon').data('side', onlyAp?'ap':'ar').html('<i class="fa fa-balance-scale"></i> '+(onlyAp?'帶到應付對帳核對':'帶到對帳作業核對'));
+  $('#btnToReconAp').toggle(s.ar&&s.ap);
+  $('#reconTip').text(onlyAp
+    ? '自動開啟這家廠商、這個帳款月份的應付對帳底稿（移轉憑單 J、進貨單 II），把 ERP 的合計填入「對方紙本合計」，並把與 ERP 一致的明細自動勾成「已對到」後暫存；核對無誤再按「確認正確」。'
+    : '自動開啟這家客戶、這個帳款月份的對帳底稿，把 ERP 對帳單的「本期應收合計」填入「對方紙本合計」，並把與 ERP 一致的明細自動標成「已對到」後暫存；核對無誤再按「確認正確」。建議先把單價／數量差異更新完再帶過去。'
+      +(s.ap?'　這份檔同時有應付（J／II）明細，請另按「帶到應付對帳核對」。':''));
+}
 function autoSyncPrice(done){
   var idx=[];
-  ENT.forEach(function(e,i){ if(e.kind==='ship' && e.is_id && e.status==='price' && (!e.lock||e.lock==='已鎖定')) idx.push(i); });
-  var hasNew=ENT.some(function(e){ return e.kind==='ship' && e.status==='erp_only' && e.erp_qty>0; });
+  ENT.forEach(function(e,i){
+    if(e.kind==='ship' && e.is_id && e.status==='price' && (!e.lock||e.lock==='已鎖定')) idx.push(i);
+    else if((e.kind==='tlog'||e.kind==='purc') && e.status==='price' && !e.lock && (e.tl_id||e.rcpt_id)) idx.push(i);
+  });
+  var hasNew=ENT.some(function(e){ return (e.kind==='ship'||e.kind==='tlog'||e.kind==='purc') && e.status==='erp_only' && e.erp_qty>0; });
   if(!idx.length && !hasNew){ done(0,[]); return; }
   $.post(API+'?action=erp_stmt_sync',{csrf:CSRF,token:TOKEN},function(r){
     if(!r.ok){ toast(esc(r.error||'同步單價失敗'), true); done(-1,[]); return; }
@@ -351,19 +376,20 @@ function autoSyncPrice(done){
     SEL={}; render(); done(r.updated||0, r.skipped||[], r.created||0);
   },'json').fail(function(){ toast('同步單價失敗', true); done(-1,[]); });
 }
-$('#btnToRecon').on('click',function(){
-  var $b=$(this).prop('disabled',true);
+$('#btnToRecon,#btnToReconAp').on('click',function(){
+  var side=$(this).data('side')||'ar';
+  var $b=$('#btnToRecon,#btnToReconAp').prop('disabled',true);
   var w=window.open('','_blank');   // 先在點擊當下開好分頁，免得非同步回來後被彈出視窗封鎖擋掉
   autoSyncPrice(function(n,sk,cr){
   if(n<0){ $b.prop('disabled',false); if(w) w.close(); return; }
   if(n>0||sk.length||cr) toast('已先依 ERP 同步：更正 '+n+' 筆單價'+(cr?'、自動新增 '+cr+' 筆出貨明細':'')+(sk.length?'；略過 '+sk.length+' 筆：'+sk.slice(0,3).map(esc).join('；'):'')+'（出貨單備註已註記）', false);
-  $.post(API+'?action=erp_stmt_recon_link',{token:TOKEN,keep_adj:JSON.stringify(Object.keys(KEEP).map(Number))},function(r){
+  $.post(API+'?action=erp_stmt_recon_link',{token:TOKEN,side:side,keep_adj:JSON.stringify(Object.keys(KEEP).map(Number))},function(r){
     $b.prop('disabled',false);
     if(!r.ok){ toast(esc(r.error||'無法帶入'), true); if(w) w.close(); return; }
     // 注意：此時已先開了空白分頁（成為前景分頁），本頁的 confirm() 會被瀏覽器直接抑制並回 false，所以只用提示，不再詢問
     if(r.multi_party||r.multi_month) toast('這份對帳單涵蓋'+(r.multi_party?'多個客戶名稱':'')+(r.multi_party&&r.multi_month?'、':'')+(r.multi_month?'多個帳款月份':'')
       +'，已以筆數最多的「'+esc(r.party_id)+'／'+esc(r.bm)+'」開啟', false);
-    var url='reconcile.php?side=ar&party_id='+encodeURIComponent(r.party_id)+'&bm='+encodeURIComponent(r.bm)
+    var url='reconcile.php?side='+(r.side==='ap'?'ap':'ar')+'&party_id='+encodeURIComponent(r.party_id)+'&bm='+encodeURIComponent(r.bm)
       +(r.their_total==null?'':'&their='+encodeURIComponent(r.their_total))+'&erp='+encodeURIComponent(r.token)
       +(r.date_from&&r.date_to?'&rg_from='+encodeURIComponent(r.date_from)+'&rg_to='+encodeURIComponent(r.date_to):'');
     if(w) w.location=url; else window.open(url,'_blank');
@@ -515,7 +541,7 @@ function bRender(){
     var st=r.status, t=stTxt(st), ok=!!st&&st.sheet_status!=='none';
     var diff=(ok&&r.net!=null)?(st.net-r.net):0;
     h+='<tr data-i="'+i+'"'+(r.sel?' class="sel"':'')+'><td><input type="checkbox" class="bck"'+(r.sel?' checked':'')+'></td>'
-      +'<td class="l"><b'+(r.miss?' style="color:#DD5138;"':'')+'>'+(r.party_id?'<a href="'+esc(r.link||'#')+'" target="_blank" title="另開分頁核對"'+(r.miss?' style="color:#DD5138;"':'')+'>'+esc(r.party_id)+'</a>':esc(r.customer_name||''))+'</b>'
+      +'<td class="l">'+(r.side==='ap'?'<span class="pill st-price" style="margin-right:4px;">應付</span>':'')+'<b'+(r.miss?' style="color:#DD5138;"':'')+'>'+(r.party_id?'<a href="'+esc(r.link||'#')+'" target="_blank" title="另開分頁核對"'+(r.miss?' style="color:#DD5138;"':'')+'>'+esc(r.party_id)+'</a>':esc(r.customer_name||''))+'</b>'
       +(r.miss?' <a href="customer_invoice_data.php" target="_blank" rel="noopener" title="另開分頁補客戶發票資料" style="text-decoration:none;"><button type="button" style="font-size:11px;padding:1px 6px;border:1px solid #DD5138;color:#DD5138;background:#fff;border-radius:4px;cursor:pointer;">'+({no_tax:'缺統編',bad_tax:'統編錯誤',no_full:'缺發票全名'}[r.miss]||'發票資料不完整')+'</button></a>':'')
       +'<div style="font-size:11px;color:#8a6d45;">'+esc(r.customer_id||'')+' '+esc(r.file_name)+'</div></td>'
       +'<td>'+esc(r.bm||'')+'</td>'
@@ -595,7 +621,7 @@ $('#bbPrep').on('click',function(){
   var $b=$(this).prop('disabled',true);
   seq(list,function(r,next){
     setMsg(r,'處理中…'); bRender();
-    bPost('erp_batch_prepare',{token:r.token},function(x){
+    bPost('erp_batch_prepare',{token:r.token,side:r.side||'ar'},function(x){
       r.party_id=x.party_id; r.bm=x.bm; r.link=x.link||''; r.status=x.status;
       setMsg(r,(x.already?'已鎖帳（未更動）':('單價更正 '+x.synced+'、補明細 '+x.created))+(x.multi_party||x.multi_month?'；涵蓋多客戶／多月份，已取筆數最多者':'')+((x.skipped||[]).length?'；略過 '+x.skipped.length+' 筆':''), x.skipped&&x.skipped.length);
       next();
@@ -603,10 +629,10 @@ $('#bbPrep').on('click',function(){
   },function(){ $b.prop('disabled',false); toast('已帶到對帳作業，請點客戶名稱確認各別對帳，完成後回來鎖帳',false); });
 });
 function refreshStatus(cb){
-  var pairs=BR.filter(function(r){ return r.ok&&r.party_id; }).map(function(r){ return {party_id:r.party_id,bm:r.bm}; });
+  var pairs=BR.filter(function(r){ return r.ok&&r.party_id; }).map(function(r){ return {party_id:r.party_id,bm:r.bm,side:r.side||'ar'}; });
   if(!pairs.length){ if(cb) cb(); return; }
   $.post(API+'?action=erp_batch_status',{pairs:JSON.stringify(pairs)},function(x){
-    if(x.ok) (x.rows||[]).forEach(function(s){ BR.forEach(function(r){ if(r.party_id===s.party_id&&r.bm===s.bm) r.status=s.status; }); });
+    if(x.ok) (x.rows||[]).forEach(function(s){ BR.forEach(function(r){ if(r.party_id===s.party_id&&r.bm===s.bm&&(r.side||'ar')===s.side) r.status=s.status; }); });
     bRender(); if(cb) cb();
   },'json');
 }
@@ -630,7 +656,7 @@ function stepRun(l,act,label,make,okTxt){
     }
     // 還沒建立對帳底稿就要鎖帳：先自動帶到對帳作業（依 ERP 標示已對到）再鎖
     if(act==='erp_batch_lock' && r.status && r.status.sheet_status==='none'){
-      bPost('erp_batch_prepare',{token:r.token},function(x){ r.status=x.status; r.link=x.link||r.link; go(); },
+      bPost('erp_batch_prepare',{token:r.token,side:r.side||'ar'},function(x){ r.status=x.status; r.link=x.link||r.link; go(); },
         function(m){ setMsg(r,'帶到對帳作業失敗：'+m,true); if(!firstErr) firstErr=(r.party_id||'')+'：'+m; next(); });
     } else go();
   },function(){ toast(label+'：成功 '+n+' 筆'+(firstErr?'；'+esc(firstErr):'（失敗或略過的請看「結果」欄）'),n<l.length); });
@@ -639,20 +665,23 @@ $('#bbLock').on('click',function(){
   var l=picked(); if(!l) return;
   stepRun(l,'erp_batch_lock','批次鎖帳',function(r){
     if(r.status&&r.status.sheet_status==='confirmed'){ setMsg(r,'已是鎖帳狀態'); return false; }
-    return {party_id:r.party_id,bm:r.bm};
+    return {party_id:r.party_id,bm:r.bm,side:r.side||'ar'};
   },function(){ return '已鎖帳'; });
 });
 $('#bbInv').on('click',function(){
   var l=picked(); if(!l) return;
-  var bad=l.filter(function(r){ return !r.inv_date; });
+  // 應付列的「發票」＝廠商開來的發票，沒有發票（如代購）可留空，不需日期
+  var bad=l.filter(function(r){ return !r.inv_date && !(r.side==='ap' && !String(r.inv_no||'').trim()); });
   if(bad.length){ toast('請填 '+esc(bad[0].party_id)+' 的發票日期',true); return; }
   var pre=String($('#bbInvPre').val()||'').trim();
   if(pre&&!invPre()){ toast('發票前 8 碼須為 2 英文＋6 數字',true); return; }
   var badNo=l.filter(function(r){ var n=invFull(r); return n&&!/^[A-Z]{2}\d{8}$/.test(n); });
   if(badNo.length){ toast(esc(badNo[0].party_id)+' 的發票號碼格式不正確（'+esc(invFull(badNo[0]))+'）',true); return; }
   stepRun(l,'erp_batch_invoice','批次開發票',function(r){
-    if(r.status&&r.status.invoices&&r.status.invoices.length){ setMsg(r,'已開過發票，略過'); return false; }
-    return {party_id:r.party_id,bm:r.bm,date:r.inv_date,invoice_no:invFull(r)};
+    if(r.status&&r.status.invoices&&r.status.invoices.length){ setMsg(r,r.side==='ap'?'已登錄廠商發票，略過':'已開過發票，略過'); return false; }
+    if(r.side==='ap'&&!String(r.inv_no||'').trim()){ setMsg(r,'未填廠商發票號碼，略過（沒有發票可直接轉傳票）'); return false; }
+    if(r.side==='ap'&&!(r.status&&r.status.sheet_status==='confirmed')){ setMsg(r,'請先批次鎖帳再登錄廠商發票',true); return false; }
+    return {party_id:r.party_id,bm:r.bm,side:r.side||'ar',date:r.inv_date,invoice_no:invFull(r)};
   },function(x){ return x.message||'已建立發票'; });
 });
 $('#bbVch').on('click',function(){
@@ -661,7 +690,7 @@ $('#bbVch').on('click',function(){
   if(bad.length){ toast('請填 '+esc(bad[0].party_id)+' 的傳票日期與 ERP 傳票號碼',true); return; }
   stepRun(l,'erp_batch_voucher','批次轉傳票',function(r){
     if(r.status&&r.status.vouchers&&r.status.vouchers.length){ setMsg(r,'已有傳票，略過'); return false; }
-    return {party_id:r.party_id,bm:r.bm,date:r.vch_date,voucher_no:vFull(r)};
+    return {party_id:r.party_id,bm:r.bm,side:r.side||'ar',date:r.vch_date,voucher_no:vFull(r)};
   },function(x){ return x.message||'已建立傳票'; });
 });
 })(jQuery);
