@@ -239,10 +239,27 @@ function acc_voucher_candidates(PDO $db, string $side, string $partyId, string $
             foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $taxFreeReq[(int)$r['req_id']] = ((string)$r['tax_type'] !== 'taxable');
         }
     }
+    // 應付：移轉單（J 單）的製程（process_no／製程大類），傳票自動依「加工費科目與製程對應」分類
+    $procMap = [];
+    if ($side === 'ap') {
+        $tid = [];
+        foreach ($b['lines'] as $l) if (strtoupper((string)$l['src_type']) === 'TLOG') $tid[] = (int)$l['src_id'];
+        if ($tid) {
+            $q = $db->prepare("SELECT t.transfer_id, MAX(bi.process_no) AS pno, MAX(pn.process_type_id) AS ptype, MAX(pn.ProcessName) AS pname
+                FROM bom_ing_transfer_log t
+                LEFT JOIN bom_ing bi ON bi.bom = t.bom AND bi.bom_sn = t.bom_sn
+                LEFT JOIN process_no pn ON pn.ProcessNo = bi.process_no
+                WHERE t.transfer_id IN (" . implode(',', array_fill(0, count($tid), '?')) . ") GROUP BY t.transfer_id");
+            $q->execute($tid);
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $procMap[(int)$r['transfer_id']] = $r;
+        }
+    }
     foreach ($b['lines'] as $l) {
         $k = strtoupper($l['src_type']) . '-' . (int)$l['src_id'];
         $isApa = (strtoupper((string)$l['src_type']) === 'APA');
+        $pm = (strtoupper((string)$l['src_type']) === 'TLOG') ? ($procMap[(int)$l['src_id']] ?? null) : null;
         $items[] = [
+            'proc_no' => $pm ? (int)$pm['pno'] : 0, 'proc_type' => $pm ? (int)$pm['ptype'] : 0, 'proc_name' => $pm ? (string)$pm['pname'] : '',
             'apa_tax' => $isApa ? (float)($l['apa_tax'] ?? 0) : 0,
             'tax_free' => (strtoupper((string)$l['src_type']) === 'PURC' && !empty($taxFreeReq[(int)$l['src_id']])) ? 1 : 0,
             'src_type' => $l['src_type'], 'src_id' => (int)$l['src_id'], 'src_no' => $l['doc_no'], 'src_date' => $l['doc_date'],
@@ -1126,6 +1143,81 @@ function acc_vch_prefix_rules_save(PDO $db, array $rules, string $uid, string $u
     return ['success' => true, 'message' => '已儲存單號開頭對應科目'];
 }
 
+/* ───────── 加工費科目（類別 54）依移轉單（J 單）製程自動分類 ─────────
+ * 設定存 system_settings.acc_vch_proc_bind：[{code,name,types:[製程大類id],procs:[製程代號],rest:0|1}]
+ * 判定順序：製程小類（代號）＞ 製程大類 ＞ 剩餘製程（rest，沒綁定的都算在內）；都沒有才退回單號開頭規則。
+ * 唯一實作；前端 voucher.php 的 procAcct() 要維持同一規則。 */
+function acc_vch_proc_bind(PDO $db): array
+{
+    $raw = null;
+    try {
+        $st = $db->prepare("SELECT setting_value FROM system_settings WHERE setting_key='acc_vch_proc_bind' LIMIT 1");
+        $st->execute(); $raw = $st->fetchColumn();
+    } catch (Throwable $e) {}
+    $a = ($raw === false || $raw === null) ? [] : json_decode((string)$raw, true);
+    return is_array($a) ? $a : [];
+}
+
+/** 製程大類／小類清單（設定畫面用） */
+function acc_vch_proc_lists(PDO $db): array
+{
+    $types = $db->query("SELECT process_type_id AS id, process_type AS name FROM process_type WHERE is_active=1 ORDER BY sort_order, process_type_id")->fetchAll(PDO::FETCH_ASSOC);
+    $procs = $db->query("SELECT ProcessNo AS no, ProcessName AS name, process_type_id AS type_id FROM process_no ORDER BY ProcessNo")->fetchAll(PDO::FETCH_ASSOC);
+    return ['types' => $types, 'procs' => $procs];
+}
+
+function acc_vch_proc_bind_save(PDO $db, array $list, string $uid, string $uname): array
+{
+    acc_voucher_ensure($db);
+    $lists = acc_vch_proc_lists($db);
+    $okT = array_map('intval', array_column($lists['types'], 'id')); $okP = array_map('intval', array_column($lists['procs'], 'no'));
+    $out = []; $seenCode = []; $usedT = []; $usedP = []; $rest = null;
+    foreach ($list as $r) {
+        $code = trim((string)($r['code'] ?? ''));
+        if ($code === '') continue;
+        if (isset($seenCode[$code])) return ['success' => false, 'message' => "科目 {$code} 重複設定"];
+        $seenCode[$code] = 1;
+        $q = $db->prepare("SELECT name FROM acc_account WHERE code=? LIMIT 1"); $q->execute([$code]);
+        $nm = $q->fetchColumn();
+        if ($nm === false) return ['success' => false, 'message' => "科目 {$code} 不在科目表"];
+        $types = [];
+        foreach ((array)($r['types'] ?? []) as $t) {
+            $t = (int)$t; if (!in_array($t, $okT, true)) continue;
+            if (isset($usedT[$t])) return ['success' => false, 'message' => "同一個製程大類只能對應一個科目（{$usedT[$t]} 與 {$code} 都綁了同一個大類）"];
+            $usedT[$t] = $code; $types[] = $t;
+        }
+        $procs = [];
+        foreach ((array)($r['procs'] ?? []) as $p) {
+            $p = (int)$p; if (!in_array($p, $okP, true)) continue;
+            if (isset($usedP[$p])) return ['success' => false, 'message' => "製程 {$p} 同時綁在科目 {$usedP[$p]} 與 {$code}，同一個製程只能對應一個科目"];
+            $usedP[$p] = $code; $procs[] = $p;
+        }
+        $isRest = !empty($r['rest']) ? 1 : 0;
+        if ($isRest) {
+            if ($rest !== null) return ['success' => false, 'message' => "「剩餘製程」只能設定給一個科目（{$rest} 與 {$code} 都勾了）"];
+            $rest = $code;
+        }
+        if (!$types && !$procs && !$isRest) continue;   // 什麼都沒綁就不存
+        $out[] = ['code' => $code, 'name' => (string)$nm, 'types' => $types, 'procs' => $procs, 'rest' => $isRest];
+    }
+    $db->prepare("INSERT INTO system_settings (setting_key, setting_value, updated_by_id, updated_by) VALUES ('acc_vch_proc_bind',?,?,?)
+                  ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value), updated_by_id=VALUES(updated_by_id), updated_by=VALUES(updated_by)")
+       ->execute([json_encode($out, JSON_UNESCAPED_UNICODE), (int)$uid, $uname]);
+    return ['success' => true, 'message' => '已儲存加工費科目與製程對應'];
+}
+
+/** 依移轉單製程找科目：小類＞大類＞剩餘；找不到回 null（改用單號開頭規則） */
+function acc_vch_proc_account(array $binds, $procNo, $typeId): ?array
+{
+    $procNo = (int)$procNo; $typeId = (int)$typeId; $rest = null; $byT = null;
+    foreach ($binds as $b) {
+        if ($procNo > 0 && in_array($procNo, array_map('intval', (array)$b['procs']), true)) return ['code' => $b['code'], 'name' => $b['name']];
+        if ($typeId > 0 && in_array($typeId, array_map('intval', (array)$b['types']), true)) $byT = ['code' => $b['code'], 'name' => $b['name']];
+        if (!empty($b['rest'])) $rest = ['code' => $b['code'], 'name' => $b['name']];
+    }
+    return $byT ?: $rest;
+}
+
 /** 單號 → 命中的規則（前綴不分大小寫，取最長者）；沒有回 null */
 function acc_vch_rule_for(array $rules, string $srcNo): ?array
 {
@@ -1148,6 +1240,7 @@ function acc_vch_ap_build(PDO $db, array $pick, callable $rf, array $taxFree, ar
     $cfg = acc_vch_acct_cfg($db);
     $rate = acc_tax_rate($db);
     $rules = acc_vch_prefix_rules($db);
+    $procBinds = acc_vch_proc_bind($db);
     $groups = [];
     $apaItems = [];   // 折讓單不併進發票分組：依 $apaMode 合併成一組，或每張折讓單各自一組分錄
     foreach ($pick as $k => $it) {
@@ -1179,7 +1272,9 @@ function acc_vch_ap_build(PDO $db, array $pick, callable $rf, array $taxFree, ar
             }
             $rule = acc_vch_rule_for($rules, (string)$it['src_no']);
             $gk = $rule ? (string)$rule['prefix'] : '';
-            if (!isset($grp[$gk])) $grp[$gk] = ['rule' => $rule, 'pos' => 0.0, 'neg' => 0.0];
+            $fx = (strtoupper((string)$it['src_type']) === 'TLOG') ? acc_vch_proc_account($procBinds, $it['proc_no'] ?? 0, $it['proc_type'] ?? 0) : null;
+            if ($fx) { $rule = null; $gk = 'P:' . $fx['code']; }   // 依製程綁定的加工費科目，不同科目各自一組
+            if (!isset($grp[$gk])) $grp[$gk] = ['rule' => $rule, 'fixed' => $fx, 'pos' => 0.0, 'neg' => 0.0];
             if ($v >= 0) { $grp[$gk]['pos'] += $v; $posAll += $v; } else { $grp[$gk]['neg'] += -$v; $negAll += -$v; }
             $free = array_key_exists($k, $taxFree) ? !empty($taxFree[$k]) : !empty($it['tax_free']);
             if (!$free) $tb += $v;
@@ -1191,12 +1286,13 @@ function acc_vch_ap_build(PDO $db, array $pick, callable $rf, array $taxFree, ar
         $eg = []; $sumG = 0.0;
         foreach ($grp as $gk => $g) {
             $amt = $rf(round($g['pos'], 2)) - $rf(round($g['neg'], 2));
-            if ($g['rule']) {
+            if (!empty($g['fixed'])) $acc = $g['fixed'];
+            elseif ($g['rule']) {
                 $codes = array_column($g['rule']['accounts'], 'code');
                 $ix = array_search((string)($expChoice[$gk] ?? ''), $codes, true);
                 $acc = $g['rule']['accounts'][$ix === false ? 0 : $ix];
             } else $acc = $cfg['ap_exp'];
-            $eg[] = ['code' => $acc['code'], 'name' => $acc['name'], 'amount' => $amt];
+            $eg[] =['code' => $acc['code'], 'name' => $acc['name'], 'amount' => $amt];
             $sumG += $amt;
         }
         $diff = round($net - $sumG, 2);

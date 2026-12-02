@@ -611,13 +611,21 @@ $('#vNo').on('blur change',function(){ this.value=normNo(this.value, $('#vDate')
 $('#vDate').on('input change',function(){ var $n=$('#vNo'); if(/^\d{7}$/.test($.trim($n.val()))) $n.val(normNo($n.val(), $(this).val())); vNoState(); });
 function loadAcct(cb){
   $.getJSON(API,{action:'vch_accounts'},function(r){
-    if(!r.ok) return; ACCT=r.accounts||[]; ACFG=r.cfg||{}; TAXR=Number(r.tax_rate)||0.05; ME=r.me||''; PRULES=r.prefix_rules||[]; SLOTS=r.slots||{}; COMPANY=r.company||'';
+    if(!r.ok) return; ACCT=r.accounts||[]; ACFG=r.cfg||{}; TAXR=Number(r.tax_rate)||0.05; ME=r.me||''; PRULES=r.prefix_rules||[]; PBIND=r.proc_bind||[]; SLOTS=r.slots||{}; COMPANY=r.company||'';
     $('#dlAcct').html(ACCT.map(function(a){ return '<option value="'+esc(a.code)+'">'+esc(a.name)+'</option>'; }).join(''));
     if(cb) cb(r);
   });
 }
 loadAcct();
-var PRULES=[], EXPSEL={}, TAXFREE={};
+var PRULES=[], PBIND=[], EXPSEL={}, TAXFREE={};
+/* 應付：移轉單（J單）製程 → 加工費科目（與後端 acc_vch_proc_account 同一規則：製程小類＞大類＞剩餘製程）；找不到回 null 退回單號開頭規則 */
+function procAcct(it){
+  if(String(it.src_type).toUpperCase()!=='TLOG') return null;
+  var pn=Number(it.proc_no)||0, pt=Number(it.proc_type)||0, byT=null, rest=null, hit=null;
+  PBIND.forEach(function(b){ if(!hit && pn>0 && (b.procs||[]).map(Number).indexOf(pn)>=0) hit={code:b.code,name:b.name};
+    if(pt>0 && (b.types||[]).map(Number).indexOf(pt)>=0) byT={code:b.code,name:b.name}; if(Number(b.rest)) rest={code:b.code,name:b.name}; });
+  return hit||byT||rest;
+}
 function itKey(it){ return String(it.src_type).toUpperCase()+'-'+it.src_id; }
 function isTaxFree(it){ var k=itKey(it); return TAXFREE.hasOwnProperty(k) ? !!TAXFREE[k] : !!Number(it.tax_free); }
 function taxBase(){ var s=0; Object.keys(SEL).forEach(function(i){ var it=items[i]; if(!isTaxFree(it)) s+=Number(it.amount)||0; }); return Math.round(s*100)/100; }
@@ -626,13 +634,14 @@ function expGroups(){   // 應付：依單號開頭分組 → [{key,rule,amount}
   var m=$('#jRound').val(), f=function(n){ return m==='round'?Math.round(n):(m==='floor'?Math.floor(n+1e-9):n); }, g={}, order=[];
   Object.keys(SEL).forEach(function(i){ var it=items[i], r=ruleFor(it.src_no), k=r?r.prefix:'', v=Number(it.amount)||0;
     if(String(it.src_type).toUpperCase()==='APA') return;   // 折讓單走 5204000，不分進貨科目
-    if(!g[k]){ g[k]={key:k,rule:r,pos:0,neg:0}; order.push(k); } if(v>=0) g[k].pos+=v; else g[k].neg+=-v; });
+    var fx=procAcct(it); if(fx){ r=null; k='P:'+fx.code; }
+    if(!g[k]){ g[k]={key:k,rule:r,fixed:fx||null,pos:0,neg:0}; order.push(k); } if(v>=0) g[k].pos+=v; else g[k].neg+=-v; });
   var out=order.map(function(k){ var x=g[k]; x.amount=f(Math.round(x.pos*100)/100)-f(Math.round(x.neg*100)/100); return x; });
   var diff=Math.round((selNet()-out.reduce(function(a,x){ return a+x.amount; },0))*100)/100;
   if(Math.abs(diff)>0.001 && out.length){ var mi=0; out.forEach(function(x,i){ if(Math.abs(x.amount)>Math.abs(out[mi].amount)) mi=i; }); out[mi].amount=Math.round((out[mi].amount+diff)*100)/100; }
   return out;
 }
-function expAcct(x){ if(!x.rule) return ACFG.ap_exp||{code:'',name:''}; var a=x.rule.accounts, c=EXPSEL[x.key]; return a.filter(function(y){ return y.code===c; })[0]||a[0]; }
+function expAcct(x){ if(x.fixed) return x.fixed; if(!x.rule) return ACFG.ap_exp||{code:'',name:''}; var a=x.rule.accounts, c=EXPSEL[x.key]; return a.filter(function(y){ return y.code===c; })[0]||a[0]; }
 function renderExp(){
   if($('#vSide').val()!=='ap'){ $('#jExp').hide().empty(); return; }
   if(APMODE===null) APMODE=apInvCount()>1?'split':'merge';
@@ -672,7 +681,7 @@ function apBuild(){
     var its=groups[inv], memo=(mode==='split'&&inv)?('發票 '+inv):'', g={}, go=[], posAll=0, negAll=0, tb=0, sumA=0, sumTA=0, nos=[];
     its.forEach(function(it){ var v=Number(it.amount)||0;
       if(String(it.src_type).toUpperCase()==='APA'){ sumA+=Math.abs(v); if(!isTaxFree(it)) sumTA+=Number(it.apa_tax)||0; nos.push(it.src_no); return; }   // 折讓單取消「計稅」＝不記折讓稅額
-      var r=ruleFor(it.src_no), k=r?r.prefix:''; if(!g[k]){ g[k]={key:k,rule:r,pos:0,neg:0}; go.push(k); }
+      var r=ruleFor(it.src_no), k=r?r.prefix:'', fx=procAcct(it); if(fx){ r=null; k='P:'+fx.code; } if(!g[k]){ g[k]={key:k,rule:r,fixed:fx||null,pos:0,neg:0}; go.push(k); }
       if(v>=0){ g[k].pos+=v; posAll+=v; } else { g[k].neg+=-v; negAll+=-v; }
       if(!isTaxFree(it)) tb+=v; });
     if(gi===0) tb+=exTax;
@@ -964,8 +973,36 @@ $('#btnAcctCfg').on('click',function(){
       +'<table class="a-t"><thead><tr><th style="width:110px;">單號開頭</th><th>會計科目（一行一個）</th>'+(CAN_ADMIN?'<th style="width:60px;">刪除</th>':'')+'</tr></thead><tbody id="prBody">';
     PRULES.forEach(function(x){ h+=prRow(x); });
     h+='</tbody></table>'+(CAN_ADMIN?'<div class="a-bar" style="margin-top:6px;"><button id="btnPrAdd"><i class="fa fa-plus"></i> 新增單號開頭</button><button class="go" id="btnPrSave"><i class="fa fa-check"></i> 儲存單號對應科目</button></div>':'');
+    PBIND=r.proc_bind||[]; PLISTS=r.proc_lists||{types:[],procs:[]};
+    h+=pbSection(r.all_accounts||[]);
     $('#acctBody').html(h); openMask('mkAcct');
   });
+});
+var PLISTS={types:[],procs:[]};
+/* ⑤ 加工費科目（類別 54）綁定製程大類／小類；可設一個「剩餘製程」科目，沒綁定的製程都歸它 */
+function pbSection(accts){
+  var dis=CAN_ADMIN?'':' disabled', A=accts.filter(function(a){ return String(a.category||String(a.code).substr(0,2))==='54' && Number(a.active)!==0; });
+  var h='<div style="font-weight:700;margin:14px 0 4px;">⑤ 加工費科目（類別 54）對應製程'+(CAN_ADMIN?'':'<span style="font-weight:400;color:#8a6d45;font-size:12.5px;">　僅會計管理員可修改</span>')+'</div>'
+   +'<div class="a-hint" style="margin-bottom:4px;">傳票遇到加工移轉單（J 單號）時，依該單的製程自動選借方科目：<b>製程小類</b>優先，其次<b>製程大類</b>，都沒綁的歸<b>剩餘製程</b>科目（只能設一個）；不同科目各自一列分錄。可以不綁定（不綁的科目仍可手動追加）。同一個大類／小類只能對應一個科目。</div>'
+   +'<table class="a-t" style="table-layout:fixed;width:100%;"><colgroup><col style="width:170px;"><col><col style="width:240px;"><col style="width:80px;"></colgroup><thead><tr><th>科目</th><th>製程大類（可複選）</th><th>製程小類（Ctrl 複選）</th><th>剩餘製程</th></tr></thead><tbody id="pbBody">';
+  A.forEach(function(a){ var b=(PBIND.filter(function(x){ return x.code===a.code; })[0])||{types:[],procs:[],rest:0};
+    var tm=(b.types||[]).map(Number), pm=(b.procs||[]).map(Number);
+    h+='<tr class="pb-row" data-code="'+esc(a.code)+'"><td class="l">'+esc(a.code+' '+a.name)+'</td><td style="text-align:left;">'
+      +PLISTS.types.map(function(t){ return '<label style="display:inline-block;margin:0 10px 2px 0;white-space:nowrap;cursor:pointer;"><input type="checkbox" class="pb-t" value="'+t.id+'"'+(tm.indexOf(Number(t.id))>=0?' checked':'')+dis+'> '+esc(t.name)+'</label>'; }).join('')+'</td>'
+      +'<td><select multiple class="pb-p" size="5" style="width:100%;"'+dis+'>'+PLISTS.procs.map(function(p){ return '<option value="'+p.no+'"'+(pm.indexOf(Number(p.no))>=0?' selected':'')+'>'+esc(p.no+' '+(p.name||''))+'</option>'; }).join('')+'</select></td>'
+      +'<td style="text-align:center;"><input type="checkbox" class="pb-r"'+(Number(b.rest)?' checked':'')+dis+'></td></tr>'; });
+  if(!A.length) h+='<tr><td colspan="4" style="color:#8a6d45;">科目表裡還沒有類別 54 的科目</td></tr>';
+  h+='</tbody></table>'+(CAN_ADMIN?'<div class="a-bar" style="margin-top:6px;"><button class="go" id="btnPbSave"><i class="fa fa-check"></i> 儲存製程對應科目</button></div>':'');
+  return h;
+}
+$(document).on('change','.pb-r',function(){ if(this.checked) $('.pb-r').not(this).prop('checked',false); });   // 剩餘製程只能一個科目
+$(document).on('click','#btnPbSave',function(){
+  var rows=[]; $('#pbBody .pb-row').each(function(){ var $t=$(this);
+    rows.push({code:$t.data('code'), types:$t.find('.pb-t:checked').map(function(){ return +this.value; }).get(), procs:($t.find('.pb-p').val()||[]).map(Number), rest:$t.find('.pb-r').is(':checked')?1:0}); });
+  $.post(API+'?action=vch_proc_bind_save',{csrf:CSRF,rows:JSON.stringify(rows)},function(r){
+    if(!r.ok){ toast(esc(r.error||'儲存失敗'), true); return; }
+    toast(esc(r.message)); loadAcct(); $('#btnAcctCfg').click();
+  },'json').fail(function(x){ failMsg(x,'儲存失敗'); });
 });
 function prRow(x){
   var dis=CAN_ADMIN?'':' disabled', t=(x.accounts||[]).map(function(a){ return a.code+' '+a.name; }).join('\n');
