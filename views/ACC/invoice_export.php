@@ -269,6 +269,8 @@ table.a-t tbody tr.voided{color:#b09a86;text-decoration:line-through;}
       <div class="a-bar">
         <label>帳款月份</label>
         <input type="month" id="invBmFrom"> ~ <input type="month" id="invBmTo">
+        <button id="btnInvAll" title="不限月份；只先載入第一頁，其餘依查詢結果分頁載入">所有資料</button>
+        <button id="btnInvYear">本年度</button>
         <button id="btnInvThis">本月</button>
         <button id="btnInvPrev">上月</button>
         <label>狀態</label>
@@ -627,6 +629,10 @@ $('#btnInvThis,#btnInvPrev').on('click',function(){
   var m=d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2);
   $('#invBmFrom').val(m); $('#invBmTo').val(m); ivPage=1; loadInv();
 });
+$('#btnInvYear').on('click',function(){
+  var y=new Date().getFullYear(); $('#invBmFrom').val(y+'-01'); $('#invBmTo').val(y+'-12'); ivPage=1; loadInv();
+});
+$('#btnInvAll').on('click',function(){ $('#invBmFrom,#invBmTo').val(''); ivPage=1; loadInv(); });
 $('#btnCandThis').on('click',function(){
   var d=new Date();
   $('#candBm').val(d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2));
@@ -1215,6 +1221,11 @@ $(document).on('click','#ivPgBtns button',function(){
 $('#ivPerPage').on('change',function(){ ivPerPage=parseInt(this.value,10)||20; ivPage=1; loadInv(); });
 $('#btnInvLoad').on('click',function(){ ivPage=1; loadInv(); });
 $('#invKw').on('keydown',function(e){ if(e.key==='Enter'){ e.preventDefault(); ivPage=1; loadInv(); } });
+var ivKwTimer=null, ivKwLast=$('#invKw').val();
+$('#invKw').on('input',function(){
+  clearTimeout(ivKwTimer);
+  ivKwTimer=setTimeout(function(){ var v=$('#invKw').val(); if(v===ivKwLast) return; ivKwLast=v; ivPage=1; loadInv(); },300);
+});
 $('#invStatus,#invDocType,#invOnlyOpen,#invBmFrom,#invBmTo').on('change',function(){ ivPage=1; loadInv(); });
 
 $(document).on('change','.iv-ck',function(){
