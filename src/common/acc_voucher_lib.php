@@ -332,6 +332,9 @@ function acc_vch_assign_vinv(array $items, array $vis, float $rate): array
         $rest = [];
         foreach ($items as $i => $it) if (strtoupper((string)$it['src_type']) !== 'APA' && !isset($map[$i])) $rest[] = $i;
         usort($rest, fn($a, $b) => strcmp((string)$items[$a]['src_date'], (string)$items[$b]['src_date']) ?: ((int)$items[$a]['src_id'] <=> (int)$items[$b]['src_id']));
+        // 先試「未稅金額剛好湊出每張發票」的精確分配（同價格選單據日期較早的歸前面的發票）
+        $part = acc_vch_net_partition($items, $rest, $left, $rate);
+        if ($part !== null) { foreach ($part as $i => $no) $map[$i] = $no; return $map; }
         $vi = 0; $cum = 0.0; $last = count($left) - 1;
         foreach ($rest as $i) {
             $g = $gross((float)$items[$i]['amount']);
@@ -344,6 +347,48 @@ function acc_vch_assign_vinv(array $items, array $vis, float $rate): array
         }
     }
     return $map;
+}
+
+/**
+ * 以未稅金額精確分配：把 $rest 這些明細分成幾組，每組未稅合計＝該張發票未稅金額（含稅金額÷(1+稅率) 四捨五入）。
+ * 發票依日期先後、每張盡量取單據日期較早的明細；最後一張收剩下的，合計須吻合（±1）。找不到精確解回 null。
+ */
+function acc_vch_net_partition(array $items, array $rest, array $invs, float $rate): ?array
+{
+    if (!extension_loaded('gmp') || !$rest || !$invs || count($rest) > 400) return null;
+    $amt = []; $lo = 0; $hi = 0;
+    foreach ($rest as $k => $i) { $a = (int)round((float)$items[$i]['amount']); $amt[$k] = $a; if ($a < 0) $lo += $a; else $hi += $a; }
+    if ($hi - $lo > 3000000) return null;
+    $tgt = [];
+    foreach ($invs as $v) { if ($v['amount'] === null) return null; $tgt[] = (int)round((float)$v['amount'] / (1 + $rate)); }
+    if (abs(array_sum($tgt) - array_sum($amt)) > 1) return null;
+    $out = []; $left = array_keys($rest);   // 以 $rest 的索引 k 運算
+    $m = count($invs);
+    for ($vi = 0; $vi < $m - 1; $vi++) {
+        $n = count($left);
+        $reach = array_fill(0, $n + 1, null);
+        $reach[$n] = gmp_init(1) << (0 - $lo);
+        for ($p = $n - 1; $p >= 0; $p--) {
+            $a = $amt[$left[$p]]; $r = $reach[$p + 1];
+            $reach[$p] = $a >= 0 ? ($r | ($r << $a)) : ($r | ($r >> (-$a)));
+        }
+        $t = null;
+        foreach ([0, -1, 1] as $d) { $c = $tgt[$vi] + $d; if ($c - $lo >= 0 && gmp_testbit($reach[0], $c - $lo)) { $t = $c; break; } }
+        if ($t === null) return null;
+        $pick = [];
+        for ($p = 0; $p < $n; $p++) {
+            $a = $amt[$left[$p]]; $nt = $t - $a;
+            if ($nt - $lo >= 0 && gmp_testbit($reach[$p + 1], $nt - $lo)) { $pick[$p] = true; $t = $nt; }
+        }
+        if ($t !== 0) return null;
+        $nl = [];
+        foreach ($left as $p => $k) { if (isset($pick[$p])) $out[$rest[$k]] = (string)$invs[$vi]['inv_no']; else $nl[] = $k; }
+        $left = $nl;
+    }
+    $s = 0; foreach ($left as $k) $s += $amt[$k];
+    if (abs($s - $tgt[$m - 1]) > 1) return null;
+    foreach ($left as $k) $out[$rest[$k]] = (string)$invs[$m - 1]['inv_no'];
+    return $out;
 }
 
 /** 建立傳票。$sel＝[{src_type,src_id}]；明細內容一律以當下資料庫重算，不信前端金額 */
