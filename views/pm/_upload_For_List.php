@@ -2384,6 +2384,19 @@ if ($_GET['but'] == 'transfer_log_raw') {
             foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $n) $existingNos[$n] = true;
         }
 
+        // 鎖帳保護：已確認鎖帳的對帳單／已開傳票／已開發票的移轉單，ERP 再匯入也不更動（單價、金額、日期、備註一律不碰）
+        require_once '../../src/common/acc_import_guard_lib.php';
+        $lockedNos = [];   // transfer_no => 原因
+        foreach (array_chunk(array_keys($existingNos), 500) as $chunk) {
+            $ph = implode(',', array_fill(0, count($chunk), '?'));
+            $st = $db->prepare("SELECT transfer_id, transfer_no FROM bom_ing_transfer_log WHERE transfer_no IN ($ph)");
+            $st->execute($chunk);
+            $idToNo = [];
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $idToNo[(int)$r['transfer_id']] = $r['transfer_no'];
+            foreach (acc_import_locked_ids($db, 'TLOG', array_keys($idToNo)) as $tid => $why) $lockedNos[$idToNo[$tid]] = $why;
+        }
+        $skippedLocked = 0;
+
         $insertStmt = $db->prepare("INSERT INTO `bom_ing_transfer_log`
             (`bom`, `bom_sn`, `maker_from`, `maker_to`, `sqty`, `transfer_date`, `transfer_no`, `product_id`, `transfer_qty`, `loss_qty`, `price`, `process_amount`, `tax_amount`, `paid_qty`, `invoice_date`, `invoice_ym`, `note`, `note2`, `changed_by`, `created_at`, `modified_at`)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
@@ -2415,7 +2428,9 @@ if ($_GET['but'] == 'transfer_log_raw') {
                 $userCache[$cname] = $changed_by_id;
             }
 
-            if (isset($existingNos[$row['transfer_no']])) {
+            if (isset($lockedNos[$row['transfer_no']])) {
+                $skippedLocked++;
+            } elseif (isset($existingNos[$row['transfer_no']])) {
                 $updateStmt->execute([
                     $row['sqty'], $row['transfer_date'], $row['transfer_qty'], $row['loss_qty'],
                     $row['price'], $row['price'],
@@ -2441,6 +2456,7 @@ if ($_GET['but'] == 'transfer_log_raw') {
         // 備註清理（與舊功能同邏輯，但只針對本次匯入的單號，不動其他資料）：
         // O- 開頭：拆出訂單號寫入 from_order/order_no，note 留下訂單號之後的文字
         // T--000 開頭：去掉 T--000 前綴留下說明文字
+        $allNos = array_values(array_filter($allNos, function ($n) use ($lockedNos) { return !isset($lockedNos[$n]); }));   // 鎖帳單號不再動
         foreach (array_chunk(array_unique($allNos), 500) as $chunk) {
             $ph = implode(',', array_fill(0, count($chunk), '?'));
             $stO = $db->prepare("UPDATE bom_ing_transfer_log SET
@@ -2468,6 +2484,7 @@ if ($_GET['but'] == 'transfer_log_raw') {
               . ($bmStat['no_date'] > 0 ? "（{$bmStat['no_date']} 筆無法解析日期未計算）" : "") . "。";
         if ($skippedZeroPrice > 0) $msg .= "
 其中 {$skippedZeroPrice} 列單價為 0（尚未計價）：已匯入供回廠日期判定，成本與單價顯示不採用。";
+        if ($skippedLocked > 0) $msg .= "\n🔒 鎖帳保護：{$skippedLocked} 列對應的移轉單已鎖帳（對帳單鎖帳／已開傳票／已開發票），未更動。";
         if ($skippedNoTransferNo > 0) $msg .= "\n單號空白跳過 {$skippedNoTransferNo} 列。";
         if (!empty($skippedNoBomSn)) {
             $msg .= "\n⚠️ 注意：單號 [" . implode(', ', $skippedNoBomSn) . "] 因缺少製程序號(移轉類別)未匯入。";

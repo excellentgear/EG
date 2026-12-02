@@ -94,7 +94,8 @@ function isbl_bound_among(PDO $db, array $isIds, bool $withFlag = true): array {
             UNION SELECT IS_id FROM ir_reship_map WHERE IS_id IN ($in)
             UNION SELECT is_id FROM project_shipment WHERE is_id IN ($in)
             UNION SELECT src_id FROM acc_recon_line WHERE src_type='IS' AND src_id IN ($in)
-            UNION SELECT src_id FROM acc_invoice_item WHERE src_type='IS' AND src_id IN ($in)";
+            UNION SELECT src_id FROM acc_invoice_item WHERE src_type='IS' AND src_id IN ($in)
+            UNION SELECT i.src_id FROM acc_voucher_item i JOIN acc_voucher v ON v.voucher_id=i.voucher_id WHERE v.status<>'void' AND i.src_type='IS' AND i.src_id IN ($in)";
     $out = [];
     foreach ($db->query($sql)->fetchAll(PDO::FETCH_COLUMN) as $v) $out[(int)$v] = (int)$v;
     return array_values($out);
