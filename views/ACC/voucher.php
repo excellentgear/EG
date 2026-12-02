@@ -892,6 +892,7 @@ $('#btnJAdd').on('click',function(){
   JX.push({code:code,name:name,side:sideOfCode(code)||$('#jSide').val(),amount:Math.round(amt*100)/100,memo:$.trim($('#jMemo').val())});
   $('#jCode,#jName,#jAmt,#jMemo').val(''); $('#jSide').hide(); journalRender();
 });
+$('#jCode,#jAmt,#jMemo').on('keydown',function(e){ if(e.key==='Enter'){ e.preventDefault(); e.stopPropagation(); $('#btnJAdd').trigger('click'); if(!$('#jErr').text()) $('#jCode').focus(); } });
 $(document).on('change','.jxtax',function(){ var x=JX[+$(this).data('i')]; if(x){ x.tax=this.checked?1:0; journalRender(); } });
 $(document).on('click','.j-del',function(){ JX.splice(+$(this).data('i'),1); journalRender(); });
 var CATS=[];
