@@ -410,7 +410,7 @@ table.a-t tbody tr.voided{color:#b09a86;text-decoration:line-through;}
       折扣與預收扣除依新發票重算；<b>傳票以出貨憑證為依據，不需要重開</b>（稅額若因四捨五入有差會提示）。已有收款沖帳的發票要先取消沖帳。</div>
     <div style="margin:8px 0;"><button type="button" id="rgAll">全部合成一張</button> <button type="button" id="rgEach">每筆各一張</button>
       　拆併原因：<input type="text" id="rgReason" style="width:280px;" placeholder="例：客戶要求合併開立"></div>
-    <div id="rgKeepBox" style="margin:6px 0;display:none;"><label style="cursor:pointer;"><input type="checkbox" id="rgKeep"> <b>不作廢原發票</b>：第 1 組留在原發票（原發票明細改成只剩第 1 組），第 2 組起開成新發票草稿（僅限未開立的單張發票）</label></div>
+    <div id="rgKeepBox" style="margin:6px 0;display:none;"><label style="cursor:pointer;"><input type="checkbox" id="rgKeep"> <b>不作廢原發票</b>：第 1 組留在原發票（原發票明細改成只剩第 1 組），第 2 組起開成新發票草稿（僅限單張發票；已開立者需另行更正電子發票）</label></div>
     <div id="rgBody"></div>
   </div>
   <div class="m-foot"><button data-close="mkRegroup">取消</button><button class="go" id="btnRgOk"><i class="fa fa-check"></i> <span id="rgOkTxt">作廢原發票並重開</span></button></div>

@@ -3756,8 +3756,6 @@ function acc_invoice_regroup(PDO $db, array $invoiceIds, array $groups, string $
         $tag = $v['invoice_no'] ?: '#' . $v['invoice_id'];
         if ($v['doc_type'] !== 'INVOICE') return ['success' => false, 'message' => "{$tag} 是折讓單，不能拆併"];
         if ($v['status'] === 'void') return ['success' => false, 'message' => "{$tag} 已作廢"];
-        if ($keep && !in_array($v['status'], ['draft', 'exported'], true))
-            return ['success' => false, 'message' => "{$tag} 已開立，不可直接修改；請改用作廢重開"];
         if ($v['customer_name'] !== $first['customer_name'] || $v['billing_month'] !== $first['billing_month'])
             return ['success' => false, 'message' => '拆併只能在同一客戶、同一帳款月份的發票之間進行'];
         $p = $db->prepare("SELECT COALESCE(SUM(amount),0) FROM acc_receipt_alloc WHERE invoice_id=?"); $p->execute([$v['invoice_id']]);
@@ -3829,7 +3827,7 @@ function acc_invoice_regroup(PDO $db, array $invoiceIds, array $groups, string $
             $db->commit();
             return ['success' => true, 'old' => $oldNos, 'kept' => $oid, 'invoices' => $made, 'tax_diff' => round($newTax - $oldTax, 2),
                     'message' => '原發票 ' . $oldNos[0] . ' 已保留並修改（第 1 組 ' . count($groups[0]) . ' 筆），另拆出 ' . count($made) . ' 張新發票草稿'
-                        . ($first['status'] === 'exported' ? '（原發票已轉出，若已上傳電子發票平台請重新轉出）' : '')
+                        . (in_array($first['status'], ['exported','issued'], true) ? '（原發票已' . ($first['status']==='issued'?'開立':'轉出') . '，若已上傳電子發票平台，請另行辦理更正／折讓）' : '')
                         . (abs($newTax - $oldTax) > 0.004 ? '；稅額合計與原發票差 ' . number_format($newTax - $oldTax, 2) . ' 元，請對傳票稅額' : '')];
         }
         $db->prepare("UPDATE acc_invoice SET status='void', void_reason=?, Modified_By=?, Modified_At=NOW() WHERE invoice_id IN ($ph)")
