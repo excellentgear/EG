@@ -1183,13 +1183,11 @@ function acc_vch_proc_bind_save(PDO $db, array $list, string $uid, string $uname
         $types = [];
         foreach ((array)($r['types'] ?? []) as $t) {
             $t = (int)$t; if (!in_array($t, $okT, true)) continue;
-            if (isset($usedT[$t])) return ['success' => false, 'message' => "同一個製程大類只能對應一個科目（{$usedT[$t]} 與 {$code} 都綁了同一個大類）"];
             $usedT[$t] = $code; $types[] = $t;
         }
         $procs = [];
         foreach ((array)($r['procs'] ?? []) as $p) {
             $p = (int)$p; if (!in_array($p, $okP, true)) continue;
-            if (isset($usedP[$p])) return ['success' => false, 'message' => "製程 {$p} 同時綁在科目 {$usedP[$p]} 與 {$code}，同一個製程只能對應一個科目"];
             $usedP[$p] = $code; $procs[] = $p;
         }
         $isRest = !empty($r['rest']) ? 1 : 0;
@@ -1212,7 +1210,7 @@ function acc_vch_proc_account(array $binds, $procNo, $typeId): ?array
     $procNo = (int)$procNo; $typeId = (int)$typeId; $rest = null; $byT = null;
     foreach ($binds as $b) {
         if ($procNo > 0 && in_array($procNo, array_map('intval', (array)$b['procs']), true)) return ['code' => $b['code'], 'name' => $b['name']];
-        if ($typeId > 0 && in_array($typeId, array_map('intval', (array)$b['types']), true)) $byT = ['code' => $b['code'], 'name' => $b['name']];
+        if (!$byT && $typeId > 0 && in_array($typeId, array_map('intval', (array)$b['types']), true)) $byT = ['code' => $b['code'], 'name' => $b['name']];
         if (!empty($b['rest'])) $rest = ['code' => $b['code'], 'name' => $b['name']];
     }
     return $byT ?: $rest;
