@@ -5535,6 +5535,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 } catch (Throwable $_le) {}
             }
 
+            // 廠商折讓%（沒送這個欄位＝不動；送空字串＝清除）
+            if (array_key_exists('allowance_pct', $_POST)) {
+                $apRaw = trim((string)$_POST['allowance_pct']);
+                $ap = ($apRaw === '') ? null : max(0, min(100, round((float)$apRaw, 2)));
+                $pdo->prepare("UPDATE maker_list SET allowance_pct=? WHERE maker_id_no=?")->execute([$ap, $mid]);
+            }
+
             // 同步小類映射：Delete-then-Insert（使用 varchar maker_id_no）
             $pdo->prepare("DELETE FROM maker_sub_category_mapping WHERE maker_id_no=?")->execute([$mid]);
             if (!empty($sub_cat_ids)) {
@@ -11790,6 +11797,12 @@ $mdMakerPaytermView = _mdPerm('payterm','view', true); $mdMakerPaytermEditV = _m
         </div>
     </div>
     <?php endif; ?>
+    <div class="col-md-3">
+        <div class="form-group">
+            <label>折讓 %<span style="font-size:11px;color:#999;font-weight:normal;"> 廠商折給我們的</span></label>
+            <input type="number" class="form-control" id="mf-allowance_pct" name="allowance_pct" placeholder="例：3" min="0" max="100" step="0.01">
+        </div>
+    </div>
 </div>
 <div class="row">
     <div class="col-md-6">
@@ -21523,6 +21536,7 @@ function openMakerModal(maker_id_no) {
             document.getElementById('mf-settlement_day').value   = mDay;
             document.getElementById('mf-payment_method').value   = mPay;
             document.getElementById('mf-net_days').value         = mNd;
+            document.getElementById('mf-allowance_pct').value    = (d.allowance_pct !== null && d.allowance_pct !== undefined && parseFloat(d.allowance_pct) !== 0) ? String(parseFloat(d.allowance_pct)) : '';
             onMakerSettlementModeChange(mMode);
             _applyMakerPaymentDefaultHints(mMode, mDay, mPay, mNd, d.confirmed_settlement, d.confirmed_payment);
             // 舊編號提示
@@ -21565,6 +21579,7 @@ function openMakerModal(maker_id_no) {
         document.getElementById('mf-settlement_day').value   = SYS_VENDOR_DEFAULT_SETTLEMENT_DAY  || '25';
         document.getElementById('mf-payment_method').value   = SYS_VENDOR_DEFAULT_PAYMENT_METHOD  || '匯款';
         document.getElementById('mf-net_days').value         = SYS_VENDOR_DEFAULT_NET_DAYS || '';
+        document.getElementById('mf-allowance_pct').value    = '';
         onMakerSettlementModeChange(SYS_VENDOR_DEFAULT_SETTLEMENT_MODE || 'FIXED');
         _applyMakerPaymentDefaultHints(SYS_VENDOR_DEFAULT_SETTLEMENT_MODE, SYS_VENDOR_DEFAULT_SETTLEMENT_DAY, SYS_VENDOR_DEFAULT_PAYMENT_METHOD, SYS_VENDOR_DEFAULT_NET_DAYS, 0, 0);
         // 廠商聯絡人（新增時空）

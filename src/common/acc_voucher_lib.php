@@ -146,6 +146,17 @@ function acc_voucher_locked(PDO $db, string $srcType, int $srcId): ?array
 }
 
 /** 某客戶／廠商某帳款月份可開傳票的明細（已被傳票佔用的標 locked，仍列出供查看） */
+/** 廠商主檔的折讓%（廠商折給我們的）；只用於傳票上提示是否需開立折讓單，不強制。欄位尚未建立或查不到回 0 */
+function acc_vch_vendor_allow_pct(PDO $db, string $partyId): float
+{
+    if ($partyId === '') return 0.0;
+    try {
+        $q = $db->prepare("SELECT allowance_pct FROM maker_list WHERE maker_id_no=? OR maker_id=? ORDER BY (maker_id_no=?) DESC LIMIT 1");
+        $q->execute([$partyId, $partyId, $partyId]);
+        return (float)($q->fetchColumn() ?: 0);
+    } catch (Throwable $e) { return 0.0; }
+}
+
 function acc_voucher_candidates(PDO $db, string $side, string $partyId, string $bm, string $docNo = ''): array
 {
     $side = ($side === 'ap') ? 'ap' : 'ar';
@@ -260,7 +271,8 @@ function acc_voucher_candidates(PDO $db, string $side, string $partyId, string $
         }
     }
     $dp = ($side === 'ar') ? acc_disc_pct_of(acc_customer_of_name($db, $partyId)) : 0.0;
-    return ['party_name' => $b['party_name'], 'items' => $items, 'disc_pct' => $dp];
+    return ['party_name' => $b['party_name'], 'items' => $items, 'disc_pct' => $dp,
+            'allow_pct' => ($side === 'ap') ? acc_vch_vendor_allow_pct($db, $partyId) : 0.0];
 }
 
 /** 應收：同一客戶「其他帳款月份」已開發票、尚未開傳票的明細（依發票勾選時跨月合開一張傳票用） */
@@ -645,6 +657,8 @@ function acc_voucher_get(PDO $db, int $id): ?array
     }
     $signs = json_decode((string)($v['sign_json'] ?? ''), true); if (!is_array($signs)) $signs = [];
     $v['maker_name'] = acc_vch_cname($db, $v['created_by'] ?? '');
+    $v['allow_pct'] = (($v['side'] ?? '') === 'ap') ? acc_vch_vendor_allow_pct($db, (string)($v['party_id'] ?? $v['party_name'] ?? '')) : 0;
+    if (!$v['allow_pct'] && ($v['side'] ?? '') === 'ap') $v['allow_pct'] = acc_vch_vendor_allow_pct($db, (string)($v['party_name'] ?? ''));
     $stl = acc_voucher_settled($db, $id);
     $v['settled'] = $stl['settled'] ? 1 : 0; $v['settled_reason'] = $stl['reason'];
     foreach ($signs as &$sg) if (!empty($sg['name'])) $sg['name'] = acc_vch_cname($db, $sg['name']);

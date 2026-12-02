@@ -69,12 +69,14 @@ function eg_party_ensure_schema(PDO $db): void
                             'invoice_dept'      => "VARCHAR(100) NULL COMMENT '發票收件部門'",
                             'shipping_req_none' => "TINYINT NOT NULL DEFAULT 0 COMMENT '出貨要求：1=已確認無特殊要求'"],
         'customer_contacts' => ['is_accounting' => "TINYINT NOT NULL DEFAULT 0 COMMENT '會計聯絡人'",
-                                'is_invoice_recv' => "TINYINT NOT NULL DEFAULT 0 COMMENT '發票（電子發票）收件人'"],
+                                'is_invoice_recv' => "TINYINT NOT NULL DEFAULT 0 COMMENT '發票（電子發票）收件人'",
+                                'is_recon' => "TINYINT NOT NULL DEFAULT 0 COMMENT '對帳聯絡人'"],
         'party_address' => ['addr_type_id' => "INT NULL COMMENT '地址類別（party_addr_type）'"],
         'maker_list'    => ['m_fax2' => "VARCHAR(50) NULL COMMENT '傳真2'",
                             'm_email' => "VARCHAR(255) NULL COMMENT '公司電子信箱（可多個，分號或空白分隔）'",
                             'factory_zip' => "VARCHAR(20) NULL COMMENT '工廠地址郵遞區號'",
-                            'billing_zip' => "VARCHAR(20) NULL COMMENT '帳單地址郵遞區號'"],
+                            'billing_zip' => "VARCHAR(20) NULL COMMENT '帳單地址郵遞區號'",
+                            'allowance_pct' => "DECIMAL(6,2) NULL COMMENT '廠商折讓%（廠商折給我們的；NULL/0=無）'"],
     ];
     foreach ($want as $tbl => $cols) {
         try {

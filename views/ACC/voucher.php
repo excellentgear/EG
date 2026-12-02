@@ -518,7 +518,8 @@ function loadItems(){
     DISCPCT=Number(r.disc_pct)||0; SEL={}; $('#vKw').val(''); $('#vBox').show();
     PARTY_NAME=r.party_name||''; $('#vColPid').text($('#vSide').val()==='ap'?'廠商':'料號');
     var lk=items.filter(function(i){return i.locked;}).length;
-    $('#vInfo').html('<div class="info"><b>'+esc(r.party_name)+'</b>　共 '+items.length+' 筆明細'+(lk?'，其中 '+lk+' 筆已有傳票（灰底，不可重複開立）':'')+'。</div>');
+    $('#vInfo').html('<div class="info"><b>'+esc(r.party_name)+'</b>　共 '+items.length+' 筆明細'+(lk?'，其中 '+lk+' 筆已有傳票（灰底，不可重複開立）':'')+'。</div>'
+      +(Number(r.allow_pct)>0?'<div class="warn">此廠商主檔設定有折讓 '+(Math.round(Number(r.allow_pct)*100)/100)+'%（廠商折給我們的），請確認是否需要開立折讓單（若已直接扣在單價內可不開）。</div>':''));
     renderItems();
     if(window.afterItems){ var f=window.afterItems; window.afterItems=null; f(); }
   },'json').fail(function(x){ failMsg(x,'查詢失敗'); });
@@ -1190,6 +1191,7 @@ $(document).on('click','.v-open',function(){
       +'<label>傳票日期</label><input type="date" id="evDate" value="'+esc(v.voucher_date)+'"'+(ed?'':' disabled')+'>'
       +'<label>備註</label><input type="text" id="evNote" maxlength="200" style="width:240px;" value="'+esc(v.note||'')+'"'+(ed?'':' disabled')+'></div>'
       +(void_?'<div class="warn">此傳票已作廢：'+esc(v.void_reason||'')+'</div>':'')
+      +((!void_&&Number(v.allow_pct)>0)?'<div class="warn">此廠商主檔設定有折讓 '+(Math.round(Number(v.allow_pct)*100)/100)+'%（廠商折給我們的），請確認是否需要開立折讓單（若已直接扣在單價內可不開）。</div>':'')
       +((settled&&!void_)?'<div class="warn">此傳票已沖帳（'+esc(v.settled_reason||'')+'），不可修改。</div>':'')
       +'<table class="a-t"><thead><tr><th>類型</th><th>單號</th><th>日期</th><th>料號</th><th>品名規格</th><th>數量</th><th>單價</th><th>金額</th><th>發票</th></tr></thead><tbody>';
     r.items.forEach(function(it){ h+='<tr'+(it.src_type==='IR'?' style="background:#FADADD;"':'')+'><td>'+srcLbl(it.src_type)+'</td><td>'+esc(it.src_no)+'</td><td>'+dd(it.src_date)+'</td><td class="l">'+esc(it.product_id)+'</td>'
