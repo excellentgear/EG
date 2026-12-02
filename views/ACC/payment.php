@@ -669,7 +669,7 @@ if(CAN_EDIT){
       updateTally(); return;
     }
     var h='<table class="a-t"><thead><tr><th>採購單號</th><th>標題</th><th>帳款月份</th><th>發票號碼</th>'
-        +'<th>含稅總額</th><th>已付(其他)</th><th>可沖額度</th><th>本次沖帳</th></tr></thead><tbody>';
+        +'<th>含稅總額</th><th>已付(其他)</th><th>可沖額度</th><th>本次沖帳<br>未稅</th><th>稅額</th><th>本次沖帳<br>含稅</th></tr></thead><tbody>';
     ps.forEach(function(v,i){
       var other=Number(v.paid_amt)-Number(v.this_paid);
       h+='<tr><td><b>'+esc(v.req_no)+'</b></td>'
@@ -679,12 +679,47 @@ if(CAN_EDIT){
         +'<td class="r">'+nf(v.grand_total)+'</td>'
         +'<td class="r">'+(Math.abs(other)>0.005?nf(other):'')+'</td>'
         +'<td class="r"><b>'+nf(v.available)+'</b></td>'
+        +'<td><input type="number" class="alloc-net" data-i="'+i+'" step="0.01" value="'
+          +(cur[v.req_id]!==undefined?netOf(v,cur[v.req_id]):'')+'"></td>'
+        +'<td class="r alloc-tax" data-i="'+i+'">'
+          +(cur[v.req_id]!==undefined?nf(Math.round((cur[v.req_id]-netOf(v,cur[v.req_id]))*100)/100):'')+'</td>'
         +'<td><input type="number" class="alloc-in" data-i="'+i+'" data-id="'+v.req_id+'" step="0.01" value="'
           +(cur[v.req_id]!==undefined?cur[v.req_id]:'')+'"></td></tr>';
     });
     $('#alBox').html(h+'</tbody></table>');
     updateTally();
   }
+
+  /* 含稅金額 → 未稅（依該採購單的稅率；全額＝其未稅小計，避免四捨五入差 1 元） */
+  function netOf(v,gross){
+    var gt=Number(v.grand_total)||0, sub=Number(v.subtotal)||0;
+    if(gt<=0) return gross;
+    if(Math.abs(gross-gt)<0.005) return sub;
+    return Math.round(gross*sub/gt*100)/100;
+  }
+  /* 未稅 → 含稅：輸入的未稅等於或超過這張單剩餘未稅額，就直接取可沖額度（整張沖完不留 1 元尾差） */
+  function grossOf(v,net){
+    var gt=Number(v.grand_total)||0, sub=Number(v.subtotal)||0, av=Number(v.available)||0;
+    if(sub<=0) return net;
+    var netAv=Math.round(av*sub/gt*100)/100;
+    if(net>=netAv-0.005 && net<=netAv+0.005) return av;
+    return Math.round(net*gt/sub);
+  }
+  $(document).on('input','.alloc-net',function(){
+    var i=parseInt($(this).data('i'),10), v=alData.purchases[i];
+    var $g=$('.alloc-in[data-i="'+i+'"]'), $t=$('.alloc-tax[data-i="'+i+'"]');
+    if(this.value===''){ $g.val(''); $t.text(''); updateTally(); return; }
+    var net=parseFloat(this.value)||0, gross=grossOf(v,net);
+    $g.val(gross); $t.text(nf(Math.round((gross-net)*100)/100));
+    updateTally();
+  });
+  $(document).on('input','.alloc-in',function(){
+    var i=parseInt($(this).data('i'),10), v=alData.purchases[i];
+    var $n=$('.alloc-net[data-i="'+i+'"]'), $t=$('.alloc-tax[data-i="'+i+'"]');
+    if(this.value===''){ $n.val(''); $t.text(''); return; }
+    var g=parseFloat(this.value)||0, n=netOf(v,g);
+    $n.val(n); $t.text(nf(Math.round((g-n)*100)/100));
+  });
 
   function updateTally(){
     var p=alData.payment, sum=0, over=false;
@@ -717,9 +752,10 @@ if(CAN_EDIT){
       this.value=Math.round(take*100)/100;
       left-=take;
     });
+    $('.alloc-in').trigger('input');
     updateTally();
   });
-  $('#btnAlClear').on('click',function(){ $('.alloc-in').val(''); updateTally(); });
+  $('#btnAlClear').on('click',function(){ $('.alloc-in,.alloc-net').val(''); $('.alloc-tax').text(''); updateTally(); });
 
   $('#btnAlSave').on('click',function(){
     var allocs=[];
