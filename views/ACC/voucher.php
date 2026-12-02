@@ -984,16 +984,16 @@ var PLISTS={types:[],procs:[]};
 function pbChip(kind,id){
   var n=(kind==='t'?PLISTS.types.filter(function(t){ return Number(t.id)===Number(id); })[0]:PLISTS.procs.filter(function(p){ return Number(p.no)===Number(id); })[0]);
   var nm=n?(kind==='t'?n.name:(n.no+' '+(n.name||''))):('#'+id);
-  return '<span class="pb-chip" data-k="'+kind+'" data-id="'+id+'" style="display:inline-block;margin:2px 4px 2px 0;padding:2px 4px 2px 8px;border-radius:11px;background:'+(kind==='t'?'#F0A24B':'#F7E0BD')+';color:#5a3a12;white-space:nowrap;">'+(kind==='t'?'大類 ':'小類 ')+esc(nm)+(CAN_ADMIN?' <a href="javascript:;" class="pb-x" style="color:#5a3a12;text-decoration:none;font-weight:700;padding:0 4px;">×</a>':'')+'</span>';
+  return '<span class="pb-chip" data-k="'+kind+'" data-id="'+id+'" style="display:inline-block;margin:2px 4px 2px 0;padding:2px 4px 2px 8px;border-radius:11px;background:'+(kind==='t'?'#F0A24B':'#F7E0BD')+';color:#5a3a12;white-space:normal;max-width:100%;box-sizing:border-box;word-break:break-all;">'+(kind==='t'?'大類 ':'小類 ')+esc(nm)+(CAN_ADMIN?' <a href="javascript:;" class="pb-x" style="color:#5a3a12;text-decoration:none;font-weight:700;padding:0 4px;">×</a>':'')+'</span>';
 }
 function pbSection(accts){
   var dis=CAN_ADMIN?'':' disabled', A=accts.filter(function(a){ return String(a.category||String(a.code).substr(0,2))==='54' && Number(a.active)!==0; });
   var h='<div style="font-weight:700;margin:14px 0 4px;">⑤ 加工費科目（類別 54）對應製程'+(CAN_ADMIN?'':'<span style="font-weight:400;color:#8a6d45;font-size:12.5px;">　僅會計管理員可修改</span>')+'</div>'
-   +'<div class="a-hint" style="margin-bottom:4px;">傳票遇到加工移轉單（J 單號）時，依該單的製程自動選借方科目：<b>製程小類</b>優先，其次<b>製程大類</b>，都沒綁的歸<b>剩餘製程</b>科目（只能設一個）。在「新增」欄打字篩選或直接下拉選取，已設定的項目顯示在該科目上方，點 × 移除。同一個項目可綁在多個科目（複合製程），傳票取最前面的科目；不綁定的科目仍可手動追加。</div>'
+   +'<div class="a-hint" style="margin-bottom:4px;">傳票遇到加工移轉單（J 單號）時，依該單的製程自動選借方科目：<b>製程小類</b>優先，其次<b>製程大類</b>，都沒綁的歸<b>剩餘製程</b>科目（只能設一個）。在「新增」欄打字篩選或直接下拉選取，已設定的項目顯示在該科目上方，點 × 移除。同一個項目可綁在多個科目（複合製程），傳票只帶入<b>科目編號最小</b>的那一個；不綁定的科目仍可手動追加。</div>'
 
    +'<table class="a-t" style="table-layout:fixed;width:100%;"><colgroup><col style="width:170px;"><col><col style="width:70px;"></colgroup><thead><tr><th>科目</th><th>已設定的製程（大類／小類）＋新增</th><th>剩餘製程</th></tr></thead><tbody id="pbBody">';
   A.forEach(function(a){ var b=(PBIND.filter(function(x){ return x.code===a.code; })[0])||{types:[],procs:[],rest:0};
-    h+='<tr class="pb-row" data-code="'+esc(a.code)+'"><td class="l">'+esc(a.code+' '+a.name)+'</td><td style="text-align:left;"><div class="pb-chips">'
+    h+='<tr class="pb-row" data-code="'+esc(a.code)+'"><td class="l">'+esc(a.code+' '+a.name)+'</td><td style="text-align:left;white-space:normal;overflow:hidden;"><div class="pb-chips" style="white-space:normal;word-break:break-all;max-width:100%;">'
       +(b.types||[]).map(function(i){ return pbChip('t',i); }).join('')+(b.procs||[]).map(function(i){ return pbChip('p',i); }).join('')+'</div>'
       +(CAN_ADMIN?'<input type="text" class="pb-add" placeholder="點一下選製程，或打字篩選（可連續點選多個）" autocomplete="off" style="width:100%;margin-top:3px;">':'')+'</td>'
       +'<td style="text-align:center;"><input type="checkbox" class="pb-r"'+(Number(b.rest)?' checked':'')+dis+'></td></tr>'; });

@@ -1208,6 +1208,7 @@ function acc_vch_proc_bind_save(PDO $db, array $list, string $uid, string $uname
 function acc_vch_proc_account(array $binds, $procNo, $typeId): ?array
 {
     $procNo = (int)$procNo; $typeId = (int)$typeId; $rest = null; $byT = null;
+    usort($binds, fn($a, $b) => strcmp((string)$a['code'], (string)$b['code']));   // 多個科目都符合時取科目編號最小者
     foreach ($binds as $b) {
         if ($procNo > 0 && in_array($procNo, array_map('intval', (array)$b['procs']), true)) return ['code' => $b['code'], 'name' => $b['name']];
         if (!$byT && $typeId > 0 && in_array($typeId, array_map('intval', (array)$b['types']), true)) $byT = ['code' => $b['code'], 'name' => $b['name']];
