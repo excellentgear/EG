@@ -76,6 +76,15 @@ function acc_ensure_schema(PDO $db): void
             KEY idx_item_inv (invoice_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='會計-發票明細（參照出貨/退貨憑證）'");
 
+        // 作廢發票的明細要釋放來源憑證才能重開：唯一鍵改成 (src_type,src_id,live_key)，作廢時 live_key 設 NULL（MySQL 唯一鍵允許多個 NULL），明細列仍保留供查閱
+        $hv = [];
+        foreach ($db->query("SHOW COLUMNS FROM acc_invoice_item")->fetchAll(PDO::FETCH_ASSOC) as $c) $hv[$c['Field']] = 1;
+        if (!isset($hv['live_key'])) {
+            $db->exec("ALTER TABLE acc_invoice_item ADD COLUMN live_key TINYINT NULL DEFAULT 1 COMMENT '1=有效，NULL=所屬發票已作廢（釋放唯一鍵）'");
+            $db->exec("UPDATE acc_invoice_item ii JOIN acc_invoice i ON i.invoice_id=ii.invoice_id SET ii.live_key=NULL WHERE i.status='void'");
+            $db->exec("ALTER TABLE acc_invoice_item DROP INDEX uq_item_src, ADD UNIQUE KEY uq_item_src (src_type, src_id, live_key)");
+        }
+
         // 預收發票的商品備註（可人工修改）存在 src_no，欄位由 20 放寬到 60
         try {
             $sc = $db->query("SHOW COLUMNS FROM acc_invoice_item LIKE 'src_no'")->fetch(PDO::FETCH_ASSOC);
@@ -891,7 +900,7 @@ function acc_sheet_confirm(PDO $db, int $sheetId, ?array $user): array
         return ['success' => false, 'message' => '此對帳單已經確認鎖帳（' . $s['confirmed_at'] . '）'];
     }
 
-    $sl = $db->prepare("SELECT line_id, src_type, src_id, checked, split_parent FROM acc_recon_line WHERE sheet_id=?");
+    $sl = $db->prepare("SELECT line_id, src_type, src_id, checked, split_parent, orig_qty, orig_price, adj_qty, adj_price, adj_amount FROM acc_recon_line WHERE sheet_id=?");
     $sl->execute([$sheetId]);
     $all = $sl->fetchAll(PDO::FETCH_ASSOC);
     if (!$all) return ['success' => false, 'message' => '此對帳單沒有明細，不能確認'];
@@ -956,6 +965,38 @@ function acc_sheet_confirm(PDO $db, int $sheetId, ?array $user): array
         $db->prepare("UPDATE acc_recon_sheet SET status='confirmed', confirmed_by=?, confirmed_by_name=?,
                       confirmed_at=NOW() WHERE sheet_id=?")
            ->execute([$user ? (int)$user['id'] : null, $user ? (string)$user['user_cname'] : null, $sheetId]);
+
+        // 對帳單上調整過的單價（含只改金額者反推的單價）鎖帳後回寫到原始出貨／退貨單，往後各處讀到的就是對完的價格。
+        // 拆分列（同一憑證多列）不回寫；數量不回寫（會牽動出貨量／訂單未交量）。
+        $priceFix = [];
+        $splitKeys = [];
+        foreach ($lines as $l) if (!empty($l['split_parent'])) $splitKeys[(int)$l['split_parent']] = 1;
+        foreach ($lines as $l) {
+            $t = strtoupper((string)$l['src_type']);
+            if (!in_array($t, ['IS', 'IR'], true) || (int)$l['src_id'] <= 0) continue;
+            if (!empty($l['split_parent']) || isset($splitKeys[(int)$l['line_id']])) continue;
+            $np = null;
+            if ($l['adj_price'] !== null) {
+                $np = abs((float)$l['adj_price']);
+            } elseif ($l['adj_amount'] !== null) {
+                $q = abs((float)($l['adj_qty'] !== null ? $l['adj_qty'] : $l['orig_qty']));
+                if ($q > 0) $np = round(abs((float)$l['adj_amount']) / $q, 4);
+            }
+            if ($np === null) continue;
+            $tbl = $t === 'IS' ? 'is_list' : 'ir_track';
+            $idc = $t === 'IS' ? 'IS_id' : 'IR_id';
+            $oq = $db->prepare("SELECT Unit_price FROM {$tbl} WHERE {$idc}=?");
+            $oq->execute([(int)$l['src_id']]);
+            $old = $oq->fetchColumn();
+            if ($old === false || abs((float)$old - $np) < 0.00005) continue;
+            $db->prepare("UPDATE {$tbl} SET Unit_price=? WHERE {$idc}=?")->execute([$np, (int)$l['src_id']]);
+            $priceFix[] = ['t' => $t, 'id' => (int)$l['src_id'], 'old' => (float)$old, 'new' => $np];
+        }
+        foreach ($priceFix as $pf) {
+            acc_audit($db, 'ACC_RECON', $pf['t'] === 'IS' ? 'is_list' : 'ir_track', $pf['id'],
+                      $s['party_name'] . ' ' . $s['billing_month'], ['Unit_price' => ['old' => $pf['old'], 'new' => $pf['new']]],
+                      '對帳鎖帳：調整單價回寫原始單據', $user);
+        }
 
         // 涵蓋的原始憑證標為已對完
         foreach ($lines as $l) {
@@ -2930,8 +2971,9 @@ function acc_invoice_candidates(PDO $db, string $bm, array $f = []): array
     $st->execute([$scanFrom, $scanTo]);
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
         $amt = (float)$r['Qty'] * (float)$r['Unit_price'];
-        if (abs($amt) < 0.0001) continue;
         $name = trim((string)$r['Client_name']);
+        // 原始金額 0（如單價漏填）但對帳單已調整成有金額者要保留，不然鎖帳後對不到發票
+        if (abs($amt) < 0.0001 && !is_array($confSet[$name]['IS-' . (int)$r['IS_id']] ?? null)) continue;
         if ($name === '') continue;
         $b = trim((string)$r['billing_month_override']);
         if (!preg_match('/^\d{4}-\d{2}$/', $b)) {
@@ -2968,8 +3010,8 @@ function acc_invoice_candidates(PDO $db, string $bm, array $f = []): array
         if ((int)$r['is_note'] === 1) continue;
         $r['Qty'] = abs((float)$r['Qty']); $r['Unit_price'] = abs((float)$r['Unit_price']);   // 退貨一律是扣款：數量與單價存正數，金額由呼叫端取負
         $amt = (float)$r['Qty'] * (float)$r['Unit_price'];
-        if (abs($amt) < 0.0001) continue;
         $name = trim((string)$r['Client_name']);
+        if (abs($amt) < 0.0001 && !is_array($confSet[$name]['IR-' . (int)$r['IR_id']] ?? null)) continue;
         if ($name === '') continue;
         $b = trim((string)$r['billing_month_override']);
         if (!preg_match('/^\d{4}-\d{2}$/', $b)) {
@@ -3005,9 +3047,10 @@ function acc_invoice_candidates(PDO $db, string $bm, array $f = []): array
                 $q->execute([$sid]); $r = $q->fetch(PDO::FETCH_ASSOC);
                 if (!$r) continue;
                 $amt = (float)$r['Qty'] * (float)$r['Unit_price'];
+                if (abs($amt) < 0.0001 && !is_array($confSet[$pName][$k] ?? null)) continue;
+                [$aq, $ap, $amt] = $applyAdj($pName, $k, (float)$r['Qty'], (float)$r['Unit_price'], $amt, false);
                 if (abs($amt) < 0.0001) continue;
                 $touch($pName);
-                [$aq, $ap, $amt] = $applyAdj($pName, $k, (float)$r['Qty'], (float)$r['Unit_price'], $amt, false);
                 $groups[$pName]['items'][] = ['src_type' => 'IS', 'src_id' => $sid, 'src_no' => $r['IS_number'], 'src_date' => $r['d'],
                     'product_id' => $r['Product_id'], 'spec' => $r['Specification'], 'qty' => (int)$aq,
                     'unit_price' => $ap, 'amount' => $amt];
@@ -3019,9 +3062,10 @@ function acc_invoice_candidates(PDO $db, string $bm, array $f = []): array
                 if (!$r) continue;
                 $r['Qty'] = abs((float)$r['Qty']); $r['Unit_price'] = abs((float)$r['Unit_price']);   // 退貨一律是扣款：數量與單價存正數，金額由呼叫端取負
                 $amt = (float)$r['Qty'] * (float)$r['Unit_price'];
-                if (abs($amt) < 0.0001) continue;
-                $touch($pName);
+                if (abs($amt) < 0.0001 && !is_array($confSet[$pName][$k] ?? null)) continue;
                 [$aq, $ap, $aa] = $applyAdj($pName, $k, -(float)$r['Qty'], (float)$r['Unit_price'], -$amt, true);
+                if (abs($aa) < 0.0001) continue;
+                $touch($pName);
                 $groups[$pName]['items'][] = ['src_type' => 'IR', 'src_id' => $sid, 'src_no' => $r['IR_no'], 'src_date' => $r['d'],
                     'product_id' => $r['d_id'], 'spec' => $r['Specification'], 'qty' => (int)$aq,
                     'unit_price' => $ap, 'amount' => $aa];
@@ -3678,6 +3722,7 @@ function acc_invoice_void(PDO $db, int $invoiceId, string $reason, string $userI
                             WHERE invoice_id=? AND status<>'void'");
         $st->execute([mb_substr($reason, 0, 200), $userId, $invoiceId]);
         $n = $st->rowCount();
+        if ($n) $db->prepare("UPDATE acc_invoice_item SET live_key=NULL WHERE invoice_id=?")->execute([$invoiceId]);   // 釋放來源憑證，可重新開立
         $db->commit();
         return ['success' => true, 'updated' => $n,
                 'message' => $n ? '已作廢，該發票的出貨憑證已釋放回待開立清單' : '此發票已是作廢狀態'];
@@ -3685,6 +3730,142 @@ function acc_invoice_void(PDO $db, int $invoiceId, string $reason, string $userI
         if ($db->inTransaction()) $db->rollBack();
         return ['success' => false, 'message' => '作廢失敗：' . $e->getMessage()];
     }
+}
+
+/**
+ * 發票拆併重開（一個動作、同一交易）：把一或多張同客戶同帳款月份的發票作廢，明細依 $groups 重新分成新的發票草稿。
+ * 合併＝選多張、分成 1 組；拆分＝選 1 張、分成多組。$groups 是「明細 item_id 的陣列」的陣列，必須恰好涵蓋原發票全部出貨／退貨明細一次，
+ * 金額不會多也不會少（折扣、預收扣除依新發票重算）。已有收款沖帳、預收／無單據發票不支援。
+ * 傳票以出貨憑證為依據，內容不變，不需要重開；只有稅額因各張四捨五入可能差幾元，回傳 tax_diff 供對傳票。
+ */
+function acc_invoice_regroup(PDO $db, array $invoiceIds, array $groups, string $reason, string $userId, bool $keep = false): array
+{
+    acc_ensure_schema($db);
+    if ($keep && count(array_unique(array_map('intval', $invoiceIds))) !== 1)
+        return ['success' => false, 'message' => '「保留原發票」只能對單一張發票拆分'];
+    $invoiceIds = array_values(array_unique(array_filter(array_map('intval', $invoiceIds))));
+    if (!$invoiceIds) return ['success' => false, 'message' => '請先選擇要拆併的發票'];
+    if (trim($reason) === '') return ['success' => false, 'message' => '請填寫拆併原因（會記錄在作廢的原發票上）'];
+    $ph = implode(',', array_fill(0, count($invoiceIds), '?'));
+    $q = $db->prepare("SELECT * FROM acc_invoice WHERE invoice_id IN ($ph)");
+    $q->execute($invoiceIds);
+    $invs = $q->fetchAll(PDO::FETCH_ASSOC);
+    if (count($invs) !== count($invoiceIds)) return ['success' => false, 'message' => '找不到部分發票'];
+    $first = $invs[0]; $oldTax = 0.0; $oldNos = [];
+    foreach ($invs as $v) {
+        $tag = $v['invoice_no'] ?: '#' . $v['invoice_id'];
+        if ($v['doc_type'] !== 'INVOICE') return ['success' => false, 'message' => "{$tag} 是折讓單，不能拆併"];
+        if ($v['status'] === 'void') return ['success' => false, 'message' => "{$tag} 已作廢"];
+        if ($keep && !in_array($v['status'], ['draft', 'exported'], true))
+            return ['success' => false, 'message' => "{$tag} 已開立，不可直接修改；請改用作廢重開"];
+        if ($v['customer_name'] !== $first['customer_name'] || $v['billing_month'] !== $first['billing_month'])
+            return ['success' => false, 'message' => '拆併只能在同一客戶、同一帳款月份的發票之間進行'];
+        $p = $db->prepare("SELECT COALESCE(SUM(amount),0) FROM acc_receipt_alloc WHERE invoice_id=?"); $p->execute([$v['invoice_id']]);
+        if ((float)$p->fetchColumn() > 0.005) return ['success' => false, 'message' => "{$tag} 已有收款沖帳，請先取消沖帳再拆併"];
+        $oldTax += (float)$v['tax_amount']; $oldNos[] = $tag;
+    }
+    $it = $db->prepare("SELECT * FROM acc_invoice_item WHERE invoice_id IN ($ph) ORDER BY item_id");
+    $it->execute($invoiceIds);
+    $real = [];
+    foreach ($it->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        if (in_array($r['src_type'], ['DISC', 'PRP'], true)) continue;   // 折扣／預收扣除是依發票重算的，不屬於可分配的明細
+        if (!in_array($r['src_type'], ['IS', 'IR'], true)) return ['success' => false, 'message' => '含預收或無單據明細的發票不支援拆併'];
+        $real[(int)$r['item_id']] = $r;
+    }
+    $seen = [];
+    foreach ($groups as $g) foreach ((array)$g as $iid) {
+        $iid = (int)$iid;
+        if (!isset($real[$iid])) return ['success' => false, 'message' => '分組中含有不屬於這些發票的明細'];
+        if (isset($seen[$iid])) return ['success' => false, 'message' => '同一筆明細被分到兩張發票'];
+        $seen[$iid] = 1;
+    }
+    if (count($seen) !== count($real)) return ['success' => false, 'message' => '有 ' . (count($real) - count($seen)) . ' 筆明細沒有分到任何發票（必須全部分配，金額才不會對掉）'];
+    $groups = array_values(array_filter($groups, fn($g) => !empty($g)));
+    if (!$groups) return ['success' => false, 'message' => '沒有任何分組'];
+    if (count($groups) === count($invs) && count($groups) === 1 && count($real) === count($groups[0]) && count($invs) === 1)
+        return ['success' => false, 'message' => '分組結果與原發票相同，不需要拆併'];
+    foreach ($groups as $g) {
+        $sum = 0.0; foreach ($g as $iid) $sum += (float)$real[(int)$iid]['amount'];
+        if ($sum <= 0) return ['success' => false, 'message' => '有一組金額合計不是正數（' . round($sum) . '），退貨明細不可單獨開成發票，請與出貨明細放在同一組'];
+    }
+    if ($keep && count($groups) < 2) return ['success' => false, 'message' => '至少要分成 2 組才需要拆分（第 1 組留在原發票）'];
+    try {
+        $db->beginTransaction();
+        $made = []; $newTax = 0.0;
+        $mark = '拆併自 ' . implode('、', $oldNos);
+        if ($keep) {
+            // 保留原發票：第 1 組留在原發票，其餘組搬到新草稿；憑證（live_key）不釋放、不作廢
+            $oid = (int)$first['invoice_id'];
+            $keepIds = array_flip(array_map('intval', $groups[0]));
+            $mvIt = $db->prepare("UPDATE acc_invoice_item SET invoice_id=? WHERE item_id=? AND invoice_id=?");
+            $insInv = $db->prepare("INSERT INTO acc_invoice
+                (doc_type, customer_id, customer_name, customer_full, tax_id, billing_month, tax_type, tax_rate,
+                 sales_amount, tax_amount, total_amount, status, discount_pct, note, Created_By)
+                VALUES ('INVOICE',?,?,?,?,?,?,?,0,0,0,'draft',?,?,?)");
+            $db->prepare("DELETE FROM acc_prepay_deduct WHERE invoice_id=?")->execute([$oid]);
+            $nm = '由 ' . $oldNos[0] . ' 拆出';
+            foreach (array_slice($groups, 1) as $g) {
+                $insInv->execute([$first['customer_id'], $first['customer_name'], $first['customer_full'], $first['tax_id'],
+                                  $first['billing_month'], $first['tax_type'], $first['tax_rate'],
+                                  (float)$first['discount_pct'], mb_substr($nm, 0, 250), $userId]);
+                $nid = (int)$db->lastInsertId(); $its = [];
+                foreach ($g as $iid) {
+                    $r = $real[(int)$iid];
+                    $mvIt->execute([$nid, (int)$iid, $oid]);
+                    $its[] = ['src_type' => $r['src_type'], 'src_id' => (int)$r['src_id'], 'amount' => $r['amount']];
+                }
+                acc_prepay_deduct_apply($db, $nid, $its);
+                $rc = acc_inv_recalc($db, $nid);
+                $newTax += $rc['tax'];
+                $made[] = ['invoice_id' => $nid, 'item_cnt' => count($g), 'net' => $rc['net'], 'tax' => $rc['tax'], 'total' => $rc['net'] + $rc['tax']];
+            }
+            $its = [];
+            foreach ($groups[0] as $iid) { $r = $real[(int)$iid]; $its[] = ['src_type' => $r['src_type'], 'src_id' => (int)$r['src_id'], 'amount' => $r['amount']]; }
+            acc_prepay_deduct_apply($db, $oid, $its);
+            $rc = acc_inv_recalc($db, $oid);
+            $newTax += $rc['tax'];
+            $db->prepare("UPDATE acc_invoice SET note=CONCAT(COALESCE(note,''),?), Modified_By=?, Modified_At=NOW() WHERE invoice_id=?")
+               ->execute([mb_substr('（已拆分：' . $reason . '）', 0, 120), $userId, $oid]);
+            $db->commit();
+            return ['success' => true, 'old' => $oldNos, 'kept' => $oid, 'invoices' => $made, 'tax_diff' => round($newTax - $oldTax, 2),
+                    'message' => '原發票 ' . $oldNos[0] . ' 已保留並修改（第 1 組 ' . count($groups[0]) . ' 筆），另拆出 ' . count($made) . ' 張新發票草稿'
+                        . ($first['status'] === 'exported' ? '（原發票已轉出，若已上傳電子發票平台請重新轉出）' : '')
+                        . (abs($newTax - $oldTax) > 0.004 ? '；稅額合計與原發票差 ' . number_format($newTax - $oldTax, 2) . ' 元，請對傳票稅額' : '')];
+        }
+        $db->prepare("UPDATE acc_invoice SET status='void', void_reason=?, Modified_By=?, Modified_At=NOW() WHERE invoice_id IN ($ph)")
+           ->execute(array_merge([mb_substr('拆併重開：' . $reason, 0, 200), $userId], $invoiceIds));
+        $db->prepare("UPDATE acc_invoice_item SET live_key=NULL WHERE invoice_id IN ($ph)")->execute($invoiceIds);
+        $insInv = $db->prepare("INSERT INTO acc_invoice
+            (doc_type, customer_id, customer_name, customer_full, tax_id, billing_month, tax_type, tax_rate,
+             sales_amount, tax_amount, total_amount, status, discount_pct, note, Created_By)
+            VALUES ('INVOICE',?,?,?,?,?,?,?,0,0,0,'draft',?,?,?)");
+        $insItem = $db->prepare("INSERT INTO acc_invoice_item
+            (invoice_id, src_type, src_id, src_no, src_date, product_id, spec, qty, unit_price, amount) VALUES (?,?,?,?,?,?,?,?,?,?)");
+        foreach ($groups as $g) {
+            $insInv->execute([$first['customer_id'], $first['customer_name'], $first['customer_full'], $first['tax_id'],
+                              $first['billing_month'], $first['tax_type'], $first['tax_rate'],
+                              (float)$first['discount_pct'], mb_substr($mark, 0, 250), $userId]);
+            $nid = (int)$db->lastInsertId();
+            $its = [];
+            foreach ($g as $iid) {
+                $r = $real[(int)$iid]; $its[] = ['src_type' => $r['src_type'], 'src_id' => (int)$r['src_id'], 'amount' => $r['amount']];
+                $insItem->execute([$nid, $r['src_type'], $r['src_id'], $r['src_no'], $r['src_date'], $r['product_id'], $r['spec'], $r['qty'], $r['unit_price'], $r['amount']]);
+            }
+            acc_prepay_deduct_apply($db, $nid, $its);
+            $rc = acc_inv_recalc($db, $nid);
+            $newTax += $rc['tax'];
+            $made[] = ['invoice_id' => $nid, 'item_cnt' => count($g), 'net' => $rc['net'], 'tax' => $rc['tax'], 'total' => $rc['net'] + $rc['tax']];
+        }
+        $db->commit();
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) $db->rollBack();
+        return ['success' => false, 'message' => '拆併失敗：' . $e->getMessage()];
+    }
+    $issued = array_filter($invs, fn($v) => $v['status'] === 'issued');
+    return ['success' => true, 'old' => $oldNos, 'invoices' => $made, 'tax_diff' => round($newTax - $oldTax, 2),
+            'message' => '已作廢 ' . count($invs) . ' 張原發票，產生 ' . count($made) . ' 張新發票草稿'
+                . ($issued ? '（原發票已開立，若已上傳電子發票平台，請另行辦理作廢／折讓）' : '')
+                . (abs($newTax - $oldTax) > 0.004 ? '；稅額合計與原發票差 ' . number_format($newTax - $oldTax, 2) . ' 元，請對傳票稅額' : '')];
 }
 
 /**

@@ -599,7 +599,7 @@ case 'inv_regroup': {
     $ids = json_decode($_POST['ids'] ?? '[]', true);
     $grp = json_decode($_POST['groups'] ?? '[]', true);
     if (!is_array($ids) || !is_array($grp)) acc_err('參數格式錯誤');
-    $r = acc_invoice_regroup($db, $ids, $grp, acc_u8(trim((string)($_POST['reason'] ?? ''))), (string)$uid);
+    $r = acc_invoice_regroup($db, $ids, $grp, acc_u8(trim((string)($_POST['reason'] ?? ''))), (string)$uid, !empty($_POST['keep']));
     if (!$r['success']) acc_err($r['message']);
     acc_out($r);
 }
@@ -1745,6 +1745,13 @@ case 'payment_list': {
     ]);
     acc_pv_attach($db, $pl['rows']);
     acc_out($pl);
+}
+
+/* 全部廠商未付款的應付（發票金額＋傳票金額），可勾選同廠商登錄付款 */
+case 'ap_unpaid': {
+    require_once $document_root . '/EGsystem/src/common/acc_payment_voucher_lib.php';
+    $s = $_POST ?: $_GET;
+    acc_out(['rows' => acc_ap_unpaid_overview($db, acc_u8(trim((string)($s['vendor_id'] ?? ''))))]);
 }
 
 /* 某廠商還沒付完的採購單（挑要沖哪幾張用） */
