@@ -272,7 +272,8 @@ function acc_voucher_candidates(PDO $db, string $side, string $partyId, string $
     }
     $dp = ($side === 'ar') ? acc_disc_pct_of(acc_customer_of_name($db, $partyId)) : 0.0;
     return ['party_name' => $b['party_name'], 'items' => $items, 'disc_pct' => $dp,
-            'allow_pct' => ($side === 'ap') ? acc_vch_vendor_allow_pct($db, $partyId) : 0.0];
+            'allow_pct' => ($side === 'ap') ? acc_vch_vendor_allow_pct($db, $partyId) : 0.0,
+            'vinv_gross' => ($side === 'ap') ? (object)acc_vch_vinv_gross($db, $partyId, $bm) : (object)[]];
 }
 
 /** 應收：同一客戶「其他帳款月份」已開發票、尚未開傳票的明細（依發票勾選時跨月合開一張傳票用） */
@@ -347,6 +348,16 @@ function acc_vch_assign_vinv(array $items, array $vis, float $rate): array
         }
     }
     return $map;
+}
+
+/** 已確認對帳單登錄的廠商發票（含稅金額都有填才算）：[發票號碼 => 含稅金額]；沒有或不完整回空陣列 */
+function acc_vch_vinv_gross(PDO $db, string $partyId, string $bm): array
+{
+    $cs = acc_sheet_get($db, 'ap', $partyId, $bm);
+    if (!$cs || ($cs['status'] ?? '') !== 'confirmed') return [];
+    $out = [];
+    foreach (($cs['vendor_invs'] ?? []) as $v) { if ($v['amount'] === null) return []; $out[strtoupper((string)$v['inv_no'])] = (float)$v['amount']; }
+    return count($out) > 1 ? $out : [];
 }
 
 /**
@@ -532,7 +543,7 @@ function acc_voucher_create(PDO $db, string $side, string $partyId, string $bm, 
     $exNet = 0.0;
     if ($side === 'ap') foreach ($extraLines as $xl) $exNet += $xl['side'] === 'D' ? $xl['amount'] : -$xl['amount'];
     if ($side === 'ap') {
-        $autoLines = acc_vch_ap_build($db, $pick, $rf, $taxFree, $extraLines, $expChoice, $apMode);
+        $autoLines = acc_vch_ap_build($db, $pick, $rf, $taxFree, $extraLines, $expChoice, $apMode, acc_vch_vinv_gross($db, $partyId, $bm));
         acc_vch_account_upsert($db, '5204000', '進貨折讓');
     } else
     $autoLines = acc_vch_auto_lines($db, $side, $total, ['ship' => $shipT, 'ret' => $retT, 'disc' => $discAmt, 'disc_pct' => $discPct, 'groups' => $invGroups, 'tax_base' => $taxBase, 'extra_net' => round($exNet, 2)], $expGroups);
@@ -1111,7 +1122,7 @@ function acc_vch_rule_for(array $rules, string $srcNo): ?array
  * 折讓單（APA）：借貸對調——貸「進貨折讓」5204000、貸「進項稅額」1281000（折讓單自己的稅額），並從應付帳款扣除。
  * 前端 voucher.php 的 apBuild() 要維持同一規則（列順序相同，手改科目才對得上）。
  */
-function acc_vch_ap_build(PDO $db, array $pick, callable $rf, array $taxFree, array $extraLines, array $expChoice, string $mode): array
+function acc_vch_ap_build(PDO $db, array $pick, callable $rf, array $taxFree, array $extraLines, array $expChoice, string $mode, array $vinvGross = []): array
 {
     $cfg = acc_vch_acct_cfg($db);
     $rate = acc_tax_rate($db);
@@ -1122,6 +1133,13 @@ function acc_vch_ap_build(PDO $db, array $pick, callable $rf, array $taxFree, ar
         $groups[$inv][$k] = $it;
     }
     if (count($groups) > 1 && isset($groups[''])) { $e = $groups['']; unset($groups['']); $groups[''] = $e; }   // 沒有發票號碼的放最後
+    // 對帳單登錄的發票金額：每張發票都在本次勾選內時，分錄直接依發票未稅金額／稅額，不依明細歸屬（歸屬猜錯也不影響分錄）
+    $useVinv = false;
+    if ($mode === 'split' && $vinvGross) {
+        $useVinv = true;
+        foreach ($vinvGross as $vn => $gv) if (!isset($groups[$vn])) { $useVinv = false; break; }
+        foreach ($groups as $gk0 => $its0) { if ($gk0 === '' || !isset($vinvGross[$gk0])) { $useVinv = false; break; } foreach ($its0 as $i0) if (strtoupper((string)$i0['src_type']) === 'APA') $useVinv = false; }
+    }
     $exNet = 0.0; $exTax = 0.0;
     foreach ($extraLines as $xl) { $v = $xl['side'] === 'D' ? $xl['amount'] : -$xl['amount']; $exNet += $v; if (!empty($xl['tax'])) $exTax += $v; }
     $L = []; $first = true; $payTot = 0.0;
@@ -1140,6 +1158,8 @@ function acc_vch_ap_build(PDO $db, array $pick, callable $rf, array $taxFree, ar
         }
         if ($first) $tb += $exTax;
         $net = $rf(round($posAll, 2)) - $rf(round($negAll, 2));
+        $vTax = null;
+        if ($useVinv) { $gv = (float)$vinvGross[$inv]; $net = (float)round($gv / (1 + $rate)); $vTax = round($gv - $net, 2); }
         $eg = []; $sumG = 0.0;
         foreach ($grp as $gk => $g) {
             $amt = $rf(round($g['pos'], 2)) - $rf(round($g['neg'], 2));
@@ -1159,7 +1179,7 @@ function acc_vch_ap_build(PDO $db, array $pick, callable $rf, array $taxFree, ar
         $by = [];
         foreach ($eg as $g) { if (!isset($by[$g['code']])) $by[$g['code']] = ['name' => $g['name'], 'amt' => 0.0]; $by[$g['code']]['amt'] += (float)$g['amount']; }
         $neg = $net < 0; $abs = abs($net);
-        $tax = round(max(0.0, $neg ? -$tb : $tb) * $rate);
+        $tax = $vTax !== null ? $vTax : round(max(0.0, $neg ? -$tb : $tb) * $rate);
         foreach ($by as $code => $g) $L[] = ['code' => $code, 'name' => $g['name'], 'side' => $g['amt'] < 0 ? 'C' : 'D', 'amount' => round(abs($g['amt']), 2), 'auto' => 1, 'memo' => $memo];
         $L[] = ['code' => '5204000', 'name' => '進貨折讓', 'side' => 'C', 'amount' => round($sumA, 2), 'auto' => 1, 'memo' => mb_substr(implode('、', $nos), 0, 100)];
         $L[] = ['code' => $cfg['ap_tax']['code'], 'name' => $cfg['ap_tax']['name'], 'side' => $neg ? 'C' : 'D', 'amount' => (float)$tax, 'auto' => 1, 'memo' => $memo];

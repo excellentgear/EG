@@ -250,7 +250,7 @@ $(document).ready(function () { $('#sidebar-menu').css('visibility', 'visible');
 (function ($) {
 'use strict';
 var API='../../src/store/Acc_API.php', CSRF='', CAN_EDIT=<?= $perms['canEdit']?'true':'false' ?>, CAN_ADMIN=<?= $perms['canAdmin']?'true':'false' ?>;
-var items=[], SEL={}, lPage=1, PARTY_NAME='', DISCPCT=0;   // DISCPCT：此客戶的折扣%（主檔「接受扣%」）
+var items=[], SEL={}, lPage=1, PARTY_NAME='', DISCPCT=0, VINVG={};   // DISCPCT：此客戶的折扣%（主檔「接受扣%」）
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
 function nf(n){ return Math.round(Number(n)||0).toLocaleString('en-US'); }
 function np(n){ return String(parseFloat(Number(n||0).toFixed(4))); }
@@ -515,7 +515,7 @@ function loadItems(){
   $.post(API+'?action=vch_candidates',{side:$('#vSide').val(),party_id:pid,bm:$('#vBm').val(),doc_no:DOCNO},function(r){
     if(!r.ok){ toast(esc(r.error||'查詢失敗'), true); return; }
     items=r.items||[]; if(DOCNO) items=items.filter(function(i){ return !i.invoiced; });   // 單號模式：只列這張單尚未開發票的明細
-    DISCPCT=Number(r.disc_pct)||0; SEL={}; $('#vKw').val(''); $('#vBox').show();
+    DISCPCT=Number(r.disc_pct)||0; VINVG=r.vinv_gross||{}; SEL={}; $('#vKw').val(''); $('#vBox').show();
     PARTY_NAME=r.party_name||''; $('#vColPid').text($('#vSide').val()==='ap'?'廠商':'料號');
     var lk=items.filter(function(i){return i.locked;}).length;
     $('#vInfo').html('<div class="info"><b>'+esc(r.party_name)+'</b>　共 '+items.length+' 筆明細'+(lk?'，其中 '+lk+' 筆已有傳票（灰底，不可重複開立）':'')+'。</div>'
@@ -660,6 +660,9 @@ function apBuild(){
   var groups={}, order=[], payTot=0;
   Object.keys(SEL).forEach(function(i){ var it=items[i], inv=(mode==='split')?$.trim(it.invoice_no||'').toUpperCase():''; if(!groups[inv]){ groups[inv]=[]; order.push(inv); } groups[inv].push(it); });
   if(order.length>1 && order.indexOf('')>=0) order=order.filter(function(x){ return x!==''; }).concat(['']);
+  // 對帳單登錄的發票金額（每張都在本次勾選內）：分錄直接依發票未稅／稅額，不依明細歸屬（與後端同一規則）
+  var useV=false, vk=Object.keys(VINVG||{});
+  if(mode==='split' && vk.length>1){ useV=vk.every(function(n){ return order.indexOf(n)>=0; }) && order.every(function(n){ return n!=='' && VINVG[n]!==undefined && groups[n].every(function(it){ return String(it.src_type).toUpperCase()!=='APA'; }); }); }
   var exNet=0, exTax=0; JX.forEach(function(x){ var v=x.side==='D'?x.amount:-x.amount; exNet+=v; if(x.tax) exTax+=v; });
   order.forEach(function(inv,gi){
     var its=groups[inv], memo=(mode==='split'&&inv)?('發票 '+inv):'', g={}, go=[], posAll=0, negAll=0, tb=0, sumA=0, sumTA=0, nos=[];
@@ -669,12 +672,13 @@ function apBuild(){
       if(v>=0){ g[k].pos+=v; posAll+=v; } else { g[k].neg+=-v; negAll+=-v; }
       if(!isTaxFree(it)) tb+=v; });
     if(gi===0) tb+=exTax;
-    var net=f(Math.round(posAll*100)/100)-f(Math.round(negAll*100)/100), eg=[], sumG=0;
+    var net=f(Math.round(posAll*100)/100)-f(Math.round(negAll*100)/100), eg=[], sumG=0, vTax=null;
+    if(useV){ var gv=Number(VINVG[inv]); net=Math.round(gv/(1+rate)); vTax=Math.round((gv-net)*100)/100; }
     go.forEach(function(k){ var x=g[k]; x.amount=f(Math.round(x.pos*100)/100)-f(Math.round(x.neg*100)/100); eg.push(x); sumG+=x.amount; });
     var diff=Math.round((net-sumG)*100)/100;
     if(Math.abs(diff)>0.001 && eg.length){ var mi=0; eg.forEach(function(x,i){ if(Math.abs(x.amount)>Math.abs(eg[mi].amount)) mi=i; }); eg[mi].amount=Math.round((eg[mi].amount+diff)*100)/100; }
     var by={}, ord=[]; eg.forEach(function(x){ var a=expAcct(x); if(!by[a.code]){ by[a.code]={name:a.name,amt:0}; ord.push(a.code); } by[a.code].amt+=x.amount; });
-    var neg=net<0, abs=Math.abs(net), tax=Math.round(Math.max(0,neg?-tb:tb)*rate), A=function(k){ return ACFG[k]||{code:'',name:''}; };
+    var neg=net<0, abs=Math.abs(net), tax=(vTax!==null)?vTax:Math.round(Math.max(0,neg?-tb:tb)*rate), A=function(k){ return ACFG[k]||{code:'',name:''}; };
     ord.forEach(function(c){ L.push({code:c,name:by[c].name,side:by[c].amt<0?'C':'D',amount:Math.round(Math.abs(by[c].amt)*100)/100,memo:memo}); });
     L.push({code:'5204000',name:'進貨折讓',side:'C',amount:Math.round(sumA*100)/100,memo:nos.join('、').slice(0,100)});
     L.push({code:A('ap_tax').code,name:A('ap_tax').name,side:neg?'C':'D',amount:tax,memo:memo});
