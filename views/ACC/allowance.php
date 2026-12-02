@@ -143,6 +143,11 @@ table.a-t tr.picked{background:#FCEBD2 !important;}
 .a-noperm{border:1.5px solid var(--a-line);background:var(--a-bg);border-radius:8px;padding:26px;color:var(--a-ink);}
 .a-hint{font-size:11.5px;color:var(--a-ink2);margin-top:5px;line-height:1.6;}
 .tok{display:inline-block;background:var(--a-ok);border-radius:4px;padding:0 6px;margin:2px 4px 2px 0;font-family:Consolas,monospace;cursor:pointer;}
+#apTSel .in-n,#apTSrch .in-n{width:78px;padding:0 4px;}
+#apTSel th,#apTSel td,#apTSrch th,#apTSrch td{padding:6px 5px;}
+#apTSel td.l{max-width:200px !important;}
+.sw-btn{height:34px;padding:0 16px;border:1px solid var(--a-line2);border-radius:17px;background:#fff;color:var(--a-ink);font-size:14px;cursor:pointer;}
+.sw-btn.on{background:var(--a-acc);color:#fff;border-color:var(--a-acc-d);font-weight:bold;}
 .tabs{display:flex;gap:4px;border-bottom:2px solid var(--a-line);margin:6px 0 10px;clear:both;}
 .tabbtn{height:40px;padding:0 20px;border:1px solid var(--a-line2);border-bottom:none;border-radius:8px 8px 0 0;background:var(--a-bg2);color:var(--a-ink);font-size:15px;cursor:pointer;margin-bottom:-2px;}
 .tabbtn:hover{background:var(--a-ok);}
@@ -176,6 +181,12 @@ body.mask-open{overflow:hidden;}
     <div class="a-noperm"><h4><i class="fa fa-lock"></i> 沒有折讓單的使用權限</h4>
       <p>請洽管理者於「使用者權限設定」指派「折讓單」角色（本頁管理員／會計／唯讀）。</p></div>
 <?php else: ?>
+    <div class="a-bar" style="margin-bottom:6px;">
+      <b style="color:var(--a-brand);">折讓類型：</b>
+      <button type="button" class="sw-btn on" data-sw="ar"><i class="fa fa-arrow-down"></i> 應收折讓（客戶 出貨單／退貨單）</button>
+      <button type="button" class="sw-btn" data-sw="ap"><i class="fa fa-arrow-up"></i> 應付折讓（廠商 J移轉單／II進貨單）</button>
+    </div>
+    <div id="arWrap">
     <div class="tabs">
       <button type="button" class="tabbtn on" data-pane="list"><i class="fa fa-list"></i> 折讓單清單</button>
       <?php if ($perms['canEdit']): ?><button type="button" class="tabbtn" id="btnNew" data-pane="new"><i class="fa fa-plus"></i> 開立折讓單</button><?php endif; ?>
@@ -286,6 +297,24 @@ body.mask-open{overflow:hidden;}
   </div>
   <div class="m-foot"><button data-pane="list">關閉</button></div>
 </div></div>
+    </div><!-- /arWrap -->
+
+<!-- ═════ 應付折讓（廠商 J 移轉憑單／II 進貨單）═════ -->
+<div id="apWrap" style="display:none;">
+  <div class="info">應付折讓＝廠商發票開立後的<b>進項折讓</b>：從 <b>J 移轉憑單／II 進貨單（採購單）</b>挑出要折讓的明細，填廠商發票號碼與折讓證明單號碼。開好後，開<b>該帳款月份的應付傳票</b>時，折讓會以負數明細出現，<b>可單筆勾選是否列入</b>，也可以<b>只勾折讓單獨開一張傳票</b>。</div>
+  <div class="a-bar">
+    <input type="text" id="apKw" placeholder="證明單號碼／廠商／J單號／II單號／廠商發票" style="width:300px;">
+    <label>帳款月份</label><input type="month" id="apBm" style="width:140px;">
+    <select id="apStatus"><option value="">全部狀態</option><option value="active">有效</option><option value="novoucher">有效且尚未開傳票</option><option value="void">已作廢</option></select>
+    <button id="apBtnSearch" class="btn-warm"><i class="fa fa-search"></i> 查詢</button>
+    <?php if ($perms['canEdit']): ?><button id="apBtnNew" class="btn-warm"><i class="fa fa-plus"></i> 開立應付折讓</button><?php endif; ?>
+    <a href="voucher.php" style="text-decoration:none;"><button type="button"><i class="fa fa-file-text-o"></i> 傳票管理</button></a>
+  </div>
+  <div class="a-stat"><div><span class="n" id="apStCount">—</span> <span class="l">張應付折讓單</span></div><div><span class="n" id="apStSum">—</span> <span class="l">有效折讓含稅合計</span></div></div>
+  <div class="a-wrap"><table class="a-t"><thead><tr>
+    <th>折讓日期</th><th>帳款月份</th><th>廠商</th><th>證明單號碼</th><th>廠商發票</th><th>來源單號</th><th>未稅</th><th>稅額</th><th>含稅</th><th>傳票</th><th>狀態</th><th>操作</th>
+  </tr></thead><tbody id="apBody"><tr><td colspan="12" style="padding:20px;color:#8a6d45;">載入中…</td></tr></tbody></table></div>
+</div>
 
 <?php endif; ?>
   </div>
@@ -327,6 +356,50 @@ body.mask-open{overflow:hidden;}
   <div class="m-foot"><button data-close="mkFmt">關閉</button></div>
 </div></div>
 <?php endif; ?>
+
+<?php if ($perms['canEdit']): ?>
+<!-- 開立應付折讓 -->
+<div class="a-mask" id="mkApNew"><div class="a-modal" style="width:1180px;">
+  <div class="m-head"><i class="fa fa-plus"></i>&nbsp;開立應付折讓單<span class="m-close" data-close="mkApNew">✕</span></div>
+  <div class="m-body">
+    <div class="sec" style="margin-top:0;">① 搜尋 J 移轉憑單／II 進貨單（點一列加入；同一張折讓單只能是同一個廠商）</div>
+    <div class="srch">
+      <span style="position:relative;display:inline-block;"><input type="text" id="apsMk" placeholder="輸入廠商編號或名稱，從清單選擇" style="width:280px;" autocomplete="off"></span>
+      <input type="text" id="apsNo" placeholder="J單號／II進貨單號／採購單號" style="width:230px;">
+      <input type="text" id="apsPart" placeholder="料號／製令／品名" style="width:180px;">
+      <select id="apsSrc"><option value="all">J＋II</option><option value="TLOG">只看 J 移轉憑單</option><option value="PURC">只看 II／採購單</option></select>
+      <input type="date" id="apsFrom"> ~ <input type="date" id="apsTo">
+      <button id="apsBtn"><i class="fa fa-search"></i> 搜尋</button><span id="apsInfo" style="font-size:12px;color:var(--a-ink2);"></span>
+    </div>
+    <div class="al-box"><table class="a-t" id="apTSrch"><thead><tr><th style="width:84px;"></th><th>類別</th><th>單號</th><th>日期</th><th>廠商</th><th>料號／說明</th><th>數量</th><th>單價</th><th>金額</th><th>已折讓</th></tr></thead>
+      <tbody><tr><td colspan="10" style="color:#8a6d45;padding:14px;">選廠商或輸入單號後按「搜尋」</td></tr></tbody></table></div>
+    <div class="sec">② 已選定的明細（折讓數量與單價可改；II／採購單以「金額」控管，數量固定 1、單價填折讓未稅金額）</div>
+    <div class="al-box" style="max-height:300px;overflow-x:hidden;"><table class="a-t" id="apTSel" style="table-layout:auto;"><thead><tr><th>類別</th><th>單號</th><th>日期</th><th>說明</th><th>原數量</th><th>原單價</th><th>折讓數量</th><th>折讓單價</th><th>金額</th><th>稅額</th><th></th></tr></thead>
+      <tbody><tr><td colspan="11" style="color:#8a6d45;padding:14px;">尚未選定任何明細</td></tr></tbody></table></div>
+    <div id="apSelErr" class="err"></div>
+    <div style="text-align:right;margin:6px 0;font-size:14px;color:var(--a-ink);">未稅 <b id="apTNet">0</b>　稅額 <b id="apTTax">0</b>　含稅 <b id="apTTot" style="color:var(--a-bad);">0</b></div>
+    <div class="sec">③ 折讓資料</div>
+    <div class="frm">
+      <label>廠商發票號碼</label><select id="apVno" class="full" data-eg-skip><option value="">（先選明細，再從已登錄的發票挑選）</option></select>
+      <label>發票日期</label><input type="text" id="apVdt" readonly style="background:#f6efe2;" placeholder="選發票後自動帶入">
+      <label>帳款月份</label><input type="text" id="apBmNew" readonly style="background:#f6efe2;" placeholder="自動判定">
+      <label>折讓日期 <span style="color:#DD5138;">*</span></label><input type="date" id="apDate">
+      <label>稅率</label><input type="number" id="apRate" step="0.01" min="0" max="1">
+      <label><b>證明單號碼</b></label><input type="text" id="apNo" class="full" maxlength="60" placeholder="電子發票平台開立折讓後提供的證明單號碼（可先空白，之後在明細補填）">
+      <label>備註</label><input type="text" id="apNote" class="full" maxlength="500">
+    </div>
+    <div id="apErr" class="err"></div>
+    <div class="a-hint">廠商發票只能從<b>這些單據所在對帳單已登錄的發票</b>中挑選（沒有的話也可選該廠商其他對帳單的發票）；<b>發票日期、帳款月份依所選發票自動認定</b>，開該帳款月份的應付傳票時會看到這張折讓。沒選發票時，帳款月份依單據所在對帳單（或單據日期）。</div>
+  </div>
+  <div class="m-foot"><button data-close="mkApNew">取消</button><button class="go" id="apBtnCreate"><i class="fa fa-check"></i> 開立應付折讓</button></div>
+</div></div>
+<?php endif; ?>
+<!-- 應付折讓明細 -->
+<div class="a-mask" id="mkApDtl"><div class="a-modal mid">
+  <div class="m-head"><i class="fa fa-file-text-o"></i>&nbsp;<span id="apdTitle">應付折讓單</span><span class="m-close" data-close="mkApDtl">✕</span></div>
+  <div class="m-body" id="apdBody"></div>
+  <div class="m-foot"><span id="apdFootL" style="float:left;"></span><button data-close="mkApDtl">關閉</button></div>
+</div></div>
 
 <!-- 使用說明 -->
 <div class="a-mask" id="helpUseMask"><div class="a-modal mid">
@@ -800,10 +873,187 @@ $('#btnFmtSave').on('click',function(){
   post('format_save',{format:$('#fFmt').val()},function(r){ META.format=r.format; toast('已儲存格式；已建立的折讓單證明單號碼不受影響'); },function(m){ $('#fErr').text(m); });
 });
 
+/* ═════ 應付折讓（廠商 J 移轉憑單／II 進貨單）═════ */
+var apPage=1, apSEL=[], apMK='', apLAST=[], apCHOSEN='', apDdItems=[], apCUR=null;
+function apSwitch(w){
+  $('.sw-btn').removeClass('on'); $('.sw-btn[data-sw="'+w+'"]').addClass('on');
+  $('#arWrap').toggle(w==='ar'); $('#apWrap').toggle(w==='ap');
+  if(w==='ap') apLoad();
+}
+$(document).on('click','.sw-btn',function(){ apSwitch($(this).data('sw')); });
+function apLoad(){
+  $.getJSON(API,{action:'ap_list',kw:$('#apKw').val(),bm:$('#apBm').val(),status:$('#apStatus').val(),page:apPage,per_page:50},function(r){
+    if(!r.ok){ toast(esc(r.error||'載入失敗'),true); return; }
+    $('#apStCount').text(nf(r.total)); $('#apStSum').text(nf(r.sum_total));
+    var h='';
+    (r.rows||[]).forEach(function(a){
+      var v=a.status==='void';
+      h+='<tr class="'+(v?'is-void':'')+'"><td>'+esc(dd(a.allow_date))+'</td><td>'+esc(a.billing_month)+'</td><td class="l">'+esc(a.maker_id_no)+'　'+esc(a.maker_name)+'</td>'
+       +'<td>'+(a.allow_no?esc(a.allow_no):'<span class="pill p-nono">待填證明單號碼</span>')+'</td><td>'+esc(a.vendor_inv_no||'—')+'</td>'
+       +'<td class="l wrap" style="max-width:240px;">'+esc(a.src_list||'')+'</td>'
+       +'<td class="r">'+nf(a.sales_amount)+'</td><td class="r">'+nf(a.tax_amount)+'</td><td class="r"><b>'+nf(a.total_amount)+'</b></td>'
+       +'<td>'+(a.voucher_id?esc(a.voucher_no||('#'+a.voucher_id)):(v?'—':'<span style="color:#8a6d45;">尚未開</span>'))+'</td>'
+       +'<td>'+(v?'<span class="pill p-void">已作廢</span>':'有效')+'</td><td><button class="btn-mini js-apd" data-id="'+a.allow_id+'">明細</button></td></tr>';
+    });
+    $('#apBody').html(h||'<tr><td colspan="12" style="padding:20px;color:#8a6d45;">沒有符合的應付折讓單</td></tr>');
+  }).fail(function(x){ toast(esc(errMsg(x,'載入失敗')),true); });
+}
+$('#apBtnSearch').on('click',function(){ apPage=1; apLoad(); });
+$('#apKw').on('keydown',function(e){ if(e.key==='Enter'){ apPage=1; apLoad(); } });
+$('#apStatus,#apBm').on('change',function(){ apPage=1; apLoad(); });
+function apKey(r){ return r.type+':'+r.id; }
+function apTotals(){
+  var net=0, tax=0, rate=parseFloat($('#apRate').val())||0;
+  apSEL.forEach(function(x){ var a=Math.round((parseFloat(x.use_qty)||0)*(parseFloat(x.use_price)||0)*100)/100; net+=a; tax+=Math.round(a*rate); });
+  $('#apTNet').text(nf2(net)); $('#apTTax').text(nf(tax)); $('#apTTot').text(nf(net+tax));
+}
+function apSelRender(){
+  var h='', rate=parseFloat($('#apRate').val())||0;
+  apSEL.forEach(function(s,i){
+    var q=parseFloat(s.use_qty)||0, p=parseFloat(s.use_price)||0, a=Math.round(q*p*100)/100;
+    h+='<tr><td><span class="pill p-ship">'+(s.type==='PURC'?'II/採購':'J移轉')+'</span></td><td>'+esc(s.no)+'</td><td>'+esc(dd(s.date))+'</td><td class="l" style="max-width:240px;overflow:hidden;text-overflow:ellipsis;" title="'+esc(s.spec)+'">'+esc(s.part||'')+' '+esc(s.spec)+'</td>'
+     +'<td class="r">'+nf2(s.qty)+'</td><td class="r">'+nf2(s.unit_price)+'</td>'
+     +'<td><input class="in-n ap-q" data-i="'+i+'" value="'+esc(s.use_qty)+'"'+(s.type==='PURC'?' readonly style="background:#f6efe2;"':'')+'></td>'
+     +'<td><input class="in-n ap-p" data-i="'+i+'" value="'+esc(s.use_price)+'"></td><td class="r ap-a">'+nf2(a)+'</td><td class="r ap-t">'+nf(Math.round(a*rate))+'</td>'
+     +'<td><button class="btn-mini js-aprm" data-k="'+esc(apKey(s))+'">移除</button></td></tr>';
+  });
+  $('#apTSel tbody').html(h||'<tr><td colspan="11" style="color:#8a6d45;padding:14px;">尚未選定任何明細</td></tr>');
+  apTotals(); apInvLoad();
+}
+/* 廠商發票：只能從「這些單據所在對帳單已登錄的發票」挑；發票日期與帳款月份依所選發票自動認定 */
+var apOPTS={list:[],default_bm:''}, apInvSig=' ';
+function apInvShow(){
+  var o=null, v=$('#apVno').val();
+  apOPTS.list.forEach(function(x){ if(x.inv_no===v) o=x; });
+  $('#apVdt').val(o&&o.inv_date?dd(o.inv_date):'');
+  $('#apBmNew').val(o?o.bm:(apSEL.length?apOPTS.default_bm:''));
+}
+function apInvLoad(){
+  var sig=apMK+'|'+apSEL.map(apKey).join(',');
+  if(sig===apInvSig) return; apInvSig=sig;
+  if(!apSEL.length){ apOPTS={list:[],default_bm:''}; $('#apVno').html('<option value="">（先選明細，再從已登錄的發票挑選）</option>'); apInvShow(); return; }
+  var items=apSEL.map(function(s){ return {type:s.type,id:s.id,date:s.date}; });
+  $.getJSON(API,{action:'ap_invoice_options',maker_id_no:apMK,items:JSON.stringify(items)},function(r){
+    if(!r.ok||sig!==apInvSig) return; apOPTS=r; var cur=$('#apVno').val(), h='<option value="">（不指定發票）</option>', g=-1;
+    r.list.forEach(function(x){
+      if(g!==x.bound){ g=x.bound; h+=(x.bound?'<optgroup label="這些單據所在對帳單的發票">':'</optgroup><optgroup label="該廠商其他對帳單的發票">'); }
+      h+='<option value="'+esc(x.inv_no)+'">'+esc(x.inv_no)+'　'+esc(x.inv_date?dd(x.inv_date):'無日期')+(x.amount?'　含稅 '+nf(x.amount):'')+'　'+esc(x.via)+'</option>';
+    });
+    $('#apVno').html(h+'</optgroup>');
+    var first=r.list.filter(function(x){return x.bound;});
+    var pick=cur&&r.list.some(function(x){return x.inv_no===cur;})?cur:(first.length===1?first[0].inv_no:'');
+    $('#apVno').val(pick); apInvShow();
+  });
+}
+$('#apVno').on('change',apInvShow);
+function apSrchRender(rows){
+  apLAST=rows; var h='';
+  rows.forEach(function(r,i){
+    var inSel=apSEL.some(function(s){return apKey(s)===apKey(r);});
+    var blocked=r.full||(apMK&&r.maker!==apMK), why=r.full?'已全數折讓':'與已選廠商不同';
+    h+='<tr class="'+(inSel?'picked':'')+(r.full?' is-full':'')+'"><td>'+(inSel?'<button class="btn-mini js-aprm" data-k="'+esc(apKey(r))+'">取消</button>':(blocked?'<span style="color:#a08a6a;font-size:11px;">'+why+'</span>':'<button class="btn-mini js-apadd" data-i="'+i+'">加入</button>'))+'</td>'
+     +'<td><span class="pill p-ship">'+(r.type==='PURC'?'II/採購':'J移轉')+'</span></td><td>'+esc(r.no)+'</td><td>'+esc(dd(r.date))+'</td><td class="l">'+esc(r.maker_name)+'</td>'
+     +'<td class="l" style="max-width:260px;overflow:hidden;text-overflow:ellipsis;" title="'+esc(r.spec)+'">'+esc(r.part||'')+' '+esc(r.spec)+'</td><td class="r">'+nf2(r.qty)+'</td><td class="r">'+nf2(r.unit_price)+'</td><td class="r">'+nf2(r.amount)+'</td>'
+     +'<td class="r">'+((r.used_amt>0)?nf2(r.used_amt):'')+'</td></tr>';
+  });
+  $('#apTSrch tbody').html(h||'<tr><td colspan="10" style="color:#8a6d45;padding:14px;">沒有符合的單據</td></tr>');
+}
+function apDoSearch(){
+  $('#apsInfo').text('搜尋中…');
+  $.getJSON(API,{action:'ap_search',maker_id_no:apCHOSEN,part:$('#apsPart').val(),doc_no:$('#apsNo').val(),src:$('#apsSrc').val(),date_from:$('#apsFrom').val(),date_to:$('#apsTo').val()},function(r){
+    if(!r.ok){ toast(esc(r.error||'搜尋失敗'),true); return; }
+    $('#apsInfo').text('共 '+r.rows.length+' 筆'+(r.truncated?'（只顯示最近 200 筆，請加條件縮小）':'')); apSrchRender(r.rows);
+  }).fail(function(x){ toast(esc(errMsg(x,'搜尋失敗')),true); });
+}
+$('#apsBtn').on('click',apDoSearch);
+$('#apsNo,#apsPart').on('keydown',function(e){ if(e.key==='Enter'){ e.preventDefault(); apDoSearch(); } });
+$('#apBtnNew').on('click',function(){
+  apSEL=[]; apMK=''; apCHOSEN=''; $('#apsMk,#apsNo,#apsPart,#apVno,#apNo,#apNote').val(''); $('#apsFrom,#apsTo,#apVdt,#apBmNew').val(''); apInvSig=' '; $('#apVno').html('<option value="">（先選明細，再從已登錄的發票挑選）</option>'); $('#apsSrc').val('all');
+  $('#apDate').val(META.today); $('#apRate').val(META.tax_rate); $('#apErr,#apSelErr').text('');
+  $('#apTSrch tbody').html('<tr><td colspan="10" style="color:#8a6d45;padding:14px;">選廠商或輸入單號後按「搜尋」</td></tr>'); $('#apsInfo').text('');
+  apSelRender(); openMask('mkApNew');
+});
+$('#apTSrch').on('click','.js-apadd',function(){
+  var r=apLAST[parseInt($(this).data('i'),10)]; if(!r) return;
+  if(!apMK) apMK=r.maker;
+  var isP=r.type==='PURC';
+  apSEL.push($.extend({},r,{use_qty:isP?1:(r.remain_qty>0?r.remain_qty:r.qty),use_price:isP?r.remain_amt:r.unit_price}));
+  apSelRender(); apSrchRender(apLAST);
+});
+$(document).on('click','.js-aprm',function(){ var k=$(this).data('k'); apSEL=apSEL.filter(function(s){return apKey(s)!==k;}); if(!apSEL.length) apMK=''; apSelRender(); apSrchRender(apLAST); });
+$('#apTSel').on('input','.ap-q,.ap-p',function(){
+  var i=parseInt($(this).data('i'),10), s=apSEL[i]; if(!s) return;
+  if($(this).hasClass('ap-q')) s.use_qty=$(this).val(); else s.use_price=$(this).val();
+  var q=parseFloat(s.use_qty)||0, p=parseFloat(s.use_price)||0, a=Math.round(q*p*100)/100;
+  var bad=(s.type==='PURC')?(a-s.remain_amt)>0.009:(q-s.remain_qty)>0.0001;
+  $(this).toggleClass('bad',bad);
+  $('#apSelErr').text(bad?(s.no+'：超過尚可折讓'+(s.type==='PURC'?'金額 '+nf2(s.remain_amt):'數量 '+nf2(s.remain_qty))):'');
+  var $tr=$(this).closest('tr'); $tr.find('.ap-a').text(nf2(a)); $tr.find('.ap-t').text(nf(Math.round(a*(parseFloat($('#apRate').val())||0))));
+  apTotals();
+});
+$('#apRate').on('input',apSelRender);
+function apDdPos(){ var r=$('#apsMk')[0].getBoundingClientRect(); $('#custDd').css({left:r.left,top:r.bottom+2,minWidth:Math.max(380,r.width)}); }
+$('#apsMk').on('input focus',function(){
+  apCHOSEN=''; var kw=$.trim($(this).val());
+  $.getJSON(API,{action:'ap_maker_suggest',kw:kw},function(r){
+    if(!r.ok||kw!==$.trim($('#apsMk').val())) return; apDdItems=r.makers||[];
+    $('#custDd').html(apDdItems.map(function(c,i){ return '<div class="it ap-it" data-i="'+i+'"><span class="cid">'+esc(c.maker_id_no)+'</span><span>'+esc(c.maker_id)+(c.maker_id_all&&c.maker_id_all!==c.maker_id?'<br><span class="cfull">'+esc(c.maker_id_all)+'</span>':'')+'</span></div>'; }).join('')||'<div class="none">沒有符合的廠商</div>');
+    apDdPos(); $('#custDd').show();
+  });
+});
+function apPickMaker(c){ apCHOSEN=c.maker_id_no; $('#apsMk').val(c.maker_id_no+'　'+c.maker_id); $('#custDd').hide(); apDoSearch(); }
+$('#custDd').on('mousedown','.ap-it',function(e){ e.preventDefault(); var c=apDdItems[parseInt($(this).data('i'),10)]; if(c) apPickMaker(c); });
+$('#apsMk').on('keydown',function(e){
+  if(e.key!=='Enter') return; e.preventDefault(); e.stopImmediatePropagation();
+  if(!apCHOSEN && apDdItems[0] && $('#custDd').is(':visible')) apPickMaker(apDdItems[0]); else apDoSearch();
+});
+$(document).on('mousedown',function(e){ if(!$(e.target).closest('#custDd,#apsMk').length && $('#mkApNew').hasClass('show')) $('#custDd').hide(); });
+$('#apBtnCreate').on('click',function(){
+  $('#apErr').text('');
+  if(!apSEL.length){ $('#apErr').text('請至少選一筆明細'); return; }
+  var payload={maker_id_no:apMK,allow_date:$('#apDate').val(),tax_rate:$('#apRate').val(),allow_no:$('#apNo').val(),
+    vendor_inv_no:$('#apVno').val(),note:$('#apNote').val(),
+    items:apSEL.map(function(s){ return {type:s.type,src_id:s.id,qty:s.use_qty,unit_price:s.use_price}; })};
+  var $b=$(this).prop('disabled',true);
+  $.post(API,{action:'ap_create',csrf:CSRF,payload:JSON.stringify(payload)},function(r){
+    $b.prop('disabled',false);
+    if(!r.ok){ $('#apErr').text(r.error||'開立失敗'); popErr(r.error); return; }
+    toast(esc(r.message)); closeMask('mkApNew'); apLoad();
+  },'json').fail(function(x){ $b.prop('disabled',false); var m=errMsg(x,'開立失敗'); $('#apErr').text(m); popErr(m); });
+});
+function apOpen(id){
+  $.getJSON(API,{action:'ap_get',id:id},function(r){
+    if(!r.ok){ toast(esc(r.error||'載入失敗'),true); return; }
+    var a=r.allowance, v=a.status==='void'; apCUR=a;
+    $('#apdTitle').text('應付折讓單　'+(a.allow_no||'（尚未填證明單號碼）'));
+    var h='<div class="info"><b>'+esc(a.maker_id_no)+'　'+esc(a.maker_name)+'</b>　折讓日期 '+esc(dd(a.allow_date))+'　帳款月份 '+esc(a.billing_month)+'　廠商發票 '+esc(a.vendor_inv_no||'—')+(a.vendor_inv_date?'（'+esc(dd(a.vendor_inv_date))+'）':'')
+      +'<br>未稅 '+nf2(a.sales_amount)+'　稅額 '+nf(a.tax_amount)+'　含稅 <b>'+nf(a.total_amount)+'</b>　開立：'+esc(a.created_by_name||'')+(a.note?'<br>備註：'+esc(a.note):'')
+      +(a.voucher?'<br>傳票：<b>'+esc(a.voucher.voucher_no||('#'+a.voucher.voucher_id))+'</b>（已併入傳票，不可作廢；要作廢請先作廢該傳票）':'')
+      +(v?'<br><b style="color:#DD5138;">已作廢</b>：'+esc(a.void_reason||''):'')+'</div>';
+    h+='<div class="sec">折讓證明單號碼</div><div style="display:flex;gap:6px;align-items:center;">'+(CAN_EDIT&&!v?'<input type="text" id="apdNo" maxlength="60" style="height:31px;width:340px;border:1px solid var(--a-line2);border-radius:4px;padding:0 8px;" value="'+esc(a.allow_no||'')+'"><button class="btn-mini" id="apdNoSave" style="height:31px;background:var(--a-acc);color:#fff;">儲存號碼</button>':'<b>'+esc(a.allow_no||'（尚未填寫）')+'</b>')+'</div><div id="apdErr" class="err"></div>';
+    h+='<div class="sec">明細</div><div class="a-wrap"><table class="a-t"><thead><tr><th>類別</th><th>單號</th><th>日期</th><th>說明</th><th>原數量</th><th>原單價</th><th>折讓數量</th><th>折讓單價</th><th>金額</th><th>稅額</th></tr></thead><tbody>';
+    (a.items||[]).forEach(function(i){ h+='<tr><td>'+(i.src_type==='PURC'?'II/採購':'J移轉')+'</td><td>'+esc(i.src_no)+'</td><td>'+esc(dd(i.src_date))+'</td><td class="l">'+esc(i.part_no||'')+' '+esc(i.spec||'')+'</td><td class="r">'+nf2(i.src_qty)+'</td><td class="r">'+nf2(i.src_price)+'</td><td class="r">'+nf2(i.qty)+'</td><td class="r">'+nf2(i.unit_price)+'</td><td class="r">'+nf2(i.amount)+'</td><td class="r">'+nf(i.tax_amount)+'</td></tr>'; });
+    h+='</tbody></table></div>';
+    $('#apdBody').html(h);
+    $('#apdFootL').html(CAN_EDIT&&!v&&!a.voucher?'<button type="button" id="apdVoid" style="height:32px;padding:0 14px;border:1px solid #DD5138;border-radius:4px;background:#fff;color:#DD5138;cursor:pointer;">作廢這張折讓單</button>':'');
+    openMask('mkApDtl');
+  }).fail(function(x){ toast(esc(errMsg(x,'載入失敗')),true); });
+}
+$(document).on('click','.js-apd',function(){ apOpen($(this).data('id')); });
+$(document).on('click','#apdNoSave',function(){
+  post('ap_set_no',{id:apCUR.allow_id,allow_no:$('#apdNo').val()},function(r){ toast(esc(r.message)); apOpen(apCUR.allow_id); apLoad(); },function(m){ $('#apdErr').text(m); });
+});
+$(document).on('click','#apdVoid',function(){
+  var reason=prompt('作廢後，來源單據已折讓的量會釋出，也不再出現在傳票候選。\n請輸入作廢原因：',''); if(reason===null) return;
+  if(!reason.trim()){ toast('請填寫作廢原因',true); return; }
+  post('ap_void',{id:apCUR.allow_id,reason:reason},function(r){ toast(esc(r.message)); closeMask('mkApDtl'); apLoad(); });
+});
+
 $.getJSON(API,{action:'meta'},function(r){
   if(!r.ok){ toast(esc(r.error||'初始化失敗'),true); return; }
   CSRF=r.csrf; META=r;
   var q=new URLSearchParams(location.search); if(q.get('id')) openDtl(q.get('id'));
+  if(q.get('side')==='ap') apSwitch('ap');
   load();
 }).fail(function(x){ toast(esc(errMsg(x,'初始化失敗')),true); });
 })(jQuery);
