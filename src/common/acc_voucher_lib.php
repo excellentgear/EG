@@ -324,6 +324,25 @@ function acc_vch_assign_vinv(array $items, array $vis, float $rate): array
             }
         }
     }
+    // 其餘發票（單筆、組合都對不上）：依單據日期、發票日期由早到晚，累計含稅金額填滿一張再換下一張
+    $done = []; foreach ($map as $no) $done[$no] = true;
+    $left = array_values(array_filter($vis, fn($v) => !isset($done[(string)$v['inv_no']])));
+    if ($left) {
+        usort($left, fn($a, $b) => strcmp((string)$a['inv_date'], (string)$b['inv_date']));
+        $rest = [];
+        foreach ($items as $i => $it) if (strtoupper((string)$it['src_type']) !== 'APA' && !isset($map[$i])) $rest[] = $i;
+        usort($rest, fn($a, $b) => strcmp((string)$items[$a]['src_date'], (string)$items[$b]['src_date']) ?: ((int)$items[$a]['src_id'] <=> (int)$items[$b]['src_id']));
+        $vi = 0; $cum = 0.0; $last = count($left) - 1;
+        foreach ($rest as $i) {
+            $g = $gross((float)$items[$i]['amount']);
+            if ($vi < $last && $cum > 0) {
+                $tgt = (float)$left[$vi]['amount'];
+                if ($cum >= $tgt - $tol || abs($cum - $tgt) < abs($cum + $g - $tgt)) { $vi++; $cum = 0.0; }
+            }
+            $map[$i] = (string)$left[$vi]['inv_no'];
+            $cum += $g;
+        }
+    }
     return $map;
 }
 
@@ -595,8 +614,15 @@ function acc_voucher_list(PDO $db, array $f): array
                             WHERE i2.voucher_id=v.voucher_id AND inv.invoice_no LIKE ?)
                  OR EXISTS (SELECT 1 FROM acc_recon_sheet vs WHERE v.side='ap' AND vs.side='ap' AND vs.party_id=v.party_id
                             AND vs.billing_month=v.billing_month AND (vs.vendor_inv_no LIKE ?
-                              OR EXISTS (SELECT 1 FROM acc_recon_sheet_vinv vv WHERE vv.sheet_id=vs.sheet_id AND vv.inv_no LIKE ?))))";
-        for ($i = 0; $i < 12; $i++) $p[] = '%' . $kw . '%';
+                              OR EXISTS (SELECT 1 FROM acc_recon_sheet_vinv vv WHERE vv.sheet_id=vs.sheet_id AND vv.inv_no LIKE ?)))
+                 OR (v.side='ar' AND EXISTS (SELECT 1 FROM customer_list c
+                            WHERE (c.customer = v.party_id
+                                   OR c.customer_id = v.party_id)
+                              AND (c.customer_id LIKE ? OR c.customer LIKE ? OR c.customer_full LIKE ?)))
+                 OR (v.side='ap' AND EXISTS (SELECT 1 FROM maker_list m
+                            WHERE m.maker_id_no = v.party_id
+                              AND (m.maker_id_no LIKE ? OR m.maker_id LIKE ? OR m.maker_id_all LIKE ?))))";
+        for ($i = 0; $i < 18; $i++) $p[] = '%' . $kw . '%';
     }
     foreach (['bm_from' => 'v.billing_month >= ?', 'bm_to' => 'v.billing_month <= ?'] as $k => $c)
         if (preg_match('/^\d{4}-\d{2}$/', (string)($f[$k] ?? ''))) { $w[] = $c; $p[] = $f[$k]; }

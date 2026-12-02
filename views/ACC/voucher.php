@@ -1028,7 +1028,7 @@ function ipBuild(){
   ILEN=items.length; IPSRC=items.concat(XITEMS);
   IPSRC.forEach(function(it,i){
     var iid=Number(it.invoice_id)||0;
-    if($('#vSide').val()==='ap'){ var vn=$.trim(it.invoice_no||'').toUpperCase(); if(!vn) return; iid='V'+vn; }   // 應付：以廠商發票號碼分組（含折讓單）
+    if($('#vSide').val()==='ap'){ var vn=$.trim(it.invoice_no||'').toUpperCase(); iid='V'+vn; }   // 沒對應到發票的明細也列成一組「未對應發票」，不要整批消失   // 應付：以廠商發票號碼分組（含折讓單）
     else if(iid<=0) return;
     if(!m[iid]){ m[iid]={id:iid,no:it.invoice_no||'',tax:Number(it.inv_tax)||0,tot:Number(it.inv_total)||0,idx:[],man:false,net:0,bm:it.bm||$('#vBm').val()}; ord.push(iid); }
     m[iid].idx.push(i); m[iid].net+=Number(it.amount)||0; if(it.src_type==='MAN') m[iid].man=true;
@@ -1043,7 +1043,7 @@ function ipOpen(){
     var locked=g.idx.every(function(i){ return IPSRC[i].locked; });
     var pre=g.idx.every(function(i){ return SEL[i]; });
     h+='<tr data-g="'+gi+'"><td>'+(locked||!CAN_EDIT?'':'<input type="checkbox" class="ip-ck"'+(pre?' checked':'')+'>')+'</td>'
-      +'<td><b>'+esc(g.no||('草稿 #'+g.id))+'</b><div style="font-size:11px;color:#8a6d45;">帳款月份 '+esc(g.bm||'')+'</div></td><td>'+(g.man?'<span style="color:#8a2b17;">無單據</span>':'出貨／退貨')+'</td>'
+      +'<td><b>'+esc(g.no||($('#vSide').val()==='ap'?'（未逐筆對應發票的明細）':('草稿 #'+g.id)))+'</b><div style="font-size:11px;color:#8a6d45;">帳款月份 '+esc(g.bm||'')+'</div></td><td>'+(g.man?'<span style="color:#8a2b17;">無單據</span>':'出貨／退貨')+'</td>'
       +'<td>'+g.idx.length+' 筆</td><td class="r">'+nf(g.tot>0?g.tot-g.tax:g.net)+'</td><td class="r">'+nf(g.tot>0?g.tot:Math.round(g.net*(1+TAXR)))+'</td>'
       +'<td>'+(locked?'<span class="lk"><i class="fa fa-lock"></i> 已開傳票</span>':'<button class="btn-mini ip-open">內容</button>')+'</td></tr>'
       +'<tr class="ip-sub" data-g="'+gi+'" style="display:none;"><td></td><td colspan="6" class="l"></td></tr>';
