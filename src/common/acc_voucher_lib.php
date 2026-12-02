@@ -247,6 +247,18 @@ function acc_voucher_candidates(PDO $db, string $side, string $partyId, string $
             'inv_tax' => isset($imap[$k]) ? $imap[$k]['tax'] : 0,
         ];
     }
+    // 應付對帳單登錄多張發票（含稅金額）：依金額把每筆明細對應到各自的發票（單筆相符，或幾筆加總相符）
+    if ($side === 'ap' && $cs && ($cs['status'] ?? '') === 'confirmed') {
+        $vis = $cs['vendor_invs'] ?? [];
+        if (count($vis) > 1 && !array_filter($vis, fn($v) => $v['amount'] === null)) {
+            $map = acc_vch_assign_vinv($items, $vis, acc_tax_rate($db));
+            foreach ($items as $i => &$it) {
+                if (strtoupper((string)$it['src_type']) === 'APA') continue;
+                $it['invoice_no'] = $map[$i] ?? null;
+            }
+            unset($it);
+        }
+    }
     $dp = ($side === 'ar') ? acc_disc_pct_of(acc_customer_of_name($db, $partyId)) : 0.0;
     return ['party_name' => $b['party_name'], 'items' => $items, 'disc_pct' => $dp];
 }
@@ -268,6 +280,39 @@ function acc_voucher_other_month_items(PDO $db, string $partyId, string $bm): ar
         }
     }
     return $out;
+}
+
+/**
+ * 把應付明細對應到對帳單登錄的各張廠商發票（發票金額為含稅）。
+ * 依發票順序：先找「單筆未稅×(1+稅率) 等於發票含稅金額」的明細，找不到再找「幾筆未稅加總相符」的組合（明細 ≤16 筆）。
+ * 回 [明細索引 => 發票號碼]；對不到的不設定。
+ */
+function acc_vch_assign_vinv(array $items, array $vis, float $rate): array
+{
+    $cand = [];
+    foreach ($items as $i => $it) if (strtoupper((string)$it['src_type']) !== 'APA' && (float)$it['amount'] > 0) $cand[] = $i;
+    $map = []; $tol = 1.01;
+    $gross = fn(float $net) => $net * (1 + $rate);
+    foreach ($vis as $v) {   // 單筆相符
+        foreach ($cand as $i) {
+            if (isset($map[$i])) continue;
+            if (abs($gross((float)$items[$i]['amount']) - (float)$v['amount']) <= $tol || abs((float)$items[$i]['amount'] - (float)$v['amount']) <= 0.01) { $map[$i] = (string)$v['inv_no']; break; }
+        }
+    }
+    $done = []; foreach ($map as $no) $done[$no] = true;
+    foreach ($vis as $v) {   // 組合相符
+        if (isset($done[(string)$v['inv_no']])) continue;
+        $rest = array_values(array_filter($cand, fn($i) => !isset($map[$i])));
+        $n = count($rest); if ($n < 2 || $n > 16) continue;
+        for ($m = 1; $m < (1 << $n); $m++) {
+            $s = 0.0; for ($b = 0; $b < $n; $b++) if ($m & (1 << $b)) $s += (float)$items[$rest[$b]]['amount'];
+            if (abs($gross($s) - (float)$v['amount']) <= $tol) {
+                for ($b = 0; $b < $n; $b++) if ($m & (1 << $b)) $map[$rest[$b]] = (string)$v['inv_no'];
+                break;
+            }
+        }
+    }
+    return $map;
 }
 
 /** 建立傳票。$sel＝[{src_type,src_id}]；明細內容一律以當下資料庫重算，不信前端金額 */
