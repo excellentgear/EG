@@ -554,6 +554,7 @@ function acc_voucher_create(PDO $db, string $side, string $partyId, string $bm, 
         foreach ($autoLines as $ai0 => $l0) if ($l0['code'] === $rc && $l0['side'] === 'D') $recvIdx[] = $ai0;
     }
     // 使用者手改自動分錄的科目：以該列順序為鍵，科目名稱一律取自科目表；借貸方向維持原分錄結構
+    $amtLog = [];
     foreach ($autoOvr as $ai => $ocode) {
         $omemo = null; $oamt = null; $odel = false;
         if (is_array($ocode)) { $omemo = $ocode['memo'] ?? null; $oamt = $ocode['amt'] ?? null; $odel = !empty($ocode['del']); $ocode = $ocode['code'] ?? ''; }
@@ -563,6 +564,14 @@ function acc_voucher_create(PDO $db, string $side, string $partyId, string $bm, 
             elseif ($oamt !== null && $oamt !== '') {
                 $oa = round((float)$oamt, 2);
                 if (!($oa > 0)) return ['success' => false, 'message' => '分錄第 ' . ((int)$ai + 1) . ' 列：金額須大於 0'];
+                $autoLines[(int)$ai]['amount'] = $oa;
+            }
+        } elseif (isset($autoLines[(int)$ai]) && $oamt !== null && $oamt !== '') {
+            // 其他自動帶出的列也可手改金額（尾差調整等）：借貸仍須平衡，並留下修改紀錄
+            $oa = round((float)$oamt, 2);
+            if (!($oa > 0)) return ['success' => false, 'message' => '分錄第 ' . ((int)$ai + 1) . ' 列：金額須大於 0'];
+            if (abs($oa - (float)$autoLines[(int)$ai]['amount']) > 0.004) {
+                $amtLog[] = '第' . ((int)$ai + 1) . '列 ' . $autoLines[(int)$ai]['code'] . ' ' . $autoLines[(int)$ai]['name'] . '：' . $autoLines[(int)$ai]['amount'] . ' → ' . $oa;
                 $autoLines[(int)$ai]['amount'] = $oa;
             }
         }   // 前端送 {code,name,memo}，名稱一律以科目表為準
@@ -650,6 +659,7 @@ function acc_voucher_create(PDO $db, string $side, string $partyId, string $bm, 
         if ($db->inTransaction()) $db->rollBack();
         return ['success' => false, 'message' => '建立傳票失敗：' . $e->getMessage()];
     }
+    if ($amtLog) acc_audit($db, 'ACC_VOUCHER_AMT', 'voucher', $vid, $no, $amtLog, '開立傳票時手改自動分錄金額', ['id' => 0, 'user_cname' => $userName]);
     return ['success' => true, 'voucher_id' => $vid, 'items' => count($pick), 'total' => $total, 'skipped' => $skip,
             'prepay_offset' => $ppOff,
             'message' => '已建立傳票，' . count($pick) . ' 筆、合計 ' . number_format($total) . ($ppOff > 0 ? '（已沖預收 ' . number_format($ppOff) . '）' : '') . $vinvNote];

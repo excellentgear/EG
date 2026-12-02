@@ -757,7 +757,8 @@ function autoLines(){
   L.forEach(function(l,i){ l.ai=i; l.sysmemo=l.memo||''; var o=AOVR[i];
     if(o && o.code && !(l.code==='4103000' && l.sysmemo)){ l.code=o.code; l.name=o.name; l.edited=1; }
     if(o && o.memo!=null){ l.memo=o.memo; }
-    if(o && l.man){ if(Number(o.amt)>0){ l.amount=Math.round(Number(o.amt)*100)/100; l.amtEdited=1; } if(o.del) l.del=1; } });
+    if(o && Number(o.amt)>0){ l.amount=Math.round(Number(o.amt)*100)/100; l.amtEdited=1; }   // 所有自動帶出的列都可手改金額（借貸須自行平衡）
+    if(o && l.man && o.del) l.del=1; });
   recvIx=recvIx.filter(function(i){ return !L[i].del; });
   // 訂單預收自動沖抵（與後端同一規則）：應收帳款減少、借預收貨款 2251000
   if(side==='ar' && PP_AVAIL>0 && recvIx.length){
@@ -825,7 +826,7 @@ function journalRender(){
       : l.auto
       ? (CAN_EDIT?'<input type="text" class="j-amemo" data-ai="'+l.ai+'" data-sys="'+esc(l.sysmemo||'')+'" maxlength="100" value="'+esc(l.memo||'')+'" data-eg-skip style="width:100%;box-sizing:border-box;">':esc(l.memo||''))
       : esc(l.memo||'');
-    var amtIn=(l.auto&&l.man&&CAN_EDIT&&!l.del)?'<input type="text" class="j-aamt" data-ai="'+l.ai+'" value="'+esc(String(l.amount))+'" data-eg-skip title="無單據發票：可直接改金額" style="width:110px;text-align:right;box-sizing:border-box;'+(l.amtEdited?'background:#FFF3D1;':'')+'">':null;
+    var amtIn=(l.auto&&!l.pp&&CAN_EDIT&&!l.del)?'<input type="text" class="j-aamt" data-ai="'+l.ai+'" value="'+esc(String(l.amount))+'" data-eg-skip title="可直接改金額（借貸須平衡，例如用來調整尾差；開立後留有修改紀錄）" style="width:110px;text-align:right;box-sizing:border-box;'+(l.amtEdited?'background:#FFF3D1;':'')+'">':null;
     h+='<tr'+(l.del?' style="opacity:.45;text-decoration:line-through;"':'')+'><td>'+(l.auto&&CAN_EDIT&&!lock&&!l.del?'<input type="text" class="j-acode" list="dlAcct" data-ai="'+l.ai+'" value="'+esc(l.code)+'" maxlength="40" autocomplete="off" data-eg-skip title="可直接改：輸入科目代號或名稱，從清單選擇" style="width:100%;box-sizing:border-box;'+(l.edited?'background:#FFF3D1;':'')+'">':esc(l.code))+'</td><td class="l" style="'+(l.side==='C'?'padding-left:26px;':'')+'">'+esc(l.name)+(lock?' <span class="lk">🔒</span>':'')+(l.auto?'':' <span class="lk">（追加）</span>'+($('#vSide').val()==='ap'?' <label style="font-weight:400;cursor:pointer;white-space:nowrap;"><input type="checkbox" class="jxtax" data-i="'+l.ix+'"'+(l.tax?' checked':'')+'> 計稅</label>':''))+'</td>'
       +'<td>'+memoCell+'</td>'
       +'<td class="r">'+(l.side==='D'?(amtIn||nf2(l.amount)):'')+'</td><td class="r">'+(l.side==='C'?(amtIn||nf2(l.amount)):'')+'</td>'
