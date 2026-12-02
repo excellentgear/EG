@@ -802,7 +802,23 @@ $(document).on('change','.j-acode',function(){
 $(document).on('change','.j-aamt',function(){
   var ai=+$(this).data('ai'), v=parseFloat(String(this.value).replace(/,/g,''));
   if(!(v>0)){ toast('金額須大於 0（要拿掉這一列請按「刪除」）', true); journalRender(); return; }
-  var o=AOVR[ai]||{}; o.amt=Math.round(v*100)/100; AOVR[ai]=o; journalRender();
+  var prev=AOVR[ai]; var o=$.extend({},prev||{}); o.amt=Math.round(v*100)/100; AOVR[ai]=o;
+  // 改完金額立即自動平衡：差額自動落在「應付／應收帳款」列（改的就是該列時，改落在對側金額最大的一列）
+  var L=autoLines(), cur=null, d=0, c=0;
+  L.forEach(function(l){ if(l.ai===ai) cur=l; });
+  JX.forEach(function(l){ if(l.side==='D') d+=l.amount; else c+=l.amount; });
+  L.forEach(function(l){ if(l.del) return; if(l.side==='D') d+=l.amount; else c+=l.amount; });
+  var diff=Math.round((d-c)*100)/100;
+  if(Math.abs(diff)>=0.009 && cur){
+    var payCode=($('#vSide').val()==='ap'?(ACFG.ap_pay||{}).code:(ACFG.ar_recv||{}).code)||'', tgt=null;
+    L.forEach(function(l){ if(!l.pp && !l.del && l.ai!==ai && l.code===payCode && l.side!==cur.side) tgt=tgt||l; });
+    if(!tgt || cur.code===payCode){ tgt=null; L.forEach(function(l){ if(!l.pp && !l.del && l.ai!==ai && l.side!==cur.side && (!tgt||l.amount>tgt.amount)) tgt=l; }); }
+    if(tgt){
+      var nv=Math.round((tgt.amount+(tgt.side==='C'?diff:-diff))*100)/100;
+      if(nv>0.004){ var t=$.extend({},AOVR[tgt.ai]||{}); t.amt=nv; AOVR[tgt.ai]=t; toast('已自動調整「'+esc(tgt.name)+'」為 '+nf2(nv)+' 以維持借貸平衡'); }
+    }
+  }
+  journalRender();
 });
 $(document).on('click','.j-adel',function(){ var ai=+$(this).data('ai'), o=AOVR[ai]||{}; o.del=1; AOVR[ai]=o; journalRender(); });
 $(document).on('click','.j-aundo',function(){ var ai=+$(this).data('ai'), o=AOVR[ai]||{}; delete o.del; AOVR[ai]=o; journalRender(); });
