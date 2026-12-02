@@ -1615,24 +1615,58 @@ if (!function_exists('cascadeDeleteByIds')) {
     }
 }
 
+// 鎖帳保護：區間內（或檔案單號對得到）的退貨明細，只要有一筆已鎖帳（對帳單鎖帳／已開傳票／已開發票），
+// 該退貨單號整張保留——不刪、不重建（重建會換 IR_id，鎖帳憑證就對不到了）。回傳 [IR_no => 原因]
+if (!function_exists('irLockedNos')) {
+    function irLockedNos($db, $validRows, $from, $to) {
+        require_once __DIR__ . '/../../src/common/acc_import_guard_lib.php';
+        $ids = [];
+        $st = $db->prepare("SELECT IR_id, IR_no FROM ir_track WHERE IR_date BETWEEN ? AND ?");
+        $st->execute([$from, $to]);
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $ids[(int)$r['IR_id']] = $r['IR_no'];
+        $nos = array_values(array_unique(array_filter(array_column($validRows, 'ir_no'))));
+        foreach (array_chunk($nos, 500) as $chunk) {
+            $q = $db->prepare("SELECT IR_id, IR_no FROM ir_track WHERE IR_no IN (" . implode(',', array_fill(0, count($chunk), '?')) . ")");
+            $q->execute($chunk);
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $ids[(int)$r['IR_id']] = $r['IR_no'];
+        }
+        $out = [];
+        foreach (acc_import_locked_ids($db, 'IR', array_keys($ids)) as $id => $why) $out[$ids[$id]] = $why;
+        return $out;
+    }
+}
+
 // 執行退貨單 DELETE(cascade) + INSERT
 // 清除範圍限定在檔案本身的日期區間（含 $latestDate 上限），理由同 commitERPRows()。
 if (!function_exists('commitIRRows')) {
     function commitIRRows($db, $validRows, $earliestDate, $latestDate, $userId) {
+        $lockedNos = irLockedNos($db, $validRows, $earliestDate, $latestDate);   // 鎖帳保護（IR_no => 原因）
         $db->beginTransaction();
 
-        // 找出將被清除的 IR_id，遞迴刪除所有子孫資料表記錄後再刪主表
-        $findIds = $db->prepare("SELECT IR_id FROM ir_track WHERE IR_date BETWEEN ? AND ?");
+        // 找出將被清除的 IR_id（鎖帳單號整張保留），遞迴刪除所有子孫資料表記錄後再刪主表
+        $findIds = $db->prepare("SELECT IR_id, IR_no FROM ir_track WHERE IR_date BETWEEN ? AND ?");
         $findIds->execute([$earliestDate, $latestDate]);
-        $idsToDelete = $findIds->fetchAll(PDO::FETCH_COLUMN);
+        $idsToDelete = [];
+        foreach ($findIds->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            if (!isset($lockedNos[$r['IR_no']])) $idsToDelete[] = (int)$r['IR_id'];
+        }
 
         if (!empty($idsToDelete)) {
             cascadeDeleteByIds($db, 'ir_track', 'IR_id', $idsToDelete);
+            $deletedRows = 0;
+            foreach (array_chunk($idsToDelete, 500) as $chunk) {
+                $d = $db->exec("DELETE FROM ir_track WHERE IR_id IN (" . implode(',', $chunk) . ")");
+                $deletedRows += (int)$d;
+            }
+        } else {
+            $deletedRows = 0;
         }
-
-        $del = $db->prepare("DELETE FROM ir_track WHERE IR_date BETWEEN ? AND ?");
-        $del->execute([$earliestDate, $latestDate]);
-        $deletedRows = $del->rowCount();
+        // 檔案裡屬於鎖帳單號的列不重建（保留原樣）
+        $skippedLocked = 0;
+        $validRows = array_values(array_filter($validRows, function ($vr) use ($lockedNos, &$skippedLocked) {
+            if (isset($lockedNos[$vr['ir_no']])) { $skippedLocked++; return false; }
+            return true;
+        }));
 
         // INSERT（需先在 phpMyAdmin 執行 ALTER TABLE 新增欄位）
         $ins = $db->prepare("INSERT INTO ir_track
@@ -1650,7 +1684,7 @@ if (!function_exists('commitIRRows')) {
             $insertCount++;
         }
         $db->commit();
-        return ['deleted' => $deletedRows, 'inserted' => $insertCount];
+        return ['deleted' => $deletedRows, 'inserted' => $insertCount, 'locked_nos' => count($lockedNos), 'skipped_locked' => $skippedLocked];
     }
 }
 
@@ -1732,6 +1766,8 @@ if (isset($_GET['but']) && $_GET['but'] === 'IR_List_ERP_Preview') {
             $warnings[] = "最早日期 {$earliestDate} 為未來日期，請確認資料是否正確";
         if ($earliestDate < $halfYearAgo)
             $warnings[] = "最早日期 {$earliestDate} 超過6個月前，將大量清除歷史資料（{$existingDeleteCount} 筆）";
+        $irLockedPrev = irLockedNos($db, $validRows, $earliestDate, $latestDate);
+        if ($irLockedPrev) $warnings[] = "🔒 其中 " . count($irLockedPrev) . " 張退貨單已鎖帳（對帳單鎖帳／已開傳票／已開發票），匯入時整張保留不更動";
 
         // 8. 料號綁定（含客戶驗證）
         $irCustomerMap = lookupCustomerIdsByName($db, array_column($validRows, 'client_name'));
@@ -1786,8 +1822,9 @@ if (isset($_GET['but']) && $_GET['but'] === 'IR_List_ERP_Commit') {
         $result = commitIRRows($db, $validRows, $earliestDate, $latestDate, $userId);
         $msg = "匯入完成！清除 {$result['deleted']} 筆舊資料，新增 {$result['inserted']} 筆";
         if ($newDCount > 0) $msg .= "，自動建立 {$newDCount} 筆新料號";
+        if (!empty($result['locked_nos'])) $msg .= "。🔒 鎖帳保護：{$result['locked_nos']} 張退貨單已鎖帳（對帳單鎖帳／已開傳票／已開發票），整張保留未更動";
         recordUploadLog($db, 'upload_ir_erp');
-        echo json_encode([
+        echo json_encode(['locked_nos' => (int)($result['locked_nos'] ?? 0),
             'success'       => true,
             'deleted_rows'  => $result['deleted'],
             'inserted_rows' => $result['inserted'],
