@@ -108,6 +108,19 @@ function acc_erp_stmt_ensure(PDO $db): void
 }
 
 /**
+ * 單價是否視為相同：ERP 對帳單的單價只顯示到小數 1 位（173.25 印成 173.3），金額才是 ERP 真正的計算結果。
+ * 所以單價完全相同、或「網頁 數量×單價」與 ERP 金額在四捨五入的誤差內，都算相同——否則會把網頁上較精確的單價改成被四捨五入的值，
+ * 反而讓合計與 ERP 對不起來（實例：VE001A 86 筆差 8 元）。
+ */
+function acc_erp_price_same(float $sitePrice, float $siteQty, array $e): bool
+{
+    if (abs($sitePrice - (float)$e['price']) <= 0.00005) return true;
+    $amt = (float)($e['amount'] ?? 0);
+    if (abs($amt) < 0.005) return false;
+    return abs(abs($siteQty) * $sitePrice - abs($amt)) <= 0.5 + 1e-6;
+}
+
+/**
  * 對應網頁出貨單。
  * @return array ['entries'=>[...], 'summary'=>[...]]
  *   entry.status: same(一致) / price(單價不同) / qty(數量不同) / erp_only(網頁查無) / site_only(ERP 沒有) / locked(已鎖定，不可改)
@@ -270,10 +283,10 @@ function acc_erp_stmt_match(PDO $db, array $lines): array
                     if (isset($usedS[$si])) continue;
                     $s = $srows[$si];
                     if ($needQty && abs(abs((float)$s['Qty']) - abs($e['qty'])) > 0.0001) continue;
-                    if ($needPrice && abs((float)$s['Unit_price'] - $e['price']) > 0.00005) continue;
+                    if ($needPrice && !acc_erp_price_same((float)$s['Unit_price'], (float)$s['Qty'], $e)) continue;
                     $usedS[$si] = 1; $usedE[$ei] = 1;
                     $differ = (abs(abs((float)$s['Qty']) - abs($e['qty'])) > 0.0001) ? 'qty'
-                            : ((abs((float)$s['Unit_price'] - $e['price']) > 0.00005) ? 'price' : 'same');
+                            : ((!acc_erp_price_same((float)$s['Unit_price'], (float)$s['Qty'], $e)) ? 'price' : 'same');
                     $lock = ($differ === 'same' || !empty($s['_ret'])) ? '' : $lockOf($s);
                     $emit($differ, $ei, $si, $lock);
                     break;
@@ -418,8 +431,9 @@ function acc_erp_stmt_their_total(array $stash, array $keepAdj = []): ?float
  * 把匯入的 ERP 對帳單帶到「對帳作業」：由對應到的出貨明細推出 客戶＋帳款月份（取筆數最多者，
  * 帳款月份走與對帳作業完全相同的 acc_bm_for／billing_month_override），對方紙本合計＝ERP 檔的本期應收合計。
  */
-function acc_erp_stmt_recon_target(PDO $db, array $stash, array $keepAdj = []): array
+function acc_erp_stmt_recon_target(PDO $db, array $stash, array $keepAdj = [], string $side = 'ar'): array
 {
+    if ($side === 'ap') return acc_erp_stmt_recon_target_ap($db, $stash);
     $ids = [];
     foreach ($stash['entries'] as $e) if (($e['kind'] ?? 'ship') === 'ship') if (!empty($e['is_id'])) $ids[(int)$e['is_id']] = 1;
     if (!$ids) return ['success' => false, 'message' => '這份 ERP 對帳單沒有對應到任何網頁出貨明細，無法帶到對帳作業'];
@@ -452,9 +466,123 @@ function acc_erp_stmt_recon_target(PDO $db, array $stash, array $keepAdj = []): 
         if ($dMax === '' || $d > $dMax) $dMax = $d;
     }
     $party = (string)array_key_first($names); $bm = (string)array_key_first($cnt);
+    $their = acc_erp_stmt_their_total($stash, $keepAdj);
+    // 同一份檔同時有應收與應付時，檔頭的合計是兩邊混在一起的，改以應收這側的明細自己加總
+    if (acc_erp_stmt_ap_resolve($db, $stash)) {
+        $sum = 0.0;
+        foreach ($stash['entries'] as $e) if (in_array($e['kind'] ?? 'ship', ['ship', 'return'], true)) $sum += (float)($e['erp_amount'] ?? 0);
+        $their = round($sum, 2);
+    }
     return ['success' => true, 'token' => (string)($stash['token'] ?? ''), 'side' => 'ar', 'party_id' => $party, 'bm' => $bm,
-            'their_total' => acc_erp_stmt_their_total($stash, $keepAdj), 'date_from' => $dMin, 'date_to' => $dMax,
+            'their_total' => $their, 'date_from' => $dMin, 'date_to' => $dMax,
             'multi_month' => count($cnt) > 1, 'multi_party' => count($names) > 1];
+}
+
+/**
+ * 應付明細（J 移轉憑單／II 進貨單）對回網頁資料。ERP 有、網頁當時查無但已由匯入自動補登的，
+ * 依單號（＋數量、單價）回頭找。回傳 entries 索引 => ['kind','tl_id'|'req_id'+'rcpt_id','ok'＝網頁現值與 ERP 完全一致]。
+ * 一律以資料庫「現在」的值對 ERP 值判定（不信前端、不信比對當時的狀態）。
+ */
+function acc_erp_stmt_ap_resolve(PDO $db, array $stash): array
+{
+    $out = [];
+    $near = fn($a, $b) => abs((float)$a - (float)$b) < 0.0001;
+    $tlById = $db->prepare("SELECT transfer_id, transfer_no, transfer_qty, COALESCE(NULLIF(modified_unit_price,0), price) AS up, maker_from,
+                                   COALESCE(NULLIF(bill_ym,''), DATE_FORMAT(transfer_date,'%Y%m')) AS ym
+                            FROM bom_ing_transfer_log WHERE transfer_id=?");
+    $tlByNo = $db->prepare("SELECT transfer_id FROM bom_ing_transfer_log WHERE transfer_no=? LIMIT 1");
+    $puById = $db->prepare("SELECT rc.rcpt_id, rc.req_id, rc.pr_item_id, rc.qty, pi.unit_price, r.vendor_id
+                            FROM purchase_receipt rc JOIN purchase_request_item pi ON pi.pr_item_id=rc.pr_item_id
+                            JOIN purchase_request r ON r.req_id=rc.req_id AND r.is_active=1 WHERE rc.rcpt_id=?");
+    $puByNo = $db->prepare("SELECT rc.rcpt_id FROM purchase_receipt rc JOIN purchase_request_item pi ON pi.pr_item_id=rc.pr_item_id
+                            WHERE UPPER(rc.erp_rcpt_no)=? AND ABS(rc.qty-?)<0.0001 AND ABS(COALESCE(pi.unit_price,0)-?)<0.00005 ORDER BY rc.rcpt_id");
+    $usedP = [];
+    foreach ($stash['entries'] as $i => $e) {
+        $kind = $e['kind'] ?? '';
+        if ($kind === 'tlog') {
+            $id = (int)($e['tl_id'] ?? 0);
+            if (!$id && ($e['status'] ?? '') === 'erp_only') {
+                $tlByNo->execute([$e['no']]);
+                $id = (int)$tlByNo->fetchColumn();
+            }
+            if (!$id) continue;
+            $tlById->execute([$id]);
+            $r = $tlById->fetch(PDO::FETCH_ASSOC);
+            if (!$r) continue;
+            $out[$i] = ['kind' => 'tlog', 'tl_id' => $id, 'vendor' => (string)$r['maker_from'], 'ym' => (string)$r['ym'],
+                        'ok' => $near($r['transfer_qty'], $e['erp_qty'] ?? 0) && abs((float)$r['up'] - (float)($e['erp_price'] ?? 0)) < 0.00005];
+        } elseif ($kind === 'purc') {
+            $rc = (int)($e['rcpt_id'] ?? 0);
+            if (!$rc && ($e['status'] ?? '') === 'erp_only') {
+                $puByNo->execute([strtoupper((string)$e['no']), (float)($e['erp_qty'] ?? 0), (float)($e['erp_price'] ?? 0)]);
+                foreach ($puByNo->fetchAll(PDO::FETCH_COLUMN) as $cand) if (!isset($usedP[(int)$cand])) { $rc = (int)$cand; break; }
+            }
+            if (!$rc) continue;
+            $usedP[$rc] = 1;
+            $puById->execute([$rc]);
+            $r = $puById->fetch(PDO::FETCH_ASSOC);
+            if (!$r) continue;
+            $out[$i] = ['kind' => 'purc', 'req_id' => (int)$r['req_id'], 'rcpt_id' => $rc, 'vendor' => (string)$r['vendor_id'],
+                        'ok' => $near($r['qty'], $e['erp_qty'] ?? 0) && abs((float)$r['unit_price'] - (float)($e['erp_price'] ?? 0)) < 0.00005];
+        }
+    }
+    return $out;
+}
+
+/** ERP 對帳單涵蓋的全部網頁單據 key（IS-／IR-／TLOG-／PURC-），不論一致與否；對帳底稿用它確保一筆都不漏 */
+function acc_erp_stmt_source_keys(PDO $db, array $stash): array
+{
+    $k = [];
+    foreach ($stash['entries'] as $e) {
+        if (!empty($e['is_id'])) $k[] = 'IS-' . (int)$e['is_id'];
+        if (!empty($e['ir_id'])) $k[] = 'IR-' . (int)$e['ir_id'];
+    }
+    foreach (acc_erp_stmt_ap_resolve($db, $stash) as $r) $k[] = $r['kind'] === 'tlog' ? 'TLOG-' . $r['tl_id'] : 'PURC-' . $r['req_id'];
+    return array_values(array_unique(array_merge($k, acc_erp_stmt_checked_keys($db, $stash))));
+}
+
+/**
+ * 應付版：把匯入的 ERP 對帳單帶到「對帳作業（應付）」。廠商＝明細所屬廠商（取筆數最多者，退回 ERP 檔頭的廠商編號），
+ * 帳款月份＝加工費用 bill_ym、採購單用 acc_purc_month（與對帳底稿完全同一個口徑），取筆數最多者。
+ */
+function acc_erp_stmt_recon_target_ap(PDO $db, array $stash): array
+{
+    $res = acc_erp_stmt_ap_resolve($db, $stash);
+    if (!$res) return ['success' => false, 'message' => '這份 ERP 對帳單沒有對應到任何網頁的移轉憑單或進貨單（J／II），無法帶到應付對帳'];
+    $reqIds = [];
+    foreach ($res as $r) if ($r['kind'] === 'purc') $reqIds[$r['req_id']] = 1;
+    $pm = [];
+    if ($reqIds) foreach (acc_purc_rows($db, ['req_ids' => array_keys($reqIds), 'include_cash' => true]) as $p) $pm[(int)$p['req_id']] = (string)$p['billing_month'];
+    $vend = []; $cnt = []; $sumAmt = 0.0;
+    foreach ($res as $i => $r) {
+        $ym = $r['kind'] === 'tlog'
+            ? ((strlen($r['ym']) === 6) ? substr($r['ym'], 0, 4) . '-' . substr($r['ym'], 4, 2) : '')
+            : ($pm[$r['req_id']] ?? '');
+        if ($ym !== '') $cnt[$ym] = ($cnt[$ym] ?? 0) + 1;
+        $v = trim($r['vendor']);
+        if ($v !== '') $vend[$v] = ($vend[$v] ?? 0) + 1;
+        $sumAmt += (float)($stash['entries'][$i]['erp_amount'] ?? 0);
+    }
+    if (!$cnt) return ['success' => false, 'message' => '查不到帳款月份（採購單可能尚未下單或不屬於月結應付）'];
+    $head = trim((string)($stash['customer_id'] ?? ''));
+    if ($vend) { arsort($vend); $party = (string)array_key_first($vend); }
+    elseif ($head !== '') $party = $head;
+    else return ['success' => false, 'message' => '查不到廠商'];
+    arsort($cnt);
+    $dMin = ''; $dMax = '';
+    foreach ($stash['entries'] as $e) {
+        if (!in_array($e['kind'] ?? '', ['tlog', 'purc'], true)) continue;
+        $d = (string)($e['erp_date'] ?? '');
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $d)) continue;
+        if ($dMin === '' || $d < $dMin) $dMin = $d;
+        if ($dMax === '' || $d > $dMax) $dMax = $d;
+    }
+    $hasAr = false;
+    foreach ($stash['entries'] as $e) if (in_array($e['kind'] ?? 'ship', ['ship', 'return'], true)) { $hasAr = true; break; }
+    $their = $hasAr ? round($sumAmt, 2) : acc_erp_stmt_their_total($stash);   // 混合檔：檔頭合計是兩邊加總，改用應付這側自己加總
+    return ['success' => true, 'token' => (string)($stash['token'] ?? ''), 'side' => 'ap', 'party_id' => $party, 'bm' => (string)array_key_first($cnt),
+            'their_total' => $their, 'date_from' => $dMin, 'date_to' => $dMax,
+            'multi_month' => count($cnt) > 1, 'multi_party' => count($vend) > 1];
 }
 
 /**
@@ -482,6 +610,14 @@ function acc_erp_stmt_checked_keys(PDO $db, array $stash): array
         $nid = $fnd->fetchColumn();
         if ($nid) $keys[] = 'IS-' . (int)$nid;
     }
+    // 應付：移轉憑單（TLOG-id）；進貨單 II 屬於哪張採購單（PURC-req_id），該張採購單在這份對帳單裡的 II 全部一致才算已對到
+    $purOk = [];
+    foreach (acc_erp_stmt_ap_resolve($db, $stash) as $r) {
+        // 移轉憑單只要網頁有這張就帶入勾選（數量／單價與 ERP 不同也勾，差額會如實顯示在對帳作業，不會整筆漏掉）
+        if ($r['kind'] === 'tlog') $keys[] = 'TLOG-' . $r['tl_id'];
+        else $purOk[$r['req_id']] = ($purOk[$r['req_id']] ?? true) && $r['ok'];
+    }
+    foreach ($purOk as $rid => $ok) if ($ok) $keys[] = 'PURC-' . (int)$rid;
     foreach (array_chunk(array_keys($isIds), 500) as $part) {
         $ph = implode(',', array_fill(0, count($part), '?'));
         $st = $db->prepare("SELECT IS_id, Qty, Unit_price FROM is_list WHERE IS_id IN ($ph)");
@@ -513,7 +649,7 @@ function acc_erp_stmt_note(PDO $db, int $isId, string $annot): void
  * 帶到對帳作業前的自動同步：①單價差異依 ERP 更正（含綁定鎖定者，只改單價）②ERP 有、網頁查無的出貨明細自動新增。
  * 兩者都在備註註記「匯入ERP自動更正／自動新增」。數量不同的不自動改（可能牽動綁定分配）。
  */
-function acc_erp_stmt_sync(PDO $db, array $stash, string $userName): array
+function acc_erp_stmt_sync(PDO $db, array $stash, string $userName, ?array $ap = null): array
 {
     $ids = [];
     foreach ($stash['entries'] as $e) {
@@ -524,8 +660,27 @@ function acc_erp_stmt_sync(PDO $db, array $stash, string $userName): array
     $r1 = $ids ? acc_erp_stmt_apply($db, $stash, $ids, $userName) : ['success' => true, 'updated' => 0, 'skipped' => []];
     if (empty($r1['success'])) return $r1;
     $r2 = acc_erp_stmt_create_missing($db, $stash, $userName);
-    return ['success' => true, 'updated' => (int)($r1['updated'] ?? 0), 'skipped' => array_merge($r1['skipped'] ?? [], $r2['skipped']),
-            'created' => $r2['created']];
+    $upd = (int)($r1['updated'] ?? 0); $created = (int)$r2['created'];
+    $skipped = array_merge($r1['skipped'] ?? [], $r2['skipped']);
+    if ($ap !== null) {   // 應付（J／II）：單價依 ERP 更正、網頁查無的進貨單補登、移轉憑單只在 BOM 能唯一綁定時新增
+        $tlIds = []; $puIds = []; $newP = []; $newT = [];
+        foreach ($stash['entries'] as $i => $e) {
+            $k = $e['kind'] ?? '';
+            if ($k !== 'tlog' && $k !== 'purc') continue;
+            if (($e['status'] ?? '') === 'erp_only' && (float)($e['erp_qty'] ?? 0) > 0) { if ($k === 'purc') $newP[] = $i; else $newT[] = $i; continue; }
+            if (($e['status'] ?? '') === 'price' && ($e['lock'] ?? '') === '') {
+                if ($k === 'tlog' && !empty($e['tl_id'])) $tlIds[] = (int)$e['tl_id'];
+                elseif ($k === 'purc' && !empty($e['rcpt_id'])) $puIds[] = (int)$e['rcpt_id'];
+            }
+        }
+        if ($tlIds || $puIds) {
+            $r4 = acc_erp_stmt_apply_ap($db, $stash, $tlIds, $puIds, $userName, $ap['user'] ?? null);
+            $upd += (int)$r4['updated']; $skipped = array_merge($skipped, $r4['skipped']);
+        }
+        if ($newP) { $r5 = acc_erp_stmt_create_missing_purc($db, $stash, (int)($ap['uid'] ?? 0), $userName, $newP); $created += (int)$r5['created']; $skipped = array_merge($skipped, $r5['skipped']); }
+        if ($newT) { $r6 = acc_erp_stmt_create_missing_tlog($db, $stash, $userName, $newT, []); $created += (int)$r6['created']; $skipped = array_merge($skipped, $r6['skipped']); }
+    }
+    return ['success' => true, 'updated' => $upd, 'skipped' => $skipped, 'created' => $created];
 }
 
 /** ERP 有、網頁查無的出貨明細 → 新增進 is_list（註記匯入ERP自動新增）。料號對不到主檔的略過並回報。 */
