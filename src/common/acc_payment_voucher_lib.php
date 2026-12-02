@@ -173,3 +173,67 @@ function acc_pv_attach(PDO $db, array &$rows): void
     foreach ($rows as &$r) { $r['pay_vch_no'] = $m[(int)$r['payment_id']] ?? ''; $r['has_pay_vch'] = isset($m[(int)$r['payment_id']]) ? 1 : 0; }
     unset($r);
 }
+
+/**
+ * 全部廠商「還沒付完」的應付清單（採購／進貨單 PURC ＋ 加工移轉整月 TLOG）。
+ * 每列附：發票金額（含稅總額）、傳票金額（未作廢傳票明細合計）、已付、未付。
+ * 勾選登錄付款只限同廠商，由前端與 payment_save／alloc_save 的廠商檢查把關。
+ */
+function acc_ap_unpaid_overview(PDO $db, string $vendorId = ''): array
+{
+    $out = [];
+    // ── 採購／進貨單 ──
+    $rows = acc_purc_rows($db, ['only_open' => true] + ($vendorId !== '' ? ['vendor_id' => $vendorId] : []));
+    $vch = [];
+    if ($rows) {
+        $ids = array_map('intval', array_column($rows, 'req_id'));
+        $in  = implode(',', $ids);
+        foreach ($db->query("SELECT i.src_id, SUM(i.amount) AS amt, MIN(v.voucher_no) AS vno
+                             FROM acc_voucher_item i JOIN acc_voucher v ON v.voucher_id=i.voucher_id AND v.status<>'void'
+                             WHERE i.src_type='PURC' AND i.src_id IN ($in) GROUP BY i.src_id")->fetchAll(PDO::FETCH_ASSOC) as $x)
+            $vch[(int)$x['src_id']] = $x;
+    }
+    foreach ($rows as $r) {
+        $v = $vch[(int)$r['req_id']] ?? null;
+        $out[] = ['src' => 'PURC', 'req_id' => (int)$r['req_id'], 'req_no' => $r['req_no'], 'title' => $r['title'],
+                  'vendor_id' => trim((string)$r['vendor_id']), 'vendor_name' => $r['vendor_name'],
+                  'billing_month' => $r['billing_month'], 'invoice_no' => (string)$r['invoice_no'],
+                  'subtotal' => (float)$r['subtotal'], 'grand_total' => (float)$r['grand_total'],
+                  'voucher_amt' => $v ? round((float)$v['amt'], 2) : null, 'voucher_no' => $v['vno'] ?? '',
+                  'paid_amt' => (float)$r['paid_amt'], 'open_amt' => (float)$r['open_amt']];
+    }
+    // ── 加工移轉（逐廠商逐月）──
+    $q = "SELECT t.maker_from AS vid,
+                 COALESCE(NULLIF(t.bill_ym,''), DATE_FORMAT(t.transfer_date,'%Y%m')) AS ym,
+                 COUNT(*) AS cnt, SUM(COALESCE(t.process_amount,0)) AS sub, SUM(COALESCE(t.tax_amount,0)) AS tax,
+                 GROUP_CONCAT(t.transfer_id) AS tids
+          FROM bom_ing_transfer_log t
+          WHERE COALESCE(t.process_amount,0) <> 0 AND COALESCE(t.maker_from,'') <> ''"
+       . ($vendorId !== '' ? " AND t.maker_from = " . $db->quote($vendorId) : '') . " GROUP BY vid, ym";
+    foreach ($db->query($q)->fetchAll(PDO::FETCH_ASSOC) as $g) {
+        $vid = trim((string)$g['vid']); $ym = (int)$g['ym'];
+        $gt  = round((float)$g['sub'] + (float)$g['tax'], 2);
+        $st  = $db->prepare("SELECT COALESCE(SUM(a.amount),0) FROM acc_payment_alloc a JOIN acc_payment p ON p.payment_id=a.payment_id
+                             WHERE a.src_type='TLOG' AND a.src_id=? AND p.vendor_id=?");
+        $st->execute([$ym, $vid]);
+        $paid = (float)$st->fetchColumn();
+        $open = round($gt - $paid, 2);
+        if ($open <= 0.005) continue;
+        $tids = array_filter(array_map('intval', explode(',', (string)$g['tids'])));
+        $vamt = null; $vno = '';
+        if ($tids) {
+            $x = $db->query("SELECT SUM(i.amount) AS amt, MIN(v.voucher_no) AS vno FROM acc_voucher_item i
+                             JOIN acc_voucher v ON v.voucher_id=i.voucher_id AND v.status<>'void'
+                             WHERE i.src_type='TLOG' AND i.src_id IN (" . implode(',', $tids) . ")")->fetch(PDO::FETCH_ASSOC);
+            if ($x && $x['amt'] !== null) { $vamt = round((float)$x['amt'], 2); $vno = (string)$x['vno']; }
+        }
+        $nm = $db->prepare("SELECT maker_id FROM maker_list WHERE maker_id_no=? LIMIT 1"); $nm->execute([$vid]);
+        $ymS = substr((string)$ym, 0, 4) . '-' . substr((string)$ym, 4, 2);
+        $out[] = ['src' => 'TLOG', 'req_id' => $ym, 'req_no' => '加工移轉 ' . $ymS, 'title' => 'J單 ' . (int)$g['cnt'] . ' 筆',
+                  'vendor_id' => $vid, 'vendor_name' => (string)($nm->fetchColumn() ?: $vid), 'billing_month' => $ymS,
+                  'invoice_no' => '', 'subtotal' => round((float)$g['sub'], 2), 'grand_total' => $gt,
+                  'voucher_amt' => $vamt, 'voucher_no' => $vno, 'paid_amt' => $paid, 'open_amt' => $open];
+    }
+    usort($out, fn($a, $b) => [$a['vendor_name'], $a['billing_month'], $a['req_no']] <=> [$b['vendor_name'], $b['billing_month'], $b['req_no']]);
+    return $out;
+}

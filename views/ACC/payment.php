@@ -217,12 +217,32 @@ table.a-t tbody tr:hover{background:#F6EBDA;}
       <?php if ($perms['canEdit']): ?>
       <button id="btnBatchVch" class="btn-warm" title="勾選多張付款單（可不同廠商），合併開成一張傳票"><i class="fa fa-files-o"></i> 合併開傳票（<span id="selCnt">0</span>）</button>
       <?php endif; ?>
+      <button id="btnUnpaid" class="btn-warm" title="列出所有還沒付款的應付（發票金額／傳票金額），可勾選同廠商一起登錄付款"><i class="fa fa-exclamation-circle"></i> 未付款應付</button>
       <button id="btnExport"><i class="fa fa-file-text-o"></i> 匯出CSV</button>
       <button id="btnPrint"><i class="fa fa-print"></i> 列印／PDF</button>
       <a href="ap_statement.php" style="text-decoration:none;">
         <button type="button"><i class="fa fa-truck"></i> 應付對帳單</button></a>
       <a href="recon_overview.php" style="text-decoration:none;">
         <button type="button"><i class="fa fa-list-alt"></i> 對帳單總覽</button></a>
+    </div>
+
+    <div id="upPanel" class="a-wrap" style="display:none;margin-bottom:12px;padding:8px;">
+      <div class="a-bar" style="padding:6px 8px;">
+        <b>未付款應付</b>
+        <input type="text" id="upKw" placeholder="廠商／單號／發票號碼" style="width:200px;">
+        <span id="upSum" style="margin-left:auto;font-size:13px;"></span>
+        <?php if ($perms['canEdit']): ?>
+        <button id="btnUpPay" class="btn-warm"><i class="fa fa-credit-card"></i> 勾選登錄付款（限同廠商）</button>
+        <?php endif; ?>
+      </div>
+      <div style="max-height:380px;overflow:auto;">
+      <table class="a-t" id="upTbl">
+        <thead><tr><?php if ($perms['canEdit']): ?><th style="width:28px;"></th><?php endif; ?>
+          <th>廠商</th><th>單號</th><th>標題</th><th>帳款月份</th><th>發票號碼</th>
+          <th>發票金額<br>(含稅)</th><th>傳票金額</th><th>傳票號</th><th>已付</th><th>未付</th></tr></thead>
+        <tbody id="upBody"></tbody>
+      </table></div>
+      <div class="a-hint">傳票金額＝該單據在未作廢傳票中的明細合計；「—」代表尚未開傳票。勾選後按「勾選登錄付款」，會帶入廠商與未付合計，存檔即自動沖帳到所勾選的單據。</div>
     </div>
 
     <div class="a-stat">
@@ -550,7 +570,7 @@ if(CAN_EDIT){
     openMask('mkPy');
     setTimeout(function(){ $('#pyVendor').focus(); },80);
   }
-  $('#btnNew').on('click',function(){ openPy(null); });
+  $('#btnNew').on('click',function(){ pendingAlloc=null; openPy(null); });
   $(document).on('click','.py-edit',function(){ openPy(rows[parseInt($(this).data('i'),10)]); });
 
   $('#btnPySave').on('click',function(){
@@ -559,6 +579,8 @@ if(CAN_EDIT){
     var name=$.trim($('#pyVendor').val());
     var vid='';
     vendors.forEach(function(v){ if(v.vendor_name===name) vid=v.vendor_id; });
+    var pa=(!editId && pendingAlloc && pendingAlloc.name===name)?pendingAlloc:null;
+    if(pa && pa.vid) vid=pa.vid;
     var d={payment_id:editId, vendor_id:vid, vendor_name:name,
            pay_date:$('#pyDate').val(), method:$('#pyMethod').val(),
            amount:parseFloat($('#pyAmount').val())||0, fee:parseFloat($('#pyFee').val())||0,
@@ -569,6 +591,14 @@ if(CAN_EDIT){
       $b.prop('disabled',false).html('<i class="fa fa-check"></i> 存檔');
       if(!r.ok){ toast(esc(r.error||'存檔失敗'), true); return; }
       closeMask('mkPy'); toast(esc(r.message)); load();
+      if(pa && r.payment_id){
+        pendingAlloc=null;
+        $.post(API+'?action=payment_alloc_save',{csrf:CSRF,payment_id:r.payment_id,allocs:JSON.stringify(pa.allocs)},function(r2){
+          if(!r2.ok){ toast(esc(r2.error||'自動沖帳失敗，請到付款單按「沖帳」手動處理'), true); return; }
+          toast(esc(r.message+'；'+r2.message)); load(); if($('#upPanel').is(':visible')) upLoad();
+        },'json').fail(function(){ toast('自動沖帳失敗，請到付款單按「沖帳」手動處理', true); });
+        return;
+      }
       if(!editId && r.payment_id) setTimeout(function(){ openAlloc(r.payment_id); },400);
     },'json').fail(function(x){
       $b.prop('disabled',false).html('<i class="fa fa-check"></i> 存檔');
@@ -577,6 +607,19 @@ if(CAN_EDIT){
     });
   });
 
+  $('#btnUpPay').on('click',function(){
+    var sel=Object.keys(UPSEL).map(function(k){ return UPSEL[k]; });
+    if(!sel.length){ toast('請先勾選要付款的單據', true); return; }
+    var vids={}; sel.forEach(function(r){ vids[r.vendor_id||r.vendor_name]=1; });
+    if(Object.keys(vids).length>1){ toast('只能勾選同一家廠商的單據一起登錄付款', true); return; }
+    var sum=0; sel.forEach(function(r){ sum+=r.open_amt; });
+    pendingAlloc = {name:sel[0].vendor_name, vid:sel[0].vendor_id, allocs:sel.map(function(r){ return {req_id:r.req_id, src:r.src, amount:r.open_amt}; })};
+    openPy(null);
+    $('#pyVendor').val(sel[0].vendor_name).data('vid',sel[0].vendor_id);
+    $('#pyAmount').val(Math.round(sum*100)/100);
+    $('#pyNote').val('沖 '+sel.map(function(r){ return r.req_no; }).join('、').substr(0,150));
+    vVendor(); vAmount();
+  });
   /* ══ 沖帳 ══ */
   function openAlloc(pid){
     $('#alHead').html(''); $('#alBox').html('<div style="padding:14px;color:#7d6242;">載入中…</div>');
@@ -778,6 +821,43 @@ if(CAN_EDIT){
       });
   });
 }
+
+
+/* ══ 未付款應付清單 ══ */
+var UP = [], UPSEL = {}, pendingAlloc = null;
+function upKey(r){ return r.src+':'+r.req_id+':'+r.vendor_id; }
+function upLoad(){
+  $('#upBody').html('<tr><td colspan="11" style="padding:14px;color:#7d6242;">載入中…</td></tr>');
+  $.post(API+'?action=ap_unpaid',{},function(r){
+    if(!r.ok){ $('#upBody').html('<tr><td colspan="11">'+esc(r.error||'載入失敗')+'</td></tr>'); return; }
+    UP=r.rows||[]; UPSEL={}; upRender();
+  },'json').fail(function(){ $('#upBody').html('<tr><td colspan="11">載入失敗</td></tr>'); });
+}
+function upRender(){
+  var kw=$.trim($('#upKw').val()).toLowerCase(), h='', tot={g:0,v:0,o:0}, n=0;
+  UP.forEach(function(r,i){
+    var hay=(r.vendor_name+' '+r.vendor_id+' '+r.req_no+' '+(r.title||'')+' '+(r.invoice_no||'')).toLowerCase();
+    if(kw && hay.indexOf(kw)<0) return;
+    n++; tot.g+=r.grand_total; tot.v+=Number(r.voucher_amt)||0; tot.o+=r.open_amt;
+    var diff = r.voucher_amt!==null && Math.abs(r.voucher_amt-r.grand_total)>0.5;
+    h+='<tr>'+(CAN_EDIT?'<td><input type="checkbox" class="up-sel" data-i="'+i+'"'+(UPSEL[upKey(r)]?' checked':'')+'></td>':'')
+      +'<td class="l">'+esc(r.vendor_name)+'</td><td><b>'+esc(r.req_no)+'</b></td>'
+      +'<td class="l">'+esc((r.title||'').substr(0,18))+'</td><td>'+esc(r.billing_month)+'</td>'
+      +'<td>'+esc(r.invoice_no||'—')+'</td><td class="r">'+nf(r.grand_total)+'</td>'
+      +'<td class="r"'+(diff?' style="color:#C0392B;" title="傳票金額與發票金額不同"':'')+'>'+(r.voucher_amt===null?'—':nf(r.voucher_amt))+'</td>'
+      +'<td>'+esc(r.voucher_no||'')+'</td><td class="r">'+(r.paid_amt>0.005?nf(r.paid_amt):'')+'</td>'
+      +'<td class="r"><b style="color:#C0392B;">'+nf(r.open_amt)+'</b></td></tr>';
+  });
+  $('#upBody').html(h||'<tr><td colspan="11" style="padding:14px;color:#7d6242;">沒有未付款的應付</td></tr>');
+  $('#upSum').html('共 <b>'+n+'</b> 筆　發票 '+nf(tot.g)+'　傳票 '+nf(tot.v)+'　未付 <b style="color:#C0392B;">'+nf(tot.o)+'</b>');
+}
+$('#btnUnpaid').on('click',function(){
+  var $p=$('#upPanel'); if($p.is(':visible')){ $p.hide(); return; } $p.show(); upLoad();
+});
+$('#upKw').on('input',upRender);
+$(document).on('change','.up-sel',function(){
+  var r=UP[parseInt($(this).data('i'),10)]; if(this.checked) UPSEL[upKey(r)]=r; else delete UPSEL[upKey(r)];
+});
 
 /* 刪除（僅會計管理員） */
 if(CAN_ADMIN){
