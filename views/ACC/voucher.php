@@ -656,7 +656,7 @@ var APMODE=null;
 function apInvCount(){ var m={}; Object.keys(SEL).forEach(function(i){ var v=$.trim(items[i].invoice_no||'').toUpperCase(); if(v) m[v]=1; }); return Object.keys(m).length; }
 function apBuild(){
   var mode=APMODE||'merge', rate=TAXR, L=[], rm=$('#jRound').val(), f=function(n){ return rm==='round'?Math.round(n):(rm==='floor'?Math.floor(n+1e-9):n); };
-  var groups={}, order=[];
+  var groups={}, order=[], payTot=0;
   Object.keys(SEL).forEach(function(i){ var it=items[i], inv=(mode==='split')?$.trim(it.invoice_no||'').toUpperCase():''; if(!groups[inv]){ groups[inv]=[]; order.push(inv); } groups[inv].push(it); });
   if(order.length>1 && order.indexOf('')>=0) order=order.filter(function(x){ return x!==''; }).concat(['']);
   var exNet=0, exTax=0; JX.forEach(function(x){ var v=x.side==='D'?x.amount:-x.amount; exNet+=v; if(x.tax) exTax+=v; });
@@ -678,9 +678,9 @@ function apBuild(){
     L.push({code:'5204000',name:'進貨折讓',side:'C',amount:Math.round(sumA*100)/100,memo:nos.join('、').slice(0,100)});
     L.push({code:A('ap_tax').code,name:A('ap_tax').name,side:neg?'C':'D',amount:tax,memo:memo});
     L.push({code:A('ap_tax').code,name:A('ap_tax').name,side:'C',amount:Math.round(sumTA*100)/100,memo:nos.length?('折讓稅額 '+nos.join('、').slice(0,80)):''});
-    var payS=(neg?-1:1)*(abs+tax)-sumA-sumTA+(gi===0?exNet:0);
-    L.push({code:A('ap_pay').code,name:A('ap_pay').name,side:payS<0?'D':'C',amount:Math.round(Math.abs(payS)*100)/100,memo:memo});
+    payTot+=(neg?-1:1)*(abs+tax)-sumA-sumTA+(gi===0?exNet:0);   // 應付帳款全部合併成一行
   });
+  L.push({code:(ACFG.ap_pay||{}).code||'',name:(ACFG.ap_pay||{}).name||'',side:payTot<0?'D':'C',amount:Math.round(Math.abs(payTot)*100)/100,memo:''});
   return L;
 }
 $(document).on('change','#jApMode',function(){ APMODE=this.value; journalRender(); });

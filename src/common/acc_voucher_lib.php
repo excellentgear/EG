@@ -473,7 +473,7 @@ function acc_voucher_create(PDO $db, string $side, string $partyId, string $bm, 
     $vinvNote = '';
     $payCnt = 0;
     if ($side === 'ap') { $pc0 = acc_vch_acct_cfg($db)['ap_pay']['code']; foreach ($autoLines as $l0) if ($l0['code'] === $pc0 && !empty($l0['auto'])) $payCnt++; }
-    if ($side === 'ap' && $docNo === '' && $apMode !== 'merge' && $payCnt === 1) {
+    if ($side === 'ap' && $docNo === '' && $apMode === 'auto' && $payCnt === 1) {
         $csv = acc_sheet_get($db, 'ap', $partyId, $bm);
         $vis = ($csv && ($csv['status'] ?? '') === 'confirmed') ? ($csv['vendor_invs'] ?? []) : [];
         if (count($vis) > 1 && !array_filter($vis, fn($v) => $v['amount'] === null)) {
@@ -994,7 +994,7 @@ function acc_vch_ap_build(PDO $db, array $pick, callable $rf, array $taxFree, ar
     if (count($groups) > 1 && isset($groups[''])) { $e = $groups['']; unset($groups['']); $groups[''] = $e; }   // 沒有發票號碼的放最後
     $exNet = 0.0; $exTax = 0.0;
     foreach ($extraLines as $xl) { $v = $xl['side'] === 'D' ? $xl['amount'] : -$xl['amount']; $exNet += $v; if (!empty($xl['tax'])) $exTax += $v; }
-    $L = []; $first = true;
+    $L = []; $first = true; $payTot = 0.0;
     foreach ($groups as $inv => $its) {
         $memo = ($mode === 'split' && $inv !== '') ? '發票 ' . $inv : '';
         $grp = []; $posAll = 0.0; $negAll = 0.0; $tb = 0.0; $sumA = 0.0; $sumTA = 0.0; $nos = [];
@@ -1034,10 +1034,10 @@ function acc_vch_ap_build(PDO $db, array $pick, callable $rf, array $taxFree, ar
         $L[] = ['code' => '5204000', 'name' => '進貨折讓', 'side' => 'C', 'amount' => round($sumA, 2), 'auto' => 1, 'memo' => mb_substr(implode('、', $nos), 0, 100)];
         $L[] = ['code' => $cfg['ap_tax']['code'], 'name' => $cfg['ap_tax']['name'], 'side' => $neg ? 'C' : 'D', 'amount' => (float)$tax, 'auto' => 1, 'memo' => $memo];
         $L[] = ['code' => $cfg['ap_tax']['code'], 'name' => $cfg['ap_tax']['name'], 'side' => 'C', 'amount' => round($sumTA, 2), 'auto' => 1, 'memo' => $nos ? '折讓稅額 ' . mb_substr(implode('、', $nos), 0, 80) : ''];
-        $payS = ($neg ? -1 : 1) * ($abs + $tax) - $sumA - $sumTA + ($first ? $exNet : 0);
-        $L[] = ['code' => $cfg['ap_pay']['code'], 'name' => $cfg['ap_pay']['name'], 'side' => $payS < 0 ? 'D' : 'C', 'amount' => round(abs($payS), 2), 'auto' => 1, 'memo' => $memo];
+        $payTot += ($neg ? -1 : 1) * ($abs + $tax) - $sumA - $sumTA + ($first ? $exNet : 0);   // 應付帳款全部合併成一行
         $first = false;
     }
+    $L[] = ['code' => $cfg['ap_pay']['code'], 'name' => $cfg['ap_pay']['name'], 'side' => $payTot < 0 ? 'D' : 'C', 'amount' => round(abs($payTot), 2), 'auto' => 1, 'memo' => ''];
     return array_values(array_filter($L, fn($l) => $l['amount'] > 0.004));
 }
 
