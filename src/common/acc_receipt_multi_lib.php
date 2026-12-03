@@ -311,6 +311,8 @@ function acc_rm_attach(PDO $db, array &$rows): void
         $r['pending_deposit'] = $pend;
         $r['has_rcpt_vch'] = !empty($vv[(int)$r['receipt_id']]['RCPT']) ? 1 : 0;
         $r['rcpt_vch_no'] = implode('、', array_filter($vv[(int)$r['receipt_id']]['RCPT'] ?? []));
+        $r['has_dep_vch'] = !empty($vv[(int)$r['receipt_id']]['DEPOSIT']) ? 1 : 0;
+        $r['dep_vch_no'] = implode('、', array_filter($vv[(int)$r['receipt_id']]['DEPOSIT'] ?? []));
     }
     unset($r);
 }

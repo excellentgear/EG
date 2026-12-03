@@ -284,7 +284,7 @@ table.a-t tr.row-sel td{background:#DDEFD0;}
     <div class="a-wrap">
       <table class="a-t" id="tbl">
         <thead><tr>
-          <?php if ($perms['canEdit']): ?><th style="width:28px;"><input type="checkbox" id="chkAll" title="全選本頁（已開傳票的不會被勾）"></th><?php endif; ?>
+          <?php if ($perms['canEdit']): ?><th style="min-width:28px;"><input type="checkbox" id="chkAll" title="全選本頁（已開傳票的不會被勾）"></th><?php endif; ?>
           <th>收款單號</th><th>收款日</th><th>客戶</th><th>方式</th>
           <th>收款金額</th><th>手續費</th><th>已沖帳</th><th>暫收款</th><th>狀態</th>
           <th>銀行／票號</th><th>票期</th><th>備註</th><th>操作</th>
@@ -610,7 +610,7 @@ function render(){
            : (v.allocated>0.005 ? '<span class="pill p-part">部分沖帳</span>'
                                 : '<span class="pill p-none">未沖帳</span>');
     h+='<tr data-i="'+i+'" data-id="'+v.receipt_id+'">'
-      +(CAN_EDIT?'<td>'+(v.has_rcpt_vch?'<span title="已開傳票 '+esc(v.rcpt_vch_no||'')+'" style="color:#5C7A2E;">✓</span>'
+      +(CAN_EDIT?'<td>'+(v.has_rcpt_vch?'<button class="btn-mini rc-vch" data-id="'+v.receipt_id+'" data-no="'+esc(v.receipt_no)+'" title="收款傳票：點開查看／修改" style="color:#5C7A2E;white-space:nowrap;">'+esc(v.rcpt_vch_no||'收款傳票')+'</button>'
           :'<input type="checkbox" class="sel-rc" data-id="'+v.receipt_id+'"'+(SEL[v.receipt_id]?' checked':'')+'>')+'</td>':'')
       +'<td><b>'+esc(v.receipt_no)+'</b></td>'
       +'<td>'+esc(v.receipt_date)+'</td>'
@@ -629,7 +629,7 @@ function render(){
         +(CAN_EDIT?((v.unallocated<=0.005&&v.alloc_cnt)?'':'<button class="btn-mini rc-alloc" data-id="'+v.receipt_id+'">沖帳'
           +(v.alloc_cnt?'('+v.alloc_cnt+')':'')+'</button> ')
           +'<button class="btn-mini rc-edit" data-i="'+i+'">修改</button> '
-          +'<button class="btn-mini rc-vch" data-id="'+v.receipt_id+'" data-no="'+esc(v.receipt_no)+'" title="'+esc(v.rcpt_vch_no||'')+'">入帳傳票'+(v.has_rcpt_vch?'✓'+(v.rcpt_vch_no?' '+esc(v.rcpt_vch_no):''):'')+'</button> ':'')
+          +'<button class="btn-mini rc-vch" data-id="'+v.receipt_id+'" data-no="'+esc(v.receipt_no)+'" title="'+esc(v.dep_vch_no||'')+'">入帳傳票'+(v.has_dep_vch?'✓'+(v.dep_vch_no?' '+esc(v.dep_vch_no):''):'')+'</button> ':'')
         +(CAN_ADMIN?'<button class="btn-mini rc-del" data-id="'+v.receipt_id+'">刪除</button>':'')
       +'</td></tr>';
   });
