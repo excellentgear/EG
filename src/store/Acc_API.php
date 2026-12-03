@@ -1124,10 +1124,16 @@ case 'vch_pending': {
         }
         $rows = $chk;
     }
+    // 折扣%：客戶主檔設定且接受扣%者（應付沒有）；開立傳票時會自動以此計「銷貨折讓」
+    foreach ($rows as &$dx) {
+        $dx['disc_pct'] = 0.0;
+        if ($side === 'ar') { try { $dx['disc_pct'] = (float)acc_disc_pct_of(acc_customer_of_name($db, (string)$dx['id'])); } catch (Throwable $e) {} }
+    }
+    unset($dx);
     usort($rows, fn($a, $b) => strcmp($b['bm'], $a['bm']) ?: strnatcasecmp($a['name'], $b['name']));
     $total = count($rows);
     // 批次開立用：全部符合條件的組別（只帶鍵與顯示用欄位，供「全選全部」跨頁勾選）
-    $allKeys = array_map(fn($x) => ['id' => $x['id'], 'bm' => $x['bm'], 'name' => $x['name'], 'code' => $x['code'], 'cnt' => $x['cnt'], 'amount' => $x['amount']], $rows);
+    $allKeys = array_map(fn($x) => ['id' => $x['id'], 'bm' => $x['bm'], 'name' => $x['name'], 'code' => $x['code'], 'cnt' => $x['cnt'], 'amount' => $x['amount'], 'disc_pct' => $x['disc_pct']], $rows);
     acc_out(['rows' => array_slice($rows, ($page - 1) * $per, $per), 'total' => $total, 'page' => $page, 'per_page' => $per, 'all' => $allKeys]);
 }
 

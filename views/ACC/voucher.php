@@ -102,7 +102,7 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
       <div class="a-wrap" style="margin-bottom:10px;">
         <table class="a-t" style="table-layout:fixed;"><thead>
           <tr><?php if ($perms['canEdit']): ?><th rowspan="2" style="width:34px;"><input type="checkbox" id="pCkAll" title="勾選／取消本頁全部"></th><?php endif; ?>
-            <th colspan="2">對象</th><th rowspan="2" style="width:90px;">帳款月份</th><th rowspan="2" style="width:70px;">筆數</th><th rowspan="2" style="width:120px;">未開金額</th></tr>
+            <th colspan="2">對象</th><th rowspan="2" style="width:90px;">帳款月份</th><th rowspan="2" style="width:70px;">筆數</th><th rowspan="2" style="width:120px;">未開金額</th><th rowspan="2" style="width:70px;">折扣%</th></tr>
           <tr><th style="width:110px;border-left:1px dashed #C9A87A;">ID</th><th style="border-left:1px dashed #C9A87A;">名稱</th></tr></thead>
           <tbody id="vPBody"><tr><td colspan="6" style="padding:14px;color:#8a6d45;">載入中…</td></tr></tbody></table>
         <?php if ($perms['canEdit']): ?>
@@ -211,7 +211,7 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
       <span id="bNoPrev" style="color:#8a6d45;font-size:12.5px;"></span>
     </div>
     <div style="color:#8a6d45;font-size:12.5px;margin-bottom:6px;">依下列順序逐一開立，每個對象各一張傳票；開立方式與單筆相同（四捨五入、自動沖預收）。需要人工調整分錄的對象會跳過並列出原因；中途失敗時，前面已開立的不會回復，其餘照樣繼續。</div>
-    <div class="a-wrap" style="max-height:50vh;overflow:auto;"><table class="a-t" style="table-layout:fixed;"><thead><tr><th style="width:34px;">#</th><th style="width:100px;border-left:1px dashed #C9A87A;">ID</th><th style="border-left:1px dashed #C9A87A;width:150px;">名稱</th><th style="width:80px;">帳款月份</th><th>結果</th></tr></thead><tbody id="bBody"></tbody></table></div>
+    <div class="a-wrap" style="max-height:50vh;overflow:auto;"><table class="a-t" style="table-layout:fixed;"><thead><tr><th style="width:34px;">#</th><th style="width:100px;border-left:1px dashed #C9A87A;">ID</th><th style="border-left:1px dashed #C9A87A;width:150px;">名稱</th><th style="width:80px;">帳款月份</th><th style="width:60px;">折扣%</th><th>結果</th></tr></thead><tbody id="bBody"></tbody></table></div>
     <div id="bSum" style="margin-top:8px;font-size:13px;"></div>
   </div>
   <div class="m-foot"><button data-close="mkBatch" id="btnBClose">關閉</button><button class="go" id="btnBGo"><i class="fa fa-play"></i> 開始批次開立</button></div>
@@ -542,7 +542,7 @@ function pendScope(){
 }
 function loadPending(){
   var my=++pSeq; pendScope();
-  var PCOLS=CAN_EDIT?6:5;
+  var PCOLS=CAN_EDIT?7:6;
   $('#vPBody').html('<tr><td colspan="'+PCOLS+'" style="padding:14px;color:#8a6d45;">載入中…</td></tr>');
   $.post(API+'?action=vch_pending',pendRange({side:$('#vSide').val(),kw:$.trim($('#vParty').prev('.eg-filter-box').val()||''),page:pPage}),function(r){
     if(my!==pSeq) return;
@@ -556,7 +556,7 @@ function loadPending(){
       var k=pKey(p);
       h+='<tr class="pend-row" style="cursor:pointer;" data-id="'+esc(p.id)+'" data-bm="'+esc(p.bm)+'">'
         +(CAN_EDIT?'<td class="p-ckc" style="text-align:center;"><input type="checkbox" class="p-ck" data-k="'+esc(k)+'"'+(PSEL[k]?' checked':'')+'></td>':'')
-        +'<td style="'+DB+'">'+esc(p.code||p.id)+'</td><td class="l" style="'+DB+'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="'+esc(p.name)+'"><b>'+esc(p.name)+'</b></td><td>'+esc(p.bm)+'</td><td class="r">'+p.cnt+'</td><td class="r">'+nf(p.amount)+'</td></tr>';
+        +'<td style="'+DB+'">'+esc(p.code||p.id)+'</td><td class="l" style="'+DB+'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="'+esc(p.name)+'"><b>'+esc(p.name)+'</b></td><td>'+esc(p.bm)+'</td><td class="r">'+p.cnt+'</td><td class="r">'+nf(p.amount)+'</td><td class="r">'+discTxt(p.disc_pct)+'</td></tr>';
     });
     $('#vPBody').html(h); pSelRefresh();
     var pages=Math.max(1,Math.ceil(r.total/r.per_page)); $('#vPInfo').text('共 '+r.total+' 組');
@@ -569,6 +569,7 @@ $(document).on('click','#vPPg button',function(){ pPage=+$(this).data('p'); load
 // 上方「客戶／廠商」的打字篩選框同時篩選待開清單（輸入即查，不必按鈕）
 $(document).on('input','.eg-filter-box',function(){ if(!$(this).next('#vParty').length) return; clearTimeout(pTimer); pTimer=setTimeout(loadPendingLive,350); });
 /* ── 待開清單：勾選與批次開立（依序逐個開立，失敗或跳過不影響其他） ── */
+function discTxt(v){ v=Number(v)||0; return v>0?'<b style="color:#b9770e;">'+(Math.round(v*100)/100)+'%</b>':'—'; }
 var PSEL={}, PALL=[], PPAGE=[], PORDER=[];
 function pKey(p){ return String(p.id)+'|'+String(p.bm); }
 function pSelRefresh(){
@@ -595,7 +596,7 @@ $('#btnPBatch').on('click',function(){
   var t=new Date(), ds=t.getFullYear()+'-'+('0'+(t.getMonth()+1)).slice(-2)+'-'+('0'+t.getDate()).slice(-2);
   if(!$('#bDate').val()) $('#bDate').val(ds);
   var h=''; BLIST.forEach(function(p,i){
-    h+='<tr data-i="'+i+'"><td>'+(i+1)+'</td><td style="border-left:1px dashed #C9A87A;">'+esc(p.code||p.id)+'</td><td class="l" style="border-left:1px dashed #C9A87A;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="'+esc(p.name)+'"><b>'+esc(p.name)+'</b></td><td>'+esc(p.bm)+'</td><td class="l b-res" style="color:#8a6d45;">等待開立</td></tr>';
+    h+='<tr data-i="'+i+'"><td>'+(i+1)+'</td><td style="border-left:1px dashed #C9A87A;">'+esc(p.code||p.id)+'</td><td class="l" style="border-left:1px dashed #C9A87A;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="'+esc(p.name)+'"><b>'+esc(p.name)+'</b></td><td>'+esc(p.bm)+'</td><td class="r">'+discTxt(p.disc_pct)+'</td><td class="l b-res" style="color:#8a6d45;">等待開立</td></tr>';
   });
   $('#bBody').html(h); $('#bSum').text('共 '+BLIST.length+' 組'); $('#btnBGo').prop('disabled',false).show(); bNoPrev(); openMask('mkBatch');
 });
