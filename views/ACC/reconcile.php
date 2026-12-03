@@ -197,6 +197,8 @@ body.has-dock .right_col{padding-bottom:120px !important;}
 .dock button.ok{background:#5C7A2E;border-color:#4A6325;font-weight:bold;}
 .dock button:hover{background:rgba(255,255,255,.16);}
 .dock button.go:hover{background:var(--a-acc-d);}
+.dock button.go.hot{font-size:15px;padding:8px 18px;box-shadow:0 0 0 3px #F0A24B,0 4px 14px rgba(221,81,56,.45);animation:goPulse 1.1s ease-in-out infinite;}
+@keyframes goPulse{0%,100%{box-shadow:0 0 0 3px #F0A24B,0 4px 14px rgba(221,81,56,.45);}50%{box-shadow:0 0 0 8px rgba(240,162,75,.35),0 4px 14px rgba(221,81,56,.45);}}
 .dock button:disabled{opacity:.45;cursor:default;}
 
 /* 計算機 */
@@ -1532,6 +1534,11 @@ function updateStat(){
   $('#btnGroup,#btnUngroup,#btnSplit,#btnCheckAll,#btnUncheckAll').prop('disabled', !canEdit || locked);
   $('#btnReopen').toggle(P.canAdmin && locked);
   $('#btnToInvoice').toggle(SIDE==='ar' && locked && !!P.canEdit);
+  if(focusInv && SIDE==='ar' && locked && P.canEdit){
+    focusInv=false;
+    $('#btnToInvoice').addClass('hot').focus();
+    $('#btnToInvoice').one('click blur',function(){ $(this).removeClass('hot'); });
+  } else if(!locked){ $('#btnToInvoice').removeClass('hot'); }
 
   var nb='';
   if(locked) nb='<div class="okbox">此對帳單已於 '+esc(sheet.confirmed_at||'')+' 由 <b>'
@@ -1580,7 +1587,7 @@ function renderVinv(locked){
     },450);
   }
 }
-var focusVinv=false;
+var focusVinv=false, focusInv=false;
 function openVoucherTab(w){
   var no=sheet.vendor_inv_no||'';
   var url='voucher.php?side=ap&bm='+encodeURIComponent(sheet.billing_month)+'&party='+encodeURIComponent(sheet.party_id)
@@ -1905,7 +1912,8 @@ $('#btnConfirm').on('click',function(){
       $b.prop('disabled',false).html('<i class="fa fa-check"></i> 確認正確（鎖帳）');
       if(!c.ok){ toast(esc(c.error||'確認失敗'), true); return; }
       toast('<b>'+esc(c.message)+'</b>');
-      if(SIDE==='ap') focusVinv=true;     // 應付鎖帳後：自動捲到「廠商發票」並游標停在發票號碼
+      if(SIDE==='ar') focusInv=true;      // 應收鎖帳後：焦點移到「開立發票」並明顯標示
+      if(SIDE==='ap') focusVinv=true;    // 應付鎖帳後：自動捲到「廠商發票」並游標停在發票號碼
       loadSheet(); loadParties();
     },'json').fail(function(){ $b.prop('disabled',false).html('<i class="fa fa-check"></i> 確認正確（鎖帳）');
                                toast('確認失敗', true); });
