@@ -332,6 +332,39 @@ function acc_ensure_schema(PDO $db): void
             if (!$q->fetch()) $db->exec("ALTER TABLE acc_invoice ADD COLUMN $col $def");
         }
 
+        /* 對帳批次：同一客戶同一帳款月份可以對好幾次（每週／每兩週對帳），每按一次「確認正確」＝一個批次，
+           只鎖那一次勾選的明細；退回重對時選的是「哪一次對帳」。 */
+        $db->exec("CREATE TABLE IF NOT EXISTS acc_recon_batch (
+            batch_id          INT NOT NULL AUTO_INCREMENT,
+            sheet_id          INT NOT NULL,
+            seq               INT NOT NULL DEFAULT 1 COMMENT '第幾次對帳',
+            status            VARCHAR(10) NOT NULL DEFAULT 'active' COMMENT 'active=有效 reopened=已退回',
+            our_total         DECIMAL(14,2) NOT NULL DEFAULT 0 COMMENT '這一次對帳的未稅合計',
+            their_total       DECIMAL(14,2) DEFAULT NULL COMMENT '這一次對方紙本合計',
+            line_cnt          INT NOT NULL DEFAULT 0,
+            confirmed_by      INT DEFAULT NULL,
+            confirmed_by_name VARCHAR(50) DEFAULT NULL,
+            confirmed_at      DATETIME DEFAULT NULL,
+            reopen_by         INT DEFAULT NULL,
+            reopen_by_name    VARCHAR(50) DEFAULT NULL,
+            reopen_at         DATETIME DEFAULT NULL,
+            reopen_reason     VARCHAR(300) DEFAULT NULL,
+            PRIMARY KEY (batch_id),
+            KEY idx_batch_sheet (sheet_id, seq)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='會計-對帳批次（每次確認正確一筆）'");
+        $q = $db->prepare("SHOW COLUMNS FROM acc_recon_line LIKE 'batch_id'"); $q->execute();
+        if (!$q->fetch()) $db->exec("ALTER TABLE acc_recon_line ADD COLUMN batch_id INT DEFAULT NULL COMMENT '所屬對帳批次（空＝尚未鎖）', ADD KEY idx_line_batch (batch_id)");
+        // 舊資料：已鎖帳的底稿視為第 1 次對帳（只補一次）
+        foreach ($db->query("SELECT s.* FROM acc_recon_sheet s WHERE s.status='confirmed'
+                             AND NOT EXISTS (SELECT 1 FROM acc_recon_batch b WHERE b.sheet_id=s.sheet_id)")->fetchAll(PDO::FETCH_ASSOC) as $s0) {
+            $db->prepare("INSERT INTO acc_recon_batch (sheet_id,seq,status,our_total,their_total,line_cnt,confirmed_by,confirmed_by_name,confirmed_at)
+                          VALUES (?,?,?,?,?,(SELECT COUNT(*) FROM acc_recon_line WHERE sheet_id=? AND split_parent IS NULL),?,?,?)")
+               ->execute([(int)$s0['sheet_id'], 1, 'active', (float)$s0['our_total'], $s0['their_total'], (int)$s0['sheet_id'],
+                          $s0['confirmed_by'], $s0['confirmed_by_name'], $s0['confirmed_at']]);
+            $bid = (int)$db->lastInsertId();
+            $db->prepare("UPDATE acc_recon_line SET batch_id=? WHERE sheet_id=? AND batch_id IS NULL")->execute([$bid, (int)$s0['sheet_id']]);
+        }
+
         $done = true;
     } catch (Throwable $e) {
         error_log('acc_ensure_schema 失敗: ' . $e->getMessage());
@@ -598,8 +631,8 @@ function acc_recon_range_info(PDO $db, string $side, string $partyId, string $bm
         $cut = isset($head['cutoff']) ? (int)$head['cutoff'] : acc_cutoff_for($c, acc_global_cutoff($db));
         $mode = strtoupper(trim((string)($c['settlement_mode'] ?? '')));
         $cutDay = ($cut > 0) ? min($cut, $last) : $last;
-        $label = ($cut > 0) ? ('每月 ' . $cut . ' 日') : '月底';
-        if ($mode !== 'FIXED' && $mode !== 'EOM') $label .= '（客戶未設定，沿用全站預設）';
+        $label = ($cut > 0) ? ('每月 ' . $cut . ' 日') : (($mode === 'VARIABLE') ? '不固定（該月 1 日～月底）' : '月底');
+        if ($mode !== 'FIXED' && $mode !== 'EOM' && $mode !== 'VARIABLE') $label .= '（客戶未設定，沿用全站預設）';
         $exDate = acc_settle_ex_of($db, $c)[$bm] ?? null;
     } else {
         $s = acc_settlement_for($db, 'ap', $partyId);
@@ -888,6 +921,29 @@ function acc_sheet_vendor_inv_save(PDO $db, int $sheetId, string $invNo, string 
     return ['success' => true, 'vendor_inv_no' => $invNo, 'message' => '已登錄廠商發票 ' . $invNo];
 }
 
+/** 建立一個對帳批次並把明細蓋上去（呼叫端已在交易中）。回傳 batch_id */
+function acc_batch_create(PDO $db, int $sheetId, array $lineIds, float $our, ?float $their, ?array $user): int
+{
+    $q = $db->prepare("SELECT COALESCE(MAX(seq),0)+1 FROM acc_recon_batch WHERE sheet_id=?");
+    $q->execute([$sheetId]);
+    $seq = (int)$q->fetchColumn();
+    $cnt = 0;
+    if ($lineIds) {
+        $ph = implode(',', array_fill(0, count($lineIds), '?'));
+        $c = $db->prepare("SELECT COUNT(*) FROM acc_recon_line WHERE line_id IN ($ph) AND split_parent IS NULL");
+        $c->execute($lineIds); $cnt = (int)$c->fetchColumn();
+    }
+    $db->prepare("INSERT INTO acc_recon_batch (sheet_id,seq,status,our_total,their_total,line_cnt,confirmed_by,confirmed_by_name,confirmed_at)
+                  VALUES (?,?,'active',?,?,?,?,?,NOW())")
+       ->execute([$sheetId, $seq, $our, $their, $cnt, $user ? (int)$user['id'] : null, $user ? (string)$user['user_cname'] : null]);
+    $bid = (int)$db->lastInsertId();
+    if ($lineIds) {
+        $ph = implode(',', array_fill(0, count($lineIds), '?'));
+        $db->prepare("UPDATE acc_recon_line SET batch_id=? WHERE line_id IN ($ph)")->execute(array_merge([$bid], $lineIds));
+    }
+    return $bid;
+}
+
 /** 確認正確 → 鎖帳。涵蓋的憑證一併標為已對完，並寫稽核。 */
 function acc_sheet_confirm(PDO $db, int $sheetId, ?array $user): array
 {
@@ -965,6 +1021,8 @@ function acc_sheet_confirm(PDO $db, int $sheetId, ?array $user): array
         $db->prepare("UPDATE acc_recon_sheet SET status='confirmed', confirmed_by=?, confirmed_by_name=?,
                       confirmed_at=NOW() WHERE sheet_id=?")
            ->execute([$user ? (int)$user['id'] : null, $user ? (string)$user['user_cname'] : null, $sheetId]);
+        acc_batch_create($db, $sheetId, array_map(fn($x) => (int)$x['line_id'], $lines), (float)$s['our_total'],
+                         $s['their_total'] === null ? null : (float)$s['their_total'], $user);
 
         // 對帳單上調整過的單價（含只改金額者反推的單價）鎖帳後回寫到原始出貨／退貨單，往後各處讀到的就是對完的價格。
         // 拆分列（同一憑證多列）不回寫；數量不回寫（會牽動出貨量／訂單未交量）。
@@ -1032,6 +1090,182 @@ function acc_sheet_confirm(PDO $db, int $sheetId, ?array $user): array
                        . (!empty($invFix) ? "；並已從草稿發票移除 {$invFix} 筆未對到的明細" : '')];
 }
 
+/**
+ * 已鎖帳的底稿「追加」新一份對帳單的明細（每週／每兩週對帳，同一個月會鎖好幾次）。
+ * 只新增明細並一併標為已對完，原本已鎖的列一個字都不動；與 acc_sheet_confirm 同樣只收已勾選的列。
+ */
+function acc_sheet_append_confirmed(PDO $db, int $sheetId, array $lines, ?array $user, ?float $their = null): array
+{
+    acc_ensure_schema($db);
+    $st = $db->prepare("SELECT * FROM acc_recon_sheet WHERE sheet_id=? LIMIT 1");
+    $st->execute([$sheetId]);
+    $s = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$s) return ['success' => false, 'message' => '找不到對帳單'];
+    if ($s['status'] !== 'confirmed') return ['success' => false, 'message' => '底稿不是鎖帳狀態，不需追加'];
+    $ex = $db->prepare("SELECT src_type, src_id FROM acc_recon_line WHERE sheet_id=? AND src_id>0");
+    $ex->execute([$sheetId]);
+    $have = [];
+    foreach ($ex->fetchAll(PDO::FETCH_ASSOC) as $r) $have[strtoupper($r['src_type']) . '-' . (int)$r['src_id']] = true;
+    $add = [];
+    foreach ($lines as $l) {
+        $t = strtoupper((string)($l['src_type'] ?? ''));
+        if (!in_array($t, ['IS', 'IR', 'TLOG', 'PURC'], true) || (int)($l['src_id'] ?? 0) <= 0) continue;
+        if (!empty($l['split_parent_key']) || empty($l['checked']) || isset($have[$t . '-' . (int)$l['src_id']])) continue;
+        $add[] = $l;
+    }
+    if (!$add) return ['success' => true, 'added' => 0, 'message' => '沒有需要追加的明細'];
+    try {
+        $db->beginTransaction();
+        $mx = $db->prepare("SELECT COALESCE(MAX(sort_order),0) FROM acc_recon_line WHERE sheet_id=?");
+        $mx->execute([$sheetId]);
+        $seq = (int)$mx->fetchColumn();
+        $nul = fn($v) => ($v === '' || $v === null) ? null : $v;
+        $ins = $db->prepare("INSERT INTO acc_recon_line
+            (sheet_id, sort_order, src_type, src_id, doc_no, doc_date, bom, product_id, spec,
+             orig_qty, orig_price, orig_amount, adj_qty, adj_price, adj_amount, adj_month, checked, group_no, split_parent, split_seq, memo)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,NULL,NULL,NULL,?)");
+        $mark = $db->prepare("INSERT INTO acc_recon (src_type, src_id, side, status, recon_by, recon_by_name, recon_at)
+                              VALUES (?,?,?,'ok',?,?,NOW())
+                              ON DUPLICATE KEY UPDATE status='ok', recon_by=VALUES(recon_by), recon_by_name=VALUES(recon_by_name), recon_at=NOW(), Modified_At=NOW()");
+        $newIds = []; $addNet = 0.0;
+        foreach ($add as $l) {
+            $seq += 10;
+            $t = strtoupper((string)$l['src_type']);
+            $ins->execute([$sheetId, $seq, $t, (int)$l['src_id'], $nul($l['doc_no'] ?? null), $nul($l['doc_date'] ?? null), $nul($l['bom'] ?? null),
+                           $nul($l['product_id'] ?? null), $nul($l['spec'] ?? null), $nul($l['orig_qty'] ?? null), $nul($l['orig_price'] ?? null),
+                           $nul($l['orig_amount'] ?? null), $nul($l['adj_qty'] ?? null), $nul($l['adj_price'] ?? null), $nul($l['adj_amount'] ?? null),
+                           $nul($l['adj_month'] ?? null), $nul($l['memo'] ?? null)]);
+            $newIds[] = (int)$db->lastInsertId();
+            $addNet += (($l['adj_amount'] ?? null) !== null && $l['adj_amount'] !== '') ? (float)$l['adj_amount'] : (float)($l['orig_amount'] ?? 0);
+            $mark->execute([$t, (int)$l['src_id'], in_array($t, ['TLOG', 'PURC'], true) ? 'ap' : 'ar',
+                            $user ? (int)$user['id'] : null, $user ? (string)$user['user_cname'] : null]);
+            // 與鎖帳相同：對帳時調整的單價回寫到原始出貨／退貨單
+            if (in_array($t, ['IS', 'IR'], true) && ($l['adj_price'] ?? null) !== null && $l['adj_price'] !== '') {
+                $tbl = $t === 'IS' ? 'is_list' : 'ir_track'; $idc = $t === 'IS' ? 'IS_id' : 'IR_id';
+                $np = abs((float)$l['adj_price']);
+                $oq = $db->prepare("SELECT Unit_price FROM {$tbl} WHERE {$idc}=?"); $oq->execute([(int)$l['src_id']]);
+                $old = $oq->fetchColumn();
+                if ($old !== false && abs((float)$old - $np) >= 0.00005) {
+                    $db->prepare("UPDATE {$tbl} SET Unit_price=? WHERE {$idc}=?")->execute([$np, (int)$l['src_id']]);
+                    acc_audit($db, 'ACC_RECON', $tbl, (int)$l['src_id'], $s['party_name'] . ' ' . $s['billing_month'],
+                              ['Unit_price' => ['old' => (float)$old, 'new' => $np]], '對帳追加鎖帳：調整單價回寫原始單據', $user);
+                }
+            }
+        }
+        $rl = $db->prepare("SELECT line_id, split_parent, orig_amount, adj_amount FROM acc_recon_line WHERE sheet_id=?");
+        $rl->execute([$sheetId]);
+        $rows = $rl->fetchAll(PDO::FETCH_ASSOC);
+        $par = []; foreach ($rows as $r) if (!empty($r['split_parent'])) $par[(int)$r['split_parent']] = true;
+        $net = 0.0;
+        foreach ($rows as $r) { if (isset($par[(int)$r['line_id']])) continue; $net += ($r['adj_amount'] !== null) ? (float)$r['adj_amount'] : (float)$r['orig_amount']; }
+        $tax = round($net * acc_tax_rate($db));
+        $db->prepare("UPDATE acc_recon_sheet SET our_total=?, tax_amount=?, total_amount=? WHERE sheet_id=?")->execute([$net, $tax, $net + $tax, $sheetId]);
+        acc_batch_create($db, $sheetId, $newIds, round($addNet, 2), $their, $user);
+        acc_sheet_their_sync($db, $sheetId);
+        acc_audit($db, 'ACC_RECON', 'acc_recon_sheet', $sheetId, $s['party_name'] . ' ' . $s['billing_month'],
+                  ['line_count' => ['old' => count($rows) - count($add), 'new' => count($rows)]], '對帳單追加鎖帳（同月另一份對帳單）', $user);
+        $db->commit();
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) $db->rollBack();
+        return ['success' => false, 'message' => '追加失敗：' . $e->getMessage()];
+    }
+    return ['success' => true, 'added' => count($add), 'message' => '已追加鎖帳 ' . count($add) . ' 筆'];
+}
+
+/** 底稿的「對方紙本合計」＝各次有效對帳的加總（沒有任何一次填過就維持空白） */
+function acc_sheet_their_sync(PDO $db, int $sheetId): void
+{
+    $q = $db->prepare("SELECT COUNT(their_total), COALESCE(SUM(their_total),0) FROM acc_recon_batch WHERE sheet_id=? AND status='active'");
+    $q->execute([$sheetId]);
+    [$n, $sum] = $q->fetch(PDO::FETCH_NUM);
+    $db->prepare("UPDATE acc_recon_sheet SET their_total=? WHERE sheet_id=?")->execute([(int)$n > 0 ? round((float)$sum, 2) : null, $sheetId]);
+}
+
+/** 某份底稿的各次對帳（含已退回的），由舊到新 */
+function acc_sheet_batches(PDO $db, int $sheetId): array
+{
+    acc_ensure_schema($db);
+    $q = $db->prepare("SELECT b.*, (SELECT COUNT(*) FROM acc_recon_line l WHERE l.batch_id=b.batch_id AND l.split_parent IS NULL) AS cnt_now
+                       FROM acc_recon_batch b WHERE b.sheet_id=? ORDER BY b.seq");
+    $q->execute([$sheetId]);
+    return $q->fetchAll(PDO::FETCH_ASSOC);
+}
+
+/**
+ * 退回某一次對帳（僅會計管理員；權限在 API 層檢查）。
+ * 只把那一次鎖的明細移出底稿、解除對完標記，其他次對帳不動；那一次若已開發票／傳票則不給退（要先作廢）。
+ * 底稿上只剩這一次時，等同整份退回重對（沿用 acc_sheet_reopen）。
+ */
+function acc_batch_reopen(PDO $db, int $batchId, string $reason, ?array $user): array
+{
+    acc_ensure_schema($db);
+    $reason = trim($reason);
+    if (mb_strlen($reason) < 2) return ['success' => false, 'message' => '請填寫退回原因（至少 2 個字）'];
+    $q = $db->prepare("SELECT * FROM acc_recon_batch WHERE batch_id=?"); $q->execute([$batchId]);
+    $b = $q->fetch(PDO::FETCH_ASSOC);
+    if (!$b) return ['success' => false, 'message' => '找不到這一次對帳'];
+    if ($b['status'] !== 'active') return ['success' => false, 'message' => '這一次對帳已經退回過了'];
+    $sid = (int)$b['sheet_id'];
+    $q = $db->prepare("SELECT * FROM acc_recon_sheet WHERE sheet_id=?"); $q->execute([$sid]);
+    $s = $q->fetch(PDO::FETCH_ASSOC);
+    if (!$s || $s['status'] !== 'confirmed') return ['success' => false, 'message' => '此對帳單並未處於鎖帳狀態'];
+
+    $q = $db->prepare("SELECT COUNT(*) FROM acc_recon_batch WHERE sheet_id=? AND status='active'"); $q->execute([$sid]);
+    if ((int)$q->fetchColumn() <= 1) {                       // 只剩這一次：整份退回
+        $r = acc_sheet_reopen($db, $sid, $reason, $user);
+        if (!empty($r['success'])) {
+            $db->prepare("UPDATE acc_recon_batch SET status='reopened', reopen_by=?, reopen_by_name=?, reopen_at=NOW(), reopen_reason=? WHERE batch_id=?")
+               ->execute([$user ? (int)$user['id'] : null, $user ? (string)$user['user_cname'] : null, mb_substr($reason, 0, 300), $batchId]);
+            $db->prepare("UPDATE acc_recon_line SET batch_id=NULL WHERE batch_id=?")->execute([$batchId]);
+        }
+        return $r;
+    }
+
+    $q = $db->prepare("SELECT line_id, src_type, src_id, doc_no FROM acc_recon_line WHERE batch_id=?"); $q->execute([$batchId]);
+    $lines = $q->fetchAll(PDO::FETCH_ASSOC);
+    if (!$lines) return ['success' => false, 'message' => '這一次對帳已沒有明細'];
+    // 已開發票／傳票的明細不可退
+    $blk = [];
+    try {
+        require_once __DIR__ . '/acc_voucher_lib.php';
+        $vm = acc_voucher_src_map($db); $im = ($s['side'] === 'ar') ? acc_invoiced_src_map($db) : [];
+        foreach ($lines as $l) {
+            if ((int)$l['src_id'] <= 0) continue;
+            $k = strtoupper($l['src_type']) . '-' . (int)$l['src_id'];
+            if (isset($im[$k])) $blk[] = $l['doc_no'] . '（已開發票）';
+            elseif (isset($vm[$k])) $blk[] = $l['doc_no'] . '（已開傳票）';
+        }
+    } catch (Throwable $e) {}
+    if ($blk) return ['success' => false, 'message' => '這一次對帳已有後續單據，不能退回：' . implode('、', array_slice($blk, 0, 6)) . (count($blk) > 6 ? '…' : '') . '。請先作廢發票／傳票'];
+
+    try {
+        $db->beginTransaction();
+        $ids = array_map(fn($x) => (int)$x['line_id'], $lines);
+        $ph = implode(',', array_fill(0, count($ids), '?'));
+        $db->prepare("DELETE FROM acc_recon_line WHERE line_id IN ($ph)")->execute($ids);
+        $del = $db->prepare("DELETE FROM acc_recon WHERE src_type=? AND src_id=?");
+        foreach ($lines as $l) if ((int)$l['src_id'] > 0 && in_array(strtoupper($l['src_type']), ['IS', 'IR', 'TLOG', 'PURC'], true)) $del->execute([strtoupper($l['src_type']), (int)$l['src_id']]);
+        $db->prepare("UPDATE acc_recon_batch SET status='reopened', reopen_by=?, reopen_by_name=?, reopen_at=NOW(), reopen_reason=? WHERE batch_id=?")
+           ->execute([$user ? (int)$user['id'] : null, $user ? (string)$user['user_cname'] : null, mb_substr($reason, 0, 300), $batchId]);
+        $rl = $db->prepare("SELECT line_id, split_parent, orig_amount, adj_amount FROM acc_recon_line WHERE sheet_id=?");
+        $rl->execute([$sid]);
+        $rows = $rl->fetchAll(PDO::FETCH_ASSOC);
+        $par = []; foreach ($rows as $r) if (!empty($r['split_parent'])) $par[(int)$r['split_parent']] = true;
+        $net = 0.0;
+        foreach ($rows as $r) { if (isset($par[(int)$r['line_id']])) continue; $net += ($r['adj_amount'] !== null) ? (float)$r['adj_amount'] : (float)$r['orig_amount']; }
+        $tax = round($net * acc_tax_rate($db));
+        $db->prepare("UPDATE acc_recon_sheet SET our_total=?, tax_amount=?, total_amount=? WHERE sheet_id=?")->execute([$net, $tax, $net + $tax, $sid]);
+        acc_sheet_their_sync($db, $sid);
+        acc_audit($db, 'ACC_RECON', 'acc_recon_sheet', $sid, $s['party_name'] . ' ' . $s['billing_month'],
+                  ['batch' => ['old' => '第' . (int)$b['seq'] . '次對帳（' . count($lines) . ' 筆）', 'new' => '已退回']], $reason, $user);
+        $db->commit();
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) $db->rollBack();
+        return ['success' => false, 'message' => '退回失敗：' . $e->getMessage()];
+    }
+    return ['success' => true, 'message' => '已退回第 ' . (int)$b['seq'] . ' 次對帳，這 ' . count($lines) . ' 筆回到未對帳，其他次對帳不受影響'];
+}
+
 /** 退回重對（僅會計管理員；權限在 API 層檢查） */
 function acc_sheet_reopen(PDO $db, int $sheetId, string $reason, ?array $user): array
 {
@@ -1075,19 +1309,19 @@ function acc_sheet_reopen(PDO $db, int $sheetId, string $reason, ?array $user): 
  */
 function acc_sheet_progress(PDO $db, array &$rows): void
 {
-    foreach ($rows as &$r) { $r['inv_state'] = 'none'; $r['inv_partial'] = false; $r['vch_state'] = 'none'; $r['vch_partial'] = false; $r['pay_state'] = 'none'; }
+    foreach ($rows as &$r) { $r['inv_state'] = 'none'; $r['inv_partial'] = false; $r['vch_state'] = 'none'; $r['vch_partial'] = false; $r['pay_state'] = 'none'; $r['docs'] = []; $r['vchs'] = []; }
     unset($r);
     $ids = [];
     foreach ($rows as $r) if (($r['side'] ?? '') === 'ar') $ids[] = (int)$r['sheet_id'];
     if (!$ids) return;
     $ph = implode(',', array_fill(0, count($ids), '?'));
-    $tot = []; $invBy = []; $vchBy = []; $invs = [];
+    $tot = []; $invBy = []; $vchBy = []; $invs = []; $vchList = [];
     try {
         $q = $db->prepare("SELECT sheet_id, COUNT(DISTINCT CONCAT(src_type,'-',src_id)) c FROM acc_recon_line WHERE sheet_id IN ($ph) AND src_id>0 AND ABS(COALESCE(orig_amount,0))>=0.0001 GROUP BY sheet_id");
         $q->execute($ids);
         foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $x) $tot[(int)$x['sheet_id']] = (int)$x['c'];
 
-        $q = $db->prepare("SELECT l.sheet_id, CONCAT(l.src_type,'-',l.src_id) k, i.invoice_id, i.status, i.doc_type, i.total_amount,
+        $q = $db->prepare("SELECT l.sheet_id, CONCAT(l.src_type,'-',l.src_id) k, i.invoice_id, i.invoice_no, i.billing_month, i.status, i.doc_type, i.total_amount,
                                   COALESCE((SELECT SUM(a.amount) FROM acc_receipt_alloc a WHERE a.invoice_id=i.invoice_id),0) paid
                            FROM acc_recon_line l
                            JOIN acc_invoice_item ii ON ii.src_type=l.src_type AND ii.src_id=l.src_id
@@ -1099,13 +1333,16 @@ function acc_sheet_progress(PDO $db, array &$rows): void
             $invBy[$sid]['keys'][$x['k']] = 1;
             $invs[$sid][(int)$x['invoice_id']] = $x;
         }
-        $q = $db->prepare("SELECT l.sheet_id, CONCAT(l.src_type,'-',l.src_id) k
+        $q = $db->prepare("SELECT l.sheet_id, CONCAT(l.src_type,'-',l.src_id) k, v.voucher_id, v.voucher_no, v.voucher_date
                            FROM acc_recon_line l
                            JOIN acc_voucher_item vi ON vi.src_type=l.src_type AND vi.src_id=l.src_id
                            JOIN acc_voucher v ON v.voucher_id=vi.voucher_id AND v.status='open'
                            WHERE l.sheet_id IN ($ph) AND l.src_id>0");
         $q->execute($ids);
-        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $x) $vchBy[(int)$x['sheet_id']][$x['k']] = 1;
+        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $x) {
+            $vchBy[(int)$x['sheet_id']][$x['k']] = 1;
+            $vchList[(int)$x['sheet_id']][(int)$x['voucher_id']] = ['id' => (int)$x['voucher_id'], 'no' => (string)$x['voucher_no'], 'date' => (string)$x['voucher_date']];
+        }
     } catch (Throwable $e) { return; }
 
     foreach ($rows as &$r) {
@@ -1122,6 +1359,10 @@ function acc_sheet_progress(PDO $db, array &$rows): void
             }
             if ($sumT > 0.005) $r['pay_state'] = $sumP >= $sumT - 0.5 ? 'paid' : ($anyPaid ? 'part' : 'wait');
         }
+        // 底稿明細實際落在哪些發票／折讓／傳票（一份底稿的明細可能散在不同帳款月份的發票裡，所以逐張列出）
+        foreach ($invs[$sid] ?? [] as $iv) $r['docs'][] = ['id' => (int)$iv['invoice_id'], 'no' => (string)$iv['invoice_no'], 'type' => $iv['doc_type'], 'status' => $iv['status'], 'bm' => (string)$iv['billing_month']];
+        usort($r['docs'], fn($a, $b) => $a['id'] <=> $b['id']);
+        $r['vchs'] = array_values($vchList[$sid] ?? []);
         if (!empty($vchBy[$sid])) { $r['vch_state'] = 'done'; $r['vch_partial'] = count($vchBy[$sid]) < $n; }
     }
     unset($r);
@@ -2028,6 +2269,7 @@ function acc_cutoff_for(?array $cust, int $global): int
     if (!$cust) return $global;
     $mode = strtoupper(trim((string)($cust['settlement_mode'] ?? '')));
     if ($mode === 'EOM') return 0;                       // 月底結帳＝不跨月
+    if ($mode === 'VARIABLE') return 0;                  // 不固定（不定時）：沒有截止日，選哪個帳款月份就是該月 1 號～月底
     if ($mode === 'FIXED') {
         $d = (int)($cust['settlement_day'] ?? 0);
         if ($d >= 1 && $d <= 31) return $d;
@@ -2599,6 +2841,9 @@ function acc_ar_summary(PDO $db, array $f): array
     // 客戶主檔（用簡稱歸戶：is_list.Client_id 全表都是空的）
     // 含別名對照，ERP 寫「高鋒工業」而主檔是「高鋒」時也對得起來。
     $cust = acc_customer_by_name($db);
+    // unvouch：只算「還沒被未作廢傳票佔用」的憑證（傳票開立頁的待開清單用）
+    $vmap = null;
+    if (!empty($f['unvouch'])) { require_once __DIR__ . '/acc_voucher_lib.php'; $vmap = acc_voucher_src_map($db); }
 
     $bucket = [];   // key = customer_key|billing_month
     $anomaly = [];
@@ -2639,6 +2884,7 @@ function acc_ar_summary(PDO $db, array $f): array
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
         $amt = (float)$r['Qty'] * (float)$r['Unit_price'];
         if (abs($amt) < 0.0001) continue;                       // 0 元列不構成應收
+        if ($vmap !== null && isset($vmap['IS-' . (int)$r['IS_id']])) continue;
         $name = trim((string)$r['Client_name']);
         if ($name === '') continue;
 
@@ -2671,6 +2917,7 @@ function acc_ar_summary(PDO $db, array $f): array
         $r['Qty'] = abs((float)$r['Qty']); $r['Unit_price'] = abs((float)$r['Unit_price']);
         $amt = (float)$r['Qty'] * (float)$r['Unit_price'];
         if (abs($amt) < 0.0001) continue;
+        if ($vmap !== null && isset($vmap['IR-' . (int)$r['IR_id']])) continue;
         $name = trim((string)$r['Client_name']);
         if ($name === '') continue;
 
@@ -2914,16 +3161,18 @@ function acc_invoice_candidates(PDO $db, string $bm, array $f = []): array
     $cust = acc_customer_by_name($db);                  // 含別名
 
     /* 這個帳款月份若客戶已有「已確認鎖帳」的對帳單，只能開立對帳單裡有的憑證（未對到的不開、留待下次對帳） */
-    $confSet = [];
+    $confSet = []; $batchOf = [];
     try {
-        $cq = $db->prepare("SELECT s.party_id, l.src_type, l.src_id, l.adj_qty, l.adj_price, l.adj_amount, l.split_parent FROM acc_recon_line l
+        $cq = $db->prepare("SELECT s.party_id, l.src_type, l.src_id, l.adj_qty, l.adj_price, l.adj_amount, l.split_parent, b.seq AS batch_seq FROM acc_recon_line l
                              JOIN acc_recon_sheet s ON s.sheet_id = l.sheet_id
+                             LEFT JOIN acc_recon_batch b ON b.batch_id = l.batch_id
                              WHERE s.side='ar' AND s.status='confirmed' AND s.billing_month=? AND l.src_id>0");
         $cq->execute([$bm]);
         $cnt = [];
         foreach ($cq->fetchAll(PDO::FETCH_ASSOC) as $cr) {
             $k = strtoupper($cr['src_type']) . '-' . (int)$cr['src_id'];
             $cnt[$cr['party_id']][$k] = ($cnt[$cr['party_id']][$k] ?? 0) + 1;
+            $batchOf[$cr['party_id']][$k] = (int)($cr['batch_seq'] ?? 0);      // 第幾次鎖帳（舊資料無批次＝0）
             $hasAdj = $cr['adj_qty'] !== null || $cr['adj_price'] !== null || $cr['adj_amount'] !== null;
             // 對帳單上調整過的數量／單價／金額，開發票時以它為準（拆分列不套用：同一憑證有多列）
             $confSet[$cr['party_id']][$k] = ($hasAdj && empty($cr['split_parent'])) ? $cr : true;
@@ -3085,6 +3334,27 @@ function acc_invoice_candidates(PDO $db, string $bm, array $f = []): array
         $g['total_amt'] = $g['net_amt'] + $g['tax_amt'];
         $g['item_cnt']  = count($g['items']);
         $g['can_issue'] = ($g['inv_ready'] === 'ok' && $g['net_amt'] > 0);
+        // 分次鎖帳（同月鎖好幾次）：每一次鎖帳各列一列，可單獨或勾選多列合併開立
+        $bs = [];
+        if (!$docOnly) foreach ($g['items'] as $it) $bs[$batchOf[$g['customer']][$it['src_type'] . '-' . $it['src_id']] ?? 0][] = $it;
+        if (count($bs) > 1) {
+            ksort($bs);
+            $n = 0;
+            foreach ($bs as $seq => $its) {
+                $n++;
+                $sg = $g;
+                $sg['items'] = $its; $sg['item_cnt'] = count($its);
+                $sg['net_amt'] = array_sum(array_column($its, 'amount'));
+                $sg['tax_amt'] = round($sg['net_amt'] * $rate);
+                $sg['total_amt'] = $sg['net_amt'] + $sg['tax_amt'];
+                $sg['can_issue'] = ($sg['inv_ready'] === 'ok' && $sg['net_amt'] > 0);
+                $sg['key'] = $g['customer'] . '|' . $bm . '|b' . $seq;
+                $sg['batch_seq'] = $seq > 0 ? $seq : $n;
+                $sg['batch_cnt'] = count($bs);
+                $out[] = $sg;
+            }
+            continue;
+        }
         $out[] = $g;
     }
     usort($out, fn($a, $b) => $b['net_amt'] <=> $a['net_amt']);
@@ -3098,6 +3368,42 @@ function acc_invoice_candidates(PDO $db, string $bm, array $f = []): array
         if ($g['can_issue']) $summary['can_issue']++; else $summary['blocked']++;
     }
     return ['groups' => $out, 'summary' => $summary, 'tax_rate' => $rate, 'billing_month' => $bm];
+}
+
+/**
+ * 不指定帳款月份：列出所有「尚未開發票」的憑證（逐帳款月份各算一次後合併，同客戶不同月份是不同列）。
+ * 起算月＝系統內最早一張未作廢發票的帳款月份（查不到則往前 12 個月），最多往前 24 個月，到下個月為止。
+ */
+function acc_invoice_candidates_all(PDO $db): array
+{
+    $first = null;
+    try {
+        $first = $db->query("SELECT MIN(billing_month) FROM acc_invoice WHERE status <> 'void' AND billing_month REGEXP '^[0-9]{4}-[0-9]{2}$'")->fetchColumn();
+    } catch (Throwable $e) {}
+    $end = new DateTime('first day of next month');
+    $floor = (new DateTime('first day of this month'))->modify('-24 months');
+    $start = (new DateTime('first day of this month'))->modify('-12 months');
+    if ($first && preg_match('/^(\d{4})-(\d{2})$/', $first, $m)) $start = new DateTime("{$m[1]}-{$m[2]}-01");
+    if ($start < $floor) $start = $floor;
+
+    $all = [];
+    for ($d = clone $start; $d <= $end; $d->modify('+1 month')) {
+        $bm = $d->format('Y-m');
+        $r = acc_invoice_candidates($db, $bm);
+        foreach ($r['groups'] ?? [] as $g) {
+            if (empty($g['key'])) $g['key'] = $g['customer'] . '|' . $bm;
+            $all[] = $g;
+        }
+    }
+    usort($all, fn($a, $b) => strcmp($a['billing_month'], $b['billing_month']) ?: ($b['net_amt'] <=> $a['net_amt']));
+    $summary = ['groups' => count($all), 'can_issue' => 0, 'blocked' => 0, 'net_amt' => 0.0, 'tax_amt' => 0.0, 'total_amt' => 0.0];
+    foreach ($all as $g) {
+        $summary['net_amt']   += $g['net_amt'];
+        $summary['tax_amt']   += $g['tax_amt'];
+        $summary['total_amt'] += $g['total_amt'];
+        if ($g['can_issue']) $summary['can_issue']++; else $summary['blocked']++;
+    }
+    return ['groups' => $all, 'summary' => $summary, 'billing_month' => '', 'all_months' => true];
 }
 
 /* ══ 客戶折扣（主檔「接受扣%」＋折扣百分比）══════════════════════════════ */
@@ -3517,6 +3823,11 @@ function acc_invoice_list(PDO $db, array $f): array
     if ($status !== '' && $status !== 'all') { $where[] = "i.status = ?"; $params[] = $status; }
     $docType = trim((string)($f['doc_type'] ?? ''));
     if ($docType !== '' && $docType !== 'all') { $where[] = "i.doc_type = ?"; $params[] = $docType; }
+
+    // 金額範圍（未稅 sales_amount／含稅 total_amount）
+    $amtCol = (($f['amt_type'] ?? '') === 'total') ? 'i.total_amount' : 'i.sales_amount';
+    if (isset($f['amt_min']) && $f['amt_min'] !== '' && is_numeric($f['amt_min'])) { $where[] = "$amtCol >= ?"; $params[] = (float)$f['amt_min']; }
+    if (isset($f['amt_max']) && $f['amt_max'] !== '' && is_numeric($f['amt_max'])) { $where[] = "$amtCol <= ?"; $params[] = (float)$f['amt_max']; }
 
     $kw = trim((string)($f['kw'] ?? ''));
     if ($kw !== '') {
@@ -4368,6 +4679,14 @@ function acc_ap_summary(PDO $db, array $f): array
     $c1 = str_replace('-', '', $ymFrom);       // invoice_ym 是 char(6) YYYYMM
     $c2 = str_replace('-', '', $ymTo);
     [$dFrom, $dTo] = acc_scan_range($ymFrom, $ymTo);
+    // unvouch：只算還沒被未作廢傳票佔用的移轉單／採購單（傳票開立頁的待開清單用）
+    $unvT = ''; $vmapAp = null;
+    if (!empty($f['unvouch'])) {
+        require_once __DIR__ . '/acc_voucher_lib.php';
+        $vmapAp = acc_voucher_src_map($db);
+        $unvT = " AND NOT EXISTS (SELECT 1 FROM acc_voucher_item vi JOIN acc_voucher vv ON vv.voucher_id=vi.voucher_id
+                                  WHERE vv.status<>'void' AND vi.src_type='TLOG' AND vi.src_id=t.transfer_id)";
+    }
 
     $st = $db->prepare("
         SELECT t.maker_from,
@@ -4384,7 +4703,7 @@ function acc_ap_summary(PDO $db, array $f): array
           AND (
                 (t.bill_ym IS NOT NULL AND t.bill_ym <> '' AND t.bill_ym BETWEEN ? AND ?)
              OR ((t.bill_ym IS NULL OR t.bill_ym = '') AND t.transfer_date BETWEEN ? AND ?)
-              )
+              )" . $unvT . "
         GROUP BY t.maker_from, ym
         ORDER BY amt DESC");
     $st->execute([$c1, $c2, $dFrom, $dTo]);
@@ -4438,6 +4757,7 @@ function acc_ap_summary(PDO $db, array $f): array
         foreach ($rows as $i => $r) $idx[$r['maker_id_no'] . '|' . $r['invoice_ym']] = $i;
 
         foreach (acc_purc_rows($db, ['ym_from' => $ymFrom, 'ym_to' => $ymTo]) as $p) {
+            if ($vmapAp !== null && isset($vmapAp['PURC-' . (int)$p['req_id']])) continue;
             $id  = trim((string)$p['vendor_id']);
             $ymF = $p['billing_month'];
             $key = $id . '|' . $ymF;

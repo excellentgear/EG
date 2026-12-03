@@ -192,6 +192,7 @@ table.a-t tbody tr.voided{color:#b09a86;text-decoration:line-through;}
       <div class="a-bar">
         <label>帳款月份</label>
         <input type="month" id="candBm">
+        <button id="btnCandAllM" title="不限帳款月份，列出所有未開立">全部月份</button>
         <button id="btnCandThis">本月</button>
         <button id="btnCandPrev">上月</button>
         <button id="btnCandLoad" class="btn-warm"><i class="fa fa-refresh"></i> 重新計算</button>
@@ -203,14 +204,6 @@ table.a-t tbody tr.voided{color:#b09a86;text-decoration:line-through;}
         <input type="text" id="candKw" list="candKwList" autocomplete="off" placeholder="輸入客戶ID／簡稱／抬頭／統編"
                style="width:240px;" data-eg-hint="輸入後選單會列出符合的客戶">
         <datalist id="candKwList"></datalist>
-        <label style="margin-left:8px;">金額</label>
-        <select id="candAmtType">
-          <option value="net">未稅</option>
-          <option value="total">含稅</option>
-        </select>
-        <input type="number" id="candAmtMin" placeholder="最小" style="width:110px;" min="0" step="1">
-        <span>~</span>
-        <input type="number" id="candAmtMax" placeholder="最大" style="width:110px;" min="0" step="1">
         <button id="btnCandFilterClear">清除篩選</button>
         <span id="candFilterInfo" style="color:#8a6d45;font-size:13px;"></span>
         <label style="margin-left:8px;">出貨單號</label>
@@ -288,7 +281,13 @@ table.a-t tbody tr.voided{color:#b09a86;text-decoration:line-through;}
           <option value="ALLOWANCE">折讓單</option>
         </select>
         <input type="text" id="invKw" placeholder="發票號碼／客戶／統編" style="width:190px;">
+        <div style="flex-basis:100%;height:0;"></div>
         <label><input type="checkbox" id="invOnlyOpen"> 只看未收款的</label>
+        <label>金額</label>
+        <select id="invAmtType"><option value="net">未稅</option><option value="total">含稅</option></select>
+        <input type="number" id="invAmtMin" placeholder="最小" style="width:100px;" min="0" step="1">
+        <span>~</span>
+        <input type="number" id="invAmtMax" placeholder="最大" style="width:100px;" min="0" step="1">
         <button id="btnInvLoad" class="btn-warm"><i class="fa fa-search"></i> 查詢</button>
       </div>
 
@@ -320,7 +319,7 @@ table.a-t tbody tr.voided{color:#b09a86;text-decoration:line-through;}
 
       <div class="a-pager">
         <span id="ivPgInfo" style="margin-right:auto;color:#8a6d45;"></span>
-        每頁 <select id="ivPerPage"><option>5</option><option>10</option><option selected>20</option><option>50</option></select> 筆
+        每頁 <select id="ivPerPage"><option>5</option><option selected>10</option><option>20</option><option>50</option></select> 筆
         <span id="ivPgBtns"></span>
       </div>
 
@@ -581,7 +580,7 @@ var TAX_RATE  = <?= json_encode($taxRate) ?>;
 
 var CSRF = '';
 var cand = [], candSel = {};
-var invRows = [], invSel = {}, ivPage = 1, ivPerPage = 20, ivTotal = 0;
+var invRows = [], invSel = {}, ivPage = 1, ivPerPage = 10, ivTotal = 0;
 var bfMatched = [], alData = null;
 
 var READY_LABEL  = {ok:'可開立', no_tax:'缺統編', bad_tax:'統編錯誤', no_full:'缺發票抬頭', no_lock:'尚未鎖帳'};
@@ -618,7 +617,7 @@ $('.tab-btn').on('click',function(){
 (function(){
   var d=new Date(); d.setDate(1); d.setMonth(d.getMonth()-1);
   var m=d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2);
-  $('#candBm').val(m);
+  $('#candBm').val('');   // 待開立預設不限帳款月份（顯示所有未開立）
   // 發票管理：預設帶入「上個月～本月」
   var t=new Date();
   $('#invBmFrom').val(m);
@@ -633,13 +632,14 @@ $('#btnInvYear').on('click',function(){
   var y=new Date().getFullYear(); $('#invBmFrom').val(y+'-01'); $('#invBmTo').val(y+'-12'); ivPage=1; loadInv();
 });
 $('#btnInvAll').on('click',function(){ $('#invBmFrom,#invBmTo').val(''); ivPage=1; loadInv(); });
+$('#btnCandAllM').on('click',function(){ $('#candBm').val(''); loadCand(); });
 $('#btnCandThis').on('click',function(){
   var d=new Date();
   $('#candBm').val(d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2));
   loadCand();
 });
 $('#btnCandPrev').on('click',function(){
-  var v=$('#candBm').val(); if(!v) return;
+  var v=$('#candBm').val(); if(!v){ var n=new Date(); v=n.getFullYear()+'-'+('0'+(n.getMonth()+1)).slice(-2); }
   var p=v.split('-'), d=new Date(+p[0], +p[1]-2, 1);
   $('#candBm').val(d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2));
   loadCand();
@@ -668,12 +668,14 @@ $.getJSON(API,{action:'meta'},function(r){
     $('.tab-btn[data-tab=inv]').click();
   }
   loadCand();
+  /* 由對帳單總覽帶來（?invdoc=發票ID）：直接開啟該張發票／折讓單的憑證明細 */
+  var qDoc=parseInt(q.get('invdoc')||'0',10);
+  if(qDoc>0) $('<button class="iv-detail" data-id="'+qDoc+'">').appendTo('body').hide().click().remove();
 }).fail(function(){ toast('無法連線到會計 API', true); });
 
 /* ══════════════ 分頁1：待開立 ══════════════ */
 function loadCand(){
-  var bm=$('#candBm').val();
-  if(!bm){ toast('請選擇帳款月份', true); return; }
+  var bm=$('#candBm').val()||'';   // 空白＝所有未開立
   $('#cdBody').html('<tr><td colspan="10" style="padding:22px;color:#8a6d45;">計算中…</td></tr>');
   candSel={};
   $.post(API+'?action=inv_candidates',{bm:bm},function(r){
@@ -702,10 +704,6 @@ function candMatch(g){
     var hay=[g.customer,g.customer_id,g.customer_full,g.tax_id].join(' ').toLowerCase();
     if(!kw.split(/\s+/).every(function(w){ return hay.indexOf(w)>=0; })) return false;
   }
-  var t=$('#candAmtType').val()==='total'?'total_amt':'net_amt';
-  var mn=$('#candAmtMin').val(), mx=$('#candAmtMax').val();
-  if(mn!=='' && g[t] < Number(mn)) return false;
-  if(mx!=='' && g[t] > Number(mx)) return false;
   return true;
 }
 function refreshCandKwList(){
@@ -719,9 +717,8 @@ function refreshCandKwList(){
   $('#candKwList').html(h);
 }
 $('#candKw').on('input', function(){ refreshCandKwList(); renderCand(); });
-$('#candAmtType,#candAmtMin,#candAmtMax').on('input change', renderCand);
 $('#btnCandFilterClear').on('click',function(){
-  $('#candKw,#candAmtMin,#candAmtMax').val(''); $('#candAmtType').val('net');
+  $('#candKw').val('');
   refreshCandKwList(); renderCand();
 });
 
@@ -731,16 +728,16 @@ function renderCand(){
   $('#candFilterInfo').text(list.length!==base.length ? '篩選後 '+list.length+' / '+base.length+' 家' : '');
   if(!list.length){
     $('#cdBody').html('<tr><td colspan="10" style="padding:22px;color:#8a6d45;">'
-      +'此帳款月份沒有待開立的憑證（可能都已開過發票，或取消勾選「只顯示可開立的」看被擋下的客戶）。</td></tr>');
+      +'沒有待開立的憑證（可能都已開過發票，或取消勾選「只顯示可開立的」看被擋下的客戶）。</td></tr>');
     updateCdSel(); return;
   }
   var h='';
   list.forEach(function(g){
-    var k=g.customer;
+    var k=g.key||g.customer;
     h+='<tr data-c="'+esc(k)+'" class="'+(candSel[k]?'on ':'')+(g.can_issue?'':'blocked')+'">'
       +'<td><input type="checkbox" class="cd-ck"'+(candSel[k]?' checked':'')
         +(g.can_issue&&CAN_EDIT?'':' disabled')+'></td>'
-      +'<td class="l">'+esc(g.customer)+(g.in_master?'':' <span class="pill s-bad_tax">未對應主檔</span>')+'</td>'
+      +'<td class="l">'+esc(g.customer)+($('#candBm').val()?'':' <span class="pill" title="帳款月份">'+esc(g.billing_month)+'</span>')+(g.batch_cnt?' <span class="pill" style="background:#C77C1A;color:#fff;" title="同月分次鎖帳，每次鎖帳一列，可勾選多列一起開立">第'+g.batch_seq+'次鎖帳</span>':'')+(g.in_master?'':' <span class="pill s-bad_tax">未對應主檔</span>')+'</td>'
       +'<td>'+esc(g.tax_id||'—')+'</td>'
       +'<td class="l">'+esc(g.customer_full||'—')+'</td>'
       +'<td><span class="pill s-'+g.inv_ready+'">'+esc(READY_LABEL[g.inv_ready]||g.inv_ready)+'</span></td>'
@@ -823,7 +820,7 @@ $('#btnDocCreate').on('click',function(){
     toast('<b>'+esc(r.message)+'</b>'); if(r.errors && r.errors.length) toast(r.errors.map(esc).join('<br>'), true);
     closeMask('mkDoc'); invRows=[]; loadCand();
     var ids=(r.invoices||[]).map(function(x){ return x.invoice_id; });
-    if(ids.length){ FRESH=ids.slice(); openEinv(ids); } else $('.tab-btn[data-tab=inv]').click();
+    if(ids.length){ FRESH=ids.slice(); $('.tab-btn[data-tab=inv]').click(); openEinv(ids); } else $('.tab-btn[data-tab=inv]').click();
   },'json').fail(function(x){ $b.prop('disabled',false); var m='產生失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){} toast(esc(m), true); });
 });
 $('#btnCdAll').on('click',function(){ $('#cdChkAll').prop('checked',true).trigger('change'); });
@@ -836,7 +833,7 @@ function updateCdSel(){
 
 $(document).on('click','.cd-detail',function(){
   var k=$(this).data('c'), g=null;
-  cand.forEach(function(x){ if(x.customer===k) g=x; });
+  cand.forEach(function(x){ if((x.key||x.customer)===k) g=x; });
   if(!g) return;
   $('#itTitle').text('待開立憑證　'+g.customer+'　'+g.billing_month);
   ITG={g:g,sel:{}};
@@ -939,7 +936,7 @@ $('#btnItGroup').on('click',function(){
     toast('<b>'+esc(r.message)+'</b>'); if(r.errors && r.errors.length) toast(r.errors.map(esc).join('<br>'), true);
     closeMask('mkItems'); candSel={}; loadCand(); invRows=[];
     var ids=(r.invoices||[]).map(function(x){ return x.invoice_id; });
-    if(ids.length){ FRESH=ids.slice(); openEinv(ids); } else $('.tab-btn[data-tab=inv]').click();
+    if(ids.length){ FRESH=ids.slice(); $('.tab-btn[data-tab=inv]').click(); openEinv(ids); } else $('.tab-btn[data-tab=inv]').click();
   },'json').fail(function(x){ $b.prop('disabled',false); var m='產生失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){} toast(esc(m), true); });
 });
 /* 剛產生草稿後在預覽視窗按 ✕／取消＝不要這張草稿：詢問後把剛建立的草稿作廢（明細釋放回待開立） */
@@ -958,10 +955,18 @@ $('#btnCdCreate').on('click',function(){
   var sel=Object.keys(candSel);
   if(!sel.length) return;
   var split=$('#candSplit').is(':checked');
-  if(!confirm('確定為 '+sel.length+' 家客戶產生發票草稿？\n'
+  var payload=[], merged={};
+  sel.forEach(function(k){
+    var g=null; cand.forEach(function(x){ if((x.key||x.customer)===k) g=x; });
+    var bmv=g?g.billing_month:$('#candBm').val(), cu=g?g.customer:k;
+    if(g && g.batch_cnt){      // 分次鎖帳：同客戶同月勾選的多次合併成一張，只帶勾選那幾次的憑證
+      var mk=cu+'|'+bmv;
+      if(!merged[mk]){ merged[mk]={customer:cu, billing_month:bmv, src:[]}; payload.push(merged[mk]); }
+      (g.items||[]).forEach(function(it){ merged[mk].src.push({src_type:it.src_type, src_id:it.src_id}); });
+    } else payload.push({customer:cu, billing_month:bmv});
+  });
+  if(!confirm('確定為 '+payload.length+' 組客戶產生發票草稿？\n'
     +(split?'（每張出貨單各開一張發票）':'（一客戶一張，同期退貨已扣除）'))) return;
-  var bm=$('#candBm').val();
-  var payload=sel.map(function(c){ return {customer:c, billing_month:bm}; });
   var $b=$(this).prop('disabled',true).html('<i class="fa fa-spinner fa-spin"></i> 產生中…');
   $.post(API+'?action=inv_create',
     {csrf:CSRF, sel:JSON.stringify(payload), split_by_src:split?1:0},
@@ -973,7 +978,7 @@ $('#btnCdCreate').on('click',function(){
       candSel={}; loadCand();
       invRows=[];
       var newIds=(r.invoices||[]).map(function(x){ return x.invoice_id; });
-      if(newIds.length){ FRESH=newIds.slice(); openEinv(newIds); } else $('.tab-btn[data-tab=inv]').click();
+      if(newIds.length){ FRESH=newIds.slice(); $('.tab-btn[data-tab=inv]').click(); openEinv(newIds); } else $('.tab-btn[data-tab=inv]').click();
     },'json').fail(function(x){
       $b.prop('disabled',false).html('<i class="fa fa-file-text-o"></i> 產生發票草稿');
       var m='產生失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){}
@@ -1130,6 +1135,7 @@ function invFilters(){
   return {bm_from:$('#invBmFrom').val(), bm_to:$('#invBmTo').val(),
           status:$('#invStatus').val(), doc_type:$('#invDocType').val(),
           kw:$('#invKw').val(), only_open:$('#invOnlyOpen').is(':checked')?1:0,
+          amt_type:$('#invAmtType').val(), amt_min:$('#invAmtMin').val(), amt_max:$('#invAmtMax').val(),
           page:ivPage, per_page:ivPerPage};
 }
 function loadInv(){
@@ -1218,7 +1224,7 @@ function renderIvPager(){
 $(document).on('click','#ivPgBtns button',function(){
   var p=parseInt($(this).data('p'),10); if(p>=1){ ivPage=p; loadInv(); }
 });
-$('#ivPerPage').on('change',function(){ ivPerPage=parseInt(this.value,10)||20; ivPage=1; loadInv(); });
+$('#ivPerPage').on('change',function(){ ivPerPage=parseInt(this.value,10)||10; ivPage=1; loadInv(); });
 $('#btnInvLoad').on('click',function(){ ivPage=1; loadInv(); });
 $('#invKw').on('keydown',function(e){ if(e.key==='Enter'){ e.preventDefault(); ivPage=1; loadInv(); } });
 var ivKwTimer=null, ivKwLast=$('#invKw').val();
@@ -1226,7 +1232,7 @@ $('#invKw').on('input',function(){
   clearTimeout(ivKwTimer);
   ivKwTimer=setTimeout(function(){ var v=$('#invKw').val(); if(v===ivKwLast) return; ivKwLast=v; ivPage=1; loadInv(); },300);
 });
-$('#invStatus,#invDocType,#invOnlyOpen,#invBmFrom,#invBmTo').on('change',function(){ ivPage=1; loadInv(); });
+$('#invStatus,#invDocType,#invOnlyOpen,#invBmFrom,#invBmTo,#invAmtType,#invAmtMin,#invAmtMax').on('change',function(){ ivPage=1; loadInv(); });
 
 $(document).on('change','.iv-ck',function(){
   var id=$(this).closest('tr').data('id');
@@ -1317,7 +1323,7 @@ $(document).on('click','.iv-detail',function(){
     var v=r.invoice;
     $('#itTitle').text((v.doc_type==='ALLOWANCE'?'折讓單':'發票')+'　'
       +(v.invoice_no||'#'+v.invoice_id)+'　'+v.customer_name);
-    var h='<div class="info">客戶 <b>'+esc(v.customer_full||v.customer_name)+'</b>　統編 '+esc(v.tax_id||'—')
+    var h='<div class="info">客戶 <b>'+esc(v.customer_name)+'</b>　統編 '+esc(v.tax_id||'—')
       +'　帳款月份 '+esc(v.billing_month)+'　狀態 '+esc(STATUS_LABEL[v.status]||v.status)
       +(v.void_reason?'　作廢原因：'+esc(v.void_reason):'')+'</div>'
       +'<table class="a-t"><thead><tr><th>#</th><th>類型</th><th>來源單號</th><th>日期</th>'
