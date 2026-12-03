@@ -1453,21 +1453,29 @@ $(document).on('blur','.no-in', function(){
   var no=$.trim($tr.find('.no-in').val()||'').toUpperCase();
   if(no==='') return;
   if(!validInvNo(no)){ toast('發票號碼格式不正確：須為英文 2 碼＋數字 8 碼（例 AB12345678）', true); return; }   // 格式不對不送出
-  var i0=parseInt($tr.data('i'),10), v0=invRows[i0];
+  var v0=null; invRows.forEach(function(x){ if(String(x.invoice_id)===String(id)) v0=x; });   // 依發票 id 找，不依列序（列表重載後列序會變、invRows 可能已清空）
+  var send=function(dt){
+    if(v0 && v0.invoice_no===no && v0.invoice_date===dt) return;
+    $.post(API+'?action=inv_backfill',
+      {csrf:CSRF, pairs:JSON.stringify([{invoice_id:id, invoice_no:no, invoice_date:dt}])},
+      function(r){
+        if(!r.ok){ toast(esc(r.error||'回填失敗'), true); return; }
+        if(r.errors && r.errors.length){ toast(r.errors.map(esc).join('<br>'), true); return; }
+        FILL_OK_ID=+id; toast(esc(r.message)); loadInv();
+      },'json').fail(function(x){
+        var m='回填失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){}
+        toast(esc(m), true);
+      });
+  };
   var dt=(v0&&v0.invoice_date)||'';              // 開立日期不在列表手填：由「轉出電子發票」預覽的日期帶入
-  if(dt===''){ toast('這張發票還沒有開立日期，請先按「轉出電子發票 xlsx」設定開立日期', true); return; }
-  var i=parseInt($tr.data('i'),10), v=invRows[i];
-  if(v && v.invoice_no===no && v.invoice_date===dt) return;
-  $.post(API+'?action=inv_backfill',
-    {csrf:CSRF, pairs:JSON.stringify([{invoice_id:id, invoice_no:no, invoice_date:dt}])},
-    function(r){
-      if(!r.ok){ toast(esc(r.error||'回填失敗'), true); return; }
-      if(r.errors && r.errors.length){ toast(r.errors.map(esc).join('<br>'), true); return; }
-      FILL_OK_ID=+id; toast(esc(r.message)); loadInv();
-    },'json').fail(function(x){
-      var m='回填失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){}
-      toast(esc(m), true);
-    });
+  if(dt!==''){ send(dt); return; }
+  // 本機資料沒有日期：向伺服器重抓最新狀態再判斷（避免畫面快取過期而誤報沒日期）
+  $.post(API+'?action=inv_list', $.extend({}, invFilters(), {per_page:200, page:1}), function(r){
+    var f=null; (r.rows||[]).forEach(function(x){ if(String(x.invoice_id)===String(id)) f=x; });
+    if(f){ v0=f; dt=f.invoice_date||''; }
+    if(dt===''){ toast('這張發票還沒有開立日期，請先按「轉出電子發票 xlsx」設定開立日期', true); return; }
+    send(dt);
+  },'json').fail(function(){ toast('查詢發票日期失敗', true); });
 });
 
 $(document).on('click','.iv-vch-open',function(){
