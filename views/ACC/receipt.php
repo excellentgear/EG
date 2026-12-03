@@ -156,7 +156,6 @@ table.a-t tr.row-od td{background:#FBE3E0;}
 table.a-t td.amt-hit{background:#FFF3C4;}
 .star{float:left;color:#DD5138;font-weight:bold;margin-right:14px;}
 table.a-t tr.row-sel td{background:#DDEFD0;}
-#dueBody.has-sel .dck:not(:checked){visibility:hidden;}
 .tk{display:inline-block;padding:1px 9px;border-radius:10px;font-size:12px;line-height:16px;font-weight:bold;}
 .tk-month{background:#F7E0BD;color:#6B4A1E;}
 .tk-next{background:#F0A24B;color:#4A2A0A;}
@@ -543,11 +542,17 @@ function updDue(){
   $('#dueSel').text(k.length?('已選 '+k.length+' 張、'+nf(amt)+' 元'+(nc>1?'（跨 '+nc+' 個客戶，一次只能收一個客戶）':'')):'');
   $('#btnDueRecv').prop('disabled', !k.length || nc!==1);
   $('#dueBody').toggleClass('has-sel', k.length>0);
-  $('#dueBody tr').each(function(){ $(this).toggleClass('row-sel', !!dueSel[$(this).data('i')]); });
+  var cn=nc===1?Object.keys(cust)[0]:null;
+  $('#dueBody tr').each(function(){
+    var ix=$(this).data('i'), on=!!dueSel[ix];
+    $(this).toggleClass('row-sel', on);
+    $(this).find('.dck').css('visibility', (cn!==null && !on && dueRows[ix].customer_name!==cn)?'hidden':'visible');
+  });
 }
 $(document).on('change','.dck',function(){
   /* 一次只收一張：勾一筆後其他勾選框隱藏，取消後才恢復 */
-  var i=$(this).closest('tr').data('i'); dueSel={}; if(this.checked) dueSel[i]=1; updDue();
+  /* 同客戶可多選；已勾選後，其他客戶的勾選框隱藏 */
+  var i=$(this).closest('tr').data('i'); if(this.checked) dueSel[i]=1; else delete dueSel[i]; updDue();
 });
 $('#btnDueLoad').on('click',loadDue);
 $('#dueKw').on('input',renderDue).on('keydown',function(e){ if(e.key==='Enter'){ e.preventDefault(); renderDue(); } });
