@@ -148,7 +148,8 @@ function ti_settings(PDO $db): array {
     // 牙口數／槽數：需 >0 且 <上限；print_review＝列印是否顯示「審核」欄；no_prefix＝單號前綴；
     // sub_hob／sub_shaper＝自動建立刀具料號時要自動選的「工件小類」id（0＝依名稱自動找：滾刀→滾齒刀、鉋齒刀→插齒刀；料號的「規格」欄也填小類名稱）；
     // dup_mode＝strict（所有條件都相同才詢問是否綁定，否則一律新建）／always_new（一律新建）；stock_locs＝入庫可選儲位（location_id 逗號清單）
-    $o = ['starts_max' => 10, 'slots_max' => 50, 'print_review' => 0, 'no_prefix' => 'TI', 'sub_hob' => 0, 'sub_shaper' => 0, 'dup_mode' => 'strict', 'stock_locs' => ''];
+    $o = ['starts_max' => 10, 'slots_max' => 50, 'print_review' => 0, 'no_prefix' => 'TI', 'sub_hob' => 0, 'sub_shaper' => 0, 'dup_mode' => 'strict', 'stock_locs' => '', 'int_alerts' => '[]'];
+    // int_alerts＝內齒提示規則（JSON 陣列）：[{f:'da'|'df', op:'gt'|'lt', v:數值, msg:提示文字}]，僅內齒、只提示不擋存檔
     try { foreach ($db->query("SELECT skey,sval FROM tool_inq_setting") as $r) if (isset($o[$r['skey']])) $o[$r['skey']] = is_int($o[$r['skey']]) ? (int)$r['sval'] : (string)$r['sval']; } catch (Throwable $e) {}
     return $o;
 }
@@ -180,6 +181,23 @@ function ti_settings_save(PDO $db, array $in): array {
     if (array_key_exists('dup_mode', $in)) {
         if (!in_array($in['dup_mode'], ['strict', 'always_new'], true)) return [false, '重複判定方式不正確'];
         $new['dup_mode'] = $in['dup_mode'];
+    }
+    if (array_key_exists('int_alerts', $in)) {
+        $arr = json_decode((string)$in['int_alerts'], true);
+        if (!is_array($arr)) return [false, '內齒提示規則格式不正確'];
+        if (count($arr) > 30) return [false, '內齒提示規則最多 30 條'];
+        $clean = [];
+        foreach ($arr as $i => $r) {
+            $n = $i + 1;
+            $f = $r['f'] ?? ''; $op = $r['op'] ?? ''; $v = $r['v'] ?? ''; $msg = trim((string)($r['msg'] ?? ''));
+            if (!in_array($f, ['da', 'df'], true)) return [false, "內齒提示第 {$n} 條：請選齒頂徑或齒底徑"];
+            if (!in_array($op, ['gt', 'lt'], true)) return [false, "內齒提示第 {$n} 條：請選大於或小於"];
+            if (!is_numeric($v) || (float)$v <= 0) return [false, "內齒提示第 {$n} 條：數值必須大於 0"];
+            if ($msg === '') return [false, "內齒提示第 {$n} 條：請填提示內容"];
+            if (mb_strlen($msg) > 200) return [false, "內齒提示第 {$n} 條：提示內容最多 200 字"];
+            $clean[] = ['f' => $f, 'op' => $op, 'v' => (float)$v, 'msg' => $msg];
+        }
+        $new['int_alerts'] = json_encode($clean, JSON_UNESCAPED_UNICODE);
     }
     if (array_key_exists('stock_locs', $in)) {
         $ids = array_values(array_unique(array_filter(array_map('intval', explode(',', (string)$in['stock_locs'])))));

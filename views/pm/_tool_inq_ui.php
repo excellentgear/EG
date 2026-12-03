@@ -574,7 +574,9 @@ function defaultMeas(){ if (!MEAS_USER) setMeas($('input[name=tiIo]:checked').va
 function recalc(){
   var a = autoValues();
   Object.keys(CALC).forEach(function(k){ if (CALC[k].st==='auto') { CALC[k].v = a[k][0]; CALC[k].v2 = a[k][1]; } paintCalc(k); });
+  paintIntAlerts();
 }
+$('#tiCalcWrap').on('input change click', '.cv1,.cv2,.cck,.cstd,.crst', function(){ setTimeout(paintIntAlerts, 0); });
 $('#tiCalcWrap').on('input', '.cv1,.cv2', function(){
   var k = $(this).closest('.ti-calc').data('k'), $r = $(this).closest('.ti-calc'), c = CALC[k];
   c.st = 'manual'; var v1 = $r.find('.cv1').val(), v2 = $r.find('.cv2').length ? $r.find('.cv2').val() : '';
@@ -1098,6 +1100,8 @@ function renderSettings(){
       + '<div class="ti-row"><label>列印簽章欄<small>預設隱藏「審核」，只印經辦與簽收</small></label><div class="ti-cell"><label class="ti-ck"><input type="checkbox" id="tsReview"'+(st.print_review?' checked':'')+'> 列印時顯示「審核」欄</label></div></div>'
       + '<div class="ti-row"><label>單號前綴<small>目前：'+esc(st.no_prefix)+'</small></label><div class="ti-cell"><span class="ti-unit">刀具詢價的單號前綴在「一般詢價 → 模組設定」設定（只有詢價單管理員可以改）</span></div></div>'
       + '<div style="padding:6px 12px;">'+save+'</div></div>'
+      + '<div class="ti-sec"><h5>內齒提示 <small>工件為內齒時，齒頂徑／齒底徑符合條件就在該欄下方顯示提示（只提醒，不擋存檔）</small></h5><div style="padding:6px 12px;">'
+      + '<div id="tsAlertList"></div><div style="margin-top:6px;"><button type="button" class="ti-mini" id="tsAlertAdd">＋ 新增一條提示</button> '+save+'</div></div></div>'
       + '<div class="ti-sec"><h5>自動建立刀具料號 <small>下訂後填刀號時，在主檔管理建立料號</small></h5>'
       + '<div class="ti-row"><label>滾刀 → 工件小類<small>建立料號時自動選這個小類，「規格」欄也填小類名稱</small></label><div class="ti-cell">'+subSel('tsSubHob', r.sub_types, st.sub_hob, '滾齒刀')+'</div></div>'
       + '<div class="ti-row"><label>鉋齒刀 → 工件小類<small>主檔稱「插齒刀」</small></label><div class="ti-cell">'+subSel('tsSubShaper', r.sub_types, st.sub_shaper, '插齒刀')+'</div></div>'
@@ -1118,12 +1122,41 @@ function renderSettings(){
       h += '<div class="ti-opt-row" data-id="0" data-kind="'+k+'"><input type="text" class="on" placeholder="新增'+r.kinds[k]+'選項" maxlength="60"><input type="hidden" class="oa" value="1"><button type="button" class="ti-mini osave warm">新增</button></div></div></div>';
     });
     $('#tsBody').html(h); drawLocs();
+    var al = []; try { al = JSON.parse(st.int_alerts||'[]')||[]; } catch(e){}
+    $('#tsAlertList').html(''); al.forEach(function(a){ addAlertRow(a); });
+  });
+}
+function addAlertRow(a){
+  a = a || {f:'da', op:'gt', v:'', msg:''};
+  var sel = function(cls, opts, cur){ return '<select class="'+cls+'" style="height:30px;border:1px solid #D8BE93;border-radius:4px;">'+opts.map(function(o){ return '<option value="'+o[0]+'"'+(o[0]===cur?' selected':'')+'>'+o[1]+'</option>'; }).join('')+'</select>'; };
+  $('#tsAlertList').append('<div class="ti-alert-row" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:6px;"><span class="ti-unit">內齒</span>'
+    + sel('af',[['da','齒頂徑'],['df','齒底徑']],a.f) + sel('ao',[['gt','大於'],['lt','小於']],a.op)
+    + '<input type="number" step="any" min="0" class="av" style="width:90px;height:30px;border:1px solid #D8BE93;border-radius:4px;" value="'+esc(a.v)+'"><span class="ti-unit">mm 時提示</span>'
+    + '<input type="text" class="am" maxlength="200" placeholder="提示內容" style="flex:1;min-width:240px;height:30px;border:1px solid #D8BE93;border-radius:4px;padding:0 8px;" value="'+esc(a.msg)+'">'
+    + '<button type="button" class="ti-mini aDel" style="color:#DD5138;">刪除</button></div>');
+}
+$('#tsBody').on('click', '#tsAlertAdd', function(){ addAlertRow(); });
+$('#tsBody').on('click', '.aDel', function(){ $(this).closest('.ti-alert-row').remove(); });
+function collectAlerts(){
+  return JSON.stringify($('#tsAlertList .ti-alert-row').map(function(){ var $r=$(this); return {f:$r.find('.af').val(), op:$r.find('.ao').val(), v:$r.find('.av').val(), msg:$.trim($r.find('.am').val())}; }).get());
+}
+/* 內齒提示：依設定規則，在齒頂徑／齒底徑下方顯示（只提醒） */
+function paintIntAlerts(){
+  var rules = []; try { rules = JSON.parse((T.init&&T.init.settings&&T.init.settings.int_alerts)||'[]')||[]; } catch(e){}
+  var isInt = $('input[name=tiIo]:checked').val()==='int';
+  ['da','df'].forEach(function(k){
+    var $r = $('#tiCalcWrap .ti-calc[data-k="'+k+'"]'), c = CALC[k], msgs = [];
+    if (isInt && c && c.st!=='standard' && c.v!==null && c.v!==undefined && !isNaN(c.v)) rules.forEach(function(a){
+      if (a.f===k && ((a.op==='gt' && c.v>a.v) || (a.op==='lt' && c.v<a.v))) msgs.push(a.msg);
+    });
+    var $a = $r.find('.ti-ialert'); if (!$a.length) $a = $('<div class="ti-ialert" style="color:#C4442D;font-size:12.5px;margin-top:2px;width:100%;"></div>').appendTo($r.find('.ti-cell'));
+    $a.html(msgs.map(function(m){ return '⚠ '+esc(m); }).join('<br>'));
   });
 }
 $('#tsBody').on('input', '#tsLocKw', drawLocs).on('change', '#tsLocTool', drawLocs);
 $('#tsBody').on('change', '.tsLoc', function(){ var id = parseInt(this.value,10); if (this.checked) TS_SEL[id] = 1; else delete TS_SEL[id]; $('#tsLocCnt').text($('#tsLocCnt').text().replace(/已選 \d+ 個/, '已選 '+Object.keys(TS_SEL).length+' 個')); });
 $('#tsBody').on('click', '.tsSaveAll', function(){
-  tpost('setting_save', {starts_max:$('#tsStarts').val(), slots_max:$('#tsSlots').val(), print_review:$('#tsReview').prop('checked')?1:0,
+  tpost('setting_save', {int_alerts:collectAlerts(), starts_max:$('#tsStarts').val(), slots_max:$('#tsSlots').val(), print_review:$('#tsReview').prop('checked')?1:0,
       sub_hob:$('#tsSubHob').val(), sub_shaper:$('#tsSubShaper').val(), dup_mode:$('input[name=tsDup]:checked').val(), stock_locs:Object.keys(TS_SEL).join(',')},
     function(){ alert('已儲存'); tget('init', {}, function(r){ T.init = r; }); });
 });

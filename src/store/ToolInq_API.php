@@ -256,7 +256,7 @@ case 'settings_get': {
 case 'setting_save': {
     tiReqAdmin($perm);
     $in = [];
-    foreach (['starts_max', 'slots_max', 'print_review', 'sub_hob', 'sub_shaper', 'dup_mode', 'stock_locs'] as $k) if (array_key_exists($k, $_POST)) $in[$k] = $_POST[$k];
+    foreach (['starts_max', 'slots_max', 'print_review', 'sub_hob', 'sub_shaper', 'dup_mode', 'stock_locs', 'int_alerts'] as $k) if (array_key_exists($k, $_POST)) $in[$k] = $_POST[$k];
     [$ok, $msg] = ti_settings_save($db, $in);
     if (!$ok) jerr($msg);
     jout(true);
