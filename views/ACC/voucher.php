@@ -846,7 +846,7 @@ function expAcct(x){ if(x.fixed) return x.fixed; if(!x.rule) return ACFG.ap_exp|
 function renderExp(){
   if($('#vSide').val()!=='ap'){
     var nRet=Object.keys(SEL).filter(function(i){ return (Number(items[i].amount)||0)<0; }).length;
-    if(nRet>1) $('#jExp').show().html('<div style="margin:4px 0 8px;"><b>銷貨退回分錄</b>：<select id="jRetMode" style="width:auto;"><option value="merge"'+(RETMODE==='merge'?' selected':'')+'>合併（一列，摘要列出 IR 單號）</option><option value="split"'+(RETMODE==='split'?' selected':'')+'>每筆分開顯示（每筆退貨一列，摘要寫該筆 IR 單號）</option></select><span style="color:#8a6d45;margin-left:6px;">本次 '+nRet+' 筆退貨</span></div>');
+    if(nRet>1) $('#jExp').show().html('<div style="margin:4px 0 8px;"><b>銷貨退回分錄</b>：<select id="jRetMode" style="width:auto;"><option value="merge"'+(RETMODE==='merge'?' selected':'')+'>合併（一列，摘要列出 IR 單號）</option><option value="split"'+(RETMODE==='split'?' selected':'')+'>每個 IR 單號分開顯示（同一 IR 單號合併一列，摘要寫 IR 單號）</option></select><span style="color:#8a6d45;margin-left:6px;">本次 '+nRet+' 筆退貨</span></div>');
     else $('#jExp').hide().empty();
     return; }
   if(APMODE===null) APMODE=apInvCount()>1?'split':'merge';
@@ -873,7 +873,7 @@ var APMODE=null, APAMODE='merge', RETMODE='merge';
 $(document).on('change','#jApaMode',function(){ APAMODE=this.value; journalRender(); });
 $(document).on('change','#jRetMode',function(){ RETMODE=this.value; AOVR={}; journalRender(); });
 /* 銷貨退回分錄（與後端 acc_vch_ret_fix／acc_vch_ret_rows 同一規則）：合併＝一列、摘要列 IR 單號；分開＝每筆退貨各一列 */
-function retFix(rets,ff,retRf){ if(!rets.length) return []; var sum=0, mi=0; rets.forEach(function(r,i){ r.amt=ff(Math.round(r.amt*100)/100); sum+=r.amt; if(r.amt>rets[mi].amt) mi=i; });
+function retFix(rets,ff,retRf){ if(!rets.length) return []; var ag={}, ao=[]; rets.forEach(function(r){ var k=String(r.no); if(!ag[k]){ ag[k]={no:k,amt:0}; ao.push(ag[k]); } ag[k].amt+=r.amt; }); rets=ao; var sum=0, mi=0; rets.forEach(function(r,i){ r.amt=ff(Math.round(r.amt*100)/100); sum+=r.amt; if(r.amt>rets[mi].amt) mi=i; });
   var d=Math.round((retRf-sum)*100)/100; if(Math.abs(d)>0.001) rets[mi].amt=Math.round((rets[mi].amt+d)*100)/100; return rets; }
 function retRows(A,ret,rets,fallback){
   if(ret<=0.004) return [];

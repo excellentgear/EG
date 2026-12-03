@@ -1345,6 +1345,9 @@ function acc_vch_ap_build(PDO $db, array $pick, callable $rf, array $taxFree, ar
 function acc_vch_ret_fix(array $rets, callable $rf, float $retRf): array
 {
     if (!$rets) return [];
+    $agg = [];   // 同一個 IR 單號的多筆明細合併成一列
+    foreach ($rets as $r) { $k = (string)$r['no']; if (!isset($agg[$k])) $agg[$k] = ['no' => $k, 'amt' => 0.0]; $agg[$k]['amt'] += (float)$r['amt']; }
+    $rets = array_values($agg);
     $sum = 0.0; $mi = 0;
     foreach ($rets as $i => $r) { $rets[$i]['amt'] = (float)$rf(round((float)$r['amt'], 2)); $sum += $rets[$i]['amt']; if ($rets[$i]['amt'] > $rets[$mi]['amt']) $mi = $i; }
     $diff = round($retRf - $sum, 2);
