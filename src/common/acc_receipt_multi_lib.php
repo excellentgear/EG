@@ -217,7 +217,16 @@ function acc_rm_receipt_save(PDO $db, array $d, string $uid): array
     $id = (int)($d['receipt_id'] ?? 0);
     $legacy = false;
     if ($id > 0) {
-        if ($lk = acc_rm_voucher_lock($db, $id)) return ['success' => false, 'message' => $lk];
+        if ($lk = acc_rm_voucher_lock($db, $id)) {
+            // 已開傳票：金額／明細不可動，但收款單號（ERP 單號對照用）仍可修改
+            [$mn, $ne] = acc_receipt_no_norm((string)($d['receipt_no'] ?? ''));
+            $cur = $db->prepare("SELECT receipt_no FROM acc_receipt WHERE receipt_id=?"); $cur->execute([$id]);
+            if ($mn === '' || $ne || $mn === (string)$cur->fetchColumn()) return ['success' => false, 'message' => $ne ?: $lk . '（只有收款單號可以修改）'];
+            $dup = $db->prepare("SELECT 1 FROM acc_receipt WHERE receipt_no=? AND receipt_id<>? LIMIT 1"); $dup->execute([$mn, $id]);
+            if ($dup->fetchColumn()) return ['success' => false, 'message' => '收款單號 ' . $mn . ' 已存在'];
+            $db->prepare("UPDATE acc_receipt SET receipt_no=?, Modified_By=?, Modified_At=NOW() WHERE receipt_id=?")->execute([$mn, $uid, $id]);
+            return ['success' => true, 'receipt_id' => $id, 'message' => '已更新收款單號為 ' . $mn . '（已開傳票，其他欄位未變更）'];
+        }
         $q = $db->prepare("SELECT settle_extra FROM acc_receipt WHERE receipt_id=?"); $q->execute([$id]);
         $legacy = ((int)$q->fetchColumn() === 0);
     }
