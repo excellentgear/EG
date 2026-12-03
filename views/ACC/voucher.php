@@ -1494,7 +1494,7 @@ function loadList(){
       if(v.vx){
         var kl={rcpt:['收款','#5C7A2E'],deposit:['入帳','#8B6B2E'],pay:['付款','#B9793C']}[v.kind]||['收付款','#5C7A2E'];
         h+='<tr class="'+(v.status==='void'?'voided':'')+'"><td><b>'+esc(v.voucher_no||'')+'</b></td><td>'+dd(v.voucher_date)+'</td>'
-          +'<td><span class="sd-pill" style="background:'+kl[1]+';color:#fff;">'+kl[0]+'傳票</span></td><td class="l">'+esc(v.party_name||'')+'</td><td></td>'
+          +'<td><span class="sd-pill" style="background:'+kl[1]+';color:#fff;">'+kl[0]+'</span></td><td class="l">'+esc(v.party_name||'')+'</td><td></td>'
           +'<td class="r">'+nf(v.voucher_amount)+'</td><td></td>'
           +'<td><span class="pill st-'+v.status+'">'+(v.status==='void'?'已作廢':(v.stale?'<span style="color:#DD5138;font-weight:700;">需重作</span>':(v.review?'已覆核':'有效')))+'</span></td><td class="l l-note">'+esc(v.note||'')+'</td>'
           +'<td><button class="btn-mini vx-open" data-kind="'+v.vx_kind+'" data-id="'+v.voucher_id+'">明細／修改</button></td></tr>';
