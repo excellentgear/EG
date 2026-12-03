@@ -1488,7 +1488,10 @@ $(document).on('blur','.no-in', function(){
   $.post(API+'?action=inv_list', $.extend({}, invFilters(), {per_page:200, page:1}), function(r){
     var f=null; (r.rows||[]).forEach(function(x){ if(String(x.invoice_id)===String(id)) f=x; });
     if(f){ v0=f; dt=f.invoice_date||''; }
-    if(dt===''){ toast('這張發票還沒有開立日期，請先按「轉出電子發票 xlsx」設定開立日期', true); return; }
+    if(dt===''){                                   // 草稿還沒設過開立日期：預設帶入今天（可事後用「改號碼/日期」更正）
+      var n=new Date(); dt=n.getFullYear()+'-'+('0'+(n.getMonth()+1)).slice(-2)+'-'+('0'+n.getDate()).slice(-2);
+      toast('這張發票尚無開立日期，已自動帶入今天 '+dt+'，如需更正請按「改號碼/日期」');
+    }
     send(dt);
   },'json').fail(function(){ toast('查詢發票日期失敗', true); });
 });
