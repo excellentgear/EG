@@ -424,7 +424,7 @@ function acc_rm_batch_build(PDO $db, array $rids): array
     $rids = array_values(array_unique(array_filter(array_map('intval', $rids), fn($x) => $x > 0)));
     if (count($rids) < 1) return ['success' => false, 'message' => '請勾選要開傳票的收款單'];
     if (count($rids) > 100) return ['success' => false, 'message' => '一次最多合併 100 張收款單'];
-    $D = []; $C = []; $recs = []; $maxDate = '';
+    $recs = []; $maxDate = ''; $built = [];
     foreach ($rids as $rid) {
         if ($lk = acc_rm_voucher_lock($db, $rid)) {
             $q = $db->prepare("SELECT receipt_no FROM acc_receipt WHERE receipt_id=?"); $q->execute([$rid]);
@@ -433,11 +433,18 @@ function acc_rm_batch_build(PDO $db, array $rids): array
         $b = acc_rm_voucher_build($db, $rid);
         if (!$b['success']) return $b;
         if (!$b['balanced']) return ['success' => false, 'message' => $b['receipt_no'] . '：借貸不平衡，請先單獨處理'];
-        foreach ($b['lines'] as $l) { if ($l['side'] === 'D') $D[] = $l; else $C[] = $l; }
+        $built[] = $b;
         $recs[] = ['receipt_id' => $rid, 'receipt_no' => $b['receipt_no'], 'customer' => $b['customer'], 'receipt_date' => $b['receipt_date'], 'amount' => $b['debit']];
         if ($b['receipt_date'] > $maxDate) $maxDate = $b['receipt_date'];
     }
-    $L = array_merge($D, $C);
+    // 同客戶的借貸排在一起：依客戶分組（客戶先後＝選取順序），組內借方在前、貸方在後
+    $groups = [];
+    foreach ($built as $b) $groups[(string)$b['customer']][] = $b;
+    $L = [];
+    foreach ($groups as $gb) {
+        foreach ($gb as $b) foreach ($b['lines'] as $l) if ($l['side'] === 'D') $L[] = $l;
+        foreach ($gb as $b) foreach ($b['lines'] as $l) if ($l['side'] !== 'D') $L[] = $l;
+    }
     $d = 0.0; $c = 0.0; foreach ($L as $l) { if ($l['side'] === 'D') $d += $l['amount']; else $c += $l['amount']; }
     return ['success' => true, 'lines' => $L, 'debit' => round($d, 2), 'credit' => round($c, 2), 'balanced' => abs($d - $c) < 0.01,
             'receipts' => $recs, 'receipt_date' => $maxDate];
@@ -479,7 +486,7 @@ function acc_rm_batch_save(PDO $db, array $rids, string $no, string $date, strin
            ->execute([$first, $no, $uname]);
         $db->commit();
     } catch (Throwable $e) { if ($db->inTransaction()) $db->rollBack(); return ['success' => false, 'message' => '建立失敗：' . $e->getMessage()]; }
-    return ['success' => true, 'message' => '已合併 ' . count($items) . ' 張收款單，建立傳票 ' . $no];
+    return ['success' => true, 'message' => '已合併 ' . count($items) . ' 張收款單，建立傳票 ' . $no, 'voucher_no' => $no];
 }
 
 /** ERP 傳票號碼是否已被銷貨傳票／收款傳票／付款傳票使用（作廢者不算） */

@@ -629,7 +629,7 @@ function render(){
         +(CAN_EDIT?((v.unallocated<=0.005&&v.alloc_cnt)?'':'<button class="btn-mini rc-alloc" data-id="'+v.receipt_id+'">沖帳'
           +(v.alloc_cnt?'('+v.alloc_cnt+')':'')+'</button> ')
           +'<button class="btn-mini rc-edit" data-i="'+i+'">修改</button> '
-          +'<button class="btn-mini rc-vch" data-id="'+v.receipt_id+'" data-no="'+esc(v.receipt_no)+'">入帳傳票'+(v.has_rcpt_vch?'✓':'')+'</button> ':'')
+          +'<button class="btn-mini rc-vch" data-id="'+v.receipt_id+'" data-no="'+esc(v.receipt_no)+'" title="'+esc(v.rcpt_vch_no||'')+'">入帳傳票'+(v.has_rcpt_vch?'✓'+(v.rcpt_vch_no?' '+esc(v.rcpt_vch_no):''):'')+'</button> ':'')
         +(CAN_ADMIN?'<button class="btn-mini rc-del" data-id="'+v.receipt_id+'">刪除</button>':'')
       +'</td></tr>';
   });
@@ -1054,12 +1054,14 @@ if(CAN_EDIT){
   $(document).on('change','#chkAll',function(){
     var on=this.checked; $('.sel-rc').each(function(){ this.checked=on; var id=Number($(this).data('id')); if(on) SEL[id]=1; else delete SEL[id]; }); selRefresh();
   });
+  var bvLines=[];
   $('#btnBatchVch').on('click',function(){
     var ids=selIds();
     if(!ids.length){ toast('請先勾選要開傳票的收款單（可跨客戶、可換頁繼續勾）', true); return; }
     openMask('mkBv'); $('#bvBody').html('<div style="padding:14px;color:#8a6d45;">產生分錄中…</div>');
     $.post(API+'?action=rcpt_vch_batch_preview',{ids:JSON.stringify(ids)},function(r){
       if(!r.ok){ $('#bvBody').html('<div class="warn">'+esc(r.error||'無法產生')+'</div>'); return; }
+      bvLines=r.lines;
       var h='<div style="margin-bottom:8px;color:#6b5a45;font-size:13px;">共 <b>'+r.receipts.length+'</b> 張收款單、合計 <b>'+nf(r.debit)+'</b>：'
         +r.receipts.map(function(x){ return esc(x.receipt_no)+'（'+esc(x.customer)+' '+nf(x.amount)+'）'; }).join('、')+'</div>'
         +vTable(r.lines)
@@ -1074,7 +1076,9 @@ if(CAN_EDIT){
     var $b=$(this); $b.prop('disabled',true);
     $.post(API+'?action=rcpt_vch_batch_save',{csrf:CSRF,ids:JSON.stringify(selIds()),voucher_date:$('#bvDate').val(),voucher_no:$('#bvNo').val()},function(r){
       if(!r.ok){ $b.prop('disabled',false); toast(esc(r.error||'建立失敗'), true); return; }
-      toast(esc(r.message)); SEL={}; selRefresh(); $('#mkBv').removeClass('show'); load();
+      toast(esc(r.message)); SEL={}; selRefresh(); load();
+      /* 建立後留在視窗顯示傳票內容；列表的「入帳傳票」鈕也會顯示傳票號碼，可再點開查看 */
+      $('#bvBody').html('<div class="info" style="margin-bottom:8px;"><b>已建立合併傳票 '+esc(r.voucher_no||'')+'</b>　（之後可在收款單列表「入帳傳票」鈕查看，鈕上會顯示傳票號碼）</div>'+vTable(bvLines));
     },'json').fail(function(x){ $b.prop('disabled',false); var m='建立失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){} toast(esc(m), true); });
   });
 
