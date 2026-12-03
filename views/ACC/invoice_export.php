@@ -597,7 +597,7 @@ function toast(m,bad){
 function openMask(id){ $('#'+id).addClass('show'); }
 function closeMask(id){ $('#'+id).removeClass('show'); }
 $(document).on('click','[data-close]',function(){ closeMask($(this).data('close')); });
-$(document).on('click','.a-mask',function(e){ if(e.target===this) $(this).removeClass('show'); });
+$(document).on('click','.a-mask',function(e){ if(e.target===this && this.id!=='mkEinv') $(this).removeClass('show'); });   // 電子發票匯入檔預覽：只能按鈕或 ✕ 關閉
 $('#btnRoleHelp').on('click',function(){ openMask('mkRole'); });
 function qs(o){ return Object.keys(o).map(function(k){ return k+'='+encodeURIComponent(o[k]); }).join('&'); }
 
