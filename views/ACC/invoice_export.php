@@ -1339,6 +1339,7 @@ $(document).on('click','.iv-detail',function(){
     $('#itTitle').text((v.doc_type==='ALLOWANCE'?'折讓單':'發票')+'　'
       +(v.invoice_no||'#'+v.invoice_id)+'　'+v.customer_name);
     var h='<div class="info">客戶 <b>'+esc(v.customer_name)+'</b>　統編 '+esc(v.tax_id||'—')
+      +'　發票開立日期 '+(v.invoice_date?esc(String(v.invoice_date).replace(/-/g,'.')):'—')
       +'　帳款月份 '+esc(v.billing_month)+'　狀態 '+esc(STATUS_LABEL[v.status]||v.status)
       +(v.void_reason?'　作廢原因：'+esc(v.void_reason):'')+'</div>'
       +'<table class="a-t"><thead><tr><th>#</th><th>類型</th><th>來源單號</th><th>日期</th>'
