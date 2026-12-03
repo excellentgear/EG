@@ -196,7 +196,7 @@ table.a-t tbody tr.voided{color:#b09a86;text-decoration:line-through;}
         <button id="btnCandThis">本月</button>
         <button id="btnCandPrev">上月</button>
         <button id="btnCandLoad" class="btn-warm"><i class="fa fa-refresh"></i> 重新計算</button>
-        <label style="margin-left:8px;"><input type="checkbox" id="candOnlyOk"> 只顯示可開立的</label>
+        <label style="margin-left:8px;"><input type="checkbox" id="candShowNoLock"> 含尚未鎖帳的客戶</label>
         <label><input type="checkbox" id="candSplit"> 每張出貨單各開一張發票</label>
       </div>
       <div class="a-bar" id="candFilterBar">
@@ -618,10 +618,8 @@ $('.tab-btn').on('click',function(){
   var d=new Date(); d.setDate(1); d.setMonth(d.getMonth()-1);
   var m=d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2);
   $('#candBm').val('');   // 待開立預設不限帳款月份（顯示所有未開立）
-  // 發票管理：預設帶入「上個月～本月」
-  var t=new Date();
-  $('#invBmFrom').val(m);
-  $('#invBmTo').val(t.getFullYear()+'-'+('0'+(t.getMonth()+1)).slice(-2));
+  // 發票管理：預設不限帳款月份（顯示所有資料，補開舊發票才看得到輸入框）
+  $('#invBmFrom,#invBmTo').val('');
 })();
 $('#btnInvThis,#btnInvPrev').on('click',function(){
   var d=new Date(); d.setDate(1); if(this.id==='btnInvPrev') d.setMonth(d.getMonth()-1);
@@ -732,15 +730,16 @@ function readyMissing(g){
   return m.length ? '缺少：'+m.join('、')+'（到「去補客戶發票資料」補齊）' : '';
 }
 function renderCand(){
-  var base = $('#candOnlyOk').is(':checked') ? cand.filter(function(g){ return g.can_issue; }) : cand;
+  var showNL = $('#candShowNoLock').is(':checked');
+  var base = showNL ? cand : cand.filter(function(g){ return g.inv_ready!=='no_lock'; });   // 預設：可開立＋已鎖帳但資料不全的
   var list = base.filter(candMatch);
   $('#candFilterInfo').text(list.length!==base.length ? '篩選後 '+list.length+' / '+base.length+' 家' : '');
   if(!list.length){
-    var hid = $('#candOnlyOk').is(':checked') ? cand.filter(function(g){ return !g.can_issue && candMatch(g); }) : [];
+    var hid = showNL ? [] : cand.filter(function(g){ return g.inv_ready==='no_lock' && candMatch(g); });
     var msg = hid.length
-      ? '符合條件的 '+hid.length+' 筆被擋下，無法開立：'+hid.map(function(g){ return esc(g.customer)+'（'+esc(READY_LABEL[g.inv_ready]||g.inv_ready)+'，含稅 '+nf(g.total_amt)+'）'; }).join('、')
-        +'。請取消勾選「只顯示可開立的」查看，並先補齊客戶發票資料。'
-      : '沒有待開立的憑證（可能都已開過發票，或取消勾選「只顯示可開立的」看被擋下的客戶）。';
+      ? '符合條件的 '+hid.length+' 筆尚未鎖帳：'+hid.map(function(g){ return esc(g.customer)+'（含稅 '+nf(g.total_amt)+'）'; }).join('、')
+        +'。請勾選「含尚未鎖帳的客戶」查看，或先到對帳作業鎖帳。'
+      : '沒有待開立的憑證（可能都已開過發票，或勾選「含尚未鎖帳的客戶」看尚未對帳的客戶）。';
     $('#cdBody').html('<tr><td colspan="10" style="padding:22px;color:#8a6d45;">'+msg+'</td></tr>');
     updateCdSel(); return;
   }
@@ -765,7 +764,7 @@ function renderCand(){
   $('#cdBody').html(h);
   updateCdSel();
 }
-$('#candOnlyOk').on('change', renderCand);
+$('#candShowNoLock').on('change', renderCand);
 
 $(document).on('change','.cd-ck',function(){
   var k=$(this).closest('tr').data('c');
