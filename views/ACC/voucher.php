@@ -1496,7 +1496,7 @@ function loadList(){
         h+='<tr class="'+(v.status==='void'?'voided':'')+'"><td><b>'+esc(v.voucher_no||'')+'</b></td><td>'+dd(v.voucher_date)+'</td>'
           +'<td><span class="sd-pill" style="background:'+kl[1]+';color:#fff;">'+kl[0]+'傳票</span></td><td class="l">'+esc(v.party_name||'')+'</td><td></td>'
           +'<td class="r">'+nf(v.voucher_amount)+'</td><td></td>'
-          +'<td><span class="pill st-'+v.status+'">'+(v.status==='void'?'已作廢':(v.review?'已覆核':'有效'))+'</span></td><td class="l l-note">'+esc(v.note||'')+'</td>'
+          +'<td><span class="pill st-'+v.status+'">'+(v.status==='void'?'已作廢':(v.stale?'<span style="color:#DD5138;font-weight:700;">需重作</span>':(v.review?'已覆核':'有效')))+'</span></td><td class="l l-note">'+esc(v.note||'')+'</td>'
           +'<td><button class="btn-mini vx-open" data-kind="'+v.vx_kind+'" data-id="'+v.voucher_id+'">明細／修改</button></td></tr>';
         return;
       }
@@ -1599,15 +1599,15 @@ $(document).on('click','.vx-open',function(){
       +'<span style="color:#8a6d45;font-size:12.5px;">對應單據：'+esc(v.note||'')+'</span></div>'
       +((!void_&&rev)?'<div class="info" style="background:#EEF3E4;"><b>已覆核鎖定</b>　覆核人員：'+esc(rev.by)+'　覆核日期：'+dd(rev.date)+'　（不可修改；需由覆核人員取消覆核）</div>':'')
       +(void_?'<div class="warn">此傳票已作廢</div>':'')
-      +(ed&&(v.ids||[]).length>1?'<div style="color:#8a6d45;font-size:12.5px;margin:4px 0;">合併傳票（'+v.ids.length+' 張單據共用）：新增的分錄會歸入第一張單據，借貸以整張傳票計算。</div>':'')
-      +'<table class="a-t" style="max-width:900px;"><thead><tr><th style="width:110px;">科目代號</th><th>科目名稱／摘要</th><th style="width:60px;">借貸</th><th style="width:120px;">金額</th><th style="width:44px;"></th></tr></thead><tbody id="vxBody">';
-    if(ed){ (v.lines||[]).forEach(function(l){ h+=vxRow(l); }); h+='</tbody></table><div class="a-bar" style="margin-top:6px;"><button id="btnVxAdd"><i class="fa fa-plus"></i> 加一列</button><span id="vxBal" style="font-size:12.5px;"></span></div>'; }
-    else {
+      +((!void_&&!rev&&v.stale)?'<div class="warn"><b>對應的'+(kind==='pay'?'付款':'收款')+'單已修改，這張傳票的分錄與單據對不起來，需要重作。</b>　'+(CAN_EDIT?'<button class="vx-redo">重作傳票（沿用原傳票單號）</button>':'')+'</div>':'')
+      +((!void_&&!v.stale)?'<div style="color:#8a6d45;font-size:12.5px;margin:4px 0;">分錄來自'+(kind==='pay'?'付款':'收款')+'單，不能在這裡直接改：要修改請先到「'+(kind==='pay'?'付款與沖帳':'收款與沖帳')+'」修改該筆單據，傳票會標示「需重作」，再按「重作傳票」（單號不變）。'+((v.ids||[]).length>1?'（合併傳票，共 '+v.ids.length+' 張單據）':'')+'</div>':'')
+      +'<table class="a-t" style="max-width:900px;"><thead><tr><th style="width:110px;">科目代號</th><th>科目名稱／摘要</th><th style="width:60px;">借貸</th><th style="width:120px;">金額</th><th style="width:44px;"></th></tr></thead><tbody>';
+    {
       var d=0,c=0; (v.lines||[]).forEach(function(l){ var D=(l.side==='D'), a=Number(l.amount)||0; if(D) d+=a; else c+=a;
         h+='<tr><td>'+esc(l.code)+'</td><td class="l" style="'+(D?'':'padding-left:26px;')+'">'+esc(l.name)+(l.memo?'　<span style="color:#8a6d45;font-size:12px;">'+esc(l.memo)+'</span>':'')+'</td><td>'+(D?'借':'貸')+'</td><td class="r">'+nf2(a)+'</td><td></td></tr>'; });
       h+='<tr><td colspan="3" class="r"><b>合計</b></td><td class="r"><b>借 '+nf2(d)+' ／ 貸 '+nf2(c)+'</b></td><td></td></tr></tbody></table>';
     }
-    $('#mvBody').html(h); if(ed) vxBal();
+    $('#mvBody').html(h);
     var f='<button data-close="mkV">關閉</button>';
     if(ed) f+='<button class="go" id="btnVxSave"><i class="fa fa-check"></i> 儲存</button>';
     if(CAN_REVIEW&&!void_) f+=' <button class="vx-rev" data-mode="'+(rev?'off':'on')+'" style="color:#5C7A2E;">'+(rev?'取消覆核':'覆核')+'</button>';
@@ -1615,12 +1615,19 @@ $(document).on('click','.vx-open',function(){
   },'json').fail(function(x){ failMsg(x,'讀取失敗'); });
 });
 $(document).on('click','#btnVxSave',function(){
-  var $b=$(this).prop('disabled',true), lines=[];
-  $('#vxBody .vx-ln').each(function(){ var $t=$(this); lines.push({rid:$t.data('rid'),code:$.trim($t.find('.vx-code').val()),memo:$t.find('.vx-memo').val(),side:$t.find('.vx-side').val(),amount:$t.find('.vx-amt').val()}); });
-  $.post(API+'?action=vch_x_update',{csrf:CSRF,kind:VX.kind,id:VX.id,voucher_no:$('#vxNo').val(),voucher_date:$('#vxDate').val(),lines:JSON.stringify(lines)},function(r){
+  var $b=$(this).prop('disabled',true);
+  $.post(API+'?action=vch_x_update',{csrf:CSRF,kind:VX.kind,id:VX.id,voucher_no:$('#vxNo').val(),voucher_date:$('#vxDate').val()},function(r){
     $b.prop('disabled',false); if(!r.ok){ toast(esc(r.error||'儲存失敗'), true); return; }
     toast('已儲存'); $('#mkV').removeClass('show'); loadList();
   },'json').fail(function(x){ $b.prop('disabled',false); failMsg(x,'儲存失敗'); });
+});
+$(document).on('click','.vx-redo',function(){
+  if(!confirm('依目前的單據資料重新產生分錄，傳票單號與日期不變。確定重作？')) return;
+  var $b=$(this).prop('disabled',true);
+  $.post(API+'?action=vch_x_redo',{csrf:CSRF,kind:VX.kind,id:VX.id},function(r){
+    if(!r.ok){ $b.prop('disabled',false); toast(esc(r.error||'重作失敗'), true); return; }
+    toast(esc(r.message)); $('.vx-open[data-id='+VX.id+'][data-kind='+VX.kind+']').first().trigger('click'); loadList();
+  },'json').fail(function(x){ $b.prop('disabled',false); failMsg(x,'重作失敗'); });
 });
 $(document).on('click','.vx-rev',function(){
   var on=$(this).data('mode')==='on';

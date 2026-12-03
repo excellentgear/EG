@@ -1321,6 +1321,16 @@ case 'vch_x_get': {
     acc_out(['voucher' => $v]);
 }
 
+case 'vch_x_redo': {   // 重作傳票：依目前的收款／付款資料重新產生分錄，沿用原傳票號碼與日期
+    require_once $document_root . '/EGsystem/src/common/acc_vch_x_lib.php';
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') acc_err('必須用 POST', 405);
+    if (!$perms['canEdit']) acc_err('無會計登錄權限', 403);
+    if (!acc_csrf_ok($_POST['csrf'] ?? '')) acc_err('CSRF 驗證失敗，請重新整理頁面');
+    $r = acc_vx_redo($db, (string)($_POST['kind'] ?? ''), (int)($_POST['id'] ?? 0));
+    if (!$r['success']) acc_err($r['message']);
+    acc_out($r);
+}
+
 case 'vch_x_update': {
     require_once $document_root . '/EGsystem/src/common/acc_vch_x_lib.php';
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') acc_err('必須用 POST', 405);
@@ -1522,6 +1532,8 @@ case 'rcpt_save': {
         unset($ln);
         $r = acc_rm_receipt_save($db, $d, (string)$uid);
         if (!$r['success']) acc_err($r['message']);
+        require_once $document_root . '/EGsystem/src/common/acc_vch_review_lib.php';
+        if ((int)($d['receipt_id'] ?? 0) > 0 && !acc_vr_edit_lock($db, 'rcpt', (int)$d['receipt_id'])) acc_vr_mark_stale($db, 'rcpt', (int)$d['receipt_id']);
         acc_out($r);
     }
     // 新版收款延伸欄位（入帳類型必填資料、扣%／匯費）：先檢核再存；DDL 在交易外先跑
@@ -1536,8 +1548,11 @@ case 'rcpt_save': {
     }
     $chk = $legacy ? ['ok' => true, 'ext' => null, 'warn' => []] : acc_rcpt_ext_check($db, $d);
     if (!$chk['ok']) acc_err($chk['message']);
+    require_once $document_root . '/EGsystem/src/common/acc_vch_review_lib.php';
+    if ((int)($d['receipt_id'] ?? 0) > 0 && ($lk = acc_vr_edit_lock($db, 'rcpt', (int)$d['receipt_id']))) acc_err($lk);
     $r = acc_receipt_save($db, $d, (string)$uid);
     if (!$r['success']) acc_err($r['message']);
+    if ((int)($d['receipt_id'] ?? 0) > 0) acc_vr_mark_stale($db, 'rcpt', (int)$d['receipt_id']);
     if ($chk['ext']) acc_rcpt_ext_save($db, (int)$r['receipt_id'], $chk['ext']);
     if ($chk['warn']) $r['message'] .= '（' . implode('；', $chk['warn']) . '）';
     acc_out($r);
@@ -1586,7 +1601,7 @@ case 'rcpt_pick_save': {
     $q = $db->prepare("SELECT customer_name FROM acc_receipt WHERE receipt_id=?"); $q->execute([$rid]);
     $cn = $q->fetchColumn(); if ($cn === false) acc_err('找不到收款單');
     require_once $document_root . '/EGsystem/src/common/acc_receipt_multi_lib.php';
-    if ($lk = acc_rm_voucher_lock($db, $rid)) acc_err($lk);
+    if ($lk = acc_vr_edit_lock($db, 'rcpt', $rid)) acc_err($lk);
     $ok = [];
     foreach (acc_open_invoices($db, (string)$cn, $rid) as $v) $ok[(int)$v['invoice_id']] = 1;
     $ids = array_values(array_filter(is_array($ids) ? $ids : [], fn($i) => isset($ok[(int)$i])));
@@ -1600,9 +1615,11 @@ case 'rcpt_alloc_save': {
     if (!acc_csrf_ok($_POST['csrf'] ?? '')) acc_err('CSRF 驗證失敗，請重新整理頁面');
     $allocs = json_decode($_POST['allocs'] ?? '[]', true);
     require_once $document_root . '/EGsystem/src/common/acc_receipt_multi_lib.php';
-    if ($lk = acc_rm_voucher_lock($db, (int)($_POST['receipt_id'] ?? 0))) acc_err($lk);
+    require_once $document_root . '/EGsystem/src/common/acc_vch_review_lib.php';
+    if ($lk = acc_vr_edit_lock($db, 'rcpt', (int)($_POST['receipt_id'] ?? 0))) acc_err($lk);
     $r = acc_alloc_save($db, (int)($_POST['receipt_id'] ?? 0), is_array($allocs) ? $allocs : [], (string)$uid);
     if (!$r['success']) acc_err($r['message']);
+    acc_vr_mark_stale($db, 'rcpt', (int)($_POST['receipt_id'] ?? 0));
     acc_out($r);
 }
 
@@ -2034,7 +2051,8 @@ case 'payment_save': {
     if (!$perms['canEdit']) acc_err('無會計登錄權限（付款屬會計作業）', 403);
     if (!acc_csrf_ok($_POST['csrf'] ?? '')) acc_err('CSRF 驗證失敗，請重新整理頁面');
     require_once $document_root . '/EGsystem/src/common/acc_payment_voucher_lib.php';
-    if ($lk = acc_pv_lock($db, (int)($_POST['payment_id'] ?? 0))) acc_err($lk);
+    require_once $document_root . '/EGsystem/src/common/acc_vch_review_lib.php';
+    if ($lk = acc_vr_edit_lock($db, 'pay', (int)($_POST['payment_id'] ?? 0))) acc_err($lk);
     $d = [];
     foreach (['payment_id', 'vendor_id', 'vendor_name', 'pay_date', 'method', 'amount',
               'fee', 'bank', 'check_no', 'check_due', 'note'] as $k) {
@@ -2042,6 +2060,7 @@ case 'payment_save': {
     }
     $r = acc_payment_save($db, $d, (string)$uid);
     if (!$r['success']) acc_err($r['message']);
+    if ((int)($d['payment_id'] ?? 0) > 0) acc_vr_mark_stale($db, 'pay', (int)$d['payment_id']);
     acc_out($r);
 }
 
@@ -2052,9 +2071,11 @@ case 'payment_alloc_save': {
     $allocs = json_decode($_POST['allocs'] ?? '[]', true);
     if (!is_array($allocs)) acc_err('資料格式錯誤');
     require_once $document_root . '/EGsystem/src/common/acc_payment_voucher_lib.php';
-    if ($lk = acc_pv_lock($db, (int)($_POST['payment_id'] ?? 0))) acc_err($lk);
+    require_once $document_root . '/EGsystem/src/common/acc_vch_review_lib.php';
+    if ($lk = acc_vr_edit_lock($db, 'pay', (int)($_POST['payment_id'] ?? 0))) acc_err($lk);
     $r = acc_payment_alloc_save($db, (int)($_POST['payment_id'] ?? 0), $allocs, (string)$uid);
     if (!$r['success']) acc_err($r['message']);
+    acc_vr_mark_stale($db, 'pay', (int)($_POST['payment_id'] ?? 0));
     acc_out($r);
 }
 

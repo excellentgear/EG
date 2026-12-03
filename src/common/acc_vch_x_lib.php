@@ -50,6 +50,7 @@ function acc_vx_groups(PDO $db, ?string $onlyKind = null, int $onlyId = 0): arra
                   'party_name' => implode('、', array_keys($parties)), 'billing_month' => '',
                   'voucher_amount' => round($amt, 2), 'total_amount' => round($amt, 2),
                   'status' => ((string)$first['status'] === 'ok') ? 'open' : 'void',
+                  'stale' => (int)array_sum(array_map(fn($r) => (int)($r['stale'] ?? 0), $g['rows'])) > 0 ? 1 : 0,
                   'note' => implode('、', array_keys($docs)), 'review' => acc_vr_info($db, $g['kind'], (int)min($ids)),
                   'created_by' => (string)$first['created_by'], '_rows' => $g['rows']];
     }
@@ -109,31 +110,44 @@ function acc_vx_update(PDO $db, string $kind, int $id, string $no, string $date,
         $q->execute($t === $tbl ? array_merge([$no], $own) : [$no]);
         if ($q->fetchColumn()) return ['success' => false, 'message' => '傳票號碼 ' . $no . ' 已被其他傳票使用'];
     }
-    if (!$lines) return ['success' => false, 'message' => '分錄不可為空'];
-    $per = array_fill_keys($own, []); $d = 0.0; $c = 0.0;
-    foreach ($lines as $i => $l) {
-        $n = $i + 1;
-        $code = trim((string)($l['code'] ?? ''));
-        if (!preg_match('/^\d{4,10}$/', $code)) return ['success' => false, 'message' => "分錄第 {$n} 列：科目代號須為 4~10 位數字"];
-        $q = $db->prepare("SELECT name FROM acc_account WHERE code=?"); $q->execute([$code]);
-        $name = (string)$q->fetchColumn();
-        if ($name === '') return ['success' => false, 'message' => "分錄第 {$n} 列：科目 {$code} 不在科目表"];
-        $amt = round((float)($l['amount'] ?? 0), 2);
-        if ($amt <= 0) return ['success' => false, 'message' => "分錄第 {$n} 列：金額須大於 0"];
-        $side = ($l['side'] ?? '') === 'C' ? 'C' : 'D';
-        if ($side === 'D') $d += $amt; else $c += $amt;
-        $rid = (int)($l['rid'] ?? 0); if (!isset($per[$rid])) $rid = $own[0];   // 新增列歸第一張
-        $per[$rid][] = ['code' => $code, 'name' => $name, 'side' => $side, 'amount' => $amt, 'memo' => mb_substr(trim((string)($l['memo'] ?? '')), 0, 100)];
-    }
-    if (abs($d - $c) > 0.009) return ['success' => false, 'message' => '借貸不平衡：借方 ' . number_format($d, 2) . '、貸方 ' . number_format($c, 2)];
+    if ($lines) return ['success' => false, 'message' => '分錄不能在傳票上直接改：請先修改對應的收款／付款單，再按「重作傳票」'];
     try {
         $db->beginTransaction();
-        $up = $db->prepare("UPDATE $tbl SET voucher_no=?, voucher_date=?, total_amount=?, lines_json=? WHERE $pk=?");
-        foreach ($per as $rid => $ls) {
-            $tot = 0.0; foreach ($ls as $l) if ($l['side'] === 'D') $tot += $l['amount'];
-            $up->execute([$no, $date, round($tot, 2), json_encode($ls, JSON_UNESCAPED_UNICODE), $rid]);
-        }
+        $db->prepare("UPDATE $tbl SET voucher_no=?, voucher_date=? WHERE $pk IN ($ph)")->execute(array_merge([$no, $date], $own));
         $db->commit();
     } catch (Throwable $e) { if ($db->inTransaction()) $db->rollBack(); return ['success' => false, 'message' => '儲存失敗：' . $e->getMessage()]; }
     return ['success' => true, 'message' => '已儲存'];
+}
+
+/**
+ * 重作傳票：收款／付款單修改後，依目前資料重新產生分錄，沿用原傳票號碼與日期（整張合併傳票一起重作）。
+ * 已覆核的傳票要先取消覆核。
+ */
+function acc_vx_redo(PDO $db, string $kind, int $id): array
+{
+    $g = acc_vx_get($db, $kind, $id);
+    if (!$g) return ['success' => false, 'message' => '找不到傳票'];
+    if ($g['status'] === 'void') return ['success' => false, 'message' => '已作廢的傳票不可重作'];
+    if ($rl = acc_vr_lock($db, $kind, (int)$g['voucher_id'])) return ['success' => false, 'message' => $rl];
+    $gs = acc_vx_groups($db, $kind, $id);
+    $built = [];
+    foreach ($gs[0]['_rows'] as $r) {
+        if ($kind === 'pay') $b = acc_pv_build($db, (int)$r['payment_id']);
+        elseif (($r['kind'] ?? 'RCPT') === 'DEPOSIT') $b = acc_rm_deposit_build($db, (int)$r['line_id']);
+        else $b = acc_rm_voucher_build($db, (int)$r['receipt_id']);
+        if (empty($b['success'])) return ['success' => false, 'message' => $b['message'] ?? '無法重新產生分錄'];
+        if (empty($b['balanced'])) return ['success' => false, 'message' => '借貸不平衡，請先檢查收款／付款資料與沖帳'];
+        $built[(int)$r['rid']] = $b;
+    }
+    $tbl = $kind === 'rcpt' ? 'acc_rcpt_voucher' : 'acc_pay_voucher'; $pk = $kind === 'rcpt' ? 'rv_id' : 'pv_id';
+    try {
+        $db->beginTransaction();
+        $up = $db->prepare("UPDATE $tbl SET total_amount=?, lines_json=?, stale=0 WHERE $pk=?");
+        foreach ($built as $rid => $b) {
+            foreach ($b['lines'] as $l) acc_vch_account_upsert($db, $l['code'], $l['name']);
+            $up->execute([$b['debit'], json_encode($b['lines'], JSON_UNESCAPED_UNICODE), $rid]);
+        }
+        $db->commit();
+    } catch (Throwable $e) { if ($db->inTransaction()) $db->rollBack(); return ['success' => false, 'message' => '重作失敗：' . $e->getMessage()]; }
+    return ['success' => true, 'message' => '已依目前的' . ($kind === 'pay' ? '付款' : '收款') . '資料重作傳票 ' . $g['voucher_no'] . '（單號不變）'];
 }

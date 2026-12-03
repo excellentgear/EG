@@ -739,13 +739,21 @@ if(CAN_EDIT){
     $.post(API+'?action=pay_vch_of',{payment_id:pid},function(r){
       var v=(r.vouchers||[]).filter(function(x){ return x.status==='ok'; })[0];
       if(!v){ $('#pvBody').html('<div style="padding:10px;color:#7d6242;">這張付款單還沒開傳票。請在清單勾選後按「合併開傳票」（只勾一張就是單張傳票）。</div>'); return; }
-      $('#pvBody').html(vTable(v.lines)+'<div class="rv-f"><b>傳票 '+esc(v.voucher_no)+'</b>　'+esc(String(v.voucher_date).replace(/-/g,'.'))
+      $('#pvBody').html((Number(v.stale)&&!v.review?'<div class="warn"><b>這張付款單已修改，傳票分錄需要重作。</b>　<button class="btn-mini pv-redo" data-id="'+v.pv_id+'">重作傳票（沿用原傳票單號）</button></div>':'')+vTable(v.lines)+'<div class="rv-f"><b>傳票 '+esc(v.voucher_no)+'</b>　'+esc(String(v.voucher_date).replace(/-/g,'.'))
         +(v.batch_cnt>1?'　<span style="color:#7d6242;">（合併傳票：與其他 '+(v.batch_cnt-1)+' 張付款單共用，上表只列本張的分錄）</span>':'')
         +'　'+(v.review?('<span style="color:#5C7A2E;"><b>已覆核</b>　'+esc(v.review.by)+'　'+esc(String(v.review.date).replace(/-/g,'.'))+'</span>'+(CAN_REVIEW?'　<button class="btn-mini pv-rev" data-mode="off" data-id="'+v.pv_id+'">取消覆核</button>':''))
           :((CAN_REVIEW?'<button class="btn-mini pv-rev" data-mode="on" data-id="'+v.pv_id+'" style="color:#5C7A2E;">覆核</button>　':'')
             +'<button class="btn-mini pv-void" data-id="'+v.pv_id+'">'+(v.batch_cnt>1?'作廢整張合併傳票':'作廢傳票')+'</button>'))
         +'<span style="color:#7d6242;font-size:12px;">　覆核後鎖定；作廢（或取消覆核）後才可修改付款單／沖帳</span></div>');
     },'json').fail(function(){ $('#pvBody').html('<div class="warn">載入失敗</div>'); });
+  });
+  $(document).on('click','.pv-redo',function(){
+    if(!confirm('依目前的付款資料重新產生分錄，傳票單號與日期不變。確定重作？')) return;
+    var $b=$(this).prop('disabled',true);
+    $.post(API+'?action=vch_x_redo',{csrf:CSRF,kind:'pay',id:$b.data('id')},function(r){
+      if(!r.ok){ $b.prop('disabled',false); toast(esc(r.error||'重作失敗'), true); return; }
+      toast(esc(r.message)); $('#mkPv').removeClass('show'); load();
+    },'json').fail(function(x){ $b.prop('disabled',false); var m='重作失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){} toast(esc(m), true); });
   });
   $(document).on('click','.pv-rev',function(){
     var $b=$(this), on=$b.data('mode')==='on';

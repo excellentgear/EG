@@ -142,7 +142,8 @@ function acc_pv_batch_save(PDO $db, array $pids, string $no, string $date, strin
 function acc_pv_of(PDO $db, int $pid): array
 {
     acc_pv_ensure($db);
-    $q = $db->prepare("SELECT pv_id, batch_id, voucher_no, voucher_date, total_amount, status, lines_json,
+    require_once __DIR__ . '/acc_vch_review_lib.php'; acc_vr_ensure($db, 'pay');
+    $q = $db->prepare("SELECT pv_id, batch_id, voucher_no, voucher_date, total_amount, status, lines_json, stale,
                               (SELECT COUNT(*) FROM acc_pay_voucher b WHERE b.batch_id=v.batch_id AND b.status='ok') AS batch_cnt
                        FROM acc_pay_voucher v WHERE payment_id=? ORDER BY pv_id"); $q->execute([$pid]);
     $rows = $q->fetchAll(PDO::FETCH_ASSOC);

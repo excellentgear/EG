@@ -980,6 +980,14 @@ if(CAN_EDIT){
       toast(esc(r.message)); loadRv(); load();
     },'json').fail(function(x){ $b.prop('disabled',false); var m='失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){} toast(esc(m), true); });
   });
+  $(document).on('click','.rv-redo',function(){
+    if(!confirm('依目前的收款資料重新產生分錄，傳票單號與日期不變。確定重作？')) return;
+    var $b=$(this).prop('disabled',true);
+    $.post(API+'?action=vch_x_redo',{csrf:CSRF,kind:'rcpt',id:$b.data('id')},function(r){
+      if(!r.ok){ $b.prop('disabled',false); toast(esc(r.error||'重作失敗'), true); return; }
+      toast(esc(r.message)); loadRv(); load();
+    },'json').fail(function(x){ $b.prop('disabled',false); var m='重作失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){} toast(esc(m), true); });
+  });
   function openRv(rid,title){ rvRid=rid; $('#rvTitle').text(title); openMask('mkRv'); loadRv(); }
   function loadRv(){
     $('#rvBody').html('<div style="padding:14px;color:#8a6d45;">載入中…</div>');
@@ -1011,6 +1019,7 @@ if(CAN_EDIT){
       }
       var rv=live('RCPT',0);
       h+='<div class="rv-sec"><h5>收款傳票（借：現金／應收票據／銀行存款；貸：應收帳款，逐出貨單／退貨單號）</h5>';
+      if(rv&&Number(rv.stale)&&!rv.review) h+='<div class="warn"><b>這張收款單已修改，傳票分錄需要重作。</b>　<button class="btn-mini rv-redo" data-id="'+rv.rv_id+'">重作傳票（沿用原傳票單號）</button></div>';
       if(rv) h+=vTable(rv.lines)+'<div class="rv-f"><b>傳票 '+esc(rv.voucher_no)+'</b>　'+dd(rv.voucher_date)
         +(rv.batch_cnt>1?'　<span style="color:#8a6d45;">（合併傳票：與其他 '+(rv.batch_cnt-1)+' 張收款單共用，上表只列本張的分錄）</span>':'')
         +'　'+rvReviewHtml(rv)+(rv.review?'':'　<button class="btn-mini rv-void" data-id="'+rv.rv_id+'">'+(rv.batch_cnt>1?'作廢整張合併傳票':'作廢傳票')+'</button>')

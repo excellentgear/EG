@@ -217,8 +217,9 @@ function acc_rm_receipt_save(PDO $db, array $d, string $uid): array
     $id = (int)($d['receipt_id'] ?? 0);
     $legacy = false;
     if ($id > 0) {
-        if ($lk = acc_rm_voucher_lock($db, $id)) {
-            // 已開傳票：金額／明細不可動，但收款單號（ERP 單號對照用）仍可修改
+        require_once __DIR__ . '/acc_vch_review_lib.php';
+        if ($lk = acc_vr_edit_lock($db, 'rcpt', $id)) {
+            // 傳票已覆核鎖定：金額／明細不可動，但收款單號（ERP 單號對照用）仍可修改
             [$mn, $ne] = acc_receipt_no_norm((string)($d['receipt_no'] ?? ''));
             $cur = $db->prepare("SELECT receipt_no FROM acc_receipt WHERE receipt_id=?"); $cur->execute([$id]);
             if ($mn === '' || $ne || $mn === (string)$cur->fetchColumn()) return ['success' => false, 'message' => $ne ?: $lk . '（只有收款單號可以修改）'];
@@ -431,7 +432,8 @@ function acc_rm_deposit_build(PDO $db, int $lineId): array
 function acc_rm_vouchers(PDO $db, int $rid): array
 {
     acc_rm_ensure($db);
-    $q = $db->prepare("SELECT rv_id, kind, line_id, voucher_no, voucher_date, total_amount, status, lines_json, batch_id,
+    require_once __DIR__ . '/acc_vch_review_lib.php'; acc_vr_ensure($db, 'rcpt');
+    $q = $db->prepare("SELECT rv_id, kind, line_id, voucher_no, voucher_date, total_amount, status, lines_json, batch_id, stale,
                               (SELECT COUNT(*) FROM acc_rcpt_voucher b WHERE b.batch_id=v.batch_id AND b.status='ok') AS batch_cnt
                        FROM acc_rcpt_voucher v WHERE receipt_id=? ORDER BY rv_id"); $q->execute([$rid]);
     $rows = $q->fetchAll(PDO::FETCH_ASSOC);

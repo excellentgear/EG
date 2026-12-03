@@ -31,6 +31,8 @@ function acc_vr_ensure(PDO $db, string $kind): void
         if (!isset($have['reviewed_by'])) $db->exec("ALTER TABLE $t ADD COLUMN reviewed_by VARCHAR(30) NULL COMMENT '覆核人員（登入帳號）'");
         if (!isset($have['reviewed_at'])) $db->exec("ALTER TABLE $t ADD COLUMN reviewed_at DATETIME NULL COMMENT '覆核時間'");
     }
+    if ($kind !== 'voucher' && !isset($have['stale']) && !$db->inTransaction())
+        $db->exec("ALTER TABLE $t ADD COLUMN stale TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1=對應的收款／付款單已修改，傳票需要重作'");
     $done[$kind] = true;
     static $role = false;
     if (!$role) {
@@ -66,6 +68,29 @@ function acc_vr_lock(PDO $db, string $kind, int $id): ?string
 {
     $i = acc_vr_info($db, $kind, $id);
     return $i ? '此傳票已於 ' . str_replace('-', '.', $i['date']) . ' 由 ' . $i['by'] . ' 覆核鎖定，請先由覆核人員取消覆核才能修改' : null;
+}
+
+/**
+ * 收款單／付款單被修改（含沖帳）後呼叫：把它已開的傳票標成「需要重作」。
+ * 回傳已覆核而不能改的傳票訊息（呼叫端在修改「之前」用 acc_vr_edit_lock 先擋）。
+ */
+function acc_vr_mark_stale(PDO $db, string $kind, int $docId): void
+{
+    if ($docId <= 0 || !in_array($kind, ['rcpt', 'pay'], true)) return;
+    acc_vr_ensure($db, $kind);
+    if ($kind === 'rcpt') $db->prepare("UPDATE acc_rcpt_voucher SET stale=1 WHERE receipt_id=? AND status='ok'")->execute([$docId]);
+    else $db->prepare("UPDATE acc_pay_voucher SET stale=1 WHERE payment_id=? AND status='ok'")->execute([$docId]);
+}
+
+/** 這張收款／付款單的傳票若已覆核就不可修改（要先取消覆核）；未覆核回 null（可修改，修改後傳票標「需重作」） */
+function acc_vr_edit_lock(PDO $db, string $kind, int $docId): ?string
+{
+    if ($docId <= 0 || !in_array($kind, ['rcpt', 'pay'], true)) return null;
+    acc_vr_ensure($db, $kind);
+    $t = $kind === 'rcpt' ? 'acc_rcpt_voucher' : 'acc_pay_voucher'; $c = $kind === 'rcpt' ? 'receipt_id' : 'payment_id'; $pk = $kind === 'rcpt' ? 'rv_id' : 'pv_id';
+    $q = $db->prepare("SELECT $pk FROM $t WHERE $c=? AND status='ok' AND reviewed_by IS NOT NULL AND reviewed_by<>'' LIMIT 1"); $q->execute([$docId]);
+    $id = (int)$q->fetchColumn();
+    return $id > 0 ? acc_vr_lock($db, $kind, $id) : null;
 }
 
 /** 覆核／取消覆核（$on=true 覆核）；合併傳票整批一起 */
