@@ -1144,9 +1144,11 @@ case 'vch_pending': {
     $allKeys = array_map(fn($x) => ['id' => $x['id'], 'bm' => $x['bm'], 'name' => $x['name'], 'code' => $x['code'], 'cnt' => $x['cnt'], 'amount' => $x['amount'], 'disc_pct' => $x['disc_pct']], $rows);
     // 點開後實際可開的明細範圍（鎖帳對帳單上的憑證）才是真相：只驗證「目前這一頁」，
     // 全部逐組重算要數秒（200 多組），會讓清單一直停在載入中
-    $pageRows = [];
+    // 依序驗證到湊滿「目前這頁」為止；已開完的組直接略過，後面沒驗證的照原數量算進總數
+    $pageRows = []; $need = $page * $per; $ok = []; $rest = 0;
     $GLOBALS['acc_map_cache_on'] = true;
-    foreach (array_slice($rows, ($page - 1) * $per, $per) as $x) {
+    foreach ($rows as $x) {
+        if (count($ok) >= $need) { $rest++; continue; }
         try {
             $c = acc_voucher_candidates($db, $side, (string)$x['id'], (string)$x['bm']);
             $cnt = 0; $amt = 0.0;
@@ -1157,8 +1159,10 @@ case 'vch_pending': {
                 $x['amount'] = $amt - ($side === 'ar' ? acc_disc_amount($amt, (float)$x['disc_pct']) : 0);
             }
         } catch (Throwable $e) { error_log('vch_pending verify: ' . $e->getMessage()); }
-        $pageRows[] = $x;
+        $ok[] = $x;
     }
+    $pageRows = array_slice($ok, ($page - 1) * $per, $per);
+    $total = count($ok) + $rest;
     acc_out(['rows' => $pageRows, 'total' => $total, 'page' => $page, 'per_page' => $per, 'all' => $allKeys]);
 }
 

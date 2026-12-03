@@ -669,8 +669,8 @@ $(document).on('click','.pend-row',function(e){
   };
   loadParties();
 });
-// 頁面一開先載入待開清單第 1 頁（由其他頁帶參數進來時沿用它們自己的載入流程）
-setTimeout(function(){ if(!window.afterParties && !window.afterItems) loadPending(); },400);
+// 頁面一開先載入待開清單第 1 頁（帶 party／bm 參數進來時也要載入；帶 bm 則範圍預設為該月）
+setTimeout(function(){ if($('#vBm').val() && /[?&]bm=/.test(location.search)) PMODE='month'; loadPending(); },400);
 $('#vSide,#vBm').on('change',function(e){
   if(e.originalEvent) DOCNO='';
   $('#vBox').hide();
