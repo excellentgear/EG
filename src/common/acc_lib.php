@@ -1476,6 +1476,15 @@ function acc_sheet_progress(PDO $db, array &$rows): void
                     }
                 }
                 $c['inv_amount'] = round($sum, 2); $c['due_date'] = $dm; $c['due_unpaid'] = $du;
+                $c['inv_partial'] = false;   // 涵蓋與否是整份底稿的事，沒開票的明細另列一列
+                acc_sheet_rc_flags($c, $rcInfo);
+                $r['splits'][] = $c;
+            }
+            if (!empty($r['inv_partial'])) {
+                $restN = max(0, $n - count($invBy[$sid]['keys'] ?? []));
+                $c = $r; unset($c['splits']);
+                $c['docs'] = []; $c['vchs'] = []; $c['split'] = true; $c['rest_n'] = $restN; $c['sheet_bm'] = $r['billing_month'];
+                $c['inv_partial'] = false; $c['inv_state'] = 'none'; $c['inv_amount'] = null; $c['due_date'] = null; $c['due_unpaid'] = false;
                 acc_sheet_rc_flags($c, $rcInfo);
                 $r['splits'][] = $c;
             }

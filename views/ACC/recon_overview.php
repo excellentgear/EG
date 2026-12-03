@@ -483,7 +483,7 @@ function rcptList(r){
 function cellInv(r,idx){
   if(r.side!=='ar') return '';
   var docs=r.docs||[];
-  if(!docs.length) return '<span style="color:#b9a888;font-size:12px;">尚未開票</span>';
+  if(!docs.length) return '<span style="color:#b9a888;font-size:12px;">尚未開票'+(r.rest_n?'（'+r.rest_n+' 筆明細）':'')+'</span>';
   var n=docs.length, done=docs.every(function(d){ return d.status==='issued'; });
   var hasV=docs.some(function(d){ return (d.vchs||[]).length; }) || r.vch_state==='done';
   var tick=function(t,ok){ return '<div class="pgrow"><span class="'+(ok?'tk-ok':'tk-no')+'">'+(ok?'✔':'○')+'</span> '+t+'</div>'; };
