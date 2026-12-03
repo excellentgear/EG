@@ -3123,6 +3123,8 @@ function acc_ar_detail(PDO $db, string $clientName, string $billingMonth, bool $
  */
 function acc_invoiced_src_map(PDO $db): array
 {
+    // 唯讀批次情境（待開傳票清單）可開 $GLOBALS['acc_map_cache_on']，同一請求只讀一次
+    if (!empty($GLOBALS['acc_map_cache_on']) && isset($GLOBALS['acc_ism_cache'])) return $GLOBALS['acc_ism_cache'];
     $st = $db->query("SELECT ii.src_type, ii.src_id, ii.invoice_id, i.status, i.invoice_no, i.doc_type, i.total_amount, i.tax_amount
                       FROM acc_invoice_item ii
                       JOIN acc_invoice i ON i.invoice_id = ii.invoice_id
@@ -3138,6 +3140,7 @@ function acc_invoiced_src_map(PDO $db): array
             'tax'        => (float)$r['tax_amount'],
         ];
     }
+    if (!empty($GLOBALS['acc_map_cache_on'])) $GLOBALS['acc_ism_cache'] = $m;
     return $m;
 }
 

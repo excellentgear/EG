@@ -1145,6 +1145,7 @@ case 'vch_pending': {
     // 點開後實際可開的明細範圍（鎖帳對帳單上的憑證）才是真相：只驗證「目前這一頁」，
     // 全部逐組重算要數秒（200 多組），會讓清單一直停在載入中
     $pageRows = [];
+    $GLOBALS['acc_map_cache_on'] = true;
     foreach (array_slice($rows, ($page - 1) * $per, $per) as $x) {
         try {
             $c = acc_voucher_candidates($db, $side, (string)$x['id'], (string)$x['bm']);

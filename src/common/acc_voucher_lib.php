@@ -123,6 +123,8 @@ function acc_voucher_ensure(PDO $db): void
 /** 已被「未作廢傳票」佔用的來源：'IS-123' => [voucher_id, voucher_no, voucher_date] */
 function acc_voucher_src_map(PDO $db): array
 {
+    // 唯讀批次情境（待開清單）可開 $GLOBALS['acc_map_cache_on']，同一請求只讀一次
+    if (!empty($GLOBALS['acc_map_cache_on']) && isset($GLOBALS['acc_vsm_cache'])) return $GLOBALS['acc_vsm_cache'];
     acc_voucher_ensure($db);
     $m = [];
     $st = $db->query("SELECT i.src_type, i.src_id, v.voucher_id, v.voucher_no, v.voucher_date
@@ -131,6 +133,7 @@ function acc_voucher_src_map(PDO $db): array
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r)
         $m[strtoupper($r['src_type']) . '-' . (int)$r['src_id']] = [
             'voucher_id' => (int)$r['voucher_id'], 'voucher_no' => $r['voucher_no'], 'voucher_date' => $r['voucher_date']];
+    if (!empty($GLOBALS['acc_map_cache_on'])) $GLOBALS['acc_vsm_cache'] = $m;
     return $m;
 }
 
