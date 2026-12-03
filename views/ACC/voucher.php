@@ -41,7 +41,7 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
 <link href="../../resource/css/custom.css" rel="stylesheet">
 <link href="_acc_pages.css?v=<?= @filemtime(__DIR__ . '/_acc_pages.css') ?: time() ?>" rel="stylesheet">
 <style>
-.obj2{display:flex;align-items:center;text-align:left;}.obj2 .o-id{flex:0 0 96px;padding-right:8px;}.obj2 .o-nm{flex:1 1 auto;min-width:0;padding-left:8px;border-left:1px dashed #C9A87A;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.obj2{display:flex;align-items:center;text-align:left;}.obj2 .o-id{flex:0 0 76px;padding-right:8px;}.obj2 .o-nm{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 
 .page-help-btn{margin-left:auto;height:30px;padding:0 12px;border:1px solid var(--a-line2);border-radius:15px;background:#fff;color:var(--a-ink);cursor:pointer;}
 .help-doc{font-size:13.5px;line-height:1.9;color:var(--a-ink);}
@@ -102,10 +102,9 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
         <span class="a-pager" style="margin-left:auto;"><span id="vPInfo" style="color:#8a6d45;margin-right:8px;"></span><span id="vPPg"></span></span>
       </div>
       <div class="a-wrap" style="margin-bottom:10px;">
-        <table class="a-t" style="table-layout:fixed;"><thead>
-          <tr><?php if ($perms['canEdit']): ?><th rowspan="2" style="width:34px;"><input type="checkbox" id="pCkAll" title="勾選／取消本頁全部"></th><?php endif; ?>
-            <th style="padding-bottom:2px;">對象</th><th rowspan="2" style="width:84px;">帳款月份</th><th rowspan="2" style="width:56px;">筆數</th><th rowspan="2" style="width:100px;">未開金額</th><th rowspan="2" style="width:64px;">折扣%</th></tr>
-          <tr><th style="padding-top:2px;"><div class="obj2"><span class="o-id">ID</span><span class="o-nm">名稱</span></div></th></tr></thead>
+        <table class="a-t" style="width:auto;min-width:760px;"><thead>
+          <tr><?php if ($perms['canEdit']): ?><th style="width:34px;"><input type="checkbox" id="pCkAll" title="勾選／取消本頁全部"></th><?php endif; ?>
+            <th style="text-align:left;min-width:230px;">對象</th><th>帳款月份</th><th>筆數</th><th title="已扣除客戶折扣後的金額（未稅）">未開金額（扣折扣後）</th><th>折扣%</th></tr></thead>
           <tbody id="vPBody"><tr><td colspan="6" style="padding:14px;color:#8a6d45;">載入中…</td></tr></tbody></table>
         <?php if ($perms['canEdit']): ?>
         <div class="a-bar" style="margin:6px 0 0;">
@@ -133,7 +132,7 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
         <div class="a-wrap" style="max-height:60vh;overflow:auto;">
           <table class="a-t"><thead><tr><th style="width:30px;"><input type="checkbox" id="vCkAll"></th><th>類型</th><th>單號</th><th>日期</th>
             <th id="vColPid">料號</th><th>品名規格</th><th>數量</th><th>單價</th><th>金額</th><th>發票</th><th>傳票</th></tr></thead>
-            <tbody id="vBody"></tbody></table>
+            <tbody id="vBody"></tbody><tfoot id="vFoot"></tfoot></table>
         </div>
       </div>
     </div>
@@ -213,7 +212,7 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
       <span id="bNoPrev" style="color:#8a6d45;font-size:12.5px;"></span>
     </div>
     <div style="color:#8a6d45;font-size:12.5px;margin-bottom:6px;">依下列順序逐一開立，每個對象各一張傳票；開立方式與單筆相同（四捨五入、自動沖預收）。需要人工調整分錄的對象會跳過並列出原因；中途失敗時，前面已開立的不會回復，其餘照樣繼續。</div>
-    <div class="a-wrap" style="max-height:50vh;overflow:auto;"><table class="a-t" style="table-layout:fixed;"><thead><tr><th style="width:34px;" rowspan="2">#</th><th style="padding-bottom:2px;">對象</th><th style="width:80px;" rowspan="2">帳款月份</th><th style="width:60px;" rowspan="2">折扣%</th><th rowspan="2">結果</th></tr><tr><th style="padding-top:2px;"><div class="obj2"><span class="o-id">ID</span><span class="o-nm">名稱</span></div></th></tr></thead><tbody id="bBody"></tbody></table></div>
+    <div class="a-wrap" style="max-height:50vh;overflow:auto;"><table class="a-t"><thead><tr><th style="width:34px;">#</th><th style="text-align:left;">對象</th><th style="width:80px;">帳款月份</th><th style="width:60px;">折扣%</th><th>結果</th></tr></thead><tbody id="bBody"></tbody></table></div>
     <div id="bSum" style="margin-top:8px;font-size:13px;"></div>
   </div>
   <div class="m-foot"><button data-close="mkBatch" id="btnBClose">關閉</button><button class="go" id="btnBGo"><i class="fa fa-play"></i> 開始批次開立</button></div>
@@ -723,6 +722,15 @@ $(document).on('input','#vKw',function(){ renderItems(); });
 function updSel(){
   var k=Object.keys(SEL), amt=0; k.forEach(function(i){ amt+=Number(items[i].amount)||0; });
   $('#vSelN').text(k.length); $('#vSelAmt').text(nf(amt)); $('#btnVCreate').prop('disabled',!k.length);
+  // 客戶有折扣%：在明細下方列出折扣那一列（依已選明細；沒勾選時依全部未開明細）
+  var ft='';
+  if($('#vSide').val()==='ar' && DISCPCT>0 && items.length){
+    var base=0, lab;
+    if(k.length){ base=amt; lab='已選明細'; } else { items.forEach(function(it){ if(!it.locked) base+=Number(it.amount)||0; }); lab='全部未開明細'; }
+    var dc=base>0?Math.round(base*DISCPCT/100):0;
+    ft='<tr style="background:#FFF3D1;"><td></td><td colspan="7" class="r"><b>折扣 '+(Math.round(DISCPCT*100)/100)+'%</b>（'+lab+' '+nf(base)+'）</td><td class="r"><b>'+(dc?'-'+nf(dc):'0')+'</b></td><td colspan="2" class="l">銷貨折讓，扣除後 '+nf(base-dc)+'</td></tr>';
+  }
+  $('#vFoot').html(ft);
 }
 /* ══ 會計分錄／傳票號碼檢查 ══ */
 var ACCT=[], ACFG={}, JX=[], TAXR=0.05, ME='', SLOTS={}, COMPANY='';
@@ -1319,7 +1327,9 @@ $(document).on('click','.ip-open',function(){
   var $tr=$(this).closest('tr'), gi=$tr.data('g'), $sub=$('#ipBody tr.ip-sub[data-g="'+gi+'"]');
   if($sub.is(':visible')){ $sub.hide(); return; }
   var g=IPG[gi], t='<table class="a-t" style="width:100%;"><thead><tr><th>類型</th><th>單號</th><th>日期</th><th>料號</th><th>品名規格</th><th>數量</th><th>單價</th><th>金額</th></tr></thead><tbody>';
+  var gnet=0; g.idx.forEach(function(i){ gnet+=Number(IPSRC[i].amount)||0; });
   g.idx.forEach(function(i){ var it=IPSRC[i]; t+='<tr><td>'+srcLbl(it.src_type)+'</td><td>'+esc(it.src_no)+'</td><td>'+dd(it.src_date)+'</td><td class="l">'+esc(it.product_id)+'</td><td class="l">'+esc((it.spec||'').substr(0,30))+'</td><td class="r">'+nf(it.qty)+'</td><td class="r">'+np(it.unit_price)+'</td><td class="r">'+nf(it.amount)+'</td></tr>'; });
+  if($('#vSide').val()==='ar' && DISCPCT>0 && gnet>0){ var gd=Math.round(gnet*DISCPCT/100); t+='<tr style="background:#FFF3D1;"><td colspan="7" class="r"><b>折扣 '+(Math.round(DISCPCT*100)/100)+'%</b>（銷貨折讓）</td><td class="r"><b>-'+nf(gd)+'</b></td></tr><tr><td colspan="7" class="r">扣折扣後金額</td><td class="r">'+nf(gnet-gd)+'</td></tr>'; }
   $sub.find('td').eq(1).html(t+'</tbody></table>'); $sub.show();
 });
 function ipSum(){ var n=$('#ipBody .ip-ck:checked').length; $('#ipInfo').text(n?('已選 '+n+' 張發票'):''); }

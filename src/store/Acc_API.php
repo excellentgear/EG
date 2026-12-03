@@ -1054,7 +1054,8 @@ case 'vch_parties': {
     $out = [];
     if ($side === 'ar') {
         $r = acc_ar_summary($db, ['bm_from' => $bm, 'bm_to' => $bm, 'per_page' => 0]);
-        foreach ($r['rows'] as $x) $out[] = ['id' => $x['customer'], 'name' => $x['customer'], 'code' => $x['customer_id'],
+        $cmap = acc_customer_by_name($db);
+        foreach ($r['rows'] as $x) $out[] = ['id' => $x['customer'], 'name' => trim((string)($cmap[$x['customer']]['customer'] ?? '')) ?: $x['customer'], 'code' => $x['customer_id'],
                                              'full' => $x['customer_full'], 'cnt' => (int)$x['ship_cnt'] + (int)$x['ret_cnt'], 'amount' => (float)$x['net_amt']];
     } else {
         $r = acc_ap_summary($db, ['ym_from' => $bm, 'ym_to' => $bm, 'per_page' => 0]);
@@ -1127,7 +1128,17 @@ case 'vch_pending': {
     // 折扣%：客戶主檔設定且接受扣%者（應付沒有）；開立傳票時會自動以此計「銷貨折讓」
     foreach ($rows as &$dx) {
         $dx['disc_pct'] = 0.0;
-        if ($side === 'ar') { try { $dx['disc_pct'] = (float)acc_disc_pct_of(acc_customer_of_name($db, (string)$dx['id'])); } catch (Throwable $e) {} }
+        if ($side === 'ar') {
+            try {
+                $cu = acc_customer_of_name($db, (string)$dx['id']);
+                $dx['disc_pct'] = (float)acc_disc_pct_of($cu);
+                // 顯示名稱用客戶主檔的簡稱（ERP 出貨單上的客戶名稱可能是全名或舊寫法）
+                if ($cu && trim((string)($cu['customer'] ?? '')) !== '') $dx['name'] = (string)$cu['customer'];
+            } catch (Throwable $e) {}
+            // 未開金額改為扣除折扣後的金額（發票實際開立的金額）
+            $dx['amount_gross'] = $dx['amount'];
+            $dx['amount'] = (float)$dx['amount'] - acc_disc_amount((float)$dx['amount'], (float)$dx['disc_pct']);
+        }
     }
     unset($dx);
     usort($rows, fn($a, $b) => strcmp($b['bm'], $a['bm']) ?: strnatcasecmp($a['name'], $b['name']));
