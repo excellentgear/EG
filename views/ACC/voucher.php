@@ -184,7 +184,7 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
     <div id="tabList" style="display:none;">
       <div class="a-bar">
         <label>帳款月份</label><input type="month" id="lFrom"> ~ <input type="month" id="lTo">
-        <select id="lSide"><option value="">應收＋應付</option><option value="ar">客戶（應收）</option><option value="ap">廠商（應付）</option><option value="order">訂單預收</option><option value="free">無單據</option></select>
+        <select id="lSide"><option value="">全部傳票</option><option value="ar">客戶（應收）</option><option value="ap">廠商（應付）</option><option value="rcpt">收款／入帳傳票</option><option value="pay">付款傳票</option><option value="order">訂單預收</option><option value="free">無單據</option></select>
         <select id="lStatus"><option value="">全部狀態</option><option value="open">有效</option><option value="void">已作廢</option></select>
         <label><input type="checkbox" id="lNoNo"> 只看尚未填傳票號碼</label>
         <input type="text" id="lKw" placeholder="傳票號碼／客戶(含編號)／單號／料號／發票號碼" style="width:260px;">
@@ -1491,6 +1491,15 @@ function loadList(){
     var h='';
     if(!r.rows.length) h='<tr><td colspan="10" style="padding:18px;color:#8a6d45;">沒有符合的傳票</td></tr>';
     r.rows.forEach(function(v){
+      if(v.vx){
+        var kl={rcpt:['收款','#5C7A2E'],deposit:['入帳','#8B6B2E'],pay:['付款','#B9793C']}[v.kind]||['收付款','#5C7A2E'];
+        h+='<tr class="'+(v.status==='void'?'voided':'')+'"><td><b>'+esc(v.voucher_no||'')+'</b></td><td>'+dd(v.voucher_date)+'</td>'
+          +'<td><span class="sd-pill" style="background:'+kl[1]+';color:#fff;">'+kl[0]+'傳票</span></td><td class="l">'+esc(v.party_name||'')+'</td><td></td>'
+          +'<td class="r">'+nf(v.voucher_amount)+'</td><td></td>'
+          +'<td><span class="pill st-'+v.status+'">'+(v.status==='void'?'已作廢':(v.review?'已覆核':'有效'))+'</span></td><td class="l l-note">'+esc(v.note||'')+'</td>'
+          +'<td><button class="btn-mini vx-open" data-kind="'+v.vx_kind+'" data-id="'+v.voucher_id+'">明細／修改</button></td></tr>';
+        return;
+      }
       h+='<tr class="'+(v.status==='void'?'voided':'')+'"><td><b>'+esc(v.voucher_no||'')+'</b>'+(v.voucher_no?'':'<span class="lk">（未填）</span>')+'</td>'
         +'<td>'+dd(v.voucher_date)+'</td><td><span class="sd-pill '+(v.kind==='order'?'sd-ar">預收':(v.kind==='free'?'sd-ar" style="background:#B9793C;">無單據':(v.side==='ap'?'sd-ap">應付':'sd-ar">應收')))+'</span></td><td class="l">'+esc(v.party_name)+'</td>'
         +'<td>'+esc(v.billing_month||'')+'</td><td class="r'+(v.side==='ap'?' amt-ap':'')+'">'+nf(v.voucher_amount!=null?v.voucher_amount:v.total_amount)+'</td>'
@@ -1559,6 +1568,67 @@ $(document).on('click','.v-open',function(){
     if(CAN_ADMIN&&!void_&&!rev) f+='<button id="btnVVoid" data-id="'+id+'" style="color:#DD5138;">作廢傳票</button>';
     f+=' <button class="v-print" data-id="'+id+'"><i class="fa fa-print"></i> 列印</button>'; $('#mvFoot').html(f); openMask('mkV');
   },'json').fail(function(x){ failMsg(x,'讀取失敗'); });
+});
+/* ══ 收款／入帳／付款傳票：查看與修改（整張傳票；已覆核者鎖定） ══ */
+var VX=null;
+function vxRow(l){
+  l=l||{};
+  return '<tr class="vx-ln" data-rid="'+(l.rid||0)+'"><td><input type="text" class="vx-code" list="dlAcct" maxlength="10" style="width:96px;" value="'+esc(l.code||'')+'" data-eg-skip></td>'
+    +'<td><input type="text" class="vx-memo" maxlength="100" style="width:100%;box-sizing:border-box;" value="'+esc(l.memo||'')+'" data-eg-skip></td>'
+    +'<td><select class="vx-side"><option value="D"'+(l.side!=='C'?' selected':'')+'>借</option><option value="C"'+(l.side==='C'?' selected':'')+'>貸</option></select></td>'
+    +'<td><input type="text" class="vx-amt" style="width:110px;text-align:right;" value="'+esc(l.amount!=null?String(l.amount):'')+'" data-eg-skip></td>'
+    +'<td><button type="button" class="btn-mini vx-del">✕</button></td></tr>';
+}
+function vxBal(){
+  var d=0,c=0; $('#vxBody .vx-ln').each(function(){ var a=parseFloat($(this).find('.vx-amt').val())||0; if($(this).find('.vx-side').val()==='C') c+=a; else d+=a; });
+  d=Math.round(d*100)/100; c=Math.round(c*100)/100;
+  $('#vxBal').html(Math.abs(d-c)<0.005?'<span style="color:#5C7A2E;">✓ 借貸平衡　'+nf2(d)+'</span>':'<span style="color:#DD5138;">借 '+nf2(d)+'　貸 '+nf2(c)+'　差 '+nf2(d-c)+'</span>');
+}
+$(document).on('input change','#vxBody .vx-amt,#vxBody .vx-side',vxBal);
+$(document).on('click','#vxBody .vx-del',function(){ $(this).closest('tr').remove(); vxBal(); });
+$(document).on('click','#btnVxAdd',function(){ $('#vxBody').append(vxRow({side:'D'})); vxBal(); });
+$(document).on('click','.vx-open',function(){
+  var kind=$(this).data('kind'), id=$(this).data('id');
+  $.post(API+'?action=vch_x_get',{kind:kind,id:id},function(r){
+    if(!r.ok){ toast(esc(r.error||'讀取失敗'), true); return; }
+    var v=r.voucher; VX={kind:kind,id:id}; var rev=v.review||null, void_=(v.status==='void'), ed=CAN_EDIT&&!void_&&!rev;
+    var tl={rcpt:'收款傳票',deposit:'入帳傳票',pay:'付款傳票'}[v.kind]||'傳票';
+    $('#mvTitle').text(tl+' '+(v.voucher_no||'')+'　'+(v.party_name||''));
+    var h='<div class="a-bar"><label>傳票號碼</label><input type="text" id="vxNo" class="vno-in" maxlength="40" value="'+esc(v.voucher_no||'')+'"'+(ed?'':' disabled')+'>'
+      +'<label>傳票日期</label><input type="date" id="vxDate" value="'+esc(v.voucher_date)+'"'+(ed?'':' disabled')+'>'
+      +'<span style="color:#8a6d45;font-size:12.5px;">對應單據：'+esc(v.note||'')+'</span></div>'
+      +((!void_&&rev)?'<div class="info" style="background:#EEF3E4;"><b>已覆核鎖定</b>　覆核人員：'+esc(rev.by)+'　覆核日期：'+dd(rev.date)+'　（不可修改；需由覆核人員取消覆核）</div>':'')
+      +(void_?'<div class="warn">此傳票已作廢</div>':'')
+      +(ed&&(v.ids||[]).length>1?'<div style="color:#8a6d45;font-size:12.5px;margin:4px 0;">合併傳票（'+v.ids.length+' 張單據共用）：新增的分錄會歸入第一張單據，借貸以整張傳票計算。</div>':'')
+      +'<table class="a-t" style="max-width:900px;"><thead><tr><th style="width:110px;">科目代號</th><th>科目名稱／摘要</th><th style="width:60px;">借貸</th><th style="width:120px;">金額</th><th style="width:44px;"></th></tr></thead><tbody id="vxBody">';
+    if(ed){ (v.lines||[]).forEach(function(l){ h+=vxRow(l); }); h+='</tbody></table><div class="a-bar" style="margin-top:6px;"><button id="btnVxAdd"><i class="fa fa-plus"></i> 加一列</button><span id="vxBal" style="font-size:12.5px;"></span></div>'; }
+    else {
+      var d=0,c=0; (v.lines||[]).forEach(function(l){ var D=(l.side==='D'), a=Number(l.amount)||0; if(D) d+=a; else c+=a;
+        h+='<tr><td>'+esc(l.code)+'</td><td class="l" style="'+(D?'':'padding-left:26px;')+'">'+esc(l.name)+(l.memo?'　<span style="color:#8a6d45;font-size:12px;">'+esc(l.memo)+'</span>':'')+'</td><td>'+(D?'借':'貸')+'</td><td class="r">'+nf2(a)+'</td><td></td></tr>'; });
+      h+='<tr><td colspan="3" class="r"><b>合計</b></td><td class="r"><b>借 '+nf2(d)+' ／ 貸 '+nf2(c)+'</b></td><td></td></tr></tbody></table>';
+    }
+    $('#mvBody').html(h); if(ed) vxBal();
+    var f='<button data-close="mkV">關閉</button>';
+    if(ed) f+='<button class="go" id="btnVxSave"><i class="fa fa-check"></i> 儲存</button>';
+    if(CAN_REVIEW&&!void_) f+=' <button class="vx-rev" data-mode="'+(rev?'off':'on')+'" style="color:#5C7A2E;">'+(rev?'取消覆核':'覆核')+'</button>';
+    $('#mvFoot').html(f); openMask('mkV');
+  },'json').fail(function(x){ failMsg(x,'讀取失敗'); });
+});
+$(document).on('click','#btnVxSave',function(){
+  var $b=$(this).prop('disabled',true), lines=[];
+  $('#vxBody .vx-ln').each(function(){ var $t=$(this); lines.push({rid:$t.data('rid'),code:$.trim($t.find('.vx-code').val()),memo:$t.find('.vx-memo').val(),side:$t.find('.vx-side').val(),amount:$t.find('.vx-amt').val()}); });
+  $.post(API+'?action=vch_x_update',{csrf:CSRF,kind:VX.kind,id:VX.id,voucher_no:$('#vxNo').val(),voucher_date:$('#vxDate').val(),lines:JSON.stringify(lines)},function(r){
+    $b.prop('disabled',false); if(!r.ok){ toast(esc(r.error||'儲存失敗'), true); return; }
+    toast('已儲存'); $('#mkV').removeClass('show'); loadList();
+  },'json').fail(function(x){ $b.prop('disabled',false); failMsg(x,'儲存失敗'); });
+});
+$(document).on('click','.vx-rev',function(){
+  var on=$(this).data('mode')==='on';
+  if(!confirm(on?'覆核後這張傳票會鎖定，不可修改。確定覆核？':'取消覆核後傳票才可修改。確定取消覆核？')) return;
+  $.post(API+'?action=vch_review',{csrf:CSRF,kind:VX.kind,id:VX.id,mode:on?'on':'off'},function(r){
+    if(!r.ok){ toast(esc(r.error||'失敗'), true); return; }
+    toast(esc(r.message)); $('.vx-open[data-id='+VX.id+'][data-kind='+VX.kind+']').first().trigger('click'); loadList();
+  },'json').fail(function(x){ failMsg(x,'失敗'); });
 });
 $(document).on('click','.v-rev',function(){
   var $b=$(this), id=$b.data('id'), on=$b.data('mode')==='on';

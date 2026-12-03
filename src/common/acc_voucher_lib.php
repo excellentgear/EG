@@ -744,6 +744,7 @@ function acc_voucher_list(PDO $db, array $f): array
     $ws = $w ? 'WHERE ' . implode(' AND ', $w) : '';
     $per = (int)($f['per_page'] ?? 20);
     if (!in_array($per, [5, 10, 20, 50], true)) $per = 20;
+    if (!empty($f['_all'])) $per = 100000;   // 與收款／付款傳票合併排序時先全取
     $page = max(1, (int)($f['page'] ?? 1));
     $c = $db->prepare("SELECT COUNT(*) FROM acc_voucher v $ws"); $c->execute($p);
     $total = (int)$c->fetchColumn();

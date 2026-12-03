@@ -1295,7 +1295,41 @@ case 'vch_list': {
     require_once $document_root . '/EGsystem/src/common/acc_voucher_lib.php';
     $s = $_POST ?: $_GET;
     $s['kw'] = acc_u8(trim((string)($s['kw'] ?? '')));
+    require_once $document_root . '/EGsystem/src/common/acc_vch_x_lib.php';
+    $side = trim((string)($s['side'] ?? ''));
+    if ($side === '' || $side === 'rcpt' || $side === 'pay') {   // 全部傳票＝請款／預收／無單據＋收款／入帳／付款傳票，一起排序分頁
+        $per = (int)($s['per_page'] ?? 20); if (!in_array($per, [5, 10, 20, 50], true)) $per = 20;
+        $page = max(1, (int)($s['page'] ?? 1));
+        $rows = acc_vx_list($db, $s);
+        if ($side === '') { $s['_all'] = 1; $rows = array_merge(acc_voucher_list($db, $s)['rows'], $rows); }
+        usort($rows, function ($a, $b) {
+            $ea = trim((string)($a['voucher_no'] ?? '')) === ''; $eb = trim((string)($b['voucher_no'] ?? '')) === '';
+            if ($ea !== $eb) return $ea ? 1 : -1;
+            $c = strcmp((string)$b['voucher_no'], (string)$a['voucher_no']);
+            return $c ?: ((int)($b['voucher_id'] ?? 0) <=> (int)($a['voucher_id'] ?? 0));
+        });
+        acc_out(['rows' => array_slice($rows, ($page - 1) * $per, $per), 'total' => count($rows), 'page' => $page, 'per_page' => $per]);
+    }
     acc_out(acc_voucher_list($db, $s));
+}
+
+case 'vch_x_get': {
+    require_once $document_root . '/EGsystem/src/common/acc_vch_x_lib.php';
+    $s = $_POST ?: $_GET;
+    $v = acc_vx_get($db, (string)($s['kind'] ?? ''), (int)($s['id'] ?? 0));
+    if (!$v) acc_err('找不到傳票', 404);
+    acc_out(['voucher' => $v]);
+}
+
+case 'vch_x_update': {
+    require_once $document_root . '/EGsystem/src/common/acc_vch_x_lib.php';
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') acc_err('必須用 POST', 405);
+    if (!$perms['canEdit']) acc_err('無會計登錄權限', 403);
+    if (!acc_csrf_ok($_POST['csrf'] ?? '')) acc_err('CSRF 驗證失敗，請重新整理頁面');
+    $r = acc_vx_update($db, (string)($_POST['kind'] ?? ''), (int)($_POST['id'] ?? 0), acc_u8((string)($_POST['voucher_no'] ?? '')),
+        trim((string)($_POST['voucher_date'] ?? '')), json_decode(acc_u8((string)($_POST['lines'] ?? '[]')), true) ?: [], (string)($_SESSION['userName'] ?? $uid));
+    if (!$r['success']) acc_err($r['message']);
+    acc_out($r);
 }
 
 case 'vch_get': {
