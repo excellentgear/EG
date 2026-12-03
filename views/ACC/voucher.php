@@ -51,9 +51,12 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
 .st-open{background:var(--a-ok);color:#6b4522;} .st-void{background:#C9B69F;color:#fff;}
 .lk{color:#8a6d45;} tr.lockedrow{color:#a08a6a;background:#F6EFE2 !important;}
 #lWrap{overflow-x:hidden !important;}
-#lWrap table.a-t{table-layout:auto;width:100%;}
-#lWrap td,#lWrap th{word-break:break-all;}
-#lWrap td.l-note{width:26%;min-width:140px;}
+#lWrap table.a-t{table-layout:fixed;width:100%;}
+#lWrap td,#lWrap th{word-break:break-all;white-space:normal;overflow:hidden;}
+#lWrap th:nth-child(1){width:120px;}#lWrap th:nth-child(2){width:90px;}#lWrap th:nth-child(3){width:74px;}
+#lWrap th:nth-child(4){width:100px;}#lWrap th:nth-child(5){width:76px;}#lWrap th:nth-child(6){width:90px;}
+#lWrap th:nth-child(7){width:150px;}#lWrap th:nth-child(8){width:64px;}#lWrap th:nth-child(10){width:150px;}
+#lWrap td.l-note .note-clip{max-width:100%;}
 .note-clip{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.5;}
 .note-more{color:#B9793C;cursor:pointer;font-size:12px;white-space:nowrap;}
 #noteMoreMask{display:none;position:fixed;inset:0;background:rgba(60,40,20,.45);z-index:10600;align-items:center;justify-content:center;}
