@@ -416,6 +416,7 @@ $(document).ready(function () {
 var API = '../../src/store/Acc_API.php';
 var CAN_EDIT  = <?= $perms['canEdit']  ? 'true' : 'false' ?>;
 var CAN_ADMIN = <?= $perms['canAdmin'] ? 'true' : 'false' ?>;
+var CAN_REVIEW = <?= !empty($perms['canReview']) ? 'true' : 'false' ?>;
 
 var CSRF = '', rows = [], page = 1, perPage = 20, total = 0, SEL = {};
 var vendors = [], alData = null;
@@ -740,9 +741,20 @@ if(CAN_EDIT){
       if(!v){ $('#pvBody').html('<div style="padding:10px;color:#7d6242;">這張付款單還沒開傳票。請在清單勾選後按「合併開傳票」（只勾一張就是單張傳票）。</div>'); return; }
       $('#pvBody').html(vTable(v.lines)+'<div class="rv-f"><b>傳票 '+esc(v.voucher_no)+'</b>　'+esc(String(v.voucher_date).replace(/-/g,'.'))
         +(v.batch_cnt>1?'　<span style="color:#7d6242;">（合併傳票：與其他 '+(v.batch_cnt-1)+' 張付款單共用，上表只列本張的分錄）</span>':'')
-        +'　<button class="btn-mini pv-void" data-id="'+v.pv_id+'">'+(v.batch_cnt>1?'作廢整張合併傳票':'作廢傳票')+'</button>'
-        +'<span style="color:#7d6242;font-size:12px;">作廢後才可修改付款單／沖帳</span></div>');
+        +'　'+(v.review?('<span style="color:#5C7A2E;"><b>已覆核</b>　'+esc(v.review.by)+'　'+esc(String(v.review.date).replace(/-/g,'.'))+'</span>'+(CAN_REVIEW?'　<button class="btn-mini pv-rev" data-mode="off" data-id="'+v.pv_id+'">取消覆核</button>':''))
+          :((CAN_REVIEW?'<button class="btn-mini pv-rev" data-mode="on" data-id="'+v.pv_id+'" style="color:#5C7A2E;">覆核</button>　':'')
+            +'<button class="btn-mini pv-void" data-id="'+v.pv_id+'">'+(v.batch_cnt>1?'作廢整張合併傳票':'作廢傳票')+'</button>'))
+        +'<span style="color:#7d6242;font-size:12px;">　覆核後鎖定；作廢（或取消覆核）後才可修改付款單／沖帳</span></div>');
     },'json').fail(function(){ $('#pvBody').html('<div class="warn">載入失敗</div>'); });
+  });
+  $(document).on('click','.pv-rev',function(){
+    var $b=$(this), on=$b.data('mode')==='on';
+    if(!confirm(on?'覆核後這張傳票會鎖定，不可修改或作廢。確定覆核？':'取消覆核後傳票才可修改。確定取消覆核？')) return;
+    $b.prop('disabled',true);
+    $.post(API+'?action=vch_review',{csrf:CSRF,kind:'pay',id:$b.data('id'),mode:on?'on':'off'},function(r){
+      if(!r.ok){ $b.prop('disabled',false); toast(esc(r.error||'失敗'), true); return; }
+      toast(esc(r.message)); $('#mkPv').removeClass('show'); load();
+    },'json').fail(function(x){ $b.prop('disabled',false); var m='失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){} toast(esc(m), true); });
   });
   $(document).on('click','.pv-void',function(){
     if(!confirm('確定作廢這張傳票？作廢後可重新開立。（若是合併傳票，整張一起作廢）')) return;

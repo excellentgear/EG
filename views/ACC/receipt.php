@@ -435,6 +435,7 @@ $(document).ready(function () {
 var API = '../../src/store/Acc_API.php';
 var CAN_EDIT  = <?= $perms['canEdit']  ? 'true' : 'false' ?>;
 var CAN_ADMIN = <?= $perms['canAdmin'] ? 'true' : 'false' ?>;
+var CAN_REVIEW = <?= !empty($perms['canReview']) ? 'true' : 'false' ?>;
 
 var CSRF = '', rows = [], page = 1, perPage = 20, total = 0, SEL = {};
 var alData = null;
@@ -964,6 +965,21 @@ if(CAN_EDIT){
     d=Math.round(d*100)/100; c=Math.round(c*100)/100;
     return h+'<tr><td colspan="2" class="r"><b>合計</b>'+(Math.abs(d-c)<0.01?' <span style="color:#5C7A2E;">✓ 平衡</span>':' <span style="color:#DD5138;">不平衡</span>')+'</td><td class="r"><b>'+nf(d)+'</b></td><td class="r"><b>'+nf(c)+'</b></td></tr></tbody></table>';
   }
+  /* 傳票覆核：已覆核＝鎖定（不可作廢／修改），顯示覆核人員與日期；覆核人員可覆核／取消覆核 */
+  function rvReviewHtml(v){
+    if(v.review) return '<span style="color:#5C7A2E;"><b>已覆核</b>　'+esc(v.review.by)+'　'+dd(v.review.date)+'</span>'
+      +(CAN_REVIEW?'　<button class="btn-mini rv-rev" data-mode="off" data-id="'+v.rv_id+'">取消覆核</button>':'');
+    return CAN_REVIEW?'<button class="btn-mini rv-rev" data-mode="on" data-id="'+v.rv_id+'" style="color:#5C7A2E;">覆核</button>':'<span style="color:#8a6d45;">尚未覆核</span>';
+  }
+  $(document).on('click','.rv-rev',function(){
+    var $b=$(this), on=$b.data('mode')==='on';
+    if(!confirm(on?'覆核後這張傳票會鎖定，不可修改或作廢。確定覆核？':'取消覆核後傳票才可修改。確定取消覆核？')) return;
+    $b.prop('disabled',true);
+    $.post(API+'?action=vch_review',{csrf:CSRF,kind:'rcpt',id:$b.data('id'),mode:on?'on':'off'},function(r){
+      if(!r.ok){ $b.prop('disabled',false); toast(esc(r.error||'失敗'), true); return; }
+      toast(esc(r.message)); loadRv(); load();
+    },'json').fail(function(x){ $b.prop('disabled',false); var m='失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){} toast(esc(m), true); });
+  });
   function openRv(rid,title){ rvRid=rid; $('#rvTitle').text(title); openMask('mkRv'); loadRv(); }
   function loadRv(){
     $('#rvBody').html('<div style="padding:14px;color:#8a6d45;">載入中…</div>');
@@ -985,7 +1001,7 @@ if(CAN_EDIT){
           } else {
             var ac=(ACCTS.filter(function(a){ return Number(a.acct_id)===Number(l.deposit_acct_id); })[0]||{});
             st='<b style="color:#5C7A2E;">已入帳 '+dd(l.deposit_date)+'</b>　'+esc(ac.name||'')+(dv?'':'　<button class="btn-mini dp-no" data-l="'+lid+'">取消入帳</button>');
-            tv=dv?('<b>'+esc(dv.voucher_no)+'</b>　<button class="btn-mini rv-void" data-id="'+dv.rv_id+'">作廢</button>')
+            tv=dv?('<b>'+esc(dv.voucher_no)+'</b>　'+rvReviewHtml(dv)+(dv.review?'':'　<button class="btn-mini rv-void" data-id="'+dv.rv_id+'">作廢</button>'))
                  :'<button class="btn-mini rv-form" data-kind="DEPOSIT" data-l="'+lid+'">開入帳傳票</button>';
           }
           h+='<tr><td>'+esc(l.check_no||'')+'</td><td>'+dd(l.check_due)+'</td><td class="r">'+nf(l.amount)+'</td><td class="l">'+st+'</td><td class="l">'+tv+'</td></tr>'
@@ -997,7 +1013,7 @@ if(CAN_EDIT){
       h+='<div class="rv-sec"><h5>收款傳票（借：現金／應收票據／銀行存款；貸：應收帳款，逐出貨單／退貨單號）</h5>';
       if(rv) h+=vTable(rv.lines)+'<div class="rv-f"><b>傳票 '+esc(rv.voucher_no)+'</b>　'+dd(rv.voucher_date)
         +(rv.batch_cnt>1?'　<span style="color:#8a6d45;">（合併傳票：與其他 '+(rv.batch_cnt-1)+' 張收款單共用，上表只列本張的分錄）</span>':'')
-        +'　<button class="btn-mini rv-void" data-id="'+rv.rv_id+'">'+(rv.batch_cnt>1?'作廢整張合併傳票':'作廢傳票')+'</button>'
+        +'　'+rvReviewHtml(rv)+(rv.review?'':'　<button class="btn-mini rv-void" data-id="'+rv.rv_id+'">'+(rv.batch_cnt>1?'作廢整張合併傳票':'作廢傳票')+'</button>')
         +'<span style="color:#8a6d45;font-size:12px;">作廢後才可修改收款單／沖帳</span></div>';
       else h+='<div class="rv-f"><button class="btn-mini rv-form" data-kind="RCPT" data-l="0">預覽並開立收款傳票</button>'
         +'<span style="color:#8a6d45;font-size:12px;">先完成沖帳再開；沒沖到的餘額會貸「暫收款」</span></div><div class="vf-box" data-l="0"></div>';

@@ -9,6 +9,7 @@
  * 作廢傳票會釋放其明細（可重新開立）。
  */
 require_once __DIR__ . '/acc_lib.php';
+require_once __DIR__ . '/acc_vch_review_lib.php';
 
 function acc_voucher_ensure(PDO $db): void
 {
@@ -789,6 +790,7 @@ function acc_voucher_get(PDO $db, int $id): ?array
     }
     $signs = json_decode((string)($v['sign_json'] ?? ''), true); if (!is_array($signs)) $signs = [];
     $v['maker_name'] = acc_vch_cname($db, $v['created_by'] ?? '');
+    $v['review'] = acc_vr_info($db, 'voucher', $id);
     $v['allow_pct'] = (($v['side'] ?? '') === 'ap') ? acc_vch_vendor_allow_pct($db, (string)($v['party_id'] ?? $v['party_name'] ?? '')) : 0;
     if (!$v['allow_pct'] && ($v['side'] ?? '') === 'ap') $v['allow_pct'] = acc_vch_vendor_allow_pct($db, (string)($v['party_name'] ?? ''));
     $stl = acc_voucher_settled($db, $id);
@@ -845,6 +847,7 @@ function acc_voucher_update(PDO $db, int $id, ?string $no, string $date, string 
     $v = acc_voucher_get($db, $id);
     if (!$v) return ['success' => false, 'message' => '找不到傳票'];
     if ($v['voucher']['status'] === 'void') return ['success' => false, 'message' => '已作廢的傳票不可修改'];
+    if ($rl = acc_vr_lock($db, 'voucher', $id)) return ['success' => false, 'message' => $rl];
     $st = acc_voucher_settled($db, $id);
     if ($st['settled']) return ['success' => false, 'message' => '此傳票已沖帳（' . $st['reason'] . '），不可修改；如需更正請先取消沖帳'];
     $newLines = null;
@@ -914,6 +917,7 @@ function acc_voucher_void(PDO $db, int $id, string $reason, string $userName): a
     $v = acc_voucher_get($db, $id);
     if (!$v) return ['success' => false, 'message' => '找不到傳票'];
     if ($v['voucher']['status'] === 'void') return ['success' => false, 'message' => '此傳票已作廢'];
+    if ($rl = acc_vr_lock($db, 'voucher', $id)) return ['success' => false, 'message' => $rl];
     try {
         $db->beginTransaction();
         $db->prepare("UPDATE acc_voucher SET status='void', void_reason=?, void_items_json=?, modified_by=?, modified_at=NOW() WHERE voucher_id=?")
@@ -1497,6 +1501,7 @@ function acc_voucher_sign(PDO $db, int $id, string $slot, string $mode, string $
     $v = $q->fetch(PDO::FETCH_ASSOC);
     if (!$v) return ['success' => false, 'message' => '找不到傳票'];
     if ($v['status'] === 'void') return ['success' => false, 'message' => '已作廢的傳票不可簽章'];
+    if ($rl = acc_vr_lock($db, 'voucher', $id)) return ['success' => false, 'message' => $rl];
     $s = json_decode((string)$v['sign_json'], true); if (!is_array($s)) $s = [];
     if ($mode === 'clear') unset($s[$slot]);
     else {

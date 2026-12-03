@@ -146,13 +146,16 @@ function acc_pv_of(PDO $db, int $pid): array
                               (SELECT COUNT(*) FROM acc_pay_voucher b WHERE b.batch_id=v.batch_id AND b.status='ok') AS batch_cnt
                        FROM acc_pay_voucher v WHERE payment_id=? ORDER BY pv_id"); $q->execute([$pid]);
     $rows = $q->fetchAll(PDO::FETCH_ASSOC);
-    foreach ($rows as &$r) { $r['lines'] = json_decode((string)$r['lines_json'], true) ?: []; unset($r['lines_json']); $r['batch_cnt'] = (int)$r['batch_cnt']; }
+    require_once __DIR__ . '/acc_vch_review_lib.php';
+    foreach ($rows as &$r) { $r['lines'] = json_decode((string)$r['lines_json'], true) ?: []; unset($r['lines_json']); $r['batch_cnt'] = (int)$r['batch_cnt']; $r['review'] = acc_vr_info($db, 'pay', (int)$r['pv_id']); }
     return $rows;
 }
 
 function acc_pv_void(PDO $db, int $pvId): array
 {
     acc_pv_ensure($db);
+    require_once __DIR__ . '/acc_vch_review_lib.php';
+    if ($rl = acc_vr_lock($db, 'pay', $pvId)) return ['success' => false, 'message' => $rl];
     $q = $db->prepare("SELECT batch_id FROM acc_pay_voucher WHERE pv_id=?"); $q->execute([$pvId]);
     $bid = (int)$q->fetchColumn();
     if ($bid > 0)

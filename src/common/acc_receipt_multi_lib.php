@@ -370,6 +370,13 @@ function acc_rm_ar_lines(PDO $db, int $rid, string $cust): array
 }
 
 /** 收款傳票分錄（預覽用，不寫入） */
+/** 客戶簡稱（客戶主檔，含別名歸戶）；對不到主檔就維持原名稱 */
+function acc_rm_cust_disp(PDO $db, string $name): string
+{
+    $c = acc_customer_by_name($db)[trim($name)] ?? null;
+    return ($c && trim((string)$c['customer']) !== '') ? trim((string)$c['customer']) : $name;
+}
+
 function acc_rm_voucher_build(PDO $db, int $rid): array
 {
     acc_rm_ensure($db); $G = acc_rm_gl();
@@ -396,8 +403,12 @@ function acc_rm_voucher_build(PDO $db, int $rid): array
     $hold = round($d - $c, 2);
     if ($hold > 0.004) $L[] = ['code' => $G['hold'][0], 'name' => acc_rm_name_of($db, $G['hold'][0], $G['hold'][1]), 'side' => 'C', 'amount' => $hold, 'memo' => $cust . ' 未沖帳餘額（暫收款）'];
     $d2 = 0.0; $c2 = 0.0; foreach ($L as $l) { if ($l['side'] === 'D') $d2 += $l['amount']; else $c2 += $l['amount']; }
+    // 摘要與顯示一律用客戶主檔的客戶簡稱（ERP 寫法的名稱換成簡稱）
+    $custD = acc_rm_cust_disp($db, $cust);
+    if ($custD !== $cust) foreach ($L as &$lx) $lx['memo'] = str_replace($cust, $custD, (string)($lx['memo'] ?? ''));
+    unset($lx);
     return ['success' => true, 'lines' => $L, 'debit' => round($d2, 2), 'credit' => round($c2, 2), 'balanced' => abs($d2 - $c2) < 0.01,
-            'customer' => $cust, 'receipt_no' => $rc['receipt_no'], 'receipt_date' => $rc['receipt_date']];
+            'customer' => $custD, 'receipt_no' => $rc['receipt_no'], 'receipt_date' => $rc['receipt_date']];
 }
 
 /** 支票兌現入帳傳票分錄 */
@@ -410,7 +421,7 @@ function acc_rm_deposit_build(PDO $db, int $lineId): array
     if (!$l['deposit_date']) return ['success' => false, 'message' => '請先確認入帳（入帳日與存入帳戶）'];
     $accts = acc_rm_acct_map($db); $a = $accts[(int)$l['deposit_acct_id']] ?? null;
     if (!$a) return ['success' => false, 'message' => '入帳帳戶已不存在，請重新確認入帳'];
-    $amt = round((float)$l['amount'], 2); $memo = $l['customer_name'] . ' 支票 ' . $l['check_no'] . ' 兌現';
+    $amt = round((float)$l['amount'], 2); $l['customer_name'] = acc_rm_cust_disp($db, (string)$l['customer_name']); $memo = $l['customer_name'] . ' 支票 ' . $l['check_no'] . ' 兌現';
     $L = [['code' => $a['gl_code'], 'name' => acc_rm_name_of($db, $a['gl_code'], $a['name']), 'side' => 'D', 'amount' => $amt, 'memo' => $memo . '（' . $a['name'] . '）'],
           ['code' => $G['notes'][0], 'name' => acc_rm_name_of($db, $G['notes'][0], $G['notes'][1]), 'side' => 'C', 'amount' => $amt, 'memo' => $memo]];
     return ['success' => true, 'lines' => $L, 'debit' => $amt, 'credit' => $amt, 'balanced' => true, 'customer' => $l['customer_name'],
@@ -424,7 +435,8 @@ function acc_rm_vouchers(PDO $db, int $rid): array
                               (SELECT COUNT(*) FROM acc_rcpt_voucher b WHERE b.batch_id=v.batch_id AND b.status='ok') AS batch_cnt
                        FROM acc_rcpt_voucher v WHERE receipt_id=? ORDER BY rv_id"); $q->execute([$rid]);
     $rows = $q->fetchAll(PDO::FETCH_ASSOC);
-    foreach ($rows as &$r) { $r['lines'] = json_decode((string)$r['lines_json'], true) ?: []; unset($r['lines_json']); $r['batch_cnt'] = (int)$r['batch_cnt']; }
+    require_once __DIR__ . '/acc_vch_review_lib.php';
+    foreach ($rows as &$r) { $r['lines'] = json_decode((string)$r['lines_json'], true) ?: []; unset($r['lines_json']); $r['batch_cnt'] = (int)$r['batch_cnt']; $r['review'] = acc_vr_info($db, 'rcpt', (int)$r['rv_id']); }
     return $rows;
 }
 
@@ -544,6 +556,8 @@ function acc_rm_voucher_save(PDO $db, string $kind, int $rid, int $lineId, strin
 function acc_rm_voucher_void(PDO $db, int $rvId): array
 {
     acc_rm_ensure($db);
+    require_once __DIR__ . '/acc_vch_review_lib.php';
+    if ($rl = acc_vr_lock($db, 'rcpt', $rvId)) return ['success' => false, 'message' => $rl];
     // 合併傳票：同一批次的每張收款單一起作廢（傳票是一整張，不能只作廢其中一部分）
     $q = $db->prepare("SELECT batch_id FROM acc_rcpt_voucher WHERE rv_id=?"); $q->execute([$rvId]);
     $bid = (int)$q->fetchColumn();

@@ -1409,6 +1409,21 @@ case 'vch_sign': {
     acc_out($r);
 }
 
+/* 傳票覆核／取消覆核（請款傳票 voucher、收款·入帳傳票 rcpt、付款傳票 pay）：只有覆核人員 */
+case 'vch_review': {
+    require_once $document_root . '/EGsystem/src/common/acc_vch_review_lib.php';
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') acc_err('必須用 POST', 405);
+    if (empty($perms['canReview'])) acc_err('只有覆核人員可以覆核傳票', 403);
+    if (!acc_csrf_ok($_POST['csrf'] ?? '')) acc_err('CSRF 驗證失敗，請重新整理頁面');
+    $kind = (string)($_POST['kind'] ?? 'voucher');
+    if ($kind === 'voucher') require_once $document_root . '/EGsystem/src/common/acc_voucher_lib.php';
+    elseif ($kind === 'rcpt') { require_once $document_root . '/EGsystem/src/common/acc_receipt_multi_lib.php'; acc_rm_ensure($db); }
+    elseif ($kind === 'pay')  { require_once $document_root . '/EGsystem/src/common/acc_payment_voucher_lib.php'; acc_pv_ensure($db); }
+    $r = acc_vr_set($db, $kind, (int)($_POST['id'] ?? 0), ($_POST['mode'] ?? 'on') !== 'off', (string)($_SESSION['userName'] ?? $uid));
+    if (!$r['success']) acc_err($r['message']);
+    acc_out($r);
+}
+
 case 'vch_void': {
     require_once $document_root . '/EGsystem/src/common/acc_voucher_lib.php';
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') acc_err('必須用 POST', 405);

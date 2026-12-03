@@ -295,7 +295,7 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
 $(document).ready(function () { $('#sidebar-menu').css('visibility', 'visible'); });
 (function ($) {
 'use strict';
-var API='../../src/store/Acc_API.php', CSRF='', CAN_EDIT=<?= $perms['canEdit']?'true':'false' ?>, CAN_ADMIN=<?= $perms['canAdmin']?'true':'false' ?>;
+var API='../../src/store/Acc_API.php', CSRF='', CAN_EDIT=<?= $perms['canEdit']?'true':'false' ?>, CAN_ADMIN=<?= $perms['canAdmin']?'true':'false' ?>, CAN_REVIEW=<?= !empty($perms['canReview'])?'true':'false' ?>;
 var items=[], SEL={}, lPage=1, PARTY_NAME='', DISCPCT=0, VINVG={};   // DISCPCT：此客戶的折扣%（主檔「接受扣%」）
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
 function nf(n){ return Math.round(Number(n)||0).toLocaleString('en-US'); }
@@ -1528,11 +1528,12 @@ $(document).on('click','.v-open',function(){
   var id=$(this).data('id');
   $.post(API+'?action=vch_get',{voucher_id:id},function(r){
     if(!r.ok){ toast(esc(r.error||'讀取失敗'), true); return; }
-    var v=r.voucher, void_=(v.status==='void'), settled=(+v.settled===1), ed=CAN_EDIT&&!void_&&!settled;
+    var v=r.voucher, void_=(v.status==='void'), settled=(+v.settled===1), rev=v.review||null, ed=CAN_EDIT&&!void_&&!settled&&!rev;
     $('#mvTitle').text('傳票 '+(v.voucher_no||'(未填號碼)')+'　'+v.party_name+'　'+v.billing_month);
     var h='<div class="a-bar"><label>傳票號碼</label><input type="text" id="evNo" class="vno-in" maxlength="40" value="'+esc(v.voucher_no||'')+'"'+(ed?'':' disabled')+'>'
       +'<label>傳票日期</label><input type="date" id="evDate" value="'+esc(v.voucher_date)+'"'+(ed?'':' disabled')+'>'
       +'<label>備註</label><input type="text" id="evNote" maxlength="200" style="width:240px;" value="'+esc(v.note||'')+'"'+(ed?'':' disabled')+'></div>'
+      +((!void_&&rev)?'<div class="info" style="background:#EEF3E4;"><b>已覆核鎖定</b>　覆核人員：'+esc(rev.by)+'　覆核日期：'+dd(rev.date)+'　（不可修改；需由覆核人員取消覆核）</div>':'')
       +(void_?'<div class="warn">此傳票已作廢：'+esc(v.void_reason||'')+'</div>':'')
       +((!void_&&Number(v.allow_pct)>0)?'<div class="warn">此廠商主檔設定有折讓 '+(Math.round(Number(v.allow_pct)*100)/100)+'%（廠商折給我們的），請確認是否需要開立折讓單（若已直接扣在單價內可不開）。</div>':'')
       +((settled&&!void_)?'<div class="warn">此傳票已沖帳（'+esc(v.settled_reason||'')+'），不可修改。</div>':'')
@@ -1554,9 +1555,19 @@ $(document).on('click','.v-open',function(){
     $('#mvBody').html(h); if(ed) evBalance();
     var f='<button data-close="mkV">關閉</button>';
     if(ed) f+='<button class="go" id="btnVSave" data-id="'+id+'"><i class="fa fa-check"></i> 儲存</button>';
-    if(CAN_ADMIN&&!void_) f+='<button id="btnVVoid" data-id="'+id+'" style="color:#DD5138;">作廢傳票</button>';
+    if(CAN_REVIEW&&!void_) f+='<button class="v-rev" data-mode="'+(rev?'off':'on')+'" data-id="'+id+'" style="color:#5C7A2E;">'+(rev?'取消覆核':'覆核')+'</button> ';
+    if(CAN_ADMIN&&!void_&&!rev) f+='<button id="btnVVoid" data-id="'+id+'" style="color:#DD5138;">作廢傳票</button>';
     f+=' <button class="v-print" data-id="'+id+'"><i class="fa fa-print"></i> 列印</button>'; $('#mvFoot').html(f); openMask('mkV');
   },'json').fail(function(x){ failMsg(x,'讀取失敗'); });
+});
+$(document).on('click','.v-rev',function(){
+  var $b=$(this), id=$b.data('id'), on=$b.data('mode')==='on';
+  if(!confirm(on?'覆核後這張傳票會鎖定，不可修改或作廢。確定覆核？':'取消覆核後傳票才可修改。確定取消覆核？')) return;
+  $b.prop('disabled',true);
+  $.post(API+'?action=vch_review',{csrf:CSRF,kind:'voucher',id:id,mode:on?'on':'off'},function(r){
+    if(!r.ok){ $b.prop('disabled',false); toast(esc(r.error||'失敗'), true); return; }
+    toast(esc(r.message)); $('.v-open[data-id='+id+']').first().trigger('click');
+  },'json').fail(function(x){ $b.prop('disabled',false); failMsg(x,'失敗'); });
 });
 $(document).on('click','.v-sign',function(){
   var id=$(this).data('id');

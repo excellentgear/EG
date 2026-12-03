@@ -1895,13 +1895,15 @@ function acc_perms(PDO $db, ?array $u): array
     $reconAr = acc_has_role($db, $uid, ['acc_ar_recon']);
     $reconAp = acc_has_role($db, $uid, ['acc_ap_recon']);
 
-    $canView = $canEdit || $reconAr || $reconAp || acc_has_role($db, $uid, ['acc_view']);
+    $canReview = $isAdmin || acc_has_role($db, $uid, ['acc_reviewer']);   // 傳票覆核人員
+    $canView = $canEdit || $reconAr || $reconAp || $canReview || acc_has_role($db, $uid, ['acc_view']);
 
     return [
         'isAdmin'    => $isAdmin,
         'canAdmin'   => $canAdmin,
         'canEdit'    => $canEdit,          // 會計本身：開票、沖帳、匯入
         'canView'    => $canView,
+        'canReview'  => $canReview,
         'reconAr'    => $reconAr,          // 純業務對帳角色（不含會計權限）
         'reconAp'    => $reconAp,          // 純生管對帳角色
         'canReconAr' => $canEdit || $reconAr,   // 可修改應收單據與標對帳狀態
