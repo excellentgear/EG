@@ -735,7 +735,7 @@ function acc_erp_stmt_create_missing(PDO $db, array $stash, string $userName, ?a
         $pid = $d ? (string)$d['D_Setting_Id'] : mb_substr(trim((string)$e['erp_spec']), 0, 30);
         if ($pid === '') { $skip[] = $label . '：品名為空，未新增'; continue; }
         $dup->execute([$e['no'], $pid, (int)round($e['erp_qty']), (float)$e['erp_price']]);
-        if ($dup->fetchColumn()) continue;
+        if ($dup->fetchColumn()) { $skip[] = $label . '：網頁已有相同明細（先前已自動新增），不重複新增，請重新匯入比對'; continue; }
         $rest = trim(mb_substr((string)$e['erp_spec'], mb_strlen($pid)));
         try {
             $ins->execute([$e['erp_date'], $e['no'], $client, $d ? (int)$d['d_id'] : null, $pid, mb_substr($rest, 0, 80),
@@ -781,7 +781,7 @@ function acc_erp_stmt_create_missing_returns(PDO $db, array $stash, string $user
         $pid = $d ? (string)$d['D_Setting_Id'] : mb_substr(trim((string)$e['erp_spec']), 0, 30);
         if ($pid === '') { $skip[] = $label . '：品名為空，未新增'; continue; }
         $dup->execute([$e['no'], $pid, (int)round($qty), $price]);
-        if ($dup->fetchColumn()) continue;
+        if ($dup->fetchColumn()) { $skip[] = $label . '：網頁已有相同退貨明細（先前已自動新增），不重複新增，請重新匯入比對'; continue; }
         $rest = trim(mb_substr((string)$e['erp_spec'], mb_strlen($pid)));
         try {
             $ins->execute([$e['erp_date'], mb_substr((string)$e['no'], 0, 20), $client, '總倉庫', $pid, $d ? (int)$d['d_id'] : null,
