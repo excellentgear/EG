@@ -1406,7 +1406,7 @@ function acc_sheet_progress(PDO $db, array &$rows): void
                            FROM acc_recon_line l
                            JOIN acc_invoice_item ii ON ii.src_type=l.src_type AND ii.src_id=l.src_id
                            JOIN acc_invoice i ON i.invoice_id=ii.invoice_id AND i.status<>'void'
-                           WHERE l.sheet_id IN ($ph) AND l.src_id>0");
+                           WHERE l.sheet_id IN ($ph) AND l.src_id>0 AND ABS(COALESCE(l.orig_amount,0))>=0.0001");
         $q->execute($ids);
         foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $x) {
             $sid = (int)$x['sheet_id'];
@@ -3511,7 +3511,7 @@ function acc_invoice_candidates(PDO $db, string $bm, array $f = []): array
         $amt = (float)$r['Qty'] * (float)$r['Unit_price'];
         $name = trim((string)$r['Client_name']);
         // 原始金額 0（如單價漏填）但對帳單已調整成有金額者要保留，不然鎖帳後對不到發票
-        if (abs($amt) < 0.0001 && !is_array($confSet[$name]['IS-' . (int)$r['IS_id']] ?? null)) continue;
+        if (abs($amt) < 0.0001 && !isset($confSet[$name]['IS-' . (int)$r['IS_id']])) continue;   // 已鎖帳對帳單上的 0 元列也要顯示在發票（不計入金額）
         if ($name === '') continue;
         $b = trim((string)$r['billing_month_override']);
         if (!preg_match('/^\d{4}-\d{2}$/', $b)) {
@@ -3549,7 +3549,7 @@ function acc_invoice_candidates(PDO $db, string $bm, array $f = []): array
         $r['Qty'] = abs((float)$r['Qty']); $r['Unit_price'] = abs((float)$r['Unit_price']);   // 退貨一律是扣款：數量與單價存正數，金額由呼叫端取負
         $amt = (float)$r['Qty'] * (float)$r['Unit_price'];
         $name = trim((string)$r['Client_name']);
-        if (abs($amt) < 0.0001 && !is_array($confSet[$name]['IR-' . (int)$r['IR_id']] ?? null)) continue;
+        if (abs($amt) < 0.0001 && !isset($confSet[$name]['IR-' . (int)$r['IR_id']])) continue;
         if ($name === '') continue;
         $b = trim((string)$r['billing_month_override']);
         if (!preg_match('/^\d{4}-\d{2}$/', $b)) {
@@ -3585,9 +3585,8 @@ function acc_invoice_candidates(PDO $db, string $bm, array $f = []): array
                 $q->execute([$sid]); $r = $q->fetch(PDO::FETCH_ASSOC);
                 if (!$r) continue;
                 $amt = (float)$r['Qty'] * (float)$r['Unit_price'];
-                if (abs($amt) < 0.0001 && !is_array($confSet[$pName][$k] ?? null)) continue;
+                if (abs($amt) < 0.0001 && !isset($confSet[$pName][$k])) continue;
                 [$aq, $ap, $amt] = $applyAdj($pName, $k, (float)$r['Qty'], (float)$r['Unit_price'], $amt, false);
-                if (abs($amt) < 0.0001) continue;
                 $touch($pName);
                 $groups[$pName]['items'][] = ['src_type' => 'IS', 'src_id' => $sid, 'src_no' => $r['IS_number'], 'src_date' => $r['d'],
                     'product_id' => $r['Product_id'], 'spec' => $r['Specification'], 'qty' => (int)$aq,
@@ -3600,9 +3599,8 @@ function acc_invoice_candidates(PDO $db, string $bm, array $f = []): array
                 if (!$r) continue;
                 $r['Qty'] = abs((float)$r['Qty']); $r['Unit_price'] = abs((float)$r['Unit_price']);   // 退貨一律是扣款：數量與單價存正數，金額由呼叫端取負
                 $amt = (float)$r['Qty'] * (float)$r['Unit_price'];
-                if (abs($amt) < 0.0001 && !is_array($confSet[$pName][$k] ?? null)) continue;
+                if (abs($amt) < 0.0001 && !isset($confSet[$pName][$k])) continue;
                 [$aq, $ap, $aa] = $applyAdj($pName, $k, -(float)$r['Qty'], (float)$r['Unit_price'], -$amt, true);
-                if (abs($aa) < 0.0001) continue;
                 $touch($pName);
                 $groups[$pName]['items'][] = ['src_type' => 'IR', 'src_id' => $sid, 'src_no' => $r['IR_no'], 'src_date' => $r['d'],
                     'product_id' => $r['d_id'], 'spec' => $r['Specification'], 'qty' => (int)$aq,
@@ -3617,6 +3615,7 @@ function acc_invoice_candidates(PDO $db, string $bm, array $f = []): array
     $out = [];
     foreach ($groups as $g) {
         if (!$g['items']) continue;
+        if (!array_filter($g['items'], fn($it) => abs((float)$it['amount']) >= 0.0001)) continue;   // 只有 0 元列＝沒有東西可開
         // 對帳單尚未確認鎖帳＝還沒對完帳，不可開發票（先到對帳作業「確認正確（鎖帳）」）
         if (!$docOnly && !isset($confSet[$g['customer']])) $g['inv_ready'] = 'no_lock';
         $g['tax_amt']   = round($g['net_amt'] * $rate);
