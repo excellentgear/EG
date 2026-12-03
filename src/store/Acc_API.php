@@ -1435,6 +1435,7 @@ case 'rcpt_list': {
     ]));
     require_once $document_root . '/EGsystem/src/common/acc_receipt_multi_lib.php';
     acc_rm_attach($db, $rl['rows']);
+    acc_rcpt_disp_names($db, $rl['rows']);
     acc_out($rl);
 }
 
@@ -1442,6 +1443,7 @@ case 'rcpt_due_list': {
     require_once $document_root . '/EGsystem/src/common/acc_receipt_ext_lib.php';
     $s = $_POST ?: $_GET;
     $rows = acc_rcpt_due_list($db, ['kw' => acc_u8(trim((string)($s['kw'] ?? ''))), 'only_overdue' => (string)($s['only_overdue'] ?? '')]);
+    acc_rcpt_disp_names($db, $rows);
     $sum = ['count' => count($rows), 'open' => 0.0, 'overdue' => 0.0, 'overdue_cnt' => 0];
     foreach ($rows as $x) { $sum['open'] += $x['open']; if ($x['overdue_days'] > 0) { $sum['overdue'] += $x['open']; $sum['overdue_cnt']++; } }
     acc_out(['rows' => $rows, 'summary' => $sum]);
@@ -1517,10 +1519,11 @@ case 'rcpt_alloc_options': {
     $st->execute([$rid]);
     $rc = $st->fetch(PDO::FETCH_ASSOC);
     if (!$rc) acc_err('找不到收款單');
+    $rcw = [$rc]; acc_rcpt_disp_names($db, $rcw); $rc = $rcw[0];
     acc_out(['receipt'  => $rc,
              'allocs'   => acc_receipt_allocs($db, $rid),
              'picks'    => acc_rcpt_pick_get($db, $rid),
-             'invoices' => acc_open_invoices($db, (string)$rc['customer_name'], $rid)]);
+             'invoices' => acc_open_invoices($db, (string)($rc['customer_raw'] ?? $rc['customer_name']), $rid)]);
 }
 
 /* 登錄收款時勾選的發票，綁定到收款單 */

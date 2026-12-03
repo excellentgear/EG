@@ -787,7 +787,7 @@ if(CAN_EDIT){
     $('#rcNo').val(v && /^PI/.test(v.receipt_no||'') ? v.receipt_no : '');
     $('#rcNoHint').html(v && !/^PI/.test(v.receipt_no||'') ? '目前是系統單號 '+esc(v.receipt_no)+'；要改成 ERP 單號請輸入（民國年MMDD＋流水3碼，自動加 PI），不改請留白。'
       : '請輸入 ERP 收款單號（民國年＋MMDD＋流水號 3 碼，系統自動加 PI 前綴，例 PI1151126001）；沒輸入就用系統自動單號（RC…）。');
-    $('#rcCust').val(pre.customer||(v?v.customer_name:''));
+    $('#rcCust').val(pre.customer||(v?(v.customer_raw||v.customer_name):''));
     $('#rcDate').val(v?v.receipt_date:new Date().toISOString().slice(0,10));
     $('#rcDue').val(v?(v.due_amount||''):(pre.due||''));
     $('#rcPct').val(v?(v.deduct_pct||''):'');
@@ -827,7 +827,7 @@ if(CAN_EDIT){
   $('#btnDueRecv').on('click',function(){
     var k=Object.keys(dueSel); if(!k.length) return;
     var amt=0, nos=[]; k.forEach(function(i){ amt+=dueRows[i].open; nos.push(dueRows[i].invoice_no); });
-    openRc(null,{customer:dueRows[k[0]].customer_name, due:Math.round(amt*100)/100, note:'發票 '+nos.join('、').substr(0,150),
+    openRc(null,{customer:dueRows[k[0]].customer_raw||dueRows[k[0]].customer_name, due:Math.round(amt*100)/100, note:'發票 '+nos.join('、').substr(0,150),
       picks:k.map(function(i){ return {invoice_id:Number(dueRows[i].invoice_id),invoice_no:dueRows[i].invoice_no,avail:Number(dueRows[i].open)}; })});
   });
   $('#rlAdd').on('click',function(){

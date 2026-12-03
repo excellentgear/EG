@@ -232,3 +232,17 @@ function acc_rcpt_pick_set(PDO $db, int $rid, array $ids): void
     $ins = $db->prepare("INSERT IGNORE INTO acc_receipt_pick (receipt_id,invoice_id) VALUES (?,?)");
     foreach (array_unique(array_filter(array_map('intval', $ids))) as $i) $ins->execute([$rid, $i]);
 }
+
+/* 顯示用：把 ERP 寫法的客戶名稱換成客戶主檔的客戶簡稱（含別名歸戶）；原值留在 customer_raw 供查詢／存檔用 */
+function acc_rcpt_disp_names(PDO $db, array &$rows): void
+{
+    $map = acc_customer_by_name($db);
+    foreach ($rows as &$r) {
+        if (!isset($r['customer_name'])) continue;
+        $raw = (string)$r['customer_name'];
+        $r['customer_raw'] = $raw;
+        $c = $map[trim($raw)] ?? null;
+        if ($c && trim((string)$c['customer']) !== '') $r['customer_name'] = trim((string)$c['customer']);
+    }
+    unset($r);
+}
