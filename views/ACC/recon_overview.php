@@ -139,7 +139,7 @@ table.a-t tbody tr:hover{background:#FBF0DE;}
 .clk{cursor:pointer;}
 .pginl{display:inline-block;margin-right:8px;}
 .mbtn{display:inline-block;padding:1px 9px;border-radius:9px;background:#EFD9B4;color:#7a4a1e;border:1px solid #D9BC8A;font-size:11.5px;line-height:18px;}
-#tbody td{vertical-align:top;}
+#tbody td{vertical-align:middle;}
 #tbody td:nth-child(6),#tbody td:nth-child(7){text-align:center;}.clk:hover{background:#FBEFD8;}
 .tk-ok{color:#5C7A2E;font-weight:bold;}.tk-no{color:#b9a888;}
 #mkDocs table{width:100%;border-collapse:collapse;}#mkDocs th,#mkDocs td{padding:6px 10px;border-bottom:1px solid #E9D8B8;text-align:left;}#mkDocs th.r,#mkDocs td.r{text-align:right;}
