@@ -727,8 +727,12 @@ function renderCand(){
   var list = base.filter(candMatch);
   $('#candFilterInfo').text(list.length!==base.length ? '篩選後 '+list.length+' / '+base.length+' 家' : '');
   if(!list.length){
-    $('#cdBody').html('<tr><td colspan="10" style="padding:22px;color:#8a6d45;">'
-      +'沒有待開立的憑證（可能都已開過發票，或取消勾選「只顯示可開立的」看被擋下的客戶）。</td></tr>');
+    var hid = $('#candOnlyOk').is(':checked') ? cand.filter(function(g){ return !g.can_issue && candMatch(g); }) : [];
+    var msg = hid.length
+      ? '符合條件的 '+hid.length+' 筆被擋下，無法開立：'+hid.map(function(g){ return esc(g.customer)+'（'+esc(READY_LABEL[g.inv_ready]||g.inv_ready)+'，含稅 '+nf(g.total_amt)+'）'; }).join('、')
+        +'。請取消勾選「只顯示可開立的」查看，並先補齊客戶發票資料。'
+      : '沒有待開立的憑證（可能都已開過發票，或取消勾選「只顯示可開立的」看被擋下的客戶）。';
+    $('#cdBody').html('<tr><td colspan="10" style="padding:22px;color:#8a6d45;">'+msg+'</td></tr>');
     updateCdSel(); return;
   }
   var h='';
