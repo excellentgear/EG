@@ -454,6 +454,17 @@ case 'inv_backfill': {
     acc_out($r);
 }
 
+case 'inv_change_no': {
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') acc_err('必須用 POST', 405);
+    if (!$perms['canEdit']) acc_err('無會計登錄權限', 403);
+    if (!acc_csrf_ok($_POST['csrf'] ?? '')) acc_err('CSRF 驗證失敗，請重新整理頁面');
+    $r = acc_invoice_change_no($db, (int)($_POST['invoice_id'] ?? 0), (string)($_POST['invoice_no'] ?? ''), (string)$uid);
+    if (!$r['success']) acc_err($r['message']);
+    acc_audit($db, 'ACC_EDIT', 'invoice', (int)($_POST['invoice_id'] ?? 0), $r['new_no'],
+              ['invoice_no' => [$r['old_no'], $r['new_no']]], '更正發票號碼（未開傳票）', $u);
+    acc_out($r);
+}
+
 /* 回填用 CSV：讀表頭並比對到系統中的發票 */
 case 'inv_backfill_csv': {
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') acc_err('必須用 POST', 405);
@@ -1155,7 +1166,7 @@ case 'vch_batch_one': {
     if (!acc_csrf_ok($_POST['csrf'] ?? '')) acc_err('CSRF 驗證失敗，請重新整理頁面');
     acc_out(acc_voucher_batch_one($db, (string)($_POST['side'] ?? 'ar'), acc_u8(trim((string)($_POST['party_id'] ?? ''))),
         trim((string)($_POST['bm'] ?? '')), trim((string)($_POST['voucher_date'] ?? '')), (int)($_POST['serial_from'] ?? 1),
-        (string)($_SESSION['userName'] ?? $uid)));
+        (string)($_SESSION['userName'] ?? $uid), trim((string)($_POST['fixed_no'] ?? '')), !empty($_POST['confirmed'])));
 }
 
 case 'vch_candidates': {
@@ -2409,6 +2420,7 @@ case 'sheet_load': {
 
         acc_out(['from' => 'draft', 'sheet' => $sheet, 'can_edit' => $canEdit,
                  'can_reopen' => (bool)$perms['canAdmin'], 'tax_rate' => acc_tax_rate($db),
+                 'batches' => acc_sheet_batches($db, (int)$sheet['sheet_id']),
                  'opt' => acc_recon_party_opt($db, $side, $pid),
                  'settlement' => acc_default_billing_month($db, $side, $pid),
                  'disc_pct' => ($side === 'ar') ? acc_disc_pct_of(acc_customer_of_name($db, (string)$pid)) : 0,
@@ -2514,7 +2526,8 @@ case 'sheet_append': {
         $nl[] = $l;
     }
     if (!$nl) acc_err('選到的明細已不在可追加的範圍（可能已被其他人加入或改了月份）');
-    $r = acc_sheet_append_confirmed($db, $sid, $nl, $u);
+    $thr = trim((string)($_POST['their_total'] ?? ''));
+    $r = acc_sheet_append_confirmed($db, $sid, $nl, $u, ($thr !== '' && is_numeric($thr)) ? (float)$thr : null);
     if (!$r['success']) acc_err($r['message']);
     acc_out($r);
 }
@@ -2538,6 +2551,16 @@ case 'sheet_vendor_invs': {
     $rows = json_decode((string)($_POST['invs'] ?? ''), true);
     if (!is_array($rows)) acc_err('發票資料格式錯誤');
     $r = acc_sheet_vendor_invs_save($db, (int)($_POST['sheet_id'] ?? 0), $rows);
+    if (!$r['success']) acc_err($r['message']);
+    acc_out($r);
+}
+
+/* 退回某一次對帳（僅會計管理員；只動那一次鎖的明細） */
+case 'batch_reopen': {
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') acc_err('必須用 POST', 405);
+    if (!$perms['canAdmin']) acc_err('僅會計管理員可退回已鎖帳的對帳', 403);
+    if (!acc_csrf_ok($_POST['csrf'] ?? '')) acc_err('CSRF 驗證失敗，請重新整理頁面');
+    $r = acc_batch_reopen($db, (int)($_POST['batch_id'] ?? 0), acc_u8((string)($_POST['reason'] ?? '')), $u);
     if (!$r['success']) acc_err($r['message']);
     acc_out($r);
 }

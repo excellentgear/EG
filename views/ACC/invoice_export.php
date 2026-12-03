@@ -196,7 +196,7 @@ table.a-t tbody tr.voided{color:#b09a86;text-decoration:line-through;}
         <button id="btnCandThis">本月</button>
         <button id="btnCandPrev">上月</button>
         <button id="btnCandLoad" class="btn-warm"><i class="fa fa-refresh"></i> 重新計算</button>
-        <label style="margin-left:8px;"><input type="checkbox" id="candOnlyOk" checked> 只顯示可開立的</label>
+        <label style="margin-left:8px;"><input type="checkbox" id="candOnlyOk"> 只顯示可開立的</label>
         <label><input type="checkbox" id="candSplit"> 每張出貨單各開一張發票</label>
       </div>
       <div class="a-bar" id="candFilterBar">
@@ -722,6 +722,15 @@ $('#btnCandFilterClear').on('click',function(){
   refreshCandKwList(); renderCand();
 });
 
+function readyMissing(g){
+  var m=[];
+  if(g.inv_ready==='no_lock') return '對帳單尚未確認鎖帳，請先到對帳作業鎖帳';
+  if(!g.in_master) return '客戶主檔找不到此對象，請先建立或對應客戶主檔';
+  if(!g.tax_id) m.push('統一編號');
+  else if(g.inv_ready==='bad_tax') m.push('統一編號有誤（'+g.tax_id+'）');
+  if(!g.customer_full) m.push('發票抬頭全名');
+  return m.length ? '缺少：'+m.join('、')+'（到「去補客戶發票資料」補齊）' : '';
+}
 function renderCand(){
   var base = $('#candOnlyOk').is(':checked') ? cand.filter(function(g){ return g.can_issue; }) : cand;
   var list = base.filter(candMatch);
@@ -744,7 +753,8 @@ function renderCand(){
       +'<td class="l">'+esc(g.customer)+($('#candBm').val()?'':' <span class="pill" title="帳款月份">'+esc(g.billing_month)+'</span>')+(g.batch_cnt?' <span class="pill" style="background:#C77C1A;color:#fff;" title="同月分次鎖帳，每次鎖帳一列，可勾選多列一起開立">第'+g.batch_seq+'次鎖帳</span>':'')+(g.in_master?'':' <span class="pill s-bad_tax">未對應主檔</span>')+'</td>'
       +'<td>'+esc(g.tax_id||'—')+'</td>'
       +'<td class="l">'+esc(g.customer_full||'—')+'</td>'
-      +'<td><span class="pill s-'+g.inv_ready+'">'+esc(READY_LABEL[g.inv_ready]||g.inv_ready)+'</span></td>'
+      +'<td><span class="pill s-'+g.inv_ready+'">'+esc(READY_LABEL[g.inv_ready]||g.inv_ready)+'</span>'
+        +(g.inv_ready==='ok'?'':'<div style="font-size:11px;color:#DD5138;line-height:1.4;">'+esc(readyMissing(g))+'</div>')+'</td>'
       +'<td class="r">'+nf(g.item_cnt)+'</td>'
       +'<td class="r"><b>'+nf(g.net_amt)+'</b></td>'
       +'<td class="r">'+nf(g.tax_amt)+'</td>'
@@ -1202,6 +1212,8 @@ function renderInv(){
           ? '<button class="btn-mini iv-vch" data-bm="'+esc(v.billing_month)+'" data-c="'+esc(v.customer_name)+'" title="到傳票管理，帶入這家客戶與帳款月份">開傳票</button> ' : ''))
         +(CAN_EDIT && !isVoid && Number(v.man_cnt)>0 && !(Number(v.vch_id)>0)
           ? '<button class="btn-mini iv-manvch" data-id="'+id+'" style="background:#F6D0C4;border-color:#DD5138;color:#8a2b17;" title="無單據發票：還沒有傳票，請補開">補傳票</button> ' : '')
+        +(CAN_EDIT && v.status==='issued' && !isAllow && !(Number(v.vch_id)>0)
+          ? '<button class="btn-mini iv-chno" data-id="'+id+'" data-no="'+esc(v.invoice_no||'')+'" title="發票號碼填錯時直接更正（尚未開傳票才可改，不必作廢）">改號碼</button> ' : '')
         +(CAN_EDIT && !isVoid
           ? '<button class="btn-mini iv-void" data-id="'+id+'">作廢</button>' : '')+'</td>'
       +'</tr>';
@@ -1482,6 +1494,22 @@ $(document).on('blur','.no-in', function(){
   },'json').fail(function(){ toast('查詢發票日期失敗', true); });
 });
 
+$(document).on('click','.iv-chno',function(){
+  var id=$(this).data('id'), old=String($(this).data('no')||'');
+  var no=prompt('更正發票號碼（英文2碼＋數字8碼）\n原號碼：'+old, old);
+  if(no===null) return;
+  no=$.trim(no).toUpperCase();
+  if(!validInvNo(no)){ toast('發票號碼格式不正確：須為英文 2 碼＋數字 8 碼（例 AB12345678）', true); return; }
+  if(no===old){ toast('號碼與原本相同', true); return; }
+  if(!confirm('將發票號碼 '+old+' 更正為 '+no+'？')) return;
+  $.post(API+'?action=inv_change_no',{csrf:CSRF, invoice_id:id, invoice_no:no},function(r){
+    if(!r.ok){ toast(esc(r.error||'更正失敗'), true); return; }
+    FILL_OK_ID=+id; toast(esc(r.message)); loadInv();
+  },'json').fail(function(x){
+    var m='更正失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){}
+    toast(esc(m), true);
+  });
+});
 $(document).on('click','.iv-vch-open',function(){
   window.open('voucher.php?vch='+encodeURIComponent($(this).data('vch')),'_blank');
 });

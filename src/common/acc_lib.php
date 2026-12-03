@@ -4016,6 +4016,37 @@ function acc_invoice_backfill(PDO $db, array $pairs, string $userId): array
                 . ($noVch ? '。提醒：無單據發票 ' . implode('、', $noVch) . ' 還沒有傳票，請到發票管理按紅色「補傳票」' : '')];
 }
 
+/** 已開立但尚未開傳票的發票：更正發票號碼（不必作廢重開） */
+function acc_invoice_change_no(PDO $db, int $invoiceId, string $newNo, string $userId): array
+{
+    $no = strtoupper(trim($newNo));
+    if (!preg_match('/^[A-Z]{2}\d{8}$/', $no)) return ['success' => false, 'message' => '發票號碼格式不正確（應為 2 個英文字母＋8 位數字）'];
+    $st = $db->prepare("SELECT invoice_no, status, doc_type FROM acc_invoice WHERE invoice_id=?");
+    $st->execute([$invoiceId]);
+    $iv = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$iv) return ['success' => false, 'message' => '找不到發票'];
+    if ($iv['status'] !== 'issued' || $iv['doc_type'] === 'ALLOWANCE') return ['success' => false, 'message' => '只有已開立的發票可更正號碼'];
+    if ($iv['invoice_no'] === $no) return ['success' => false, 'message' => '號碼與原本相同'];
+    $v = $db->prepare("SELECT 1 FROM acc_invoice_item xi
+                         JOIN acc_voucher_item vi ON vi.src_type = xi.src_type AND vi.src_id = xi.src_id
+                         JOIN acc_voucher av ON av.voucher_id = vi.voucher_id AND av.status <> 'void'
+                        WHERE xi.invoice_id = ?
+                       UNION
+                       SELECT 1 FROM acc_invoice_item pi
+                         JOIN acc_voucher av2 ON av2.voucher_id = pi.src_id AND av2.status <> 'void'
+                        WHERE pi.invoice_id = ? AND pi.src_type = 'PRE' LIMIT 1");
+    $v->execute([$invoiceId, $invoiceId]);
+    if ($v->fetchColumn()) return ['success' => false, 'message' => '此發票已開傳票，不可更改號碼（請先作廢傳票）'];
+    try {
+        $db->prepare("UPDATE acc_invoice SET invoice_no=?, Modified_By=?, Modified_At=NOW() WHERE invoice_id=? AND status='issued'")
+           ->execute([$no, $userId, $invoiceId]);
+    } catch (PDOException $e) {
+        return ['success' => false, 'message' => "發票號碼 {$no} 已存在於系統"];
+    }
+    return ['success' => true, 'old_no' => (string)$iv['invoice_no'], 'new_no' => $no,
+            'message' => "已將發票號碼 {$iv['invoice_no']} 更正為 {$no}"];
+}
+
 /** 作廢發票（憑證會釋放回待開立清單；已沖帳者不可作廢） */
 function acc_invoice_void(PDO $db, int $invoiceId, string $reason, string $userId): array
 {
