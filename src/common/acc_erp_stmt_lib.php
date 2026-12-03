@@ -748,6 +748,64 @@ function acc_erp_stmt_create_missing(PDO $db, array $stash, string $userName, ?a
     return ['created' => $created, 'skipped' => $skip];
 }
 
+/**
+ * ERP 對帳單「ERP沒有」的網頁明細（出貨 IS／退貨 IR）→ 依勾選刪除。
+ * 對應以伺服器暫存的比對結果為準（$onlyIdx＝entries 索引），只收 status=site_only 且已對到網頁列者。
+ * 已有傳票／已開發票／在對帳底稿內／所屬對帳單已鎖帳的一律略過並回報原因，不強刪。
+ * 出貨走 sq_delete_shipment（連同製令扣帳、追溯分配一併清並取消自動結案）。
+ */
+function acc_erp_stmt_delete_site_only(PDO $db, array $stash, string $userName, array $onlyIdx): array
+{
+    require_once __DIR__ . '/shipping_lib.php';
+    $deleted = 0; $skip = [];
+    $vMap = function_exists('acc_voucher_src_map') ? acc_voucher_src_map($db) : [];
+    $invMap = acc_invoiced_src_map($db);
+    $user = ['id' => $userName, 'name' => $userName];
+    foreach (array_unique(array_map('intval', $onlyIdx)) as $i) {
+        $e = $stash['entries'][$i] ?? null;
+        if (!$e || ($e['status'] ?? '') !== 'site_only') continue;
+        $label = $e['no'] . ' ' . $e['site_part'];
+        $kind = $e['kind'] ?? 'ship';
+        if ($kind === 'return' && !empty($e['ir_id'])) {
+            $id = (int)$e['ir_id'];
+            if (isset($vMap['IR-' . $id])) { $skip[] = $label . '：已有傳票，不可刪除'; continue; }
+            if (acc_sheet_locked_src($db, 'IR', $id)) { $skip[] = $label . '：所屬對帳單已確認鎖帳，不可刪除'; continue; }
+            if (isset($invMap['IR-' . $id])) { $skip[] = $label . '：發票已轉出／開立，不可刪除'; continue; }
+            try {
+                $n = $db->prepare("SELECT COUNT(*) FROM acc_recon_line WHERE src_type='IR' AND src_id=?");
+                $n->execute([$id]);
+                if ((int)$n->fetchColumn() > 0) { $skip[] = $label . '：已在對帳底稿內，請先到「對帳作業」移除該列'; continue; }
+            } catch (Throwable $ex) { }
+            try {
+                $db->beginTransaction();
+                $cur = $db->prepare("SELECT IR_no, Qty, Unit_price FROM ir_track WHERE IR_id=? FOR UPDATE");
+                $cur->execute([$id]);
+                $c = $cur->fetch(PDO::FETCH_ASSOC);
+                if (!$c) { $db->rollBack(); $skip[] = $label . '：退貨明細已不存在'; continue; }
+                foreach (['ir_bom_map', 'return_order_map', 'ir_reship_map'] as $t) {
+                    try { $db->prepare("DELETE FROM $t WHERE IR_id=?")->execute([$id]); } catch (Throwable $ex) { }
+                }
+                $db->prepare("DELETE FROM ir_track WHERE IR_id=?")->execute([$id]);
+                $db->commit();
+                $deleted++;
+            } catch (Throwable $ex) {
+                if ($db->inTransaction()) $db->rollBack();
+                $skip[] = $label . '：刪除失敗（' . $ex->getMessage() . '）';
+            }
+        } elseif ($kind === 'ship' && !empty($e['is_id'])) {
+            $id = (int)$e['is_id'];
+            if (isset($vMap['IS-' . $id])) { $skip[] = $label . '：已有傳票，不可刪除'; continue; }
+            if (acc_sheet_locked_src($db, 'IS', $id)) { $skip[] = $label . '：所屬對帳單已確認鎖帳，不可刪除'; continue; }
+            $r = sq_delete_shipment($db, (string)$e['no'], [$id], $user);
+            if (!empty($r['success'])) $deleted += (int)$r['deleted'];
+            else $skip[] = $label . '：' . $r['message'];
+        } else {
+            $skip[] = $label . '：此類明細（應付）不支援在這裡刪除';
+        }
+    }
+    return ['deleted' => $deleted, 'skipped' => $skip];
+}
+
 /** ERP 有、網頁查無的退貨明細（IR）→ 新增進 ir_track（數量、單價存正數，註記匯入ERP自動新增）。 */
 function acc_erp_stmt_create_missing_returns(PDO $db, array $stash, string $userName, array $onlyIdx): array
 {

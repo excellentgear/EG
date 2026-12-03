@@ -837,7 +837,8 @@ case 'erp_stmt_apply': {
     $newIdx = array_map('intval', $newIdx);
     $tlIds = json_decode($_POST['tl_ids'] ?? '[]', true); if (!is_array($tlIds)) $tlIds = [];
     $puIds = json_decode($_POST['rcpt_ids'] ?? '[]', true); if (!is_array($puIds)) $puIds = [];
-    if (!$ids && !$irIds && !$newIdx && !$tlIds && !$puIds) acc_err('沒有勾選要更新的明細');
+    $delIdx = json_decode($_POST['del_idx'] ?? '[]', true); if (!is_array($delIdx)) $delIdx = [];
+    if (!$ids && !$irIds && !$newIdx && !$tlIds && !$puIds && !$delIdx) acc_err('沒有勾選要更新的明細');
     $uname = (string)($_SESSION['userName'] ?? $uid);
     $r = $ids ? acc_erp_stmt_apply($db, $stash, $ids, $uname) : ['success' => true, 'updated' => 0, 'skipped' => []];
     if (!$r['success']) acc_err($r['message']);
@@ -878,6 +879,14 @@ case 'erp_stmt_apply': {
         $r['updated'] = (int)$r['updated'] + (int)$r2['updated'];
         $r['skipped'] = array_merge($r['skipped'] ?? [], $r2['skipped']);
         $r['message'] = '已更新 ' . $r['updated'] . ' 筆' . ($r['skipped'] ? '，略過 ' . count($r['skipped']) . ' 筆' : '');
+    }
+    $r['deleted'] = 0;
+    if ($delIdx) {   // ERP 沒有的網頁明細：依勾選刪除
+        $r8 = acc_erp_stmt_delete_site_only($db, $stash, $uname, $delIdx);
+        $r['deleted'] = (int)$r8['deleted'];
+        $r['skipped'] = array_merge($r['skipped'] ?? [], $r8['skipped']);
+        $r['message'] = '已更新 ' . (int)($r['updated'] ?? 0) . ' 筆' . ((int)($r['created'] ?? 0) ? '，新增 ' . (int)$r['created'] . ' 筆' : '')
+            . '，刪除 ' . $r['deleted'] . ' 筆' . ($r['skipped'] ? '，略過 ' . count($r['skipped']) . ' 筆' : '');
     }
     acc_out($r);
 }

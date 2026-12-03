@@ -304,6 +304,7 @@ function visible(){
   var f=$('#fStatus').val(), kw=($('#fKw').val()||'').trim().toLowerCase();
   return ENT.map(function(e,i){ e._i=i; return e; }).filter(function(e){
     var st=e.lock?'locked':e.status;
+    if(e._gone) return false;
     if(f==='return'){ if(e.kind!=='return') return false; }
     else if(f==='ap'){ if(e.kind!=='tlog' && e.kind!=='purc') return false; }
     else if(f==='ar'){ if(e.kind==='tlog' || e.kind==='purc') return false; }
@@ -316,6 +317,7 @@ function visible(){
 function canPick(e){
   if((e.kind==='ship'||e.kind==='purc'||e.kind==='tlog') && e.status==='erp_only' && e.erp_qty>0) return true;   // 網頁查無：勾選後自動新增出貨明細／補登進貨單
   if(e.kind==='return' && e.status==='erp_only' && e.erp_qty) return true;   // 網頁查無的退貨：勾選後自動新增退貨明細
+  if(e.status==='site_only') return (e.kind==='ship'&&!!e.is_id) || (e.kind==='return'&&!!e.ir_id);   // ERP 沒有：勾選後可刪除網頁這筆
   if(e.lock || !(e.status==='price'||e.status==='qty')) return false;
   if(e.kind==='return') return !!e.ir_id;
   if(e.kind==='tlog') return !!e.tl_id;
@@ -330,7 +332,7 @@ function render(){
     var diff=(e.erp_amount!=null && e.site_qty!=null)? (e.erp_amount - e.site_qty*e.site_price) : null;
     var qchg=(e.erp_qty!=null && e.site_qty!=null && Math.abs(e.erp_qty)!==Math.abs(e.site_qty));
     var pchg=(e.erp_price!=null && e.site_price!=null && Math.abs(e.erp_price-e.site_price)>0.00005);
-    var note=e.lock?esc(e.lock):(st==='erp_only'?'網頁沒有這張出貨單／料號，可勾選後按「以 ERP 為準更新」自動新增':(st==='site_only'?'ERP 對帳單沒有這筆':(st==='qty'?'數量不同，請確認':'')));
+    var note=e.lock?esc(e.lock):(st==='erp_only'?'網頁沒有這張出貨單／料號，可勾選後按「以 ERP 為準更新」自動新增':(st==='site_only'?'ERP 對帳單沒有這筆；勾選後按「以 ERP 為準更新」會刪除網頁這筆（已有傳票／發票／對帳底稿者略過）':(st==='qty'?'數量不同，請確認':'')));
     if(e.kind==='adj'){
       note='<label style="cursor:pointer;font-weight:600;"><input type="checkbox" class="adjEx"'+(KEEP[e.erp_row]?'':' checked')+' data-row="'+e.erp_row+'"> 排除（不計入核對合計）</label>'
         +'<br><span style="font-weight:400;">人工加項：給客戶對帳用，網頁出貨單沒有這筆；折扣會在開立發票時依客戶設定自動建立，勾排除才不會因此差額鎖不了帳</span>';
@@ -342,7 +344,7 @@ function render(){
       note=(st==='erp_only'?'網頁沒有這張進貨單，勾選後按「以 ERP 為準更新」會補登成「無申請單據」的進貨單':(st==='site_only'?'網頁有、ERP 對帳單沒有':(st==='same'?'':(st==='qty'?'數量不同，請到申請採購頁修改進貨':'採購進貨單：勾選後可「以 ERP 為準更新」單價'))));
     }
     if(e.kind==='return'){
-      note='退貨單：數量為負、單價為正，金額＝數量×單價（負數）'+(st==='erp_only'?'（網頁查無這筆退貨，可勾選後按「以 ERP 為準更新」自動新增）':(st==='site_only'?'（網頁有、ERP 對帳單沒有）':(st==='same'?'':'（勾選後可「以 ERP 為準更新」）')));
+      note='退貨單：數量為負、單價為正，金額＝數量×單價（負數）'+(st==='erp_only'?'（網頁查無這筆退貨，可勾選後按「以 ERP 為準更新」自動新增）':(st==='site_only'?'（網頁有、ERP 對帳單沒有；勾選後按「以 ERP 為準更新」會刪除網頁這筆）':(st==='same'?'':'（勾選後可「以 ERP 為準更新」）')));
     }
     h+='<tr data-i="'+e._i+'" class="'+(SEL[e._i]?'on':'')+'">'
       +'<td>'+(canPick(e)?'<input type="checkbox" class="ck"'+(SEL[e._i]?' checked':'')+'>':'')+'</td>'
@@ -435,16 +437,18 @@ $('#btnSelPrice').on('click',function(){
 $('#btnSelNone').on('click',function(){ SEL={}; $('#ckAll').prop('checked',false); render(); });
 $('#btnApply').on('click',function(){
   var newIdx=SELIDX('erp_only');
-  var idx=Object.keys(SEL).map(Number).filter(function(i){ return ENT[i].status!=='erp_only'; });
+  var delIdx=Object.keys(SEL).map(Number).filter(function(i){ return ENT[i].status==='site_only'; });
+  var idx=Object.keys(SEL).map(Number).filter(function(i){ return ENT[i].status!=='erp_only' && ENT[i].status!=='site_only'; });
   var ids=idx.filter(function(i){ return ENT[i].kind==='ship'; }).map(function(i){ return ENT[i].is_id; });
   var irIds=idx.filter(function(i){ return ENT[i].kind==='return'; }).map(function(i){ return ENT[i].ir_id; });
   var tlIds=idx.filter(function(i){ return ENT[i].kind==='tlog'; }).map(function(i){ return ENT[i].tl_id; });
   var puIds=idx.filter(function(i){ return ENT[i].kind==='purc'; }).map(function(i){ return ENT[i].rcpt_id; });
   var nPur=newIdx.filter(function(i){ return ENT[i].kind==='purc'; }).length;
   var nRet=newIdx.filter(function(i){ return ENT[i].kind==='return'; }).length;
-  if(!ids.length && !irIds.length && !newIdx.length && !tlIds.length && !puIds.length) return;
+  if(!ids.length && !irIds.length && !newIdx.length && !tlIds.length && !puIds.length && !delIdx.length) return;
   var q=idx.filter(function(i){ return ENT[i].status==='qty'; }).length;
-  if(!confirm((ids.length||irIds.length?'以 ERP 為準更新 '+ids.length+' 筆出貨明細'+(irIds.length?'、'+irIds.length+' 筆退貨明細':'')+'\n':'')
+  if(!confirm((delIdx.length?'⚠ 刪除 '+delIdx.length+' 筆「ERP 沒有」的網頁明細（出貨／退貨，數量回到原訂單，無法復原）\n':'')
+    +(ids.length||irIds.length?'以 ERP 為準更新 '+ids.length+' 筆出貨明細'+(irIds.length?'、'+irIds.length+' 筆退貨明細':'')+'\n':'')
     +(tlIds.length?'更新 '+tlIds.length+' 筆製程移轉憑單（應付）\n':'')
     +(puIds.length?'更新 '+puIds.length+' 筆採購進貨單單價（應付）\n':'')
     +(newIdx.length-nPur-nRet>0?'依 ERP 新增 '+(newIdx.length-nPur-nRet)+' 筆網頁查無的出貨明細（料號對不到主檔者以品名建立，備註註記「匯入ERP自動新增」）\n':'')
@@ -455,7 +459,7 @@ $('#btnApply').on('click',function(){
   var $b=$(this).prop('disabled',true);
   var nTl=newIdx.filter(function(i){ return ENT[i].kind==='tlog'; });
   var doApply=function(picks){
-  $.post(API+'?action=erp_stmt_apply',{csrf:CSRF,token:TOKEN,tl_pick:JSON.stringify(picks||{}),is_ids:JSON.stringify(ids),ir_ids:JSON.stringify(irIds),tl_ids:JSON.stringify(tlIds),rcpt_ids:JSON.stringify(puIds),new_idx:JSON.stringify(newIdx)},function(r){
+  $.post(API+'?action=erp_stmt_apply',{csrf:CSRF,token:TOKEN,tl_pick:JSON.stringify(picks||{}),is_ids:JSON.stringify(ids),ir_ids:JSON.stringify(irIds),tl_ids:JSON.stringify(tlIds),rcpt_ids:JSON.stringify(puIds),new_idx:JSON.stringify(newIdx),del_idx:JSON.stringify(delIdx)},function(r){
     $b.prop('disabled',false);
     if(!r.ok){ toast(esc(r.error||'更新失敗'), true); return; }
     toast('<b>'+esc(r.message)+'</b>'+((r.skipped&&r.skipped.length)?'<br>'+r.skipped.map(esc).join('<br>'):''), !!(r.skipped&&r.skipped.length&&!r.updated));
@@ -464,6 +468,15 @@ $('#btnApply').on('click',function(){
       var e=ENT[i], sk=(r.skipped||[]).some(function(s){ return s.indexOf(e.no+' '+e.erp_spec)===0; });
       if(!sk){ e.status='same'; e.site_qty=e.erp_qty; e.site_price=e.erp_price; e.site_part=e.erp_spec; }
     });
+    // 已刪除的列：從畫面移除（被略過的保留）
+    var gone={};
+    delIdx.forEach(function(i){
+      var e=ENT[i], sk=(r.skipped||[]).some(function(s){ return s.indexOf(e.no+' '+e.site_part)===0; });
+      if(!sk) gone[i]=1;
+    });
+    if(Object.keys(gone).length){
+      ENT.forEach(function(e,i){ if(gone[i]) e._gone=true; });
+    }
     // 已更新的列改成一致
     idx.forEach(function(i){
       var e=ENT[i]; if(e.status==='price'||e.status==='qty'){
