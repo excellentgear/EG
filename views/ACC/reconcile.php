@@ -550,6 +550,7 @@ table.ot tr.lock{color:#a08a6a;}
 
 <!-- 底部動作條 -->
 <div class="dock" id="dock">
+  <span id="dkParty" style="font-size:19px;font-weight:bold;background:rgba(255,255,255,.18);padding:2px 10px;border-radius:4px;"></span>
   <span>已對到 <b id="dkChecked">0</b> / <span id="dkLines">0</span> 列</span>
   <span>我方 <span id="dkOur">0</span></span>
   <span title="只計已勾選（已對到）的列" style="font-size:19px;font-weight:bold;">已勾選：未稅 <b id="dkSelNet" style="font-size:26px;">0</b>　稅金 <b id="dkSelTax" style="font-size:26px;">0</b>　含稅 <b id="dkSelTotal" style="font-size:26px;">0</b></span>
@@ -1527,6 +1528,7 @@ function updateStat(){
   $('#dkDiff').html(diff===null?'' : (Math.abs(diff)<0.01
       ? '<b style="color:#CFE8A8;">✓ 與對方紙本相符</b>'
       : '差額 <b style="color:#FFD9CF;">'+nf(diff)+'</b>'));
+  $('#dkParty').text((SIDE==='ap'?'廠商：':'客戶：')+(sheet.party_name||'')+(sheet.billing_month?'　'+sheet.billing_month:''));
   $('#dock').css('display','flex');
 
   var locked=(sheet.status==='confirmed');
