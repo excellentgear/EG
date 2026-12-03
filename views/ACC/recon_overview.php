@@ -445,7 +445,7 @@ function load(){
   $('#tbody').html('<tr><td colspan="11" style="padding:22px;color:#8a6d45;">查詢中…</td></tr>');
   $.post(API+'?action=sheet_list', filters(), function(r){
     if(!r.ok){ toast(esc(r.error||'查詢失敗'), true); return; }
-    rows=r.rows||[]; total=r.total||0;
+    rows=splitByInvMonth(r.rows||[]); total=r.total||0;
     var s=r.summary||{};
     $('#stCount').text(nf(s.count));
     $('#stConfirmed').text(nf(s.confirmed));
@@ -457,6 +457,37 @@ function load(){
   },'json').fail(function(){ toast('查詢失敗，請稍後再試', true); });
 }
 
+/* 一份底稿的發票若落在不同月份（以發票日期認定），前端分開列成多列，各列只算自己那幾張發票 */
+function splitByInvMonth(src){
+  var out=[];
+  src.forEach(function(r){
+    var docs=r.docs||[], bms={};
+    docs.forEach(function(d){ if(d.bm) bms[d.bm]=1; });
+    var keys=Object.keys(bms).sort();
+    if(r.side!=='ar' || keys.length<2){ out.push(r); return; }
+    keys.forEach(function(bm,i){
+      var c=$.extend({},r), ds=docs.filter(function(d){ return d.bm===bm; });
+      c.docs=ds; c.split=true; c.sheet_bm=r.billing_month; c.billing_month=bm;
+      c.inv_amount=ds.reduce(function(a,d){ return a+(+d.amount||0); },0);
+      c.vchs=[]; c.rc_methods=[]; c.rc_date=null; c.in_date=null; c.in_due=null; c.in_state='none'; c.due_date=null; c.due_unpaid=false;
+      var rc=rcptList(c); rc.forEach(function(x){ if(!c.rc_date||x.date>c.rc_date) c.rc_date=x.date; });
+      if(rc.length) c.rc_methods=[{method:'收款',n:rc.length,amount:rc.reduce(function(a,x){return a+x.amount;},0)}];
+      var paidAll=ds.length>0, any=false;
+      ds.forEach(function(d){
+        if(d.type!=='INVOICE'||d.status==='draft') return;
+        var pd=(d.rcpts||[]).reduce(function(a,x){return a+x.amount;},0);
+        if(pd>0.5) any=true;
+        if(d.amount-pd>0.5){ paidAll=false; if(d.due&&(!c.due_date||d.due<c.due_date)) c.due_date=d.due; }
+      });
+      c.in_date=c.rc_date; c.in_due=c.due_date;
+      c.in_state=paidAll&&any?'done':(any?'part':'wait');
+      c.due_unpaid=!!(c.due_date && c.due_date<=new Date().toISOString().substr(0,10));
+      // 狀態欄的鎖帳／確認資訊屬於整份底稿，只在第一列保留操作，其餘列的開啟仍連回同一份底稿
+      out.push(c);
+    });
+  });
+  return out;
+}
 function dnf(n){ return nf(n); }
 function invLine(d){
   var al=(d.type==='ALLOWANCE'), IV={draft:'草稿',exported:'已轉出',issued:''};
@@ -536,18 +567,18 @@ function render(){
   rows.forEach(function(r,idx){
     var link='reconcile.php?side='+encodeURIComponent(r.side)
            + '&party_id='+encodeURIComponent(r.party_id)
-           + '&bm='+encodeURIComponent(r.billing_month);
+           + '&bm='+encodeURIComponent(r.sheet_bm||r.billing_month);
     var stmtPage=(r.side==='ap')?'ap_statement.php':'ar_statement.php';
-    var stmtLink=stmtPage+'?kw='+encodeURIComponent(r.party_id||r.party_name)+'&bm='+encodeURIComponent(r.billing_month);
+    var stmtLink=stmtPage+'?kw='+encodeURIComponent(r.party_id||r.party_name)+'&bm='+encodeURIComponent(r.sheet_bm||r.billing_month);
     var sideTxt=(r.side==='ap')?'應付':'應收';
     var ops='<a class="btn-mini go" href="'+link+'"><i class="fa fa-folder-open-o"></i> 開啟</a> '
           + '<a class="btn-mini pill sd-'+esc(r.side)+'" style="border:0;" href="'+stmtLink+'" target="_blank" rel="noopener" title="新分頁開啟此對象的'
           + sideTxt+'對帳單"><i class="fa fa-external-link"></i> '+sideTxt+'</a> '
           + (r.status==='none' ? '' : '<button class="btn-mini btn-csv" data-side="'+esc(r.side)+'" data-pid="'+esc(r.party_id)
-          + '" data-bm="'+esc(r.billing_month)+'"><i class="fa fa-file-text-o"></i> 底稿</button>');
+          + '" data-bm="'+esc(r.sheet_bm||r.billing_month)+'"><i class="fa fa-file-text-o"></i> 底稿</button>');
     if(P.canAdmin && r.status==='confirmed'){
       ops += ' <button class="btn-mini btn-reopen" data-id="'+r.sheet_id+'" data-name="'
-           + esc(r.party_name)+'" data-bm="'+esc(r.billing_month)+'">'
+           + esc(r.party_name)+'" data-bm="'+esc(r.sheet_bm||r.billing_month)+'">'
            + '<i class="fa fa-undo"></i> 退回</button>';
     }
 
@@ -565,7 +596,7 @@ function render(){
       +'<td><span class="pill sd-'+esc(r.side)+'">'+esc(SIDE_LABEL[r.side]||r.side)+'</span></td>'
       +'<td class="l"><b>'+esc(r.party_disp||r.party_name)+'</b>'
         +(r.party_id&&r.party_id!==r.party_name?' <span style="color:#a08a6a;font-size:11px;">'+esc(r.party_id)+'</span>':'')+'</td>'
-      +'<td>'+esc(r.billing_month)+'</td>'
+      +'<td>'+esc(r.billing_month)+(r.split?'<div style="font-size:11px;color:#a08a6a;" title="此底稿的發票分屬不同月份，已分列顯示">底稿 '+esc(r.sheet_bm)+'</div>':'')+'</td>'
       +'<td><span class="pill st-'+esc(r.status)+'">'+esc(ST_LABEL[r.status]||r.status)+lockN+'</span></td>'
       +'<td class="l">'+cellInv(r,idx)+'</td>'
       +'<td class="l">'+cellRcpt(r,idx)+'</td>'
