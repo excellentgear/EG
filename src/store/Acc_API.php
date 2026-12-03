@@ -336,6 +336,7 @@ case 'ar_detail_export': {
 case 'inv_candidates': {
     $s  = $_POST ?: $_GET;
     $bm = trim((string)($s['bm'] ?? ''));
+    if ($bm === '' && trim((string)($s['doc_no'] ?? '')) === '') acc_out(acc_invoice_candidates_all($db));   // 不指定月份＝所有未開立
     if (!preg_match('/^\d{4}-\d{2}$/', $bm)) acc_err('請指定帳款月份');
     acc_out(acc_invoice_candidates($db, $bm, ['doc_no' => acc_u8(trim((string)($s['doc_no'] ?? '')))]));
 }
@@ -366,6 +367,9 @@ case 'inv_list': {
         'doc_type' => trim((string)($s['doc_type'] ?? 'all')),
         'kw'       => acc_u8(trim((string)($s['kw'] ?? ''))),
         'only_open' => !empty($s['only_open']),
+        'amt_type' => trim((string)($s['amt_type'] ?? 'net')),
+        'amt_min'  => trim((string)($s['amt_min'] ?? '')),
+        'amt_max'  => trim((string)($s['amt_max'] ?? '')),
         'page'     => max(1, (int)($s['page'] ?? 1)),
         'per_page' => (int)($s['per_page'] ?? 20),
     ]));
@@ -849,6 +853,11 @@ case 'erp_stmt_apply': {
         $r['created'] = (int)$r['created'] + (int)$r6['created'];
         $r['skipped'] = array_merge($r['skipped'] ?? [], $r6['skipped']);
     }
+    if ($newIdx) {   // 網頁查無的退貨（IR）：新增進退貨單
+        $r7 = acc_erp_stmt_create_missing_returns($db, $stash, $uname, $newIdx);
+        $r['created'] = (int)$r['created'] + (int)$r7['created'];
+        $r['skipped'] = array_merge($r['skipped'] ?? [], $r7['skipped']);
+    }
     if ($tlIds || $puIds || $newIdx) {
         $r['message'] = '已更新 ' . (int)$r['updated'] . ' 筆，新增 ' . (int)$r['created'] . ' 筆' . ($r['skipped'] ? '，略過 ' . count($r['skipped']) . ' 筆' : '');
     }
@@ -872,7 +881,7 @@ case 'erp_batch_upload': {
     if (!$fs || !is_array($fs['name'])) acc_err('請選擇要上傳的 ERP 對帳單檔案');
     if (count($fs['name']) > 20) acc_err('單次請求最多 20 個檔案（PHP max_file_uploads）');
     $rate = acc_tax_rate($db);
-    $rows = [];
+    $rows = []; $dcMap = [];
     foreach ($fs['name'] as $i => $nm) {
         $fname = acc_u8((string)$nm);
         $row = ['file_name' => $fname, 'ok' => false];
@@ -893,6 +902,8 @@ case 'erp_batch_upload': {
                     'customer_name' => $parsed['customer_name'], 'range' => $parsed['range'], 'line_cnt' => count($parsed['lines']),
                     'net' => $sumAmt, 'tax' => $tax, 'total' => $sumAmt + $tax, 'declared_total' => $parsed['total_declared'],
                     'summary' => $m['summary']];
+            $dcMap[$token] = 0;
+            foreach ($m['entries'] as $ee) if (in_array($ee['status'] ?? '', ['price', 'qty', 'erp_only'], true) && empty($ee['lock'])) $dcMap[$token]++;
             // 已經鎖帳＋發票＋傳票都辦完的客戶不必再列（只要還有一項沒辦就列出，可繼續批次處理）
             $stashX = ['entries' => $m['entries'], 'token' => $token,
                 'their_total' => ($parsed['total_declared'] !== null) ? (float)$parsed['total_declared'] : $sumAmt];
@@ -926,7 +937,9 @@ case 'erp_batch_upload': {
             }
             if (!empty($tg['success'])) {
                 $stx = acc_erp_batch_status($db, $tg['party_id'], $tg['bm']);
-                if ($stx['sheet_status'] === 'confirmed' && $stx['invoices'] && $stx['vouchers']) {
+                // 「辦完了」以這份對帳單自己的明細判定（同客戶同月另一份辦完了，這份不能跟著被藏起來）
+                $stf = acc_erp_batch_status($db, $tg['party_id'], $tg['bm'], 'ar', acc_erp_batch_file_keys($db, $stashX, 'ar'));
+                if ($stx['sheet_status'] === 'confirmed' && $stf['invoices'] && $stf['vouchers']) {
                     if (empty($tgAp['success'])) @unlink(acc_erp_stash_dir() . DIRECTORY_SEPARATOR . $token . '.json');
                     $row = ['file_name' => $fname, 'ok' => true, 'done' => true, 'customer_name' => $tg['party_id'], 'bm' => $tg['bm']];
                 } else {
@@ -945,6 +958,8 @@ case 'erp_batch_upload': {
         } catch (Throwable $e) { $row['error'] = $e->getMessage(); }
         $rows[] = $row;
     }
+    foreach ($rows as &$rw) if (!empty($rw['token'])) $rw['diff_cnt'] = (int)($dcMap[$rw['token']] ?? 0);
+    unset($rw);
     acc_out(['rows' => $rows, 'tax_rate' => $rate]);
 }
 
@@ -956,9 +971,18 @@ case 'erp_batch_prepare': {
     if (!acc_csrf_ok($_POST['csrf'] ?? '')) acc_err('CSRF 驗證失敗，請重新整理頁面');
     $stash = acc_erp_stash_get((string)($_POST['token'] ?? ''), $uid);
     if (!$stash) acc_err('比對結果已逾時，請重新上傳檔案');
-    $r = acc_erp_batch_prepare($db, $stash, $u, (string)($_SESSION['userName'] ?? $uid), $bSide);
+    $r = acc_erp_batch_prepare($db, $stash, $u, (string)($_SESSION['userName'] ?? $uid), $bSide, ($_POST['nosync'] ?? '') !== '1');
     if (empty($r['success'])) acc_err($r['message']);
     acc_out($r);
+}
+
+case 'erp_batch_diffs': {   // 批次：某一份對帳單與網頁的差異明細（供勾選後呼叫 erp_stmt_apply 以 ERP 為準更新）
+    require_once $document_root . '/EGsystem/src/common/acc_erp_batch_lib.php';
+    $stash = acc_erp_stash_get((string)($_POST['token'] ?? ''), $uid);
+    if (!$stash) acc_err('比對結果已逾時，請重新上傳檔案');
+    $ents = [];
+    foreach ($stash['entries'] as $i => $e) { $e['_i'] = $i; $ents[] = $e; }
+    acc_out(['entries' => $ents, 'file_name' => $stash['file_name'] ?? '']);
 }
 
 case 'erp_batch_status': {
@@ -970,7 +994,9 @@ case 'erp_batch_status': {
         $party = acc_u8(trim((string)($p['party_id'] ?? ''))); $bm = trim((string)($p['bm'] ?? ''));
         if ($party === '' || !preg_match('/^\d{4}-\d{2}$/', $bm)) continue;
         $sd = (($p['side'] ?? 'ar') === 'ap') ? 'ap' : 'ar';
-        $out[] = ['party_id' => $party, 'bm' => $bm, 'side' => $sd, 'status' => acc_erp_batch_status($db, $party, $bm, $sd)];
+        $fk = null;   // 帶 token＝只看這份對帳單的發票／傳票（同客戶同月多份對帳單分開開時用）
+        if (!empty($p['token']) && ($stx = acc_erp_stash_get((string)$p['token'], $uid))) $fk = acc_erp_batch_file_keys($db, $stx, $sd);
+        $out[] = ['party_id' => $party, 'bm' => $bm, 'side' => $sd, 'token' => (string)($p['token'] ?? ''), 'status' => acc_erp_batch_status($db, $party, $bm, $sd, $fk)];
     }
     acc_out(['rows' => $out]);
 }
@@ -982,6 +1008,12 @@ case 'erp_batch_lock': case 'erp_batch_invoice': case 'erp_batch_voucher': {
     $party = acc_u8(trim((string)($_POST['party_id'] ?? ''))); $bm = trim((string)($_POST['bm'] ?? ''));
     if ($party === '' || !preg_match('/^\d{4}-\d{2}$/', $bm)) acc_err('缺少客戶或帳款月份');
     $bSide = (($_POST['side'] ?? 'ar') === 'ap') ? 'ap' : 'ar';
+    $fKeys = null;   // 帶 token＝只處理這份對帳單的明細（同客戶同月多份對帳單各自開發票／傳票）
+    if ($action !== 'erp_batch_lock' && !empty($_POST['token'])) {
+        $stx = acc_erp_stash_get((string)$_POST['token'], $uid);
+        if (!$stx) acc_err('比對結果已逾時，請重新上傳檔案');
+        $fKeys = acc_erp_batch_file_keys($db, $stx, $bSide);
+    }
     if ($action === 'erp_batch_lock') {
         acc_recon_guard($perms, $bSide === 'ap' ? 'TLOG' : 'IS');
         $r = acc_erp_batch_lock($db, $party, $bm, $u, $bSide);
@@ -989,12 +1021,12 @@ case 'erp_batch_lock': case 'erp_batch_invoice': case 'erp_batch_voucher': {
         if (!$perms['canEdit']) acc_err('無會計登錄權限', 403);
         if ($action === 'erp_batch_invoice') {
             if ($bSide === 'ap') { acc_recon_guard($perms, 'TLOG'); $r = acc_erp_batch_vendor_inv($db, $party, $bm, trim((string)($_POST['date'] ?? '')), (string)($_POST['invoice_no'] ?? '')); }
-            else $r = acc_erp_batch_invoice($db, $party, $bm, trim((string)($_POST['date'] ?? '')), (string)$uid, (string)($_POST['invoice_no'] ?? ''));
+            else $r = acc_erp_batch_invoice($db, $party, $bm, trim((string)($_POST['date'] ?? '')), (string)$uid, (string)($_POST['invoice_no'] ?? ''), $fKeys);
         }
-        else $r = acc_erp_batch_voucher($db, $party, $bm, trim((string)($_POST['date'] ?? '')), acc_u8((string)($_POST['voucher_no'] ?? '')), (string)($_SESSION['userName'] ?? $uid), $bSide);
+        else $r = acc_erp_batch_voucher($db, $party, $bm, trim((string)($_POST['date'] ?? '')), acc_u8((string)($_POST['voucher_no'] ?? '')), (string)($_SESSION['userName'] ?? $uid), $bSide, $fKeys);
     }
     if (empty($r['success'])) acc_err($r['message'] ?? '失敗');
-    $r['status'] = acc_erp_batch_status($db, $party, $bm, $bSide);
+    $r['status'] = acc_erp_batch_status($db, $party, $bm, $bSide, $fKeys);
     acc_out($r);
 }
 
@@ -1043,6 +1075,70 @@ case 'vch_parties': {
         unset($po);
     } catch (Throwable $e) {}
     acc_out(['parties' => $out]);
+}
+
+case 'vch_pending': {
+    // 待開傳票清單：只列「已確認鎖帳」的對帳單（對象×帳款月份）裡還有未被傳票佔用明細者。
+    // 帳款月份可不限（全部）／今年／單月，伺服端分頁（每頁 10 筆）
+    require_once $document_root . '/EGsystem/src/common/acc_voucher_lib.php';
+    $s = $_POST ?: $_GET;
+    $side = (($s['side'] ?? 'ar') === 'ap') ? 'ap' : 'ar';
+    $f = trim((string)($s['bm_from'] ?? '')); $t = trim((string)($s['bm_to'] ?? ''));
+    foreach ([$f, $t] as $v) if ($v !== '' && !preg_match('/^\d{4}-\d{2}$/', $v)) acc_err('帳款月份格式錯誤');
+    $kw = acc_u8(trim((string)($s['kw'] ?? '')));
+    $page = max(1, (int)($s['page'] ?? 1));
+    $per = 10;
+    $cq = $db->prepare("SELECT party_id, billing_month FROM acc_recon_sheet WHERE side=? AND status='confirmed'"
+        . ($f !== '' ? " AND billing_month>=?" : "") . ($t !== '' ? " AND billing_month<=?" : ""));
+    $cq->execute(array_values(array_filter([$side, $f ?: null, $t ?: null], fn($x) => $x !== null)));
+    $conf = []; $mn = ''; $mx = '';
+    foreach ($cq->fetchAll(PDO::FETCH_ASSOC) as $c) {
+        $conf[$c['party_id'] . '|' . $c['billing_month']] = true;
+        if ($mn === '' || $c['billing_month'] < $mn) $mn = $c['billing_month'];
+        if ($c['billing_month'] > $mx) $mx = $c['billing_month'];
+    }
+    $rows = [];
+    if ($conf) {
+        if ($side === 'ar') {
+            $r = acc_ar_summary($db, ['bm_from' => $mn, 'bm_to' => $mx, 'per_page' => 0, 'unvouch' => 1, 'kw' => $kw]);
+            foreach ($r['rows'] as $x) $rows[] = ['id' => $x['customer'], 'name' => $x['customer'], 'code' => $x['customer_id'],
+                'bm' => $x['billing_month'], 'cnt' => (int)$x['ship_cnt'] + (int)$x['ret_cnt'], 'amount' => (float)$x['net_amt']];
+        } else {
+            $r = acc_ap_summary($db, ['ym_from' => $mn, 'ym_to' => $mx, 'per_page' => 0, 'unvouch' => 1, 'kw' => $kw]);
+            foreach ($r['rows'] as $x) $rows[] = ['id' => $x['maker_id_no'], 'name' => $x['maker_name'], 'code' => $x['maker_id_no'],
+                'bm' => $x['invoice_ym'], 'cnt' => (int)$x['cnt'], 'amount' => (float)$x['amount']];
+        }
+        $rows = array_values(array_filter($rows, fn($x) => isset($conf[$x['id'] . '|' . $x['bm']])));
+        // 點開後實際可開的明細範圍（鎖帳對帳單上的憑證）才是真相；彙總是依帳款月份撈來源憑證，
+        // 鎖帳後才出現在該月的單不在對帳單上，點開後清單不會列出，造成「待開有、點進去全開完」
+        $chk = [];
+        foreach ($rows as $x) {
+            try {
+                $c = acc_voucher_candidates($db, $side, (string)$x['id'], (string)$x['bm']);
+                $cnt = 0; $amt = 0.0;
+                foreach ($c['items'] as $it) if (empty($it['locked'])) { $cnt++; $amt += (float)$it['amount']; }
+                if ($cnt === 0) continue;
+                $x['cnt'] = $cnt; $x['amount'] = $amt;
+            } catch (Throwable $e) { error_log('vch_pending verify: ' . $e->getMessage()); }
+            $chk[] = $x;
+        }
+        $rows = $chk;
+    }
+    usort($rows, fn($a, $b) => strcmp($b['bm'], $a['bm']) ?: strnatcasecmp($a['name'], $b['name']));
+    $total = count($rows);
+    // 批次開立用：全部符合條件的組別（只帶鍵與顯示用欄位，供「全選全部」跨頁勾選）
+    $allKeys = array_map(fn($x) => ['id' => $x['id'], 'bm' => $x['bm'], 'name' => $x['name'], 'code' => $x['code'], 'cnt' => $x['cnt'], 'amount' => $x['amount']], $rows);
+    acc_out(['rows' => array_slice($rows, ($page - 1) * $per, $per), 'total' => $total, 'page' => $page, 'per_page' => $per, 'all' => $allKeys]);
+}
+
+case 'vch_batch_one': {
+    require_once $document_root . '/EGsystem/src/common/acc_voucher_lib.php';
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') acc_err('必須用 POST', 405);
+    if (!$perms['canEdit']) acc_err('無會計登錄權限', 403);
+    if (!acc_csrf_ok($_POST['csrf'] ?? '')) acc_err('CSRF 驗證失敗，請重新整理頁面');
+    acc_out(acc_voucher_batch_one($db, (string)($_POST['side'] ?? 'ar'), acc_u8(trim((string)($_POST['party_id'] ?? ''))),
+        trim((string)($_POST['bm'] ?? '')), trim((string)($_POST['voucher_date'] ?? '')), (int)($_POST['serial_from'] ?? 1),
+        (string)($_SESSION['userName'] ?? $uid)));
 }
 
 case 'vch_candidates': {
@@ -2143,17 +2239,27 @@ case 'recon_parties': {
     $s    = $_POST ?: $_GET;
     $side = (($s['side'] ?? 'ar') === 'ap') ? 'ap' : 'ar';
     $bm   = trim((string)($s['bm'] ?? ''));
-    if (!preg_match('/^\d{4}-\d{2}$/', $bm)) acc_err('請指定帳款月份');
+    // 日期區間模式：跨帳款月份對帳用。帳款月份會因結帳日落在日期所屬月份或次月，故迄日再多放寬一個月
+    $dF = trim((string)($s['date_from'] ?? '')); $dT = trim((string)($s['date_to'] ?? ''));
+    $isRg = preg_match('/^\d{4}-\d{2}-\d{2}$/', $dF) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dT);
+    if ($isRg) {
+        if ($dF > $dT) { $t0 = $dF; $dF = $dT; $dT = $t0; }
+        $bmF = substr($dF, 0, 7);
+        $bmT = date('Y-m', strtotime(substr($dT, 0, 7) . '-01 +1 month'));
+        $bm  = substr($dT, 0, 7);
+    } elseif (!preg_match('/^\d{4}-\d{2}$/', $bm)) {
+        acc_err('請指定帳款月份或日期區間');
+    } else { $bmF = $bmT = $bm; }
 
     $out = [];
     if ($side === 'ap') {
-        foreach (acc_ap_summary($db, ['ym_from' => $bm, 'ym_to' => $bm, 'per_page' => 0])['rows'] as $r) {
+        foreach (acc_ap_summary($db, ['ym_from' => $bmF, 'ym_to' => $bmT, 'per_page' => 0])['rows'] as $r) {
             $out[] = ['party_id' => $r['maker_id_no'], 'party_name' => $r['maker_name'],
                       'party_full' => $r['maker_full'], 'tax_id' => $r['tax_id'],
                       'cnt' => $r['cnt'], 'amount' => $r['amount'], 'total' => $r['total_amount']];
         }
     } else {
-        foreach (acc_ar_summary($db, ['bm_from' => $bm, 'bm_to' => $bm, 'per_page' => 0])['rows'] as $r) {
+        foreach (acc_ar_summary($db, ['bm_from' => $bmF, 'bm_to' => $bmT, 'per_page' => 0])['rows'] as $r) {
             // 應收以客戶簡稱歸戶（is_list.Client_id 近期多為空）
             $out[] = ['party_id' => $r['customer'], 'party_name' => $r['customer'],
                       'party_full' => $r['customer_full'], 'tax_id' => $r['tax_id'],
@@ -2161,13 +2267,23 @@ case 'recon_parties': {
                       'total' => $r['total_amt'], 'customer_id' => $r['customer_id']];
         }
     }
+    // 日期區間跨多個帳款月份時，同一對象會有多列：合併成一列（客戶篩選就是篩客戶，不依帳款月份分開）
+    if ($isRg) {
+        $mg = [];
+        foreach ($out as $o0) {
+            $k0 = (string)$o0['party_id'];
+            if (!isset($mg[$k0])) { $mg[$k0] = $o0; continue; }
+            foreach (['cnt', 'amount', 'total'] as $f0) $mg[$k0][$f0] = ($mg[$k0][$f0] ?? 0) + ($o0[$f0] ?? 0);
+        }
+        $out = array_values($mg);
+    }
     // 已有底稿的標出來，讓使用者知道哪些對過了
-    $sh = acc_sheet_list($db, ['side' => $side, 'bm_from' => $bm, 'bm_to' => $bm]);
+    $sh = acc_sheet_list($db, ['side' => $side, 'bm_from' => $bmF, 'bm_to' => $bmT]);
     $map = [];
-    foreach ($sh['rows'] as $x) $map[$x['party_id']] = ['status' => $x['status'],
+    foreach ($sh['rows'] as $x) { if (($x['billing_month'] ?? $bm) !== $bm) continue; $map[$x['party_id']] = ['status' => $x['status'],
                                                         'checked_cnt' => $x['checked_cnt'],
                                                         'line_cnt' => $x['line_cnt'],
-                                                        'sheet_id' => (int)$x['sheet_id']];
+                                                        'sheet_id' => (int)$x['sheet_id']]; }
     // 「不提供對帳單」的對象要在清單上就看得出來（不會有對方紙本金額可比）
     $optMap = acc_recon_party_opt_map($db, $side);
     $noMaster = 0; $noMasterNames = [];
@@ -2347,6 +2463,41 @@ case 'sheet_confirm': {
     acc_recon_guard($perms, ($side === 'ap') ? 'TLOG' : 'IS');
 
     $r = acc_sheet_confirm($db, $sid, $u);
+    if (!$r['success']) acc_err($r['message']);
+    acc_out($r);
+}
+
+/* 已鎖帳的底稿追加新一批明細（每週／每兩週對帳，同月多次鎖帳）。明細一律由資料庫重建，只吃前端選的 key 與調整單價 */
+case 'sheet_append': {
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') acc_err('必須用 POST', 405);
+    if (!acc_csrf_ok($_POST['csrf'] ?? '')) acc_err('CSRF 驗證失敗，請重新整理頁面');
+    $sid = (int)($_POST['sheet_id'] ?? 0);
+    $st = $db->prepare("SELECT * FROM acc_recon_sheet WHERE sheet_id=? LIMIT 1");
+    $st->execute([$sid]);
+    $sh = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$sh) acc_err('找不到對帳單');
+    acc_recon_guard($perms, ($sh['side'] === 'ap') ? 'TLOG' : 'IS');
+    if ($sh['status'] !== 'confirmed') acc_err('底稿不是鎖帳狀態，請直接在底稿上加入並鎖帳');
+    $items = json_decode((string)($_POST['items'] ?? '[]'), true);
+    if (!is_array($items) || !$items) acc_err('請先勾選要追加的明細');
+    $want = [];
+    foreach ($items as $it) if (preg_match('/^(IS|IR|TLOG|PURC)-(\d+)$/', (string)($it['key'] ?? ''))) $want[$it['key']] = $it;
+    $built = acc_sheet_build($db, $sh['side'], $sh['party_id'], $sh['billing_month'],
+        ['date_from' => trim((string)($_POST['date_from'] ?? '')), 'date_to' => trim((string)($_POST['date_to'] ?? '')), 'with_prior' => false]);
+    $nl = [];
+    foreach ($built['lines'] as $l) {
+        $k = $l['src_type'] . '-' . (int)$l['src_id'];
+        if (!isset($want[$k])) continue;
+        $l['checked'] = 1;
+        $p = $want[$k]['price'] ?? null;
+        if ($p !== null && $p !== '' && is_numeric($p) && abs((float)$p - (float)$l['orig_price']) >= 0.00005) {
+            $q = ($l['adj_qty'] ?? null) !== null ? (float)$l['adj_qty'] : (float)$l['orig_qty'];
+            $l['adj_price'] = (float)$p; $l['adj_amount'] = round($q * (float)$p, 2);
+        }
+        $nl[] = $l;
+    }
+    if (!$nl) acc_err('選到的明細已不在可追加的範圍（可能已被其他人加入或改了月份）');
+    $r = acc_sheet_append_confirmed($db, $sid, $nl, $u);
     if (!$r['success']) acc_err($r['message']);
     acc_out($r);
 }

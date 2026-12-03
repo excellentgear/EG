@@ -83,17 +83,35 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
         <label>對象</label>
         <select id="vSide"><option value="ar">客戶（應收）</option><option value="ap">廠商（應付）</option></select>
         <label>帳款月份</label><input type="month" id="vBm">
-        <button id="btnVThis">本月</button><button id="btnVPrev">上月</button>
+        <button id="btnVAllM" title="不限帳款月份">全部資料</button><button id="btnVYear">今年</button><button id="btnVThis">本月</button><button id="btnVPrev">上月</button>
         <button id="btnVParties" class="btn-warm"><i class="fa fa-refresh"></i> 載入對象</button>
         <label>客戶／廠商</label>
         <select id="vParty" data-eg-filter="輸入名稱或代號篩選…" style="min-width:260px;"><option value="">（請先載入）</option></select>
-        <button id="btnVLoad"><i class="fa fa-list"></i> 列出明細</button>
       </div>
       <div class="a-bar">
         <label>直接輸入出貨單號</label>
         <input type="text" id="vDocNo" autocomplete="off" maxlength="30" style="width:190px;text-transform:uppercase;" data-eg-skip>
         <button id="btnVDoc" class="btn-warm"><i class="fa fa-search"></i> 找到並選定</button>
         <span id="vDocMsg" style="color:#DD5138;font-size:12.5px;"></span>
+      </div>
+      <div class="a-bar" style="margin-bottom:0;">
+        <b>待開傳票（還有明細未開傳票）</b><span id="vPScope" style="background:#F0A24B;color:#4a2e0e;border-radius:10px;padding:1px 10px;font-weight:bold;font-size:12.5px;"></span>
+        <span style="color:#8a6d45;font-size:12.5px;">只列已確認鎖帳的對帳單；傳票是依「對象＋帳款月份」開立，所以同一對象不同月份分列；點一列載入明細</span>
+        <span class="a-pager" style="margin-left:auto;"><span id="vPInfo" style="color:#8a6d45;margin-right:8px;"></span><span id="vPPg"></span></span>
+      </div>
+      <div class="a-wrap" style="margin-bottom:10px;">
+        <table class="a-t" style="table-layout:fixed;"><thead>
+          <tr><?php if ($perms['canEdit']): ?><th rowspan="2" style="width:34px;"><input type="checkbox" id="pCkAll" title="勾選／取消本頁全部"></th><?php endif; ?>
+            <th colspan="2">對象</th><th rowspan="2" style="width:90px;">帳款月份</th><th rowspan="2" style="width:70px;">筆數</th><th rowspan="2" style="width:120px;">未開金額</th></tr>
+          <tr><th style="width:110px;border-left:1px dashed #C9A87A;">ID</th><th style="border-left:1px dashed #C9A87A;">名稱</th></tr></thead>
+          <tbody id="vPBody"><tr><td colspan="6" style="padding:14px;color:#8a6d45;">載入中…</td></tr></tbody></table>
+        <?php if ($perms['canEdit']): ?>
+        <div class="a-bar" style="margin:6px 0 0;">
+          <button id="btnPAllKeys" type="button">全選全部符合的（跨頁）</button><button id="btnPNone" type="button">清除勾選</button>
+          <button id="btnPBatch" type="button" class="btn-warm" disabled><i class="fa fa-book"></i> 批次開立傳票</button>
+          <span style="color:#8a6d45;font-size:12.5px;">已勾 <b id="pSelN" style="color:var(--a-bad);">0</b> 組（可跨頁、跨月）</span>
+        </div>
+        <?php endif; ?>
       </div>
       <div id="vInfo"></div>
       <div id="vBox" style="display:none;">
@@ -183,6 +201,20 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
   <div class="m-head"><i class="fa fa-paperclip"></i>&nbsp;發票附件<span class="m-close" data-close="mkAtt">✕</span></div>
   <div class="m-body" id="attBody"></div>
   <div class="m-foot"><button data-close="mkAtt">關閉</button></div>
+</div></div>
+<div class="a-mask" id="mkBatch"><div class="a-modal" style="width:860px;max-width:96vw;">
+  <div class="m-head"><i class="fa fa-book"></i>&nbsp;批次開立傳票<span class="m-close" data-close="mkBatch">✕</span></div>
+  <div class="m-body">
+    <div class="a-bar">
+      <label>傳票日期<span style="color:#DD5138;">＊</span></label><input type="date" id="bDate">
+      <label>流水號起始</label><input type="number" id="bSerial" min="1" max="999" value="1" style="width:80px;" data-eg-hint="傳票號碼＝V-民國年MMDD＋3碼流水號；從這個號碼起依序使用，已被用過的號碼自動跳過">
+      <span id="bNoPrev" style="color:#8a6d45;font-size:12.5px;"></span>
+    </div>
+    <div style="color:#8a6d45;font-size:12.5px;margin-bottom:6px;">依下列順序逐一開立，每個對象各一張傳票；開立方式與單筆相同（四捨五入、自動沖預收）。需要人工調整分錄的對象會跳過並列出原因；中途失敗時，前面已開立的不會回復，其餘照樣繼續。</div>
+    <div class="a-wrap" style="max-height:50vh;overflow:auto;"><table class="a-t" style="table-layout:fixed;"><thead><tr><th style="width:34px;">#</th><th style="width:100px;border-left:1px dashed #C9A87A;">ID</th><th style="border-left:1px dashed #C9A87A;width:150px;">名稱</th><th style="width:80px;">帳款月份</th><th>結果</th></tr></thead><tbody id="bBody"></tbody></table></div>
+    <div id="bSum" style="margin-top:8px;font-size:13px;"></div>
+  </div>
+  <div class="m-foot"><button data-close="mkBatch" id="btnBClose">關閉</button><button class="go" id="btnBGo"><i class="fa fa-play"></i> 開始批次開立</button></div>
 </div></div>
 <div class="a-mask" id="mkJ"><div class="a-modal" style="width:900px;max-width:96vw;">
   <div class="m-head"><i class="fa fa-book"></i>&nbsp;<span id="jTitle">確認傳票</span><span class="m-close" data-close="mkJ">✕</span></div>
@@ -284,9 +316,7 @@ $.getJSON(API,{action:'meta'},function(r){
   }
 });
 (function(){
-  var d=new Date(); d.setDate(1); d.setMonth(d.getMonth()-1);
-  var m=d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2);
-  $('#vBm').val(m);   // 查詢頁的帳款月份預設留空＝不限，避免剛開的傳票因為月份不同查不到
+  // 開立頁的帳款月份預設留空＝不限月份（待開清單載入全部）
   var t=new Date(); $('#vDate').val(t.getFullYear()+'-'+('0'+(t.getMonth()+1)).slice(-2)+'-'+('0'+t.getDate()).slice(-2));
 })();
 $('.tab-btn').on('click',function(){
@@ -496,16 +526,133 @@ function loadParties(){
   },'json').fail(function(x){ failMsg(x,'載入失敗'); });
 }
 $('#btnVParties').on('click',loadParties);
-// 頁面一開就先載入本月的客戶清單，不必先按本月／上月才有資料可篩選
-setTimeout(function(){
-  if(window.afterParties || window.afterItems) return;   // 由其他頁帶參數進來時，沿用它們自己的載入流程
-  if(!$('#vBm').val()){ var d=new Date(); $('#vBm').val(d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)); }
-  if($('#vParty option').length<=1) loadParties();
-},400);
-$('#vSide,#vBm').on('change',function(e){ if(e.originalEvent) DOCNO=''; $('#vBox').hide(); loadParties(); });
+/* 待開傳票清單：帳款月份可留空；只載入目前這一頁（每頁 10 筆），換頁／篩選才再查 */
+var pPage=1, pSeq=0, pTimer=null, PMODE='all';   // 待開清單的月份範圍：all 不限／year 今年／month 依帳款月份欄
+function pendRange(o){
+  if(PMODE==='year'){ var y=new Date().getFullYear(); o.bm_from=y+'-01'; o.bm_to=y+'-12'; }
+  else if(PMODE==='month'){ o.bm_from=o.bm_to=$('#vBm').val(); }
+  return o;
+}
+function pendScope(){
+  var y=new Date().getFullYear(), m=$('#vBm').val();
+  $('#vPScope').text(PMODE==='year'?('範圍：'+y+' 年全部月份'):(PMODE==='month'?('範圍：僅 '+m+' 一個月'):'範圍：全部月份（不限）'));
+  $('#btnVAllM').toggleClass('btn-warm',PMODE==='all'); $('#btnVYear').toggleClass('btn-warm',PMODE==='year');
+  $('#btnVThis,#btnVPrev').removeClass('btn-warm');
+  if(PMODE==='month'){ var d=new Date(); d.setDate(1); var t=d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2); d.setMonth(d.getMonth()-1); var pv=d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2); if(m===t) $('#btnVThis').addClass('btn-warm'); else if(m===pv) $('#btnVPrev').addClass('btn-warm'); }
+}
+function loadPending(){
+  var my=++pSeq; pendScope();
+  var PCOLS=CAN_EDIT?6:5;
+  $('#vPBody').html('<tr><td colspan="'+PCOLS+'" style="padding:14px;color:#8a6d45;">載入中…</td></tr>');
+  $.post(API+'?action=vch_pending',pendRange({side:$('#vSide').val(),kw:$.trim($('#vParty').prev('.eg-filter-box').val()||''),page:pPage}),function(r){
+    if(my!==pSeq) return;
+    if(!r.ok){ toast(esc(r.error||'載入失敗'), true); return; }
+    if(!r.rows.length && r.total>0 && pPage>1){ pPage--; loadPending(); return; }   // 目前這頁被開完了，退回上一頁
+    var h='';
+    if(!r.rows.length) h='<tr><td colspan="'+PCOLS+'" style="padding:14px;color:#8a6d45;">沒有未開傳票的資料</td></tr>';
+    PALL=r.all||[]; PPAGE=r.rows;
+    var DB='border-left:1px dashed #C9A87A;';
+    r.rows.forEach(function(p){
+      var k=pKey(p);
+      h+='<tr class="pend-row" style="cursor:pointer;" data-id="'+esc(p.id)+'" data-bm="'+esc(p.bm)+'">'
+        +(CAN_EDIT?'<td class="p-ckc" style="text-align:center;"><input type="checkbox" class="p-ck" data-k="'+esc(k)+'"'+(PSEL[k]?' checked':'')+'></td>':'')
+        +'<td style="'+DB+'">'+esc(p.code||p.id)+'</td><td class="l" style="'+DB+'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="'+esc(p.name)+'"><b>'+esc(p.name)+'</b></td><td>'+esc(p.bm)+'</td><td class="r">'+p.cnt+'</td><td class="r">'+nf(p.amount)+'</td></tr>';
+    });
+    $('#vPBody').html(h); pSelRefresh();
+    var pages=Math.max(1,Math.ceil(r.total/r.per_page)); $('#vPInfo').text('共 '+r.total+' 組');
+    var pg=''; for(var q=Math.max(1,r.page-2);q<=Math.min(pages,r.page+2);q++) pg+='<button class="'+(q===r.page?'on':'')+'" data-p="'+q+'">'+q+'</button>';
+    $('#vPPg').html(pg);
+  },'json').fail(function(x){ failMsg(x,'載入失敗'); });
+}
+function loadPendingLive(){ pPage=1; loadPending(); }
+$(document).on('click','#vPPg button',function(){ pPage=+$(this).data('p'); loadPending(); });
+// 上方「客戶／廠商」的打字篩選框同時篩選待開清單（輸入即查，不必按鈕）
+$(document).on('input','.eg-filter-box',function(){ if(!$(this).next('#vParty').length) return; clearTimeout(pTimer); pTimer=setTimeout(loadPendingLive,350); });
+/* ── 待開清單：勾選與批次開立（依序逐個開立，失敗或跳過不影響其他） ── */
+var PSEL={}, PALL=[], PPAGE=[], PORDER=[];
+function pKey(p){ return String(p.id)+'|'+String(p.bm); }
+function pSelRefresh(){
+  var n=Object.keys(PSEL).length; $('#pSelN').text(n); $('#btnPBatch').prop('disabled',!n);
+  var all=PPAGE.length>0 && PPAGE.every(function(p){ return PSEL[pKey(p)]; }); $('#pCkAll').prop('checked',all);
+}
+$(document).on('change','.p-ck',function(){
+  var k=String($(this).data('k')), p=PPAGE.filter(function(x){ return pKey(x)===k; })[0]||PALL.filter(function(x){ return pKey(x)===k; })[0];
+  if(this.checked && p) PSEL[k]=p; else delete PSEL[k]; pSelRefresh();
+});
+$('#pCkAll').on('change',function(){ var on=this.checked; PPAGE.forEach(function(p){ if(on) PSEL[pKey(p)]=p; else delete PSEL[pKey(p)]; }); $('.p-ck').prop('checked',on); pSelRefresh(); });
+$('#btnPAllKeys').on('click',function(){ PALL.forEach(function(p){ PSEL[pKey(p)]=p; }); $('.p-ck').prop('checked',true); pSelRefresh(); });
+$('#btnPNone').on('click',function(){ PSEL={}; $('.p-ck,#pCkAll').prop('checked',false); pSelRefresh(); });
+$('#vSide').on('change',function(){ PSEL={}; pSelRefresh(); });
+var BRUN=false, BLIST=[];
+function bNoPrev(){
+  var d=$('#bDate').val(), s=parseInt($('#bSerial').val(),10)||1;
+  $('#bNoPrev').text(d?('第一張約為 '+normNo(String(s),d)+'（實際以未被使用的號碼為準）'):'');
+}
+$('#bDate,#bSerial').on('input change',bNoPrev);
+$('#btnPBatch').on('click',function(){
+  BLIST=Object.keys(PSEL).map(function(k){ return PSEL[k]; });
+  BLIST.sort(function(a,b){ return String(a.bm).localeCompare(String(b.bm)) || String(a.name).localeCompare(String(b.name),'zh-Hant'); });   // 帳款月份由舊到新
+  var t=new Date(), ds=t.getFullYear()+'-'+('0'+(t.getMonth()+1)).slice(-2)+'-'+('0'+t.getDate()).slice(-2);
+  if(!$('#bDate').val()) $('#bDate').val(ds);
+  var h=''; BLIST.forEach(function(p,i){
+    h+='<tr data-i="'+i+'"><td>'+(i+1)+'</td><td style="border-left:1px dashed #C9A87A;">'+esc(p.code||p.id)+'</td><td class="l" style="border-left:1px dashed #C9A87A;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="'+esc(p.name)+'"><b>'+esc(p.name)+'</b></td><td>'+esc(p.bm)+'</td><td class="l b-res" style="color:#8a6d45;">等待開立</td></tr>';
+  });
+  $('#bBody').html(h); $('#bSum').text('共 '+BLIST.length+' 組'); $('#btnBGo').prop('disabled',false).show(); bNoPrev(); openMask('mkBatch');
+});
+$('#btnBGo').on('click',function(){
+  if(BRUN) return;
+  var d=$('#bDate').val(); if(!d){ toast('請先填傳票日期', true); return; }
+  var serial=parseInt($('#bSerial').val(),10); if(!(serial>=1&&serial<=999)){ toast('流水號起始須為 1~999', true); return; }
+  if(!confirm('將依序開立 '+BLIST.length+' 組傳票，傳票日期 '+dd(d)+'。\n開立後無法一次復原（只能逐張作廢），確定開始？')) return;
+  BRUN=true; $(this).prop('disabled',true); $('#btnBClose').prop('disabled',true);
+  var ok=0, sk=0, fl=0, i=0, side=$('#vSide').val();
+  function done(){
+    BRUN=false; $('#btnBClose').prop('disabled',false); $('#btnBGo').hide();
+    $('#bSum').html('完成：開立 <b style="color:#3f5a1c;">'+ok+'</b> 張、跳過 <b style="color:#b9770e;">'+sk+'</b> 組、失敗 <b style="color:#DD5138;">'+fl+'</b> 組。');
+    BLIST.forEach(function(p,x){ var s=$('#bBody tr[data-i="'+x+'"]'); if(s.data('st')==='ok') delete PSEL[pKey(p)]; });
+    pSelRefresh(); loadPending();
+  }
+  function next(){
+    if(i>=BLIST.length){ done(); return; }
+    var p=BLIST[i], $tr=$('#bBody tr[data-i="'+i+'"]'), $r=$tr.find('.b-res'); $r.css('color','#8a6d45').text('處理中…');
+    $.post(API+'?action=vch_batch_one',{csrf:CSRF,side:side,party_id:p.id,bm:p.bm,voucher_date:d,serial_from:serial},function(r){
+      if(!r.ok){ fl++; $tr.data('st','fail'); $r.css('color','#DD5138').text('失敗：'+(r.error||'')); }
+      else if(r.status==='ok'){ ok++; serial=r.serial+1; $tr.data('st','ok'); $r.css('color','#3f5a1c').html('<b>已開立 '+esc(r.voucher_no)+'</b>　'+esc(r.message||'')); }
+      else if(r.status==='skip'){ sk++; $tr.data('st','skip'); $r.css('color','#b9770e').text('跳過：'+r.message); }
+      else { fl++; $tr.data('st','fail'); $r.css('color','#DD5138').text('失敗：'+r.message); }
+      i++; next();
+    },'json').fail(function(x){ fl++; $tr.data('st','fail'); $r.css('color','#DD5138').text('失敗：連線或伺服器錯誤'); i++; next(); });
+  }
+  next();
+});
+$(document).on('click','.pend-row',function(e){
+  if($(e.target).closest('.p-ckc').length) return;   // 點勾選格不載入明細
+  var id=String($(this).data('id')), bm=String($(this).data('bm'));
+  DOCNO=''; $('#vBm').val(bm); $('#vBox').hide();
+  $('#vPScope').text('目前開立：'+id+'　'+bm+'（清單仍顯示'+({all:'全部月份',year:'今年',month:'該月'}[PMODE])+'）');
+  window.afterParties=function(){
+    if(!$('#vParty option').filter(function(){ return this.value===id; }).length){ toast(esc(id)+' 在 '+esc(bm)+' 沒有可開傳票的明細', true); return; }
+    $('#vParty').val(id).trigger('change');
+  };
+  loadParties();
+});
+// 頁面一開先載入待開清單第 1 頁（由其他頁帶參數進來時沿用它們自己的載入流程）
+setTimeout(function(){ if(!window.afterParties && !window.afterItems) loadPending(); },400);
+$('#vSide,#vBm').on('change',function(e){
+  if(e.originalEvent) DOCNO='';
+  $('#vBox').hide();
+  if(e.originalEvent){ PMODE=$('#vBm').val()?'month':'all'; loadPendingLive(); }
+  if($('#vBm').val()) loadParties(); else $('#vParty').html('<option value="">（請先選帳款月份，或由上方待開清單點選）</option>');
+});
 $('#btnVThis,#btnVPrev').on('click',function(){
   var d=new Date(); d.setDate(1); if(this.id==='btnVPrev') d.setMonth(d.getMonth()-1);
   $('#vBm').val(d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)).trigger('change');
+  PMODE='month'; loadPendingLive();
+});
+$('#btnVAllM,#btnVYear').on('click',function(){
+  PMODE=(this.id==='btnVYear')?'year':'all'; $('#vBm').val(''); $('#vBox').hide();
+  $('#vParty').html('<option value="">（請先選帳款月份，或由上方待開清單點選）</option>');
+  loadPendingLive();
 });
 // 選定（或篩選到只剩一家而自動選起）客戶／廠商後直接列出明細
 $('#vParty').on('change',function(e){ if(e.originalEvent){ DOCNO=''; $('#vKw').val(''); } if($(this).val()) loadItems(); });
@@ -524,7 +671,6 @@ function loadItems(){
     if(window.afterItems){ var f=window.afterItems; window.afterItems=null; f(); }
   },'json').fail(function(x){ failMsg(x,'查詢失敗'); });
 }
-$('#btnVLoad').on('click',function(){ DOCNO=''; $('#vKw').val(''); loadItems(); });
 /* 直接輸入單號：查出客戶與帳款月份 → 載入對象 → 列出明細 → 只勾選該單 */
 function findDoc(){
   var no=$.trim($('#vDocNo').val()).toUpperCase(); $('#vDocMsg').text('');
@@ -1224,7 +1370,7 @@ $('#btnJConfirm').on('click',function(){
     $b.prop('disabled',false);
     if(!r.ok){ toast(esc(r.error||'開立失敗'), true); return; }
     closeMask('mkJ'); toast('<b>'+esc(r.message)+'</b>　可到「傳票查詢」列印或看明細');
-    $('#vNo').val(''); $('#vNote').val(''); JX=[]; vNoState(); loadItems();
+    $('#vNo').val(''); $('#vNote').val(''); JX=[]; vNoState(); loadItems(); loadPending();   // 待開清單同步更新（已開完的對象×月份自動消失）
   },'json').fail(function(x){ $b.prop('disabled',false); failMsg(x,'開立失敗'); });
 });
 /* 傳票查詢：點發票號碼／迴紋針開啟該傳票對應發票的附件（一個直接開，多個列清單） */

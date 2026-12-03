@@ -1688,3 +1688,47 @@ function acc_vch_prepay_avail(PDO $db, array $pick): array
     }
     return ['avail' => round($tot, 2), 'orders' => $orders];
 }
+
+/**
+ * 批次開立傳票：開立「一個對象＋一個帳款月份」的全部未開傳票明細（單筆，由前端依序逐個呼叫）。
+ * 傳票號碼由 $serialFrom 起找第一個沒被用過的流水號（V-民國年MMDD＋3碼），回傳實際用掉的流水號供前端接續。
+ * 需要人工調整分錄的情形一律不開，回 status=skip 與原因；其餘比照單筆開立的預設值（四捨五入、AP 合併）。
+ * 回 ['status'=>'ok'|'skip'|'fail','message'=>…,'voucher_no'=>…,'serial'=>…]
+ */
+function acc_voucher_batch_one(PDO $db, string $side, string $partyId, string $bm, string $date, int $serialFrom, string $userName): array
+{
+    $side = ($side === 'ap') ? 'ap' : 'ar';
+    if (!preg_match('/^\d{4}-\d{2}$/', $bm)) return ['status' => 'fail', 'message' => '帳款月份格式錯誤'];
+    if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $date, $dm) || !checkdate((int)$dm[2], (int)$dm[3], (int)$dm[1])) return ['status' => 'fail', 'message' => '傳票日期格式錯誤'];
+    $cand = acc_voucher_candidates($db, $side, $partyId, $bm);
+    $open = array_values(array_filter($cand['items'], fn($i) => empty($i['locked'])));
+    if (!$open) return ['status' => 'skip', 'message' => '沒有可開立的明細（已全數開過傳票）'];
+    $net = 0.0; $why = [];
+    foreach ($open as $it) $net += (float)$it['amount'];
+    if (round($net, 2) <= 0) $why[] = '未稅合計為 0 或負數，需人工確認';
+    if (array_filter($open, fn($i) => strtoupper((string)$i['src_type']) === 'MAN')) $why[] = '含無單據發票，分錄需手動調整';
+    if ($side === 'ap') {
+        if (array_filter($open, fn($i) => strtoupper((string)$i['src_type']) === 'APA')) $why[] = '含進項折讓，需確認折讓處理方式';
+        $rules = acc_vch_prefix_rules($db);
+        foreach ($open as $it) {
+            $r = acc_vch_rule_for($rules, (string)$it['src_no']);
+            if ($r && count($r['accounts']) > 1) { $why[] = '單號 ' . $it['src_no'] . ' 對應多個進貨科目，需手動選擇'; break; }
+        }
+        $cs = acc_sheet_get($db, 'ap', $partyId, $bm);
+        if ($cs && count($cs['vendor_invs'] ?? []) > 1) $why[] = '對帳單登錄多張廠商發票，需手動確認發票對應';
+    }
+    if ($why) return ['status' => 'skip', 'message' => implode('；', array_unique($why))];
+    $roc = sprintf('%03d', (int)$dm[1] - 1911) . $dm[2] . $dm[3];
+    $q = $db->prepare("SELECT 1 FROM acc_voucher WHERE voucher_no=? LIMIT 1");
+    $no = null; $sn = max(1, $serialFrom);
+    for (; $sn <= 999; $sn++) {
+        $try = 'V-' . $roc . sprintf('%03d', $sn);
+        $q->execute([$try]);
+        if (!$q->fetchColumn()) { $no = $try; break; }
+    }
+    if ($no === null) return ['status' => 'fail', 'message' => '當日傳票流水號已用完（999）'];
+    $sel = array_map(fn($i) => ['src_type' => $i['src_type'], 'src_id' => $i['src_id']], $open);
+    $r = acc_voucher_create($db, $side, $partyId, $bm, $date, $no, '', $sel, $userName, [], 'round', [], [], '', [], $side === 'ap' ? 'merge' : 'auto', 'merge');
+    if (empty($r['success'])) return ['status' => 'fail', 'message' => (string)$r['message']];
+    return ['status' => 'ok', 'message' => (string)$r['message'], 'voucher_no' => $no, 'serial' => $sn, 'voucher_id' => $r['voucher_id']];
+}
