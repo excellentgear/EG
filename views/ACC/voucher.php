@@ -1089,8 +1089,8 @@ function journalRender(){
     var sysM=l.auto?String(l.sysmemo||''):'';
     var sufM=sysM?String(l.memo||'').slice(sysM.length).replace(/^\s+/,''):'';
     var memoCell = sysM
-      ? '<div style="display:flex;gap:4px;align-items:center;"><span style="white-space:nowrap;">'+esc(sysM)+' <span class="lk">🔒</span></span>'
-        +(CAN_EDIT?'<input type="text" class="j-amemo" data-ai="'+l.ai+'" data-sys="'+esc(sysM)+'" maxlength="80" value="'+esc(sufM)+'" placeholder="補充文字" data-eg-skip style="flex:1;min-width:0;box-sizing:border-box;">':esc(sufM))+'</div>'
+      ? '<div style="display:flex;flex-wrap:wrap;gap:4px;align-items:center;min-width:0;"><span style="white-space:normal;word-break:break-all;max-width:100%;">'+esc(sysM)+' <span class="lk">🔒</span></span>'
+        +(CAN_EDIT?'<input type="text" class="j-amemo" data-ai="'+l.ai+'" data-sys="'+esc(sysM)+'" maxlength="80" value="'+esc(sufM)+'" placeholder="補充文字" data-eg-skip style="flex:1 1 120px;min-width:0;box-sizing:border-box;">':esc(sufM))+'</div>'
       : l.auto
       ? (CAN_EDIT?'<input type="text" class="j-amemo" data-ai="'+l.ai+'" data-sys="'+esc(l.sysmemo||'')+'" maxlength="100" value="'+esc(l.memo||'')+'" data-eg-skip style="width:100%;box-sizing:border-box;">':esc(l.memo||''))
       : esc(l.memo||'');
