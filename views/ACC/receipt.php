@@ -622,8 +622,8 @@ function render(){
       +'<td>'+esc(v.check_due||'')+'</td>'
       +'<td class="l" style="font-size:11.5px;">'+esc((v.note||'').substr(0,18))+'</td>'
       +'<td>'
-        +(CAN_EDIT?'<button class="btn-mini rc-alloc" data-id="'+v.receipt_id+'">沖帳'
-          +(v.alloc_cnt?'('+v.alloc_cnt+')':'')+'</button> '
+        +(CAN_EDIT?((v.unallocated<=0.005&&v.alloc_cnt)?'':'<button class="btn-mini rc-alloc" data-id="'+v.receipt_id+'">沖帳'
+          +(v.alloc_cnt?'('+v.alloc_cnt+')':'')+'</button> ')
           +'<button class="btn-mini rc-edit" data-i="'+i+'">修改</button> '
           +'<button class="btn-mini rc-vch" data-id="'+v.receipt_id+'" data-no="'+esc(v.receipt_no)+'">入帳傳票'+(v.has_rcpt_vch?'✓':'')+'</button> ':'')
         +(CAN_ADMIN?'<button class="btn-mini rc-del" data-id="'+v.receipt_id+'">刪除</button>':'')
