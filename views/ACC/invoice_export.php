@@ -1496,8 +1496,7 @@ $(document).on('blur','.no-in', function(){
 $(document).on('click','.iv-chno',function(){
   var id=$(this).data('id'), old=String($(this).data('no')||''), od='';
   invRows.forEach(function(x){ if(String(x.invoice_id)===String(id)) od=x.invoice_date||''; });
-  var no=prompt('更正發票號碼（英文2碼＋數字8碼）
-原號碼：'+old, old);
+  var no=prompt('更正發票號碼（英文2碼＋數字8碼）\n原號碼：'+old, old);
   if(no===null) return;
   no=$.trim(no).toUpperCase();
   if(!validInvNo(no)){ toast('發票號碼格式不正確：須為英文 2 碼＋數字 8 碼（例 AB12345678）', true); return; }
@@ -1506,9 +1505,7 @@ $(document).on('click','.iv-chno',function(){
   dt=$.trim(dt).replace(/[.\/]/g,'-');
   if(dt!=='' && !/^\d{4}-\d{2}-\d{2}$/.test(dt)){ toast('開立日期格式不正確，請輸入 YYYY-MM-DD', true); return; }
   if(no===old && (dt===''||dt===od)){ toast('號碼與日期都與原本相同', true); return; }
-  if(!confirm('更正：
-號碼 '+old+' → '+no+'
-開立日期 '+(od||'—')+' → '+(dt||od||'—'))) return;
+  if(!confirm('更正：\n號碼 '+old+' → '+no+'\n開立日期 '+(od||'—')+' → '+(dt||od||'—'))) return;
   $.post(API+'?action=inv_change_no',{csrf:CSRF, invoice_id:id, invoice_no:no, invoice_date:dt},function(r){
     if(!r.ok){ toast(esc(r.error||'更正失敗'), true); return; }
     FILL_OK_ID=+id; toast(esc(r.message)); loadInv();
