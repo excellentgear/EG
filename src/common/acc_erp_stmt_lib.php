@@ -764,7 +764,7 @@ function acc_erp_stmt_create_missing_returns(PDO $db, array $stash, string $user
     $pick = $db->prepare("SELECT d_id, D_Setting_Id FROM d_setting
                           WHERE ? LIKE CONCAT(D_Setting_Id, '%') AND D_Setting_Id <> '' AND (? = '' OR Customer_Id = ?)
                           ORDER BY (Customer_Id = ?) DESC, CHAR_LENGTH(D_Setting_Id) DESC, d_id DESC LIMIT 1");
-    $dup = $db->prepare("SELECT 1 FROM ir_track WHERE IR_no=? AND d_id=? AND Qty=? AND ABS(Unit_price-?)<0.00005 LIMIT 1");
+    $dup = $db->prepare("SELECT COUNT(*) FROM ir_track WHERE IR_no=? AND d_id=? AND Qty=? AND ABS(Unit_price-?)<0.00005 LIMIT 1");
     $ins = $db->prepare("INSERT INTO ir_track (IR_date, IR_no, Client_name, Warehouse, d_id, d_setting_id, Specification, Qty, Unit_price, ERP_note, has_ncr, IR_status, Created_By, Created_At)
                          VALUES (?,?,?,?,?,?,?,?,?,?,0,0,?,NOW())");
     $log = $db->prepare("INSERT INTO acc_erp_stmt_log (batch_token,file_name,is_id,is_number,part_no,old_qty,new_qty,old_price,new_price,applied_by) VALUES (?,?,?,?,?,NULL,?,NULL,?,?)");
@@ -780,8 +780,14 @@ function acc_erp_stmt_create_missing_returns(PDO $db, array $stash, string $user
         $d = $pick->fetch(PDO::FETCH_ASSOC);
         $pid = $d ? (string)$d['D_Setting_Id'] : mb_substr(trim((string)$e['erp_spec']), 0, 30);
         if ($pid === '') { $skip[] = $label . '：品名為空，未新增'; continue; }
+        // 同一張退貨單可以有多筆料號／數量／單價都相同的明細：網頁已有幾筆 vs ERP 這份檔有幾筆，不足才補
+        $erpN = 0;
+        foreach ($stash['entries'] as $x) {
+            if (($x['kind'] ?? '') === 'return' && $x['no'] === $e['no'] && abs(abs((float)$x['erp_qty']) - $qty) < 0.0001
+                && abs(abs((float)$x['erp_price']) - $price) < 0.00005 && strncmp((string)$x['erp_spec'], $pid, strlen($pid)) === 0) $erpN++;
+        }
         $dup->execute([$e['no'], $pid, (int)round($qty), $price]);
-        if ($dup->fetchColumn()) { $skip[] = $label . '：網頁已有相同退貨明細（先前已自動新增），不重複新增，請重新匯入比對'; continue; }
+        if ((int)$dup->fetchColumn() >= max(1, $erpN)) { $skip[] = $label . '：網頁已有相同退貨明細（先前已自動新增），不重複新增，請重新匯入比對'; continue; }
         $rest = trim(mb_substr((string)$e['erp_spec'], mb_strlen($pid)));
         try {
             $ins->execute([$e['erp_date'], mb_substr((string)$e['no'], 0, 20), $client, '總倉庫', $pid, $d ? (int)$d['d_id'] : null,
