@@ -1241,11 +1241,22 @@ function renderRange(){
    只標記、不鎖帳；已鎖帳的底稿不動。伺服器依資料庫現值判定，不信網址。 */
 var erpDone=false;
 function erpAutoCheck(){
-  if(erpDone || !DEEP.erp || !sheet || sheet.status==='confirmed' || !canEdit) return;
+  if(erpDone || !DEEP.erp || !sheet || !canEdit) return;
   erpDone=true;
   $.post(API+'?action=erp_stmt_keys',{token:DEEP.erp},function(r){
     if(!r.ok){ toast(esc(r.error||'無法取得 ERP 核對結果'), true); return; }
     var set={}; (r.keys||[]).forEach(function(k){ set[k]=1; });
+    if(sheet.status==='confirmed'){
+      // 已鎖帳：只勾選下方「尚未對帳」清單中與 ERP 一致的明細（供追加鎖帳），不動已鎖的列
+      var m=0;
+      $('#apBox tbody tr').each(function(){
+        var l=syncMissing[$(this).data('i')];
+        if(l && set[l.src_type+'-'+(l.src_id||0)]){ $(this).find('.apck').prop('checked',true); m++; }
+      });
+      if(m){ apRecalc(); toast('依 ERP 對帳單已在「尚未對帳」清單自動勾選 '+m+' 筆，確認後按「追加鎖帳」'); }
+      else toast('ERP 核對結果：尚未對帳清單中沒有與 ERP 一致的明細');
+      return;
+    }
     var n=0;
     lines.forEach(function(l){
       if(l.src_type==='SPLIT'||l.src_type==='MANUAL') return;
