@@ -424,7 +424,7 @@ function acc_vch_net_partition(array $items, array $rest, array $invs, float $ra
 
 /** 建立傳票。$sel＝[{src_type,src_id}]；明細內容一律以當下資料庫重算，不信前端金額 */
 function acc_voucher_create(PDO $db, string $side, string $partyId, string $bm, string $date, ?string $no,
-                            string $note, array $sel, string $userName, array $extra = [], string $rounding = 'none', array $expChoice = [], array $autoOvr = [], string $docNo = '', array $taxFree = [], string $apMode = 'auto', string $apaMode = 'merge'): array
+                            string $note, array $sel, string $userName, array $extra = [], string $rounding = 'none', array $expChoice = [], array $autoOvr = [], string $docNo = '', array $taxFree = [], string $apMode = 'auto', string $apaMode = 'merge', string $retMode = 'merge'): array
 {
     acc_voucher_ensure($db);   // DDL 在交易外
     if (!in_array($apMode, ['auto', 'merge', 'split'], true)) $apMode = 'auto';
@@ -502,7 +502,7 @@ function acc_voucher_create(PDO $db, string $side, string $partyId, string $bm, 
             if (!isset($gs[$gk])) $gs[$gk] = ['inv' => trim((string)($it['invoice_no'] ?? '')), 'ship' => 0.0, 'ret' => 0.0, 'man' => false,
                 'inv_tot' => ($iid > 0 && (float)$it['inv_total'] > 0) ? (float)round((float)$it['inv_total']) : 0.0,
                 'inv_tax' => ($iid > 0 && (float)$it['inv_total'] > 0) ? (float)round((float)$it['inv_tax']) : 0.0];
-            if ($it['amount'] >= 0) $gs[$gk]['ship'] += $it['amount']; else $gs[$gk]['ret'] += -$it['amount'];
+            if ($it['amount'] >= 0) $gs[$gk]['ship'] += $it['amount']; else { $gs[$gk]['ret'] += -$it['amount']; $gs[$gk]['rets'][] = ['no' => (string)$it['src_no'], 'amt' => -$it['amount']]; }
             if (strtoupper((string)($it['src_type'] ?? '')) === 'MAN') $gs[$gk]['man'] = true;   // 無單據發票：分錄金額可改、可刪列
         }
         $realInv = array_filter(array_keys($gs), fn($k) => $k !== '');
@@ -511,7 +511,8 @@ function acc_voucher_create(PDO $db, string $side, string $partyId, string $bm, 
             $gl = []; $okSign = true; $sg = null; $sumDisc = 0.0; $sumNet = 0.0;
             foreach ($gs as $g) {
                 $g['ship'] = $rf(round($g['ship'], 2)); $g['ret'] = $rf(round($g['ret'], 2));
-                $n = round($g['ship'] - $g['ret'], 2);
+                $g['rets'] = acc_vch_ret_fix($g['rets'] ?? [], $rf, (float)$g['ret']);
+                $n =round($g['ship'] - $g['ret'], 2);
                 $g['disc'] = $discPct > 0 ? acc_disc_amount($n, $discPct) : 0.0;
                 if ($g['inv_tot'] > 0) { $sumDisc += $g['disc']; $sumNet += $g['inv_tot'] - $g['inv_tax']; $gl[] = $g; continue; }
                 $sumDisc += $g['disc']; $sumNet += $n - $g['disc'];
@@ -577,7 +578,10 @@ function acc_voucher_create(PDO $db, string $side, string $partyId, string $bm, 
         $autoLines = acc_vch_ap_build($db, $pick, $rf, $taxFree, $extraLines, $expChoice, $apMode, acc_vch_vinv_gross($db, $partyId, $bm), $apaMode === 'split' ? 'split' : 'merge');
         acc_vch_account_upsert($db, '5204000', '進貨折讓');
     } else
-    $autoLines = acc_vch_auto_lines($db, $side, $total, ['ship' => $shipT, 'ret' => $retT, 'disc' => $discAmt, 'disc_pct' => $discPct, 'groups' => $invGroups, 'tax_base' => $taxBase, 'extra_net' => round($exNet, 2)], $expGroups);
+    $retItems = [];
+    foreach ($pick as $it) if ($it['amount'] < 0) $retItems[] = ['no' => (string)$it['src_no'], 'amt' => -$it['amount']];
+    $retItems = acc_vch_ret_fix($retItems, $rf, (float)$retT);
+    $autoLines = acc_vch_auto_lines($db, $side, $total, ['rets' => $retItems, 'ret_split' => $retMode === 'split', 'ship' => $shipT, 'ret' => $retT, 'disc' => $discAmt, 'disc_pct' => $discPct, 'groups' => $invGroups, 'tax_base' => $taxBase, 'extra_net' => round($exNet, 2)], $expGroups);
     // 自動沖預收：先記下應收帳款列的位置（使用者改科目後仍以原位置為準）
     $recvIdx = [];
     if ($side === 'ar') {
@@ -1337,6 +1341,32 @@ function acc_vch_ap_build(PDO $db, array $pick, callable $rf, array $taxFree, ar
     return array_values(array_filter($L, fn($l) => $l['amount'] > 0.004));
 }
 
+/** 退貨明細逐筆進位（rf），零頭差併入金額最大的一筆，使合計等於 $retRf（銷貨退回「每筆分開」用） */
+function acc_vch_ret_fix(array $rets, callable $rf, float $retRf): array
+{
+    if (!$rets) return [];
+    $sum = 0.0; $mi = 0;
+    foreach ($rets as $i => $r) { $rets[$i]['amt'] = (float)$rf(round((float)$r['amt'], 2)); $sum += $rets[$i]['amt']; if ($rets[$i]['amt'] > $rets[$mi]['amt']) $mi = $i; }
+    $diff = round($retRf - $sum, 2);
+    if (abs($diff) > 0.001) $rets[$mi]['amt'] = round($rets[$mi]['amt'] + $diff, 2);
+    return $rets;
+}
+
+/** 銷貨退回分錄：合併＝一列、摘要寫 IR 單號；分開＝每筆退貨明細各一列、摘要寫該筆 IR 單號 */
+function acc_vch_ret_rows(array $cfg, float $ret, array $rets, bool $split, string $fallback, int $man = 0): array
+{
+    if ($ret <= 0.004) return [];
+    $mk = fn(float $amt, string $memo) => ['code' => $cfg['ar_ret']['code'], 'name' => $cfg['ar_ret']['name'], 'side' => 'D', 'amount' => $amt, 'auto' => 1, 'man' => $man, 'memo' => $memo];
+    if ($split && count($rets) > 1) {
+        $o = [];
+        foreach ($rets as $r) $o[] = $mk((float)$r['amt'], (string)$r['no'] !== '' ? (string)$r['no'] : $fallback);
+        return $o;
+    }
+    $nos = [];
+    foreach ($rets as $r) if ((string)$r['no'] !== '') $nos[(string)$r['no']] = true;
+    return [$mk($ret, $nos ? mb_substr(implode('、', array_keys($nos)), 0, 100) : $fallback)];
+}
+
 /** 由傳票金額組出自動分錄（借貸一律正數；淨額為負＝退貨大於出貨，借貸對調） */
 function acc_vch_auto_lines(PDO $db, string $side, float $net, ?array $parts = null, ?array $expGroups = null): array
 {
@@ -1358,7 +1388,7 @@ function acc_vch_auto_lines(PDO $db, string $side, float $net, ?array $parts = n
                     $gm = $g['inv'] !== '' ? '發票 ' . $g['inv'] : '';
                     $it = (float)$g['inv_tot']; $ix = (float)$g['inv_tax'];
                     $L[] = ['code' => $cfg['ar_recv']['code'], 'name' => $cfg['ar_recv']['name'], 'side' => 'D', 'amount' => $it, 'auto' => 1, 'man' => $gman, 'memo' => $gm];
-                    $L[] = ['code' => $cfg['ar_ret']['code'], 'name' => $cfg['ar_ret']['name'], 'side' => 'D', 'amount' => (float)$g['ret'], 'auto' => 1, 'man' => $gman, 'memo' => $gm];
+                    foreach (acc_vch_ret_rows($cfg, (float)$g['ret'], $g['rets'] ?? [], !empty($parts['ret_split']), $gm, $gman) as $rl) $L[] = $rl;
                     $L[] = ['code' => '4103000', 'name' => '銷貨折讓', 'side' => 'D', 'amount' => (float)$g['disc'], 'auto' => 1, 'man' => $gman,
                             'memo' => $g['disc'] > 0 ? acc_disc_pct_txt($parts['disc_pct'] ?? 0) . '%折扣' : ''];
                     $L[] = ['code' => $cfg['ar_tax']['code'], 'name' => $cfg['ar_tax']['name'], 'side' => 'C', 'amount' => $ix, 'auto' => 1, 'man' => $gman, 'memo' => $gm];
@@ -1371,7 +1401,7 @@ function acc_vch_auto_lines(PDO $db, string $side, float $net, ?array $parts = n
                 $gm = $g['inv'] !== '' ? '發票 ' . $g['inv'] : '';
                 $L[] = ['code' => $cfg['ar_recv']['code'], 'name' => $cfg['ar_recv']['name'], 'side' => $gn < 0 ? 'C' : 'D',
                         'amount' => round(abs($gn) + $gt, 2), 'auto' => 1, 'man' => $gman, 'memo' => $gm];
-                $L[] = ['code' => $cfg['ar_ret']['code'], 'name' => $cfg['ar_ret']['name'], 'side' => 'D', 'amount' => (float)$g['ret'], 'auto' => 1, 'man' => $gman, 'memo' => $gm];
+                foreach (acc_vch_ret_rows($cfg, (float)$g['ret'], $g['rets'] ?? [], !empty($parts['ret_split']), $gm, $gman) as $rl) $L[] = $rl;
                 $L[] = ['code' => '4103000', 'name' => '銷貨折讓', 'side' => 'D', 'amount' => (float)$g['disc'], 'auto' => 1, 'man' => $gman,
                         'memo' => $g['disc'] > 0 ? acc_disc_pct_txt($parts['disc_pct'] ?? 0) . '%折扣' : ''];
                 $L[] = ['code' => $cfg['ar_tax']['code'], 'name' => $cfg['ar_tax']['name'], 'side' => $gn < 0 ? 'D' : 'C', 'amount' => $gt, 'auto' => 1, 'man' => $gman, 'memo' => $gm];
@@ -1380,7 +1410,7 @@ function acc_vch_auto_lines(PDO $db, string $side, float $net, ?array $parts = n
             return array_values(array_filter($L, fn($l) => $l['amount'] > 0.004));
         } else
         $L[] = ['code' => $cfg['ar_recv']['code'], 'name' => $cfg['ar_recv']['name'], 'side' => $neg ? 'C' : 'D', 'amount' => round(abs($netAmt) + $tax, 2), 'auto' => 1, 'memo' => ''];
-        $L[] = ['code' => $cfg['ar_ret']['code'],  'name' => $cfg['ar_ret']['name'],  'side' => 'D', 'amount' => $ret,  'auto' => 1, 'memo' => ''];
+        foreach (acc_vch_ret_rows($cfg, $ret, $parts['rets'] ?? [], !empty($parts['ret_split']), '') as $rl) $L[] = $rl;
         // 客戶折扣：借「銷貨折讓」4103000，備註 ?%折扣
         $L[] = ['code' => '4103000', 'name' => '銷貨折讓', 'side' => 'D', 'amount' => $disc, 'auto' => 1,
                 'memo' => $disc > 0 ? acc_disc_pct_txt($parts['disc_pct'] ?? 0) . '%折扣' : ''];

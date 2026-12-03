@@ -1252,7 +1252,7 @@ case 'vch_create': {
         (string)($_SESSION['userName'] ?? $uid), $extra, (string)($_POST['rounding'] ?? 'none'),
         (array)json_decode((string)($_POST['exp_choice'] ?? '[]'), true),
         (array)json_decode((string)($_POST['auto_ovr'] ?? '[]'), true), acc_u8(trim((string)($_POST['doc_no'] ?? ''))),
-        (array)json_decode((string)($_POST['tax_free'] ?? '[]'), true), (string)($_POST['ap_mode'] ?? 'auto'), (string)($_POST['apa_mode'] ?? 'merge'));
+        (array)json_decode((string)($_POST['tax_free'] ?? '[]'), true), (string)($_POST['ap_mode'] ?? 'auto'), (string)($_POST['apa_mode'] ?? 'merge'), (string)($_POST['ret_mode'] ?? 'merge'));
     if (!$r['success']) acc_err($r['message']);
     acc_out($r);
 }
