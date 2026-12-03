@@ -41,6 +41,8 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
 <link href="../../resource/css/custom.css" rel="stylesheet">
 <link href="_acc_pages.css?v=<?= @filemtime(__DIR__ . '/_acc_pages.css') ?: time() ?>" rel="stylesheet">
 <style>
+.obj2{display:flex;align-items:center;text-align:left;}.obj2 .o-id{flex:0 0 96px;padding-right:8px;}.obj2 .o-nm{flex:1 1 auto;min-width:0;padding-left:8px;border-left:1px dashed #C9A87A;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+
 .page-help-btn{margin-left:auto;height:30px;padding:0 12px;border:1px solid var(--a-line2);border-radius:15px;background:#fff;color:var(--a-ink);cursor:pointer;}
 .help-doc{font-size:13.5px;line-height:1.9;color:var(--a-ink);}
 .help-doc h5{margin:10px 0 2px;color:var(--a-brand);font-weight:bold;}
@@ -102,8 +104,8 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
       <div class="a-wrap" style="margin-bottom:10px;">
         <table class="a-t" style="table-layout:fixed;"><thead>
           <tr><?php if ($perms['canEdit']): ?><th rowspan="2" style="width:34px;"><input type="checkbox" id="pCkAll" title="勾選／取消本頁全部"></th><?php endif; ?>
-            <th colspan="2">對象</th><th rowspan="2" style="width:90px;">帳款月份</th><th rowspan="2" style="width:70px;">筆數</th><th rowspan="2" style="width:120px;">未開金額</th><th rowspan="2" style="width:70px;">折扣%</th></tr>
-          <tr><th style="width:110px;border-left:1px dashed #C9A87A;">ID</th><th style="border-left:1px dashed #C9A87A;">名稱</th></tr></thead>
+            <th style="padding-bottom:2px;">對象</th><th rowspan="2" style="width:84px;">帳款月份</th><th rowspan="2" style="width:56px;">筆數</th><th rowspan="2" style="width:100px;">未開金額</th><th rowspan="2" style="width:64px;">折扣%</th></tr>
+          <tr><th style="padding-top:2px;"><div class="obj2"><span class="o-id">ID</span><span class="o-nm">名稱</span></div></th></tr></thead>
           <tbody id="vPBody"><tr><td colspan="6" style="padding:14px;color:#8a6d45;">載入中…</td></tr></tbody></table>
         <?php if ($perms['canEdit']): ?>
         <div class="a-bar" style="margin:6px 0 0;">
@@ -211,7 +213,7 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
       <span id="bNoPrev" style="color:#8a6d45;font-size:12.5px;"></span>
     </div>
     <div style="color:#8a6d45;font-size:12.5px;margin-bottom:6px;">依下列順序逐一開立，每個對象各一張傳票；開立方式與單筆相同（四捨五入、自動沖預收）。需要人工調整分錄的對象會跳過並列出原因；中途失敗時，前面已開立的不會回復，其餘照樣繼續。</div>
-    <div class="a-wrap" style="max-height:50vh;overflow:auto;"><table class="a-t" style="table-layout:fixed;"><thead><tr><th style="width:34px;">#</th><th style="width:100px;border-left:1px dashed #C9A87A;">ID</th><th style="border-left:1px dashed #C9A87A;width:150px;">名稱</th><th style="width:80px;">帳款月份</th><th style="width:60px;">折扣%</th><th>結果</th></tr></thead><tbody id="bBody"></tbody></table></div>
+    <div class="a-wrap" style="max-height:50vh;overflow:auto;"><table class="a-t" style="table-layout:fixed;"><thead><tr><th style="width:34px;" rowspan="2">#</th><th style="padding-bottom:2px;">對象</th><th style="width:80px;" rowspan="2">帳款月份</th><th style="width:60px;" rowspan="2">折扣%</th><th rowspan="2">結果</th></tr><tr><th style="padding-top:2px;"><div class="obj2"><span class="o-id">ID</span><span class="o-nm">名稱</span></div></th></tr></thead><tbody id="bBody"></tbody></table></div>
     <div id="bSum" style="margin-top:8px;font-size:13px;"></div>
   </div>
   <div class="m-foot"><button data-close="mkBatch" id="btnBClose">關閉</button><button class="go" id="btnBGo"><i class="fa fa-play"></i> 開始批次開立</button></div>
@@ -542,7 +544,7 @@ function pendScope(){
 }
 function loadPending(){
   var my=++pSeq; pendScope();
-  var PCOLS=CAN_EDIT?7:6;
+  var PCOLS=CAN_EDIT?6:5;
   $('#vPBody').html('<tr><td colspan="'+PCOLS+'" style="padding:14px;color:#8a6d45;">載入中…</td></tr>');
   $.post(API+'?action=vch_pending',pendRange({side:$('#vSide').val(),kw:$.trim($('#vParty').prev('.eg-filter-box').val()||''),page:pPage}),function(r){
     if(my!==pSeq) return;
@@ -551,12 +553,11 @@ function loadPending(){
     var h='';
     if(!r.rows.length) h='<tr><td colspan="'+PCOLS+'" style="padding:14px;color:#8a6d45;">沒有未開傳票的資料</td></tr>';
     PALL=r.all||[]; PPAGE=r.rows;
-    var DB='border-left:1px dashed #C9A87A;';
     r.rows.forEach(function(p){
       var k=pKey(p);
       h+='<tr class="pend-row" style="cursor:pointer;" data-id="'+esc(p.id)+'" data-bm="'+esc(p.bm)+'">'
         +(CAN_EDIT?'<td class="p-ckc" style="text-align:center;"><input type="checkbox" class="p-ck" data-k="'+esc(k)+'"'+(PSEL[k]?' checked':'')+'></td>':'')
-        +'<td style="'+DB+'">'+esc(p.code||p.id)+'</td><td class="l" style="'+DB+'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="'+esc(p.name)+'"><b>'+esc(p.name)+'</b></td><td>'+esc(p.bm)+'</td><td class="r">'+p.cnt+'</td><td class="r">'+nf(p.amount)+'</td><td class="r">'+discTxt(p.disc_pct)+'</td></tr>';
+        +'<td class="l"><div class="obj2"><span class="o-id">'+esc(p.code||p.id)+'</span><span class="o-nm" title="'+esc(p.name)+'"><b>'+esc(p.name)+'</b></span></div></td><td>'+esc(p.bm)+'</td><td class="r">'+p.cnt+'</td><td class="r">'+nf(p.amount)+'</td><td class="r">'+discTxt(p.disc_pct)+'</td></tr>';
     });
     $('#vPBody').html(h); pSelRefresh();
     var pages=Math.max(1,Math.ceil(r.total/r.per_page)); $('#vPInfo').text('共 '+r.total+' 組');
@@ -596,7 +597,7 @@ $('#btnPBatch').on('click',function(){
   var t=new Date(), ds=t.getFullYear()+'-'+('0'+(t.getMonth()+1)).slice(-2)+'-'+('0'+t.getDate()).slice(-2);
   if(!$('#bDate').val()) $('#bDate').val(ds);
   var h=''; BLIST.forEach(function(p,i){
-    h+='<tr data-i="'+i+'"><td>'+(i+1)+'</td><td style="border-left:1px dashed #C9A87A;">'+esc(p.code||p.id)+'</td><td class="l" style="border-left:1px dashed #C9A87A;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="'+esc(p.name)+'"><b>'+esc(p.name)+'</b></td><td>'+esc(p.bm)+'</td><td class="r">'+discTxt(p.disc_pct)+'</td><td class="l b-res" style="color:#8a6d45;">等待開立</td></tr>';
+    h+='<tr data-i="'+i+'"><td>'+(i+1)+'</td><td class="l"><div class="obj2"><span class="o-id">'+esc(p.code||p.id)+'</span><span class="o-nm" title="'+esc(p.name)+'"><b>'+esc(p.name)+'</b></span></div></td><td>'+esc(p.bm)+'</td><td class="r">'+discTxt(p.disc_pct)+'</td><td class="l b-res" style="color:#8a6d45;">等待開立</td></tr>';
   });
   $('#bBody').html(h); $('#bSum').text('共 '+BLIST.length+' 組'); $('#btnBGo').prop('disabled',false).show(); bNoPrev(); openMask('mkBatch');
 });
