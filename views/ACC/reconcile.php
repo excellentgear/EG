@@ -557,6 +557,7 @@ table.ot tr.lock{color:#a08a6a;}
   <span id="dkDiff"></span>
   <span class="sp">
     <button id="btnSave" class="go"><i class="fa fa-save"></i> 暫存進度</button>
+    <button id="btnDiscard" style="display:none;"><i class="fa fa-times"></i> 取消暫存</button>
     <button id="btnConfirm" class="ok"><i class="fa fa-check"></i> 確認正確（鎖帳）</button>
     <button id="btnReopen" style="display:none;"><i class="fa fa-undo"></i> 退回重對</button>
   </span>
@@ -1551,6 +1552,7 @@ function updateStat(){
   $('#btnSave,#btnConfirm').prop('disabled', !canEdit || locked);
   $('#btnGroup,#btnUngroup,#btnSplit,#btnCheckAll,#btnUncheckAll').prop('disabled', !canEdit || locked);
   $('#btnReopen').toggle(P.canAdmin && locked);
+  $('#btnDiscard').toggle(!!sheet.sheet_id && sheet.status==='draft' && !!canEdit).prop('disabled', !canEdit);
   $('#btnToInvoice').toggle(SIDE==='ar' && locked && !!P.canEdit);
   if(focusInv && SIDE==='ar' && locked && P.canEdit){
     focusInv=false;
@@ -1904,6 +1906,20 @@ $('#btnSave').on('click',function(){
   },'json').fail(function(x){
     $b.prop('disabled',false).html('<i class="fa fa-save"></i> 暫存進度');
     var m='暫存失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){}
+    toast(esc(m), true);
+  });
+});
+$('#btnDiscard').on('click',function(){
+  if(!sheet || !sheet.sheet_id) return;
+  if(!confirm('取消暫存？\n\n已暫存的對帳進度（勾選、調整單價、拆分／加總、排序、對方紙本合計）會全部刪除，\n重新載入時會依目前單據重新組出對帳單。此動作無法復原。')) return;
+  var $b=$(this).prop('disabled',true);
+  $.post(API+'?action=sheet_discard',{csrf:CSRF, sheet_id:sheet.sheet_id},function(r){
+    $b.prop('disabled',false);
+    if(!r.ok){ toast(esc(r.error||'取消暫存失敗'), true); return; }
+    toast(esc(r.message)); sheetEdited=false; loadSheet(); loadParties();
+  },'json').fail(function(x){
+    $b.prop('disabled',false);
+    var m='取消暫存失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){}
     toast(esc(m), true);
   });
 });

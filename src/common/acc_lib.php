@@ -1266,6 +1266,34 @@ function acc_batch_reopen(PDO $db, int $batchId, string $reason, ?array $user): 
     return ['success' => true, 'message' => '已退回第 ' . (int)$b['seq'] . ' 次對帳，這 ' . count($lines) . ' 筆回到未對帳，其他次對帳不受影響'];
 }
 
+/** 取消暫存：刪除尚未確認鎖帳的底稿（回到「尚未建立」，下次載入重新依單據組出）。已鎖帳／退回重對過的不可刪 */
+function acc_sheet_discard(PDO $db, int $sheetId, ?array $user): array
+{
+    $st = $db->prepare("SELECT * FROM acc_recon_sheet WHERE sheet_id=? LIMIT 1");
+    $st->execute([$sheetId]);
+    $s = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$s) return ['success' => false, 'message' => '找不到暫存的對帳單（可能已被取消，請重新整理）'];
+    if ($s['status'] !== 'draft') return ['success' => false, 'message' => '只有「暫存中」的對帳單可以取消暫存；已鎖帳或退回重對者請用「退回重對」'];
+    $bc = $db->prepare("SELECT COUNT(*) FROM acc_recon_batch WHERE sheet_id=?");
+    $bc->execute([$sheetId]);
+    if ((int)$bc->fetchColumn() > 0) return ['success' => false, 'message' => '此對帳單已有鎖帳紀錄，不可取消暫存'];
+    acc_sheet_excl_ensure($db);   // DDL 先於交易
+    try {
+        $db->beginTransaction();
+        foreach (['acc_recon_line', 'acc_recon_sheet_excl', 'acc_recon_sheet_vinv'] as $t)
+            $db->prepare("DELETE FROM $t WHERE sheet_id=?")->execute([$sheetId]);
+        $db->prepare("DELETE FROM acc_recon_sheet WHERE sheet_id=? AND status='draft'")->execute([$sheetId]);
+        acc_audit($db, 'ACC_RECON', 'acc_recon_sheet', $sheetId,
+                  $s['party_name'] . ' ' . $s['billing_month'],
+                  ['status' => ['old' => 'draft', 'new' => '取消暫存']], '取消暫存', $user);
+        $db->commit();
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) $db->rollBack();
+        return ['success' => false, 'message' => '取消暫存失敗：' . $e->getMessage()];
+    }
+    return ['success' => true, 'message' => '已取消暫存，此對帳單回到尚未建立狀態'];
+}
+
 /** 退回重對（僅會計管理員；權限在 API 層檢查） */
 function acc_sheet_reopen(PDO $db, int $sheetId, string $reason, ?array $user): array
 {

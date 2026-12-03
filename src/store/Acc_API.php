@@ -104,6 +104,7 @@ function acc_sheet_list_filter(): array {
         'kw'       => acc_u8(trim((string)($s['kw'] ?? ''))),
         'only_diff'=> !empty($s['only_diff']) && $s['only_diff'] !== '0',
         'only_open'=> !empty($s['only_open']) && $s['only_open'] !== '0',
+        'card'     => preg_replace('/[^a-z]/', '', (string)($s['card'] ?? '')),
         'sort'     => trim((string)($s['sort'] ?? 'billing_month')),
         'dir'      => (($s['dir'] ?? 'desc') === 'asc') ? 'asc' : 'desc',
         'page'     => max(1, (int)($s['page'] ?? 1)),
@@ -2590,6 +2591,22 @@ case 'sheet_save': {
     unset($l);
 
     $r = acc_sheet_save($db, $sheet, $lines, $u);
+    if (!$r['success']) acc_err($r['message']);
+    acc_out($r);
+}
+
+/* 取消暫存（只限尚未鎖帳的暫存底稿） */
+case 'sheet_discard': {
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') acc_err('必須用 POST', 405);
+    if (!acc_csrf_ok($_POST['csrf'] ?? '')) acc_err('CSRF 驗證失敗，請重新整理頁面');
+    $sid = (int)($_POST['sheet_id'] ?? 0);
+    if ($sid <= 0) acc_err('尚未暫存，沒有可取消的內容');
+    $st = $db->prepare("SELECT side FROM acc_recon_sheet WHERE sheet_id=? LIMIT 1");
+    $st->execute([$sid]);
+    $side = (string)$st->fetchColumn();
+    acc_recon_guard($perms, ($side === 'ap') ? 'TLOG' : 'IS');
+
+    $r = acc_sheet_discard($db, $sid, $u);
     if (!$r['success']) acc_err($r['message']);
     acc_out($r);
 }
