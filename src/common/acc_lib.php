@@ -1476,6 +1476,16 @@ function acc_sheet_progress(PDO $db, array &$rows): void
                     }
                 }
                 $c['inv_amount'] = round($sum, 2); $c['due_date'] = $dm; $c['due_unpaid'] = $du;
+                // 該月份本身就有一份對帳底稿時，這一列的對帳狀態與連結以那份底稿為準（不是借用現在這份底稿的狀態）
+                try {
+                    $sq = $db->prepare("SELECT sheet_id, status, confirmed_by_name, confirmed_at, reopen_by_name, reopen_at, reopen_reason FROM acc_recon_sheet WHERE side=? AND party_id=? AND billing_month=? LIMIT 1");
+                    $sq->execute([$r['side'], $r['party_id'], $sbm]);
+                    if ($sib = $sq->fetch(PDO::FETCH_ASSOC)) {
+                        foreach ($sib as $k => $v) $c[$k] = $v;
+                        $c['sheet_bm'] = $sbm;
+                        $c['lock_cnt'] = 0;
+                    }
+                } catch (Throwable $e) {}
                 $c['inv_partial'] = false;   // 涵蓋與否是整份底稿的事，沒開票的明細另列一列
                 acc_sheet_rc_flags($c, $rcInfo);
                 $r['splits'][] = $c;
