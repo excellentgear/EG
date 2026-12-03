@@ -50,6 +50,16 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
 .sd-ar{background:#5C7A2E;} .sd-ap{background:#DD5138;} td.amt-ap{color:#DD5138;font-weight:bold;}
 .st-open{background:var(--a-ok);color:#6b4522;} .st-void{background:#C9B69F;color:#fff;}
 .lk{color:#8a6d45;} tr.lockedrow{color:#a08a6a;background:#F6EFE2 !important;}
+#lWrap{overflow-x:hidden !important;}
+#lWrap table.a-t{table-layout:auto;width:100%;}
+#lWrap td,#lWrap th{word-break:break-all;}
+#lWrap td.l-note{width:26%;min-width:140px;}
+.note-clip{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.5;}
+.note-more{color:#B9793C;cursor:pointer;font-size:12px;white-space:nowrap;}
+#noteMoreMask{display:none;position:fixed;inset:0;background:rgba(60,40,20,.45);z-index:10600;align-items:center;justify-content:center;}
+#noteMoreBox{background:#fff;border-radius:8px;width:560px;max-width:92vw;max-height:80vh;display:flex;flex-direction:column;box-shadow:0 8px 30px rgba(0,0,0,.3);}
+#noteMoreBox .nm-h{padding:10px 16px;border-bottom:1px solid #E5D5BC;font-weight:bold;display:flex;justify-content:space-between;}
+#noteMoreBox .nm-b{padding:14px 16px;overflow:auto;white-space:pre-wrap;word-break:break-all;line-height:1.8;font-size:13.5px;}
 .vno-in{width:150px;height:28px;border:1px solid var(--a-line2);border-radius:4px;padding:0 6px;color:var(--a-ink);}
 </style>
 </head>
@@ -178,7 +188,7 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
       </div>
       <div class="a-pager"><span id="lInfo" style="margin-right:auto;color:#8a6d45;"></span>
         每頁 <select id="lPer"><option>5</option><option>10</option><option selected>20</option><option>50</option></select> 筆 <span id="lPg"></span></div>
-      <div class="a-wrap"><table class="a-t"><thead><tr><th>傳票號碼</th><th>傳票日期</th><th>類別</th><th>對象</th><th>帳款月份</th>
+      <div class="a-wrap" id="lWrap"><table class="a-t"><thead><tr><th>傳票號碼</th><th>傳票日期</th><th>類別</th><th>對象</th><th>帳款月份</th>
         <th>傳票金額</th><th>發票號碼</th><th>狀態</th><th>備註</th><th>操作</th></tr></thead><tbody id="lBody"></tbody></table></div>
     </div>
 <?php endif; ?>
@@ -1441,6 +1451,17 @@ $(document).on('click','.att-open',function(e){
 });
 /* ── 查詢 ── */
 var lSeq=0;
+function noteCell(n){
+  n=String(n||''); if(!n) return '';
+  return '<div class="note-clip">'+esc(n)+'</div>'+(n.length>40?'<a class="note-more" data-note="'+esc(n)+'">顯示更多</a>':'');
+}
+$(document).on('click','.note-more',function(){
+  if(!$('#noteMoreMask').length) $('body').append('<div id="noteMoreMask"><div id="noteMoreBox"><div class="nm-h"><span>備註</span><a href="#" id="noteMoreX" style="color:#8a6d45;">✕ 關閉</a></div><div class="nm-b"></div></div></div>');
+  $('#noteMoreMask .nm-b').text($(this).attr('data-note')); $('#noteMoreMask').css('display','flex');
+});
+$(document).on('click','#noteMoreX',function(e){ e.preventDefault(); $('#noteMoreMask').hide(); });
+$(document).on('click','#noteMoreMask',function(e){ if(e.target===this) $(this).hide(); });
+$(document).on('keydown',function(e){ if(e.which===27) $('#noteMoreMask').hide(); });
 function loadList(){
   var mySeq=++lSeq;
   $('#lBody').html('<tr><td colspan="10" style="padding:18px;color:#8a6d45;">查詢中…</td></tr>');
@@ -1457,7 +1478,7 @@ function loadList(){
         +'<td style="white-space:nowrap;">'+(v.att_invs?'<a href="#" class="att-open" data-inv="'+esc(v.att_invs)+'" title="點選開啟發票附件">'+esc(v.invoice_nos||'')+'</a>':esc(v.invoice_nos||''))
         +((v.kind==='order'&&v.status!=='void')?(v.pre_inv_id?(v.invoice_nos?'':'<span title="預收發票" style="color:#5C7A2E;">'+esc(v.pre_inv_no||('預收發票草稿 #'+v.pre_inv_id))+'</span>'):(CAN_EDIT?'<button class="btn-mini v-preinv" data-id="'+v.voucher_id+'">開預收發票</button>':'')):'')
         +' <span style="display:inline-block;width:20px;text-align:left;">'+(v.att_invs?'<a href="#" class="att-open" data-inv="'+esc(v.att_invs)+'" style="color:#B9793C;" title="有附件，點選開啟"><i class="fa fa-paperclip"></i></a>':'')+'</span></td>'
-        +'<td><span class="pill st-'+v.status+'">'+(v.status==='void'?'已作廢':'有效')+'</span></td><td class="l">'+esc(v.note||'')+'</td>'
+        +'<td><span class="pill st-'+v.status+'">'+(v.status==='void'?'已作廢':'有效')+'</span></td><td class="l l-note">'+noteCell(v.note)+'</td>'
         +'<td><button class="btn-mini v-open" data-id="'+v.voucher_id+'">明細</button> <button class="btn-mini v-print" data-id="'+v.voucher_id+'"><i class="fa fa-print"></i> 列印</button></td></tr>';
     });
     $('#lBody').html(h);
