@@ -1354,8 +1354,9 @@ foreach (['userid', 'schdule_title', 'schdule_start', 'schdule_end', 'schdule_ca
                     
                     // 判斷是否為全體成員
                     // 條件：1. 後端回傳 all_actors 為 true  OR  2. 發生者人數等於下拉選單總人數
+                    $('#actors option.eg-resigned').remove();
                     var totalUsers = $('#actors option').length;
-                    var currentActorsCount = event.actors ? event.actors.length : 0;
+                    var currentActorsCount = event.actors ? event.actors.filter(function(a) { return !a.resigned; }).length : 0;
 
                     if (event.all_actors || (totalUsers > 0 && currentActorsCount === totalUsers)) {
                         $('#actor_all').prop('checked', true);
@@ -1364,6 +1365,13 @@ foreach (['userid', 'schdule_title', 'schdule_start', 'schdule_end', 'schdule_ca
                         $('#actor_all').prop('checked', false);
                         // 1. 從 event.actors 陣列中提取所有 user id
                         var actorIds = event.actors ? event.actors.map(function(actor) { return actor.id; }) : [];
+                        // 離職者不在下拉選項內，補進去才不會在存檔時被洗掉（保留歷史設定）
+                        $('#actors option.eg-resigned').remove();
+                        (event.actors || []).forEach(function(actor) {
+                            if (actor && actor.id != null && $('#actors option[value="' + actor.id + '"]').length === 0) {
+                                $('#actors').append($('<option class="eg-resigned"></option>').val(actor.id).text(actor.name + '（離職）'));
+                            }
+                        });
                         // 2. 將 id 陣列設定給 select2，並觸發 change 事件更新 UI
                         $actorsSelect.val(actorIds).trigger('change').prop('disabled', false);
                     }

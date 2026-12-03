@@ -49,13 +49,13 @@ $requete = "
         ec.day_type,
         -- 彙整 actors
         (
-            SELECT JSON_ARRAYAGG(JSON_OBJECT('id', u.id, 'name', u.user_cname, 'department_name', d.name, 'position_sort_order', p.sort_order))
+            SELECT JSON_ARRAYAGG(JSON_OBJECT('id', u.id, 'name', u.user_cname, 'department_name', d.name, 'position_sort_order', p.sort_order, 'resigned', IF(u.state = 0, 1, 0)))
             FROM evenement_actor ea
             JOIN user u ON ea.user_id = u.id
             LEFT JOIN user_department_position_map udpm ON u.id = udpm.user_id AND udpm.is_main = 1
             LEFT JOIN department d ON udpm.department_id = d.id
             LEFT JOIN position p ON udpm.position_id = p.id
-            WHERE ea.event_id = e.id AND (u.state IS NULL OR u.state <> 0)
+            WHERE ea.event_id = e.id
         ) as actors_json,
         -- 彙整 targets
         (
