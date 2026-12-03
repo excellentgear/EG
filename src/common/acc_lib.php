@@ -1309,19 +1309,23 @@ function acc_sheet_reopen(PDO $db, int $sheetId, string $reason, ?array $user): 
  */
 function acc_sheet_progress(PDO $db, array &$rows): void
 {
-    foreach ($rows as &$r) { $r['inv_state'] = 'none'; $r['inv_partial'] = false; $r['vch_state'] = 'none'; $r['vch_partial'] = false; $r['pay_state'] = 'none'; $r['docs'] = []; $r['vchs'] = []; }
+    foreach ($rows as &$r) { $r['inv_state'] = 'none'; $r['inv_partial'] = false; $r['vch_state'] = 'none'; $r['vch_partial'] = false; $r['pay_state'] = 'none'; $r['docs'] = []; $r['vchs'] = []; $r['lock_cnt'] = 0; $r['flags'] = ['unrecon' => (($r['status'] ?? '') !== 'confirmed')]; $r['rc_methods'] = []; $r['rc_date'] = null; $r['in_date'] = null; $r['in_due'] = null; $r['in_state'] = 'none'; $r['inv_amount'] = null; $r['due_date'] = null; $r['due_unpaid'] = false; }
     unset($r);
     $ids = [];
     foreach ($rows as $r) if (($r['side'] ?? '') === 'ar') $ids[] = (int)$r['sheet_id'];
     if (!$ids) return;
     $ph = implode(',', array_fill(0, count($ids), '?'));
-    $tot = []; $invBy = []; $vchBy = []; $invs = []; $vchList = [];
+    $tot = []; $invBy = []; $vchBy = []; $invs = []; $vchList = []; $lockCnt = []; $invVch = []; $invRc = [];
     try {
+        $q = $db->prepare("SELECT sheet_id, COUNT(*) c FROM acc_recon_batch WHERE sheet_id IN ($ph) GROUP BY sheet_id");
+        $q->execute($ids);
+        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $x) $lockCnt[(int)$x['sheet_id']] = (int)$x['c'];
+
         $q = $db->prepare("SELECT sheet_id, COUNT(DISTINCT CONCAT(src_type,'-',src_id)) c FROM acc_recon_line WHERE sheet_id IN ($ph) AND src_id>0 AND ABS(COALESCE(orig_amount,0))>=0.0001 GROUP BY sheet_id");
         $q->execute($ids);
         foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $x) $tot[(int)$x['sheet_id']] = (int)$x['c'];
 
-        $q = $db->prepare("SELECT l.sheet_id, CONCAT(l.src_type,'-',l.src_id) k, i.invoice_id, i.invoice_no, i.billing_month, i.status, i.doc_type, i.total_amount,
+        $q = $db->prepare("SELECT l.sheet_id, CONCAT(l.src_type,'-',l.src_id) k, i.invoice_id, i.invoice_no, i.invoice_date, i.billing_month, i.status, i.doc_type, i.total_amount,
                                   COALESCE((SELECT SUM(a.amount) FROM acc_receipt_alloc a WHERE a.invoice_id=i.invoice_id),0) paid
                            FROM acc_recon_line l
                            JOIN acc_invoice_item ii ON ii.src_type=l.src_type AND ii.src_id=l.src_id
@@ -1332,6 +1336,36 @@ function acc_sheet_progress(PDO $db, array &$rows): void
             $sid = (int)$x['sheet_id'];
             $invBy[$sid]['keys'][$x['k']] = 1;
             $invs[$sid][(int)$x['invoice_id']] = $x;
+        }
+        // 每張發票的收款單（沖帳明細），收款／入帳欄用
+        $allI = [];
+        foreach ($invs as $m) foreach ($m as $iid => $_) $allI[$iid] = 1;
+        $allI = array_keys($allI);
+        for ($o = 0; $o < count($allI); $o += 500) {
+            $part = array_slice($allI, $o, 500);
+            $ph3 = implode(',', array_fill(0, count($part), '?'));
+            $q = $db->prepare("SELECT a.invoice_id, r.receipt_id, r.receipt_no, r.receipt_date, SUM(a.amount) amt
+                               FROM acc_receipt_alloc a JOIN acc_receipt r ON r.receipt_id=a.receipt_id
+                               WHERE a.invoice_id IN ($ph3) GROUP BY a.invoice_id, r.receipt_id, r.receipt_no, r.receipt_date");
+            $q->execute($part);
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $x)
+                $invRc[(int)$x['invoice_id']][] = ['id' => (int)$x['receipt_id'], 'no' => (string)$x['receipt_no'], 'date' => (string)$x['receipt_date'], 'amount' => (float)$x['amt']];
+        }
+        // 每張發票各自的傳票（發票明細所屬傳票），發票下面直接顯示傳票號碼
+        $allInv = [];
+        foreach ($invs as $m) foreach ($m as $iid => $_) $allInv[$iid] = 1;
+        $allInv = array_keys($allInv);
+        for ($o = 0; $o < count($allInv); $o += 500) {
+            $part = array_slice($allInv, $o, 500);
+            $ph2 = implode(',', array_fill(0, count($part), '?'));
+            $q = $db->prepare("SELECT DISTINCT ii.invoice_id, v.voucher_id, v.voucher_no, v.voucher_date
+                               FROM acc_invoice_item ii
+                               JOIN acc_voucher_item vi ON vi.src_type=ii.src_type AND vi.src_id=ii.src_id
+                               JOIN acc_voucher v ON v.voucher_id=vi.voucher_id AND v.status<>'void'
+                               WHERE ii.invoice_id IN ($ph2)");
+            $q->execute($part);
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $x)
+                $invVch[(int)$x['invoice_id']][(int)$x['voucher_id']] = ['id' => (int)$x['voucher_id'], 'no' => (string)$x['voucher_no'], 'date' => (string)$x['voucher_date']];
         }
         $q = $db->prepare("SELECT l.sheet_id, CONCAT(l.src_type,'-',l.src_id) k, v.voucher_id, v.voucher_no, v.voucher_date
                            FROM acc_recon_line l
@@ -1345,8 +1379,43 @@ function acc_sheet_progress(PDO $db, array &$rows): void
         }
     } catch (Throwable $e) { return; }
 
+    require_once __DIR__ . '/acc_receipt_ext_lib.php';
+    $termsCache = []; $today = date('Y-m-d');
+    $rcInfo = [];
+    try {
+        require_once __DIR__ . '/acc_receipt_multi_lib.php';
+        acc_rm_ensure($db);
+        $rids = [];
+        foreach ($invRc as $l) foreach ($l as $x) $rids[$x['id']] = 1;
+        $rids = array_keys($rids);
+        for ($o = 0; $o < count($rids); $o += 500) {
+            $part = array_slice($rids, $o, 500); $ph4 = implode(',', array_fill(0, count($part), '?'));
+            $q = $db->prepare("SELECT receipt_id, receipt_date, method, amount, check_due FROM acc_receipt WHERE receipt_id IN ($ph4)");
+            $q->execute($part);
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $x)
+                $rcInfo[(int)$x['receipt_id']] = ['date' => (string)$x['receipt_date'], 'rv' => false, 'lines' => [], 'hdr' => $x];
+            $q = $db->prepare("SELECT line_id, receipt_id, method, amount, check_due, deposit_date FROM acc_receipt_line WHERE receipt_id IN ($ph4) ORDER BY seq");
+            $q->execute($part);
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $x)
+                $rcInfo[(int)$x['receipt_id']]['lines'][] = ['line_id' => (int)$x['line_id'], 'method' => (string)$x['method'], 'amount' => (float)$x['amount'],
+                    'check_due' => $x['check_due'], 'deposit_date' => $x['deposit_date'], 'dep_vch' => false];
+            $q = $db->prepare("SELECT receipt_id, kind, line_id FROM acc_rcpt_voucher WHERE receipt_id IN ($ph4) AND status='ok'");
+            $q->execute($part);
+            $vv = $q->fetchAll(PDO::FETCH_ASSOC);
+            foreach ($vv as $x) if ($x['kind'] === 'RCPT') $rcInfo[(int)$x['receipt_id']]['rv'] = true;
+            foreach ($rcInfo as $rid => &$in) {
+                if (!$in['lines']) {   // 舊收款單沒有明細列：用表頭
+                    $h = $in['hdr']; $in['lines'][] = ['line_id' => 0, 'method' => (string)$h['method'], 'amount' => (float)$h['amount'], 'check_due' => $h['check_due'], 'deposit_date' => null, 'dep_vch' => false];
+                }
+                foreach ($in['lines'] as &$l) foreach ($vv as $x) if ($x['kind'] === 'DEPOSIT' && (int)$x['receipt_id'] === $rid && (int)$x['line_id'] === $l['line_id']) $l['dep_vch'] = true;
+                unset($l);
+            }
+            unset($in);
+        }
+    } catch (Throwable $e) { $rcInfo = []; }
     foreach ($rows as &$r) {
         $sid = (int)$r['sheet_id']; $n = $tot[$sid] ?? 0;
+        $r['lock_cnt'] = $lockCnt[$sid] ?? 0;
         if (!empty($invBy[$sid]['keys'])) {
             $r['inv_partial'] = count($invBy[$sid]['keys']) < $n;
             $st = array_column($invs[$sid], 'status');
@@ -1360,12 +1429,102 @@ function acc_sheet_progress(PDO $db, array &$rows): void
             if ($sumT > 0.005) $r['pay_state'] = $sumP >= $sumT - 0.5 ? 'paid' : ($anyPaid ? 'part' : 'wait');
         }
         // 底稿明細實際落在哪些發票／折讓／傳票（一份底稿的明細可能散在不同帳款月份的發票裡，所以逐張列出）
-        foreach ($invs[$sid] ?? [] as $iv) $r['docs'][] = ['id' => (int)$iv['invoice_id'], 'no' => (string)$iv['invoice_no'], 'type' => $iv['doc_type'], 'status' => $iv['status'], 'bm' => (string)$iv['billing_month']];
+        $pn = (string)($r['party_name'] ?? '');
+        if (!isset($termsCache[$pn]) && ($r['side'] ?? '') === 'ar') $termsCache[$pn] = acc_rcpt_cust_terms($db, $pn);
+        $terms = $termsCache[$pn] ?? null;
+        $invSum = 0.0; $hasInv = false; $dueMin = null; $dueUnpaid = false;
+        foreach ($invs[$sid] ?? [] as $iv) {
+            $isAl = ($iv['doc_type'] !== 'INVOICE');
+            // 帳款月份一律以發票日期的月份認定（例：10/25 結帳，10/18 與 10/29 的發票都算 10 月帳）
+            $ibm = preg_match('/^(\d{4}-\d{2})-\d{2}/', (string)($iv['invoice_date'] ?? ''), $mm) ? $mm[1] : (string)$iv['billing_month'];
+            $amt = (float)$iv['total_amount'];
+            $invSum += $isAl ? -abs($amt) : $amt; $hasInv = true;
+            $vv = array_values($invVch[(int)$iv['invoice_id']] ?? []);
+            $vd = null; foreach ($vv as $v) if ($v['date'] !== '' && ($vd === null || $v['date'] < $vd)) $vd = $v['date'];
+            $due = null; $open = 0.0;
+            if (!$isAl && $iv['status'] !== 'draft') {
+                $open = round($amt - (float)$iv['paid'], 2);
+                if ($terms) $due = acc_rcpt_due_date($terms, $ibm, null, $vd);
+                if ($open > 0.5 && $due) {
+                    if ($dueMin === null || $due < $dueMin) $dueMin = $due;
+                    if ($due <= $today) $dueUnpaid = true;
+                }
+            }
+            $r['docs'][] = ['id' => (int)$iv['invoice_id'], 'no' => (string)$iv['invoice_no'], 'type' => $iv['doc_type'], 'status' => $iv['status'], 'bm' => $ibm,
+                            'amount' => $isAl ? -abs($amt) : $amt, 'paid' => (float)$iv['paid'], 'rcpts' => $invRc[(int)$iv['invoice_id']] ?? [], 'due' => $due, 'vchs' => $vv];
+        }
+        if ($hasInv) $r['inv_amount'] = round($invSum, 2);
+        $r['due_date'] = $dueMin; $r['due_unpaid'] = $dueUnpaid;
         usort($r['docs'], fn($a, $b) => $a['id'] <=> $b['id']);
         $r['vchs'] = array_values($vchList[$sid] ?? []);
         if (!empty($vchBy[$sid])) { $r['vch_state'] = 'done'; $r['vch_partial'] = count($vchBy[$sid]) < $n; }
+        acc_sheet_rc_flags($r, $rcInfo);
+        // 一份底稿的發票若落在不同月份（以發票日期認定），另備各月份的分列資料，總覽畫面分開列出
+        $bmSet = []; foreach ($r['docs'] as $d) if (!empty($d['bm'])) $bmSet[$d['bm']] = 1;
+        if (($r['side'] ?? '') === 'ar' && count($bmSet) > 1) {
+            ksort($bmSet); $r['splits'] = [];
+            foreach (array_keys($bmSet) as $sbm) {
+                $c = $r; unset($c['splits']);
+                $c['docs'] = array_values(array_filter($r['docs'], fn($d) => ($d['bm'] ?? '') === $sbm));
+                $c['split'] = true; $c['sheet_bm'] = $r['billing_month']; $c['billing_month'] = $sbm; $c['vchs'] = [];
+                $sum = 0.0; $dm = null; $du = false;
+                foreach ($c['docs'] as $d) {
+                    $sum += (float)$d['amount'];
+                    if ($d['type'] === 'INVOICE' && $d['status'] !== 'draft' && round((float)$d['amount'] - (float)$d['paid'], 2) > 0.5 && !empty($d['due'])) {
+                        if ($dm === null || $d['due'] < $dm) $dm = $d['due'];
+                        if ($d['due'] <= $today) $du = true;
+                    }
+                }
+                $c['inv_amount'] = round($sum, 2); $c['due_date'] = $dm; $c['due_unpaid'] = $du;
+                acc_sheet_rc_flags($c, $rcInfo);
+                $r['splits'][] = $c;
+            }
+        }
     }
     unset($r);
+}
+
+/** 對帳底稿的收款／入帳摘要與卡片篩選旗標（依各收款單的收款明細、收款傳票、支票兌現入帳狀況推導） */
+function acc_sheet_rc_flags(array &$r, array $info): void
+{
+    if (($r['side'] ?? '') !== 'ar') return;
+    $r['rc_methods'] = []; $r['rc_date'] = null; $r['in_date'] = null; $r['in_due'] = null; $r['in_state'] = 'none';
+    $ids = [];
+    foreach ($r['docs'] as $d) foreach ($d['rcpts'] ?? [] as $x) $ids[$x['id']] = ($ids[$x['id']] ?? 0) + (float)$x['amount'];   // 本底稿發票沖到的金額
+    $hasInv = !empty($r['docs']);
+    $nonDraft = false; foreach ($r['docs'] as $d) if ($d['type'] === 'INVOICE' && $d['status'] !== 'draft') $nonDraft = true;
+    $meth = []; $allRv = true; $nLines = 0; $nIn = 0; $depNoVch = false; $dueMin = null; $inMax = null; $rcMax = null;
+    foreach ($ids as $rid => $allocHere) {
+        $in = $info[$rid] ?? null; if (!$in) continue;
+        // 一張收款單可能同時付了別張發票／無單據項目，這裡只顯示綁在本底稿發票上的份額（依各收款方式的比例攤）
+        $tot = 0.0; foreach ($in['lines'] as $l) $tot += $l['amount'];
+        $ratio = $tot > 0.005 ? min(1.0, $allocHere / $tot) : 1.0;
+        if ($in['date'] && ($rcMax === null || $in['date'] > $rcMax)) $rcMax = $in['date'];
+        if (!$in['rv']) $allRv = false;
+        foreach ($in['lines'] as $l) {
+            $m = $l['method'] ?: '其他'; $nLines++;
+            if (!isset($meth[$m])) $meth[$m] = ['method' => $m, 'n' => 0, 'amount' => 0.0];
+            $meth[$m]['n']++; $meth[$m]['amount'] += round($l['amount'] * $ratio, 2);
+            $isChk = ($m === '支票');
+            $dep = $isChk ? $l['deposit_date'] : ($in['date'] ?: null);   // 現金／匯款收款當天即入帳
+            if ($dep) { $nIn++; if ($inMax === null || $dep > $inMax) $inMax = $dep; }
+            elseif ($isChk && $l['check_due'] && ($dueMin === null || $l['check_due'] < $dueMin)) $dueMin = $l['check_due'];
+            if ($isChk && $l['deposit_date'] && empty($l['dep_vch'])) $depNoVch = true;
+        }
+    }
+    $r['rc_methods'] = array_values($meth); $r['rc_date'] = $rcMax; $r['in_date'] = $inMax; $r['in_due'] = $dueMin;
+    $r['in_state'] = $nLines === 0 ? 'none' : ($nIn >= $nLines ? 'done' : ($nIn > 0 ? 'part' : 'wait'));
+    $conf = (($r['status'] ?? '') === 'confirmed');
+    $hasVch = false; foreach ($r['docs'] as $d) if (!empty($d['vchs'])) $hasVch = true;
+    $r['flags'] = [
+        'unrecon'   => !$conf,
+        'noinv'     => $conf && !$hasInv,
+        'noinvvch'  => $hasInv && !$hasVch && !$r['vchs'],
+        'norcpt'    => $nonDraft && $nLines === 0,
+        'norcptvch' => $nLines > 0 && !$allRv,
+        'noin'      => $nonDraft && $r['in_state'] !== 'done',
+        'nodepvch'  => $depNoVch,
+    ];
 }
 
 /** 帳款月份區間內「有帳但還沒有任何對帳底稿」的對象，組成與底稿列同形的虛擬列；沒指定月份區間回 null */
@@ -1482,7 +1641,18 @@ function acc_sheet_list(PDO $db, array $f): array
             return $r['diff'] !== null && abs($r['diff']) > 0.01;
         }));
     }
-    if (!empty($f['only_open'])) {
+    /* 卡片篩選：每張卡的件數對「進度旗標」全部資料統計（含尚未開始對帳的對象），點卡片只留下該旗標成立的列 */
+    $cardKeys = ['unrecon', 'noinv', 'noinvvch', 'norcpt', 'norcptvch', 'noin', 'nodepvch'];
+    $unst = acc_sheet_unstarted($db, $f) ?: [];
+    foreach ($unst as &$u) $u['flags'] = ['unrecon' => true];
+    unset($u);
+    $cardCnt = array_fill_keys($cardKeys, 0);
+    foreach (array_merge($rows, $unst) as $x) foreach ($cardKeys as $k) if (!empty($x['flags'][$k])) $cardCnt[$k]++;
+    $card = (string)($f['card'] ?? '');
+    if (in_array($card, $cardKeys, true)) {
+        if ($card === 'unrecon') $rows = array_merge($rows, $unst);
+        $rows = array_values(array_filter($rows, fn($x) => !empty($x['flags'][$card])));
+    } elseif (!empty($f['only_open'])) {
         $rows = array_values(array_filter($rows, function ($r) {
             return $r['status'] !== 'confirmed';
         }));
@@ -1491,13 +1661,13 @@ function acc_sheet_list(PDO $db, array $f): array
     /* 「還沒對完」＝尚未確認鎖帳的底稿 ＋ 該帳款月份有帳、卻連底稿都還沒建的對象（status='none'）。
        沒有底稿的對象只能由來源資料推出來，所以一定要指定帳款月份區間（最多 12 個月）才列得出。 */
     $noneMsg = '';
-    if (!empty($f['only_open'])) {
+    if (!empty($f['only_open']) && !in_array($card, $cardKeys, true)) {
         $v = acc_sheet_unstarted($db, $f);
         if ($v === null) $noneMsg = '要列出「尚未開始對帳」的對象，請先選帳款月份（最多 12 個月）。';
         else $rows = array_merge($rows, $v);
     }
 
-    $summary = ['count' => count($rows), 'draft' => 0, 'confirmed' => 0, 'reopened' => 0, 'none' => 0, 'diff_cnt' => 0, 'none_msg' => $noneMsg];
+    $summary = ['count' => count($rows), 'draft' => 0, 'confirmed' => 0, 'reopened' => 0, 'none' => 0, 'diff_cnt' => 0, 'none_msg' => $noneMsg, 'cards' => $cardCnt];
     foreach ($rows as $r) {
         if (isset($summary[$r['status']])) $summary[$r['status']]++;
         if ($r['diff'] !== null && abs($r['diff']) > 0.01) $summary['diff_cnt']++;
@@ -1533,6 +1703,21 @@ function acc_sheet_list(PDO $db, array $f): array
             return strcmp((string)$x, (string)$y) * $dir;
         });
     }
+
+    // 對象一律顯示基本資料（客戶／廠商主檔）的簡稱
+    try {
+        $cm = acc_customer_by_name($db); $mk = [];
+        foreach ($db->query("SELECT maker_id_no, maker_id FROM maker_list")->fetchAll(PDO::FETCH_ASSOC) as $m) $mk[trim((string)$m['maker_id_no'])] = trim((string)$m['maker_id']);
+        foreach ($rows as &$pr) {
+            $nm = (string)($pr['party_name'] ?? '');
+            if (($pr['side'] ?? '') === 'ap') $d = $mk[trim((string)($pr['party_id'] ?? ''))] ?? '';
+            else $d = trim((string)($cm[$nm]['customer'] ?? ''));
+            $pr['party_disp'] = $d !== '' ? $d : $nm;
+        }
+        unset($pr);
+    } catch (Throwable $e) {}
+    // 應入帳日已到卻還沒入帳的置頂（PHP 8 usort 為穩定排序，其餘維持原排序）
+    usort($rows, fn($a, $b) => (int)!empty($b['due_unpaid']) <=> (int)!empty($a['due_unpaid']));
 
     $total   = count($rows);
     $perPage = (int)($f['per_page'] ?? 0);

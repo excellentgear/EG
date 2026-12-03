@@ -460,32 +460,7 @@ function load(){
 /* 一份底稿的發票若落在不同月份（以發票日期認定），前端分開列成多列，各列只算自己那幾張發票 */
 function splitByInvMonth(src){
   var out=[];
-  src.forEach(function(r){
-    var docs=r.docs||[], bms={};
-    docs.forEach(function(d){ if(d.bm) bms[d.bm]=1; });
-    var keys=Object.keys(bms).sort();
-    if(r.side!=='ar' || keys.length<2){ out.push(r); return; }
-    keys.forEach(function(bm,i){
-      var c=$.extend({},r), ds=docs.filter(function(d){ return d.bm===bm; });
-      c.docs=ds; c.split=true; c.sheet_bm=r.billing_month; c.billing_month=bm;
-      c.inv_amount=ds.reduce(function(a,d){ return a+(+d.amount||0); },0);
-      c.vchs=[]; c.rc_methods=[]; c.rc_date=null; c.in_date=null; c.in_due=null; c.in_state='none'; c.due_date=null; c.due_unpaid=false;
-      var rc=rcptList(c); rc.forEach(function(x){ if(!c.rc_date||x.date>c.rc_date) c.rc_date=x.date; });
-      if(rc.length) c.rc_methods=[{method:'收款',n:rc.length,amount:rc.reduce(function(a,x){return a+x.amount;},0)}];
-      var paidAll=ds.length>0, any=false;
-      ds.forEach(function(d){
-        if(d.type!=='INVOICE'||d.status==='draft') return;
-        var pd=(d.rcpts||[]).reduce(function(a,x){return a+x.amount;},0);
-        if(pd>0.5) any=true;
-        if(d.amount-pd>0.5){ paidAll=false; if(d.due&&(!c.due_date||d.due<c.due_date)) c.due_date=d.due; }
-      });
-      c.in_date=c.rc_date; c.in_due=c.due_date;
-      c.in_state=paidAll&&any?'done':(any?'part':'wait');
-      c.due_unpaid=!!(c.due_date && c.due_date<=new Date().toISOString().substr(0,10));
-      // 狀態欄的鎖帳／確認資訊屬於整份底稿，只在第一列保留操作，其餘列的開啟仍連回同一份底稿
-      out.push(c);
-    });
-  });
+  src.forEach(function(r){ if(r.splits&&r.splits.length) r.splits.forEach(function(c){ out.push(c); }); else out.push(r); });
   return out;
 }
 function dnf(n){ return nf(n); }
@@ -530,8 +505,7 @@ function cellPay(r){
   if(!(r.docs||[]).length) return '';
   var h='';
   if(r.in_date) h+='<div><b>'+esc(dd(r.in_date))+'</b>'+(r.in_state==='part'?' <span class="pg pg-m">部分入帳</span>':'')+'</div>';
-  if(r.in_due) h+='<div><b>'+esc(dd(r.in_due))+'</b></div>';
-  if(!r.in_date && !r.in_due) h='<span class="pg pg-w">未入帳</span>';
+  if(!r.in_date) h='<span class="pg pg-w">未入帳</span>'+(r.in_due?'<div style="font-size:11.5px;color:#a08a6a;">支票到期 '+esc(dd(r.in_due))+'</div>':'');
   return h;
 }
 $(document).on('click','.clk',function(e){
