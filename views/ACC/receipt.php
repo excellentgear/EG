@@ -883,7 +883,9 @@ if(CAN_EDIT){
       closeMask('mkRc'); toast(esc(r.message));
       load();
       // 新建立的收款單直接接著開沖帳畫面
-      if(!editId && r.receipt_id){ var pick=rcPickIds; rcPickIds=[]; rcAutoAlloc(r.receipt_id, pick); }
+      if(!editId && r.receipt_id){ var pick=rcPickIds; rcPickIds=[];
+        if(pick.length) $.post(API+'?action=rcpt_pick_save',{csrf:CSRF,receipt_id:r.receipt_id,ids:JSON.stringify(pick)},function(){ rcAutoAlloc(r.receipt_id, pick); },'json').fail(function(){ rcAutoAlloc(r.receipt_id, pick); });
+        else rcAutoAlloc(r.receipt_id, pick); }
     },'json').fail(function(x){
       $b.prop('disabled',false).html('<i class="fa fa-check"></i> 存檔');
       var m='存檔失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){}
@@ -1025,7 +1027,8 @@ if(CAN_EDIT){
     openMask('mkAl');
     $.post(API+'?action=rcpt_alloc_options',{receipt_id:rid},function(r){
       if(!r.ok){ $('#alBox').html('<div class="warn">'+esc(r.error||'載入失敗')+'</div>'); return; }
-      /* 登錄收款時勾選了發票：只能沖這幾張（已有沖帳紀錄的也保留），避免誤沖其他發票 */
+      /* 登錄收款時勾選的發票（系統已綁定到收款單）：只能沖這幾張（已有沖帳紀錄的也保留），避免誤沖其他發票 */
+      pick=(r.picks&&r.picks.length)?r.picks.map(Number):pick;
       if(pick&&pick.length){ var keep={}; (r.allocs||[]).forEach(function(a){ keep[a.invoice_id]=1; }); r.invoices=(r.invoices||[]).filter(function(v){ return pick.indexOf(Number(v.invoice_id))>=0||keep[v.invoice_id]; }); }
       alData=r;
       var rc=r.receipt;

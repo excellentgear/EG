@@ -207,3 +207,28 @@ function acc_rcpt_ext_save(PDO $db, int $receiptId, array $ext): void
     $db->prepare("UPDATE acc_receipt SET remit_account=?, deduct_pct=?, deduct_amt=?, due_amount=?, settle_extra=? WHERE receipt_id=?")
        ->execute([$ext['remit_account'], $ext['deduct_pct'], $ext['deduct_amt'], $ext['due_amount'], $ext['settle_extra'], $receiptId]);
 }
+
+/* ── 收款單綁定的發票（登錄收款時勾選的）：沖帳只能沖這幾張 ── */
+function acc_rcpt_pick_ensure(PDO $db): void
+{
+    static $done = false;
+    if ($done) return;
+    $done = true;
+    $q = $db->query("SHOW TABLES LIKE 'acc_receipt_pick'");
+    if (!$q->fetchColumn() && !$db->inTransaction())
+        $db->exec("CREATE TABLE acc_receipt_pick (receipt_id INT NOT NULL, invoice_id INT NOT NULL, PRIMARY KEY(receipt_id,invoice_id), KEY(invoice_id)) DEFAULT CHARSET=utf8mb4");
+}
+function acc_rcpt_pick_get(PDO $db, int $rid): array
+{
+    acc_rcpt_pick_ensure($db);
+    $st = $db->prepare("SELECT invoice_id FROM acc_receipt_pick WHERE receipt_id=?");
+    $st->execute([$rid]);
+    return array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN));
+}
+function acc_rcpt_pick_set(PDO $db, int $rid, array $ids): void
+{
+    acc_rcpt_pick_ensure($db);
+    $db->prepare("DELETE FROM acc_receipt_pick WHERE receipt_id=?")->execute([$rid]);
+    $ins = $db->prepare("INSERT IGNORE INTO acc_receipt_pick (receipt_id,invoice_id) VALUES (?,?)");
+    foreach (array_unique(array_filter(array_map('intval', $ids))) as $i) $ins->execute([$rid, $i]);
+}

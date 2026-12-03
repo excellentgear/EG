@@ -1505,6 +1505,7 @@ case 'rcpt_delete': {
 
 /* 某收款單的沖帳明細 + 該客戶目前可沖的發票 */
 case 'rcpt_alloc_options': {
+    require_once $document_root . '/EGsystem/src/common/acc_receipt_ext_lib.php';
     $s   = $_POST ?: $_GET;
     $rid = (int)($s['receipt_id'] ?? 0);
     if ($rid <= 0) acc_err('缺少收款單');
@@ -1514,7 +1515,19 @@ case 'rcpt_alloc_options': {
     if (!$rc) acc_err('找不到收款單');
     acc_out(['receipt'  => $rc,
              'allocs'   => acc_receipt_allocs($db, $rid),
+             'picks'    => acc_rcpt_pick_get($db, $rid),
              'invoices' => acc_open_invoices($db, (string)$rc['customer_name'], $rid)]);
+}
+
+/* 登錄收款時勾選的發票，綁定到收款單 */
+case 'rcpt_pick_save': {
+    require_once $document_root . '/EGsystem/src/common/acc_receipt_ext_lib.php';
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') acc_err('必須用 POST', 405);
+    if (!$perms['canEdit']) acc_err('無會計登錄權限', 403);
+    if (!acc_csrf_ok($_POST['csrf'] ?? '')) acc_err('CSRF 驗證失敗，請重新整理頁面');
+    $ids = json_decode($_POST['ids'] ?? '[]', true);
+    acc_rcpt_pick_set($db, (int)($_POST['receipt_id'] ?? 0), is_array($ids) ? $ids : []);
+    acc_out(['saved' => true]);
 }
 
 case 'rcpt_alloc_save': {
