@@ -832,7 +832,7 @@ if(CAN_EDIT){
 
   /* 新收款存檔後自動沖帳：勾選的發票合計＝收款可沖額，或客戶只有一張發票且金額相同 → 直接沖完；對不起來才開人工沖帳視窗 */
   function rcAutoAlloc(rid, pick){
-    var manual=function(){ openAlloc(rid); };
+    var manual=function(){ openAlloc(rid,pick); };
     $.post(API+'?action=rcpt_alloc_options',{receipt_id:rid},function(r){
       if(!r.ok){ manual(); return; }
       var cap=rcCap(r.receipt), invs=(r.invoices||[]).filter(function(v){ return Number(v.available)>0.005; }), sel=null;
@@ -1019,18 +1019,20 @@ if(CAN_EDIT){
   });
 
   /* ══ 沖帳 ══ */
-  function openAlloc(rid){
+  function openAlloc(rid,pick){
     $('#alHead').html(''); $('#alBox').html('<div style="padding:14px;color:#8a6d45;">載入中…</div>');
     $('#alTally').text('');
     openMask('mkAl');
     $.post(API+'?action=rcpt_alloc_options',{receipt_id:rid},function(r){
       if(!r.ok){ $('#alBox').html('<div class="warn">'+esc(r.error||'載入失敗')+'</div>'); return; }
+      /* 登錄收款時勾選了發票：只能沖這幾張（已有沖帳紀錄的也保留），避免誤沖其他發票 */
+      if(pick&&pick.length){ var keep={}; (r.allocs||[]).forEach(function(a){ keep[a.invoice_id]=1; }); r.invoices=(r.invoices||[]).filter(function(v){ return pick.indexOf(Number(v.invoice_id))>=0||keep[v.invoice_id]; }); }
       alData=r;
       var rc=r.receipt;
       $('#alTitle').text('沖帳　'+rc.receipt_no+'　'+rc.customer_name);
       $('#alHead').html('<div class="info">收款 <b>'+nf(rc.amount)+'</b> 元（'+esc(rc.receipt_date)
         +'　'+esc(rc.method||'')+'）　客戶 <b>'+esc(rc.customer_name)+'</b><br>'
-        +'把金額填到下面各張發票的「本次沖帳」欄；沒填完的部分會留作暫收款。</div>');
+        +'把金額填到下面各張發票的「本次沖帳」欄；沒填完的部分會留作暫收款。'+((pick&&pick.length)?'<br>只列出登錄收款時勾選的發票。':'')+'</div>');
       renderAlloc();
     },'json').fail(function(){ $('#alBox').html('<div class="warn">載入失敗</div>'); });
   }
