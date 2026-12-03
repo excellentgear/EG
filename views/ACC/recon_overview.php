@@ -461,7 +461,15 @@ function load(){
 /* 一份底稿的發票若落在不同月份（以發票日期認定），前端分開列成多列，各列只算自己那幾張發票 */
 function splitByInvMonth(src){
   var out=[];
-  src.forEach(function(r){ if(r.splits&&r.splits.length) r.splits.forEach(function(c){ out.push(c); }); else out.push(r); });
+  src.forEach(function(r){
+    if(!(r.splits&&r.splits.length)){ out.push(r); return; }
+    r.splits.forEach(function(c){
+      // 分列後各列有自己的狀態，套用上方卡片／「只看還沒鎖帳」篩選時要逐列判斷
+      if(CARD && !(c.flags&&c.flags[CARD])) return;
+      if(!CARD && onlyOpen && c.status==='confirmed') return;
+      out.push(c);
+    });
+  });
   return out;
 }
 function dnf(n){ return nf(n); }
@@ -546,7 +554,7 @@ function render(){
     var stmtPage=(r.side==='ap')?'ap_statement.php':'ar_statement.php';
     var stmtLink=stmtPage+'?kw='+encodeURIComponent(r.party_id||r.party_name)+'&bm='+encodeURIComponent(r.sheet_bm||r.billing_month);
     var sideTxt=(r.side==='ap')?'應付':'應收';
-    var ops='<a class="btn-mini go" href="'+link+'"><i class="fa fa-folder-open-o"></i> 開啟</a> '
+    var ops='<a class="btn-mini go" href="'+link+'" target="_blank" rel="noopener"><i class="fa fa-folder-open-o"></i> 開啟</a> '
           + '<a class="btn-mini pill sd-'+esc(r.side)+'" style="border:0;" href="'+stmtLink+'" target="_blank" rel="noopener" title="新分頁開啟此對象的'
           + sideTxt+'對帳單"><i class="fa fa-external-link"></i> '+sideTxt+'</a> '
           + (r.status==='none' ? '' : '<button class="btn-mini btn-csv" data-side="'+esc(r.side)+'" data-pid="'+esc(r.party_id)
@@ -637,8 +645,8 @@ $('#btnExport').on('click',function(){
 });
 $('#btnPrint').on('click',function(){ window.print(); });
 $(document).on('click','.btn-csv',function(){
-  window.location = API+'?action=sheet_export&'+qs({side:$(this).data('side'),
-    party_id:$(this).data('pid'), billing_month:$(this).data('bm')});
+  window.open(API+'?action=sheet_export&'+qs({side:$(this).data('side'),
+    party_id:$(this).data('pid'), billing_month:$(this).data('bm')}), '_blank');
 });
 
 /* ══ 退回重對（僅會計管理員） ══ */
