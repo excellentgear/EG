@@ -337,6 +337,10 @@ table.a-t tr.row-sel td{background:#DDEFD0;}
       <input type="text" id="rcAmount" readonly class="rc-fixed" style="font-weight:bold;">
       <div class="rc-hint" id="rcDiff"></div>
     </div>
+    <div class="sub-h">對應發票　<span style="font-weight:normal;font-size:12px;color:#8a6d45;">沖帳只能沖這裡列出的發票；有對應發票時，應收金額＝這些發票的未收合計，不可扣%</span></div>
+    <div id="rcInvList" style="margin-bottom:6px;"></div>
+    <div style="margin-bottom:10px;"><select id="rcInvAdd" data-eg-filter="輸入發票號碼篩選…" style="min-width:300px;"></select>
+      <button type="button" class="btn-mini" id="rcInvAddBtn"><i class="fa fa-plus"></i> 加入對應發票</button></div>
     <div class="sub-h">收款明細　<span style="font-weight:normal;font-size:12px;color:#8a6d45;">一張收款單可混合現金／支票／匯款，各自一列；匯款要選本公司入帳帳戶，支票要填票號與票期</span></div>
     <div style="overflow-x:auto;">
     <table class="a-t rl-tbl"><thead><tr>
@@ -732,6 +736,49 @@ if(CAN_EDIT){
     var n=rcNeed(); if(n!==null){ var $a=$('#rlBody .rl-amt'); if($a.length===1 && !$a.eq(0).data('touched')) $a.eq(0).val(n); }
     rcUpdTotal();
   }
+  /* ── 對應發票（綁定）：rcPicks＝[{invoice_id,invoice_no,avail}]，rcPool＝該客戶可沖發票（含本收款單已沖的） ── */
+  var rcPicks=[], rcPool=[], rcPicksOrig='';
+  function rcPickKey(){ return rcPicks.map(function(p){ return Number(p.invoice_id); }).sort().join(','); }
+  function rcInvRender(){
+    var h='';
+    rcPicks.forEach(function(p,i){ h+='<span class="pill p-part" style="margin:0 6px 4px 0;">'+esc(p.invoice_no||('#'+p.invoice_id))+'　'+nf(p.avail)
+      +' <a href="#" class="rc-inv-del" data-i="'+i+'" style="color:#DD5138;margin-left:4px;">✕</a></span>'; });
+    $('#rcInvList').html(h||'<span style="color:#8a6d45;font-size:12.5px;">尚未指定發票（沖帳時會列出該客戶全部未收發票）</span>');
+    var o='<option value="">— 選擇要加入的發票 —</option>', ids={}; rcPicks.forEach(function(p){ ids[p.invoice_id]=1; });
+    rcPool.forEach(function(v){ if(!ids[v.invoice_id]) o+='<option value="'+v.invoice_id+'">'+esc(v.invoice_no||('#'+v.invoice_id))+'　'+esc(v.invoice_date||'')+'　未收 '+nf(v.available)+'</option>'; });
+    $('#rcInvAdd').html(o);
+  }
+  function rcInvApply(){
+    rcInvRender();
+    if(rcPicks.length){
+      var sum=Math.round(rcPicks.reduce(function(a,p){ return a+Number(p.avail); },0)*100)/100;
+      $('#rcDue').val(sum).prop('readonly',true).addClass('rc-fixed');
+      $('#rcPct').val(''); $('#rcDed').val(0); rcDedLock=true;
+      $('#rcPct,#rcDed').prop('readonly',true).addClass('rc-fixed');
+      $('#rcPctErr').text('此收款對應發票，不可扣%（只有沒對應發票的收款才可扣%）').show();
+      var nt=$.trim($('#rcNote').val());
+      if(nt===''||/^發票 /.test(nt)) $('#rcNote').val('發票 '+rcPicks.map(function(p){ return p.invoice_no||('#'+p.invoice_id); }).join('、').substr(0,150));
+      var $a=$('#rlBody .rl-amt'); if($a.length===1){ var n=rcNeed(); if(n!==null) $a.eq(0).val(n); }
+    } else {
+      $('#rcDue').prop('readonly',false).removeClass('rc-fixed');
+      rcDedLock=false; $('#rcPct,#rcDed').prop('readonly',false).removeClass('rc-fixed'); $('#rcPctErr').hide();
+    }
+    rcUpdTotal();
+  }
+  function rcPoolLoad(cust, done){
+    rcPool=[]; if(!cust){ rcInvRender(); if(done) done(); return; }
+    $.post(API+'?action=rcpt_alloc_options',{receipt_id:editId||0,customer:cust},function(r){
+      rcPool=(r.ok&&r.invoices)?r.invoices.filter(function(v){ return Math.abs(Number(v.available))>0.005; }):[];
+      rcInvRender(); if(done) done(r);
+    },'json');
+  }
+  $(document).on('click','.rc-inv-del',function(e){ e.preventDefault(); rcPicks.splice($(this).data('i'),1); rcInvApply(); });
+  $('#rcInvAddBtn').on('click',function(){
+    var id=Number($('#rcInvAdd').val()); if(!id) return;
+    var v=rcPool.filter(function(x){ return Number(x.invoice_id)===id; })[0]; if(!v) return;
+    rcPicks.push({invoice_id:id,invoice_no:v.invoice_no,avail:Number(v.available)}); rcInvApply();
+  });
+  $('#rcCust').on('change',function(){ if(!$('#rcCust').prop('readonly')){ rcPicks=[]; rcPoolLoad($.trim($(this).val())); rcInvApply(); } });
   function openRc(v, pre){
     editId = v ? Number(v.receipt_id) : 0;
     pre = pre || {};
@@ -755,8 +802,16 @@ if(CAN_EDIT){
     if(rcDedLock && !v){ $('#rcPct').val(''); $('#rcDed').val(0); }
     $('#rcPct,#rcDed').prop('readonly',rcDedLock).toggleClass('rc-fixed',rcDedLock);
     $('#rcPctErr').text(rcDedLock?'此收款對應發票，不可扣%（只有沒對應發票的收款才可扣%）':'').toggle(rcDedLock);
+    rcPicks=(pre.picks||[]).slice(); rcPool=[]; rcPicksOrig='';
     var show=function(lines){
       renderLines(lines); rcAutoFill(); rcTerms();
+      rcPoolLoad($.trim($('#rcCust').val()), function(r){
+        if(v && r){ var pk=(r.picks&&r.picks.length)?r.picks.map(Number):(r.allocs||[]).map(function(a){ return Number(a.invoice_id); });
+          rcPicks=rcPool.filter(function(x){ return pk.indexOf(Number(x.invoice_id))>=0; }).map(function(x){ return {invoice_id:Number(x.invoice_id),invoice_no:x.invoice_no,avail:Number(x.available)}; });
+          rcPicksOrig=rcPickKey(); rcInvRender();
+          if(rcPicks.length){ rcDedLock=true; $('#rcPct,#rcDed').prop('readonly',true).addClass('rc-fixed'); $('#rcPctErr').text('此收款對應發票，不可扣%（只有沒對應發票的收款才可扣%）').show(); }
+        } else if(!v){ rcInvRender(); }
+      });
       openMask('mkRc');
       setTimeout(function(){ (pre.customer?$('#rcDate'):$('#rcCust')).focus(); },80);
     };
@@ -768,13 +823,12 @@ if(CAN_EDIT){
       },'json').fail(function(){ toast('載入收款明細失敗', true); });
     } else show([{method:'匯款',amount:pre.due||'',acct_id:defAcct()}]);
   }
-  var rcPickIds=[];
-  $('#btnNew').on('click',function(){ rcPickIds=[]; openRc(null); });
+  $('#btnNew').on('click',function(){ openRc(null); });
   $('#btnDueRecv').on('click',function(){
     var k=Object.keys(dueSel); if(!k.length) return;
     var amt=0, nos=[]; k.forEach(function(i){ amt+=dueRows[i].open; nos.push(dueRows[i].invoice_no); });
-    rcPickIds=k.map(function(i){ return Number(dueRows[i].invoice_id); });
-    openRc(null,{customer:dueRows[k[0]].customer_name, due:Math.round(amt*100)/100, note:'發票 '+nos.join('、').substr(0,150)});
+    openRc(null,{customer:dueRows[k[0]].customer_name, due:Math.round(amt*100)/100, note:'發票 '+nos.join('、').substr(0,150),
+      picks:k.map(function(i){ return {invoice_id:Number(dueRows[i].invoice_id),invoice_no:dueRows[i].invoice_no,avail:Number(dueRows[i].open)}; })});
   });
   $('#rlAdd').on('click',function(){
     var arr=readLines(), n=rcNeed(), left=(n===null)?'':Math.round((n-rcSum())*100)/100;
@@ -831,7 +885,7 @@ if(CAN_EDIT){
   $(document).on('click','.rc-edit',function(){ openRc(rows[parseInt($(this).data('i'),10)]); });
 
   /* 新收款存檔後自動沖帳：勾選的發票合計＝收款可沖額，或客戶只有一張發票且金額相同 → 直接沖完；對不起來才開人工沖帳視窗 */
-  function rcAutoAlloc(rid, pick){
+  function rcAutoAlloc(rid, pick, force){
     var manual=function(){ openAlloc(rid,pick); };
     $.post(API+'?action=rcpt_alloc_options',{receipt_id:rid},function(r){
       if(!r.ok){ manual(); return; }
@@ -841,7 +895,7 @@ if(CAN_EDIT){
         var sum=chosen.reduce(function(a,v){ return a+Number(v.available); },0);
         if(chosen.length===pick.length && Math.abs(sum-cap)<0.005) sel=chosen;
       } else if(invs.length===1 && Math.abs(Number(invs[0].available)-cap)<0.005) sel=invs;
-      if(!sel || (r.allocs||[]).length){ manual(); return; }
+      if(!sel || ((r.allocs||[]).length && !force)){ manual(); return; }
       var allocs=sel.map(function(v){ return {invoice_id:Number(v.invoice_id), amount:Number(v.available)}; });
       $.post(API+'?action=rcpt_alloc_save',{csrf:CSRF,receipt_id:rid,allocs:JSON.stringify(allocs)},function(x){
         if(x.ok){ toast('已自動沖帳（金額與發票一致）：'+sel.map(function(v){ return v.invoice_no||('#'+v.invoice_id); }).join('、')); load(); loadDue(); }
@@ -883,9 +937,13 @@ if(CAN_EDIT){
       closeMask('mkRc'); toast(esc(r.message));
       load();
       // 新建立的收款單直接接著開沖帳畫面
-      if(!editId && r.receipt_id){ var pick=rcPickIds; rcPickIds=[];
-        if(pick.length) $.post(API+'?action=rcpt_pick_save',{csrf:CSRF,receipt_id:r.receipt_id,ids:JSON.stringify(pick)},function(){ rcAutoAlloc(r.receipt_id, pick); },'json').fail(function(){ rcAutoAlloc(r.receipt_id, pick); });
-        else rcAutoAlloc(r.receipt_id, pick); }
+      var rid=editId||r.receipt_id, pick=rcPicks.map(function(p){ return Number(p.invoice_id); }), changed=(rcPickKey()!==rcPicksOrig);
+      if(!editId && rid){
+        if(pick.length) $.post(API+'?action=rcpt_pick_save',{csrf:CSRF,receipt_id:rid,ids:JSON.stringify(pick)},function(){ rcAutoAlloc(rid, pick); },'json').fail(function(){ rcAutoAlloc(rid, pick); });
+        else rcAutoAlloc(rid, pick);
+      } else if(editId && changed){
+        $.post(API+'?action=rcpt_pick_save',{csrf:CSRF,receipt_id:rid,ids:JSON.stringify(pick)},function(){ rcAutoAlloc(rid, pick, true); },'json');
+      }
     },'json').fail(function(x){
       $b.prop('disabled',false).html('<i class="fa fa-check"></i> 存檔');
       var m='存檔失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){}

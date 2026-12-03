@@ -1508,7 +1508,11 @@ case 'rcpt_alloc_options': {
     require_once $document_root . '/EGsystem/src/common/acc_receipt_ext_lib.php';
     $s   = $_POST ?: $_GET;
     $rid = (int)($s['receipt_id'] ?? 0);
-    if ($rid <= 0) acc_err('缺少收款單');
+    if ($rid <= 0) {   // 新收款（尚未存檔）：只回該客戶可沖發票，供選擇對應發票
+        $cn = acc_u8(trim((string)($s['customer'] ?? '')));
+        if ($cn === '') acc_err('缺少收款單');
+        acc_out(['receipt' => null, 'allocs' => [], 'picks' => [], 'invoices' => acc_open_invoices($db, $cn, 0)]);
+    }
     $st = $db->prepare("SELECT * FROM acc_receipt WHERE receipt_id=? LIMIT 1");
     $st->execute([$rid]);
     $rc = $st->fetch(PDO::FETCH_ASSOC);
@@ -1526,7 +1530,15 @@ case 'rcpt_pick_save': {
     if (!$perms['canEdit']) acc_err('無會計登錄權限', 403);
     if (!acc_csrf_ok($_POST['csrf'] ?? '')) acc_err('CSRF 驗證失敗，請重新整理頁面');
     $ids = json_decode($_POST['ids'] ?? '[]', true);
-    acc_rcpt_pick_set($db, (int)($_POST['receipt_id'] ?? 0), is_array($ids) ? $ids : []);
+    $rid = (int)($_POST['receipt_id'] ?? 0);
+    $q = $db->prepare("SELECT customer_name FROM acc_receipt WHERE receipt_id=?"); $q->execute([$rid]);
+    $cn = $q->fetchColumn(); if ($cn === false) acc_err('找不到收款單');
+    require_once $document_root . '/EGsystem/src/common/acc_receipt_multi_lib.php';
+    if ($lk = acc_rm_voucher_lock($db, $rid)) acc_err($lk);
+    $ok = [];
+    foreach (acc_open_invoices($db, (string)$cn, $rid) as $v) $ok[(int)$v['invoice_id']] = 1;
+    $ids = array_values(array_filter(is_array($ids) ? $ids : [], fn($i) => isset($ok[(int)$i])));
+    acc_rcpt_pick_set($db, $rid, $ids);
     acc_out(['saved' => true]);
 }
 
