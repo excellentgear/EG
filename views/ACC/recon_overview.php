@@ -138,7 +138,7 @@ table.a-t tbody tr:hover{background:#FBF0DE;}
 .cardbar .cd.on{background:#B9793C;color:#fff;border-color:#B9793C;}.cardbar .cd.on b{color:#fff;}
 .clk{cursor:pointer;}
 .pginl{display:inline-block;margin-right:8px;}
-.mbtn{display:inline-block;padding:1px 10px;border-radius:5px;background:#F0A24B;color:#4a2a08;font-weight:bold;font-size:12.5px;}
+.mbtn{display:inline-block;padding:1px 9px;border-radius:9px;background:#EFD9B4;color:#7a4a1e;border:1px solid #D9BC8A;font-size:11.5px;line-height:18px;}
 #tbody td{vertical-align:top;}
 #tbody td:nth-child(6),#tbody td:nth-child(7){text-align:center;}.clk:hover{background:#FBEFD8;}
 .tk-ok{color:#5C7A2E;font-weight:bold;}.tk-no{color:#b9a888;}
