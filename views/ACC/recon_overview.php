@@ -304,7 +304,7 @@ tr.due-red>td{background:#FCE9E1 !important;}
           <th rowspan="2" class="sortable" data-sort="side" style="width:70px;">側別<i class="sa"></i></th>
           <th rowspan="2" class="sortable" data-sort="party_name">對象<i class="sa"></i></th>
           <th rowspan="2" class="sortable" data-sort="billing_month" style="width:100px;">帳款月份<i class="sa"></i></th>
-          <th colspan="4" style="text-align:center;">狀態</th>
+          <th colspan="4" style="text-align:center;" title="應付列：收款與入帳合併為一欄，只顯示付款資料">狀態</th>
           <th rowspan="2" class="sortable" data-sort="our_total">金額<i class="sa"></i></th>
           <th rowspan="2" style="width:100px;">應入帳日期</th>
           <th rowspan="2" class="sortable" data-sort="confirmed_at">確認<i class="sa"></i></th>
@@ -509,6 +509,13 @@ function cellRcpt(r,idx){
   ms.forEach(function(m){ h+='<div class="pgrow"><span class="mbtn">'+esc(m.method)+'</span>'+(m.n>1?' x'+m.n:'')+' <span style="color:#7a4a12;font-size:12.5px;">$'+nf(m.amount)+'</span></div>'; });
   return h+'<div style="font-size:11.5px;color:#7a4a12;">'+esc(dd(r.rc_date))+'</div></div>';
 }
+function cellApPay(r){
+  var p=r.ap_pay||{state:'none'};
+  if(p.state==='none') return '<span class="pg pg-w">未付款</span>';
+  return '<span class="pg '+(p.state==='paid'?'pg-m':'pg-w')+'">'+(p.state==='paid'?'已付款':'部分付款')+'</span> '
+    +(p.methods||[]).map(function(m){ return '<span class="mbtn">'+esc(m)+'</span>'; }).join(' ')
+    +(p.date?' <span style="font-size:12px;color:#7a4a12;">'+esc(dd(p.date))+'</span>':'');
+}
 function cellPay(r){
   if(r.side!=='ar') return '';
   if(!(r.docs||[]).length) return '';
@@ -582,8 +589,8 @@ function render(){
       +'<td>'+esc(mm(r.billing_month))+(r.split&&r.sheet_bm!==r.billing_month?'<div style="font-size:11px;color:#a08a6a;" title="此底稿的發票分屬不同月份，已分列顯示">底稿 '+esc(mm(r.sheet_bm))+'</div>':'')+'</td>'
       +'<td><span class="pill st-'+esc(r.status)+'">'+esc(ST_LABEL[r.status]||r.status)+lockN+'</span></td>'
       +'<td class="l">'+cellInv(r,idx)+'</td>'
-      +'<td class="l">'+cellRcpt(r,idx)+'</td>'
-      +'<td>'+cellPay(r)+'</td>'
+      +(r.side==='ap' ? '<td class="l" colspan="2">'+cellApPay(r)+'</td>'
+        : '<td class="l">'+cellRcpt(r,idx)+'</td><td>'+cellPay(r)+'</td>')
       +'<td class="r"><b>'+nf(amt)+'</b>'
         +(r.side==='ap'?' <span style="color:#a08a6a;font-size:11px;">含稅</span>':'')+'</td>'
       +'<td>'+dueCell+'</td>'

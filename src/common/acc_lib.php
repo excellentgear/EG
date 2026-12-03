@@ -1307,10 +1307,58 @@ function acc_sheet_reopen(PDO $db, int $sheetId, string $reason, ?array $user): 
  * 加進每列：inv_state(none|draft|exported|issued)、inv_partial、vch_state(none|done)、vch_partial、
  *          pay_state(none|wait|part|paid)。
  */
+/** 應付底稿的付款摘要：底稿內採購單(PURC)的付款沖帳 → ap_pay（none／part／paid、付款方式、付款日、支票到期日） */
+function acc_sheet_ap_pay(PDO $db, array &$rows): void
+{
+    $ids = [];
+    foreach ($rows as $r) if (($r['side'] ?? '') === 'ap') $ids[(int)$r['sheet_id']] = 1;
+    if (!$ids) return;
+    $ids = array_keys($ids);
+    try {
+        $ph = implode(',', array_fill(0, count($ids), '?'));
+        $q = $db->prepare("SELECT DISTINCT l.sheet_id, l.src_id FROM acc_recon_line l WHERE l.sheet_id IN ($ph) AND l.src_type='PURC' AND l.src_id>0");
+        $q->execute($ids);
+        $srcBy = []; $allSrc = [];
+        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $x) { $srcBy[(int)$x['sheet_id']][] = (int)$x['src_id']; $allSrc[(int)$x['src_id']] = 1; }
+        $paidBy = []; $payBy = [];
+        if ($allSrc) {
+            $sp = implode(',', array_fill(0, count($allSrc), '?'));
+            $q = $db->prepare("SELECT a.src_id, a.amount, p.method, p.pay_date, p.check_due
+                               FROM acc_payment_alloc a JOIN acc_payment p ON p.payment_id=a.payment_id
+                               WHERE a.src_type='PURC' AND a.src_id IN ($sp)");
+            $q->execute(array_keys($allSrc));
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $x) {
+                $paidBy[(int)$x['src_id']] = ($paidBy[(int)$x['src_id']] ?? 0) + (float)$x['amount'];
+                $payBy[(int)$x['src_id']][] = $x;
+            }
+        }
+        foreach ($rows as &$r) {
+            if (($r['side'] ?? '') !== 'ap') continue;
+            $srcs = $srcBy[(int)$r['sheet_id']] ?? [];
+            $paid = 0.0; $meth = []; $last = null; $due = null;
+            foreach ($srcs as $sid) {
+                $paid += $paidBy[$sid] ?? 0;
+                foreach ($payBy[$sid] ?? [] as $x) {
+                    $meth[(string)$x['method']] = 1;
+                    if ($last === null || $x['pay_date'] > $last) $last = $x['pay_date'];
+                    if ($x['method'] === '支票' && $x['check_due'] && ($due === null || $x['check_due'] > $due)) $due = $x['check_due'];
+                }
+            }
+            $tot = (float)($r['total_amount'] ?? 0);
+            $st = 'none';
+            if ($paid > 0.005) $st = ($tot > 0 && $paid < $tot - 0.5) ? 'part' : 'paid';
+            $r['ap_pay'] = ['state' => $st, 'methods' => array_keys($meth), 'date' => $last, 'check_due' => $due];
+            if ($due) $r['due_date'] = $due;
+        }
+        unset($r);
+    } catch (Throwable $e) {}
+}
+
 function acc_sheet_progress(PDO $db, array &$rows): void
 {
     foreach ($rows as &$r) { $r['inv_state'] = 'none'; $r['inv_partial'] = false; $r['vch_state'] = 'none'; $r['vch_partial'] = false; $r['pay_state'] = 'none'; $r['docs'] = []; $r['vchs'] = []; $r['lock_cnt'] = 0; $r['flags'] = ['unrecon' => (($r['status'] ?? '') !== 'confirmed')]; $r['rc_methods'] = []; $r['rc_date'] = null; $r['in_date'] = null; $r['in_due'] = null; $r['in_state'] = 'none'; $r['inv_amount'] = null; $r['due_date'] = null; $r['due_unpaid'] = false; }
     unset($r);
+    acc_sheet_ap_pay($db, $rows);
     $ids = [];
     foreach ($rows as $r) if (($r['side'] ?? '') === 'ar') $ids[] = (int)$r['sheet_id'];
     if (!$ids) return;
