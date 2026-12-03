@@ -414,7 +414,7 @@ function closeMask(id){ $('#'+id).removeClass('show'); }
 $(document).on('click','[data-close]',function(){ closeMask($(this).data('close')); });
 $(document).on('click','.a-mask',function(e){ if(e.target===this) $(this).removeClass('show'); });
 $('#btnRoleHelp').on('click',function(){ openMask('mkRole'); });
-function shortT(t){ return t ? String(t).substr(5,11) : ''; }   // MM-DD HH:MM
+function shortT(t){ return t ? String(t).substr(5,11).replace(/-/g,'.') : ''; }   // MM.DD HH:MM
 
 /* 預設不限月份：幾個月對一次帳、或晚幾個月才對的，沒對完的都要看得到；要縮小範圍再選帳款月份或做帳月份 */
 function BASIS(){ return $('#dateBasis').val()||'bm'; }
@@ -434,6 +434,7 @@ $(document).on('click','#cardBar .cd',function(){
   page=1; load();
 });
 function dd(x){ return x?String(x).replace(/-/g,'.'):''; }
+function mm(x){ return x?String(x).replace(/-/g,'.'):''; }   // 帳款月份顯示 YYYY.MM
 function filters(){
   return {side: LOCK_SIDE || $('#side').val(), status:$('#status').val(),
           bm_from:BASIS()==='bm'?$('#dtFrom').val():'', bm_to:BASIS()==='bm'?$('#dtTo').val():'', made_from:BASIS()==='made'?$('#dtFrom').val():'', made_to:BASIS()==='made'?$('#dtTo').val():'', kw:$('#kw').val(),
@@ -513,16 +514,16 @@ $(document).on('click','.clk',function(e){
   var r=rows[parseInt($(this).data('i'),10)]; if(!r) return;
   var h='';
   if($(this).data('k')==='inv'){
-    $('#dtTitle').text('發票明細：'+r.party_name+'　'+r.billing_month);
+    $('#dtTitle').text('發票明細：'+r.party_name+'　'+mm(r.billing_month));
     $('#dtHead').html('<tr><th>發票號碼</th><th>帳款月份（發票月份）</th><th>傳票號碼</th><th class="r">發票金額</th></tr>');
     (r.docs||[]).forEach(function(d){
       var al=(d.type==='ALLOWANCE');
-      h+='<tr><td><a href="invoice_export.php?invdoc='+d.id+'" target="_blank" rel="noopener">'+esc((al?'折讓 ':'')+(d.no||('#'+d.id)))+'</a></td><td>'+esc(d.bm||'—')+'</td><td>'
+      h+='<tr><td><a href="invoice_export.php?invdoc='+d.id+'" target="_blank" rel="noopener">'+esc((al?'折讓 ':'')+(d.no||('#'+d.id)))+'</a></td><td>'+esc(mm(d.bm)||'—')+'</td><td>'
         +((d.vchs||[]).map(function(v){ return '<a href="voucher.php?vch='+v.id+'" target="_blank" rel="noopener">'+esc(v.no||('#'+v.id))+'</a>'; }).join('<br>')||'—')
         +'</td><td class="r">'+dnf(d.amount)+'</td></tr>';
     });
   } else {
-    $('#dtTitle').text('收款明細：'+r.party_name+'　'+r.billing_month);
+    $('#dtTitle').text('收款明細：'+r.party_name+'　'+mm(r.billing_month));
     $('#dtHead').html('<tr><th>收款單號</th><th>入帳日</th><th class="r">沖帳金額</th></tr>');
     rcptList(r).forEach(function(x){ h+='<tr><td>'+esc(x.no)+'</td><td>'+esc(x.date)+'</td><td class="r">'+dnf(x.amount)+'</td></tr>'; });
   }
@@ -562,7 +563,7 @@ function render(){
       +'</b><br>'+esc(shortT(r.reopen_at))+'</span>';
 
     var dueCell='';
-    if(r.due_date) dueCell=(r.due_unpaid?'<span class="due-tag">到期未入帳</span><br>':'')+'<b>'+esc(r.due_date)+'</b>';
+    if(r.due_date) dueCell=(r.due_unpaid?'<span class="due-tag">到期未入帳</span><br>':'')+'<b>'+esc(dd(r.due_date))+'</b>';
     var amt = (r.side==='ar' && r.inv_amount!==null && r.inv_amount!==undefined) ? r.inv_amount : (r.side==='ap'?r.total_amount:r.our_total);
     var lockN = (r.status==='confirmed' && r.lock_cnt>1) ? '×'+r.lock_cnt : '';
     var tip = r.reopen_reason ? ' title="退回原因：'+esc(r.reopen_reason)+'"' : '';
@@ -570,7 +571,7 @@ function render(){
       +'<td><span class="pill sd-'+esc(r.side)+'">'+esc(SIDE_LABEL[r.side]||r.side)+'</span></td>'
       +'<td class="l"><b>'+esc(r.party_disp||r.party_name)+'</b>'
         +(r.party_id&&r.party_id!==r.party_name?' <span style="color:#a08a6a;font-size:11px;">'+esc(r.party_id)+'</span>':'')+'</td>'
-      +'<td>'+esc(r.billing_month)+(r.split?'<div style="font-size:11px;color:#a08a6a;" title="此底稿的發票分屬不同月份，已分列顯示">底稿 '+esc(r.sheet_bm)+'</div>':'')+'</td>'
+      +'<td>'+esc(mm(r.billing_month))+(r.split&&r.sheet_bm!==r.billing_month?'<div style="font-size:11px;color:#a08a6a;" title="此底稿的發票分屬不同月份，已分列顯示">底稿 '+esc(mm(r.sheet_bm))+'</div>':'')+'</td>'
       +'<td><span class="pill st-'+esc(r.status)+'">'+esc(ST_LABEL[r.status]||r.status)+lockN+'</span></td>'
       +'<td class="l">'+cellInv(r,idx)+'</td>'
       +'<td class="l">'+cellRcpt(r,idx)+'</td>'
