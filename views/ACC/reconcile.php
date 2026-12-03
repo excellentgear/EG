@@ -141,6 +141,8 @@ body.side-ap .side-band{background:linear-gradient(90deg,#8A5A2B 0%,#6E4520 100%
 table.a-t{width:100%;border-collapse:collapse;font-size:13px;}
 table.a-t th,table.a-t td{border:1px solid #EADFC8;padding:3px 6px;white-space:nowrap;text-align:center;}
 table.a-t thead th{position:sticky;top:0;z-index:2;background:var(--a-ok);color:var(--a-ink);font-weight:bold;}
+table.a-t tfoot tr.ft-head th{background:var(--a-ok);color:var(--a-ink);font-weight:bold;}
+table.a-t tfoot tr.ft-head th[style*="background"]{background:#F0CFA0 !important;}
 table.a-t td.l{text-align:left;}
 table.a-t td.r{text-align:right;}
 table.a-t tbody tr:nth-child(even){background:#FFFCF6;}
@@ -425,6 +427,11 @@ table.ot tr.lock{color:#a08a6a;}
     <div class="a-bar">
       <label id="bmLbl" style="cursor:help;">帳款月份 <i class="fa fa-info-circle" style="color:#b5762a;"></i></label>
       <input type="month" id="bm" style="width:145px;">
+      <span id="qRgBox" style="display:none;white-space:nowrap;">
+        <input type="date" id="qFrom" style="width:140px;" title="起始日"> ～
+        <input type="date" id="qTo" style="width:140px;" title="結束日">
+      </span>
+      <a href="#" id="btnRgMode" class="btn-mini" style="margin:0 6px;text-decoration:none;" title="跨帳款月份的帳，可改用起迄日期選取單據">改用日期區間</a>
       <label id="partyLbl">客戶</label>
       <span style="position:relative;display:inline-block;">
         <input type="text" id="partyKw" autocomplete="off" style="width:260px;" placeholder="輸入名稱或編號，從下方清單選擇">
@@ -461,7 +468,7 @@ table.ot tr.lock{color:#a08a6a;}
         <div class="sep"></div>
         <div><span class="n big" id="stOur">—</span> <span class="l">我方未稅</span></div>
         <div>
-          <span class="l">對方紙本合計</span><br>
+          <span class="l">對方紙本合計（未稅）</span><br>
           <input type="number" id="theirTotal" step="0.01" placeholder="輸入紙本金額">
         </div>
         <div><span class="n big" id="stDiff">—</span> <span class="l">差額</span></div>
@@ -1067,11 +1074,50 @@ $.getJSON(API,{action:'meta'},function(r){
   if(!P.canReconAr && P.canReconAp) setSide('ap'); else setSide('ar');
 }).fail(function(){ toast('無法連線到會計 API', true); });
 
+/* 日期區間模式：以「迄」日所屬月份當帳款月份（底稿的歸屬月），單據依起迄日撈（含往前未對完的） */
+var RG_MODE=false;
+function qRange(){
+  if(!RG_MODE) return null;
+  var f=$('#qFrom').val(), t=$('#qTo').val();
+  if(!f||!t) return null;
+  if(f>t){ var x=f; f=t; t=x; }
+  return {date_from:f, date_to:t};
+}
+$('#btnRgMode').on('click',function(e){
+  e.preventDefault();
+  RG_MODE=!RG_MODE;
+  $('#bm').toggle(!RG_MODE); $('#qRgBox').toggle(RG_MODE);
+  $(this).text(RG_MODE?'改用帳款月份':'改用日期區間');
+  if(RG_MODE && !$('#qTo').val()){
+    var bm=$('#bm').val();
+    if(bm){ var y=+bm.slice(0,4), m=+bm.slice(5,7), last=new Date(y,m,0).getDate();
+      $('#qFrom').val(bm+'-01'); $('#qTo').val(bm+'-'+(last<10?'0':'')+last); }
+  }
+  periodChanged(null);   // 已選好對象就保留，改顯示新期間內的資料
+});
+/* 已選好對象／已載入底稿後才改月份或日期區間：自動依新期間重新載入，畫面上不會殘留舊期間的底稿 */
+$('#bm,#qFrom,#qTo').on('focus',function(){ $(this).data('prev',$(this).val()); });
+function periodChanged(el){
+  var r=qRange(); if(RG_MODE && r) $('#bm').val(r.date_to.slice(0,7));
+  var pid=$('#partySel').val();
+  if(pid && sheet){
+    if(sheetEdited && !confirm('改變期間會重新載入對帳底稿，尚未「暫存進度」的修改會被捨棄。確定？')){
+      if(el && el.data('prev')!==undefined) el.val(el.data('prev'));
+      if(RG_MODE) { var r2=qRange(); if(r2) $('#bm').val(r2.date_to.slice(0,7)); }
+      return;
+    }
+    pendingParty=pid;
+  }
+  loadParties();
+}
+$('#qFrom,#qTo').on('change',function(){ periodChanged($(this)); });
 function loadParties(){
-  var bm=$('#bm').val();
-  if(!bm){ $('#partySel').html('<option value="">請先選帳款月份</option>'); return; }
+  var bm=$('#bm').val(), rg=qRange();
+  if(RG_MODE && !rg){ $('#partySel').html('<option value="">請先選起迄日期</option>'); return; }
+  if(!bm && !rg){ $('#partySel').html('<option value="">請先選帳款月份</option>'); return; }
+  if(rg) bm=rg.date_to.slice(0,7);
   $('#partySel').html('<option value="">載入中…</option>');
-  $.post(API+'?action=recon_parties',{side:SIDE, bm:bm},function(r){
+  $.post(API+'?action=recon_parties',$.extend({side:SIDE, bm:bm}, rg||{}),function(r){
     if(!r.ok){ toast(esc(r.error||'查詢失敗'), true); return; }
     var h='<option value="">請選擇（共 '+r.parties.length+' 家）</option>';
     r.parties.forEach(function(p){
@@ -1081,14 +1127,14 @@ function loadParties(){
       // 選項文字要含「編號」，打字篩選（data-eg-filter）比對的就是這串顯示文字
       var pid = (p.customer_id || p.party_id || '');
       var idTxt = (pid && pid !== p.party_name) ? (' ' + pid) : '';
-      h+='<option value="'+esc(p.party_id)+'">'
+      h+='<option value="'+esc(p.party_id)+'" data-al="'+esc((p.aliases||[]).join(' '))+'">'
         +(p.in_master===false ? '⚠ ' : '')+esc(p.party_name)+esc(idTxt)
         +'（'+p.cnt+' 筆 / '+nf(p.amount)+'）'+esc(tag)
         +(p.in_master===false ? ' ［未建主檔］' : '')
         +(p.no_statement ? ' ［不提供對帳單］' : '')+'</option>';
     });
     $('#partySel').html(h); partySync();
-    paintUnbBar((r.summary && r.summary.no_master) || 0, !!r.can_bind);
+    paintUnbBar((r.summary && r.summary.no_master) || 0, !!r.can_bind, (r.summary && r.summary.no_master_names) || []);
     if(pendingParty){
       var want=pendingParty; pendingParty='';
       // 該對象若該月已無來源憑證（例如全數拆到別的月份）就不會在清單裡，
@@ -1104,7 +1150,7 @@ function loadParties(){
     }
   },'json').fail(function(){ toast('查詢對象清單失敗', true); });
 }
-$('#bm').on('change', loadParties);
+$('#bm').on('change', function(){ periodChanged($(this)); });
 
 /* ══ 載入底稿 ══ */
 $('#btnLoad').on('click', loadSheet);
@@ -1118,10 +1164,13 @@ function partyList(){
   var kw=$.trim($('#partyKw').val()).toLowerCase().split(/\s+/).filter(Boolean), h='', n=0;
   $('#partySel option').each(function(){
     if(!this.value) return;
-    var t=String($(this).text()), tl=t.toLowerCase();
+    var t=String($(this).text()), al=String($(this).attr('data-al')||''), tl=(t+' '+al).toLowerCase();
     if(kw.some(function(k){ return tl.indexOf(k)<0; })) return;
     if(++n>60) return;
-    h+='<div class="pd-it" data-v="'+esc(this.value)+'" style="padding:5px 10px;cursor:pointer;border-bottom:1px solid #f1e6d3;white-space:nowrap;">'+esc(t)+'</div>';
+    // 只有「靠別名才命中」時才標出別名，免得每列都多一串字
+    var hitAl = al && kw.length && kw.some(function(k){ return t.toLowerCase().indexOf(k)<0; });
+    h+='<div class="pd-it" data-v="'+esc(this.value)+'" style="padding:5px 10px;cursor:pointer;border-bottom:1px solid #f1e6d3;white-space:nowrap;">'+esc(t)
+      +(hitAl?' <span style="color:#a0522d;">［別名：'+esc(al)+'］</span>':'')+'</div>';
   });
   if(!h) h='<div style="padding:6px 10px;color:#8a6d45;">'+($('#partySel option').length>1?'沒有符合的對象':'請先選帳款月份並載入')+'</div>';
   else if(n>60) h+='<div style="padding:4px 10px;color:#8a6d45;font-size:12px;">僅列前 60 筆，請再輸入更多字縮小範圍</div>';
@@ -1221,13 +1270,17 @@ $(document).on('change','#rgFrom,#rgTo',function(){ rgReload(false,true); });
 
 function loadSheet(o){
   var bm=$('#bm').val(), pid=$('#partySel').val();
+  var qr=qRange();
+  if(RG_MODE && !qr){ toast('請選擇起迄日期與對象', true); return; }
+  if(qr){ bm=qr.date_to.slice(0,7); $('#bm').val(bm); }
   if(!bm || !pid){ toast('請選擇帳款月份與對象', true); return; }
-  var rg=(o && o.rg) ? o.rg : {};
+  var rg=(o && o.rg) ? o.rg : (qr||{});
   // 由 ERP 對帳單帶來：第一次載入用對帳單涵蓋的日期範圍，才不會漏掉落在帳款月截止日之後的明細
   if(!(o && o.rg) && DEEP.erp && DEEP.rg_from && DEEP.rg_to && !DEEP._rgOff && pid===DEEP.party_id){
     rg={date_to:DEEP.rg_to};   // 只帶結數日（起日留空＝往前未對完的照舊帶入）
   }
-  $.post(API+'?action=sheet_load',$.extend({side:SIDE, party_id:pid, billing_month:bm}, rg),function(r){
+  var erpTok=(DEEP.erp && pid===DEEP.party_id) ? {erp:DEEP.erp} : {};
+  $.post(API+'?action=sheet_load',$.extend({side:SIDE, party_id:pid, billing_month:bm}, rg, erpTok),function(r){
     if(!r.ok){ toast(esc(r.error||'載入失敗'), true); return; }
     sheet = r.sheet; canEdit = !!r.can_edit;
     sheetEdited = false;
@@ -1421,6 +1474,8 @@ function renderFoot(pk){
       +'<td colspan="3" class="r"><b style="color:var(--a-brand);font-size:15px;">'+nf(g[k])+'</b></td>'
       +'<td colspan="4"></td></tr>';
   });
+  // 表單最下面也放一列標頭，捲到底時不必回頭看欄位名稱
+  h+='<tr class="ft-head">'+$('#tbl thead tr').html()+'</tr>';
   $('#tfoot').html(h);
 }
 
@@ -1436,9 +1491,9 @@ function totals(){
   var cnet=0; lines.forEach(function(l){ if(l.checked && !pk[l.client_key]) cnet+=amtOf(l); });
   return {net:net, tax:tax, total:net+tax, checked:ck, count:lines.length, cnet:cnet};
 }
-/* 與對方紙本比對的基準：應收對方紙本多為未稅；應付對方紙本填的是含稅金額，故應付以含稅比對 */
+/* 與對方紙本比對的基準：應收、應付一律以未稅比對（ERP 對帳單的合計是未稅；對方紙本請填未稅金額） */
 function cmpBase(base){
-  return SIDE==='ap' ? base+Math.round(base*TAX_RATE) : base;
+  return base;
 }
 function updateStat(){
   var t=totals();
@@ -1465,7 +1520,7 @@ function updateStat(){
   var pkS=parentKeys(), sNet=0;
   lines.forEach(function(l){ if(l.checked && !pkS[l.client_key]) sNet+=amtOf(l); });
   var sTax=Math.round(sNet*TAX_RATE);
-  $('#dkSelNet').text(nf(sNet)); $('#dkSelTax').text(nf(sTax)); $('#dkSelTotal').text(nf(sNet+sTax));
+  $('#dkSelNet').text(nf(sNet)); $('#dkSelTax').text(nf(sTax)); $('#dkSelTotal').text(nf(sNet+sTax)); if(typeof vinvSum==='function' && $('#vinvSum').length) vinvSum();
   $('body').addClass('has-dock');
   $('#dkDiff').html(diff===null?'' : (Math.abs(diff)<0.01
       ? '<b style="color:#CFE8A8;">✓ 與對方紙本相符</b>'
@@ -1492,27 +1547,114 @@ function updateStat(){
 function renderVinv(locked){
   var $b=$('#vinvBox');
   if(SIDE!=='ap' || !locked || !sheet){ $b.hide().empty(); return; }
-  var ed=!!P.canEdit, no=sheet.vendor_inv_no||'', dt=sheet.vendor_inv_date||'';
-  $b.html('<div class="info" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">'
-    +'<b>廠商發票</b> 發票號碼 <input type="text" id="vinvNo" maxlength="10" style="width:130px;text-transform:uppercase;" placeholder="AB12345678" value="'+esc(no)+'"'+(ed?'':' disabled')+'>'
-    +' 發票日期 <input type="date" id="vinvDate" value="'+esc(dt)+'"'+(ed?'':' disabled')+'>'
-    +(ed?' <button type="button" id="vinvSave" class="btn-warm">儲存發票</button>':'')
-    +' <button type="button" id="vinvVch" title="'+(no?'':'尚無廠商發票也可直接開傳票')+'">開立傳票</button></div>').show();
+  var ed=!!P.canEdit, no=sheet.vendor_inv_no||'';
+  var invs=(sheet.vendor_invs&&sheet.vendor_invs.length)?sheet.vendor_invs:[{inv_no:'',inv_date:'',amount:null}];
+  var rows='';
+  invs.forEach(function(v,i){
+    rows+='<div class="vinv-row" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:6px;">'
+      +'<b>發票號碼</b> <input type="text" class="vi-no" maxlength="10" style="width:150px;font-size:15px;text-transform:uppercase;" data-eg-skip data-eg-hint="格式：2 個英文字母＋8 位數字，例 AB12345678" value="'+esc(v.inv_no||'')+'"'+(ed?'':' disabled')+'>'
+      +' <b>發票日期</b> <input type="date" class="vi-date" style="font-size:15px;" data-eg-skip value="'+esc(v.inv_date||'')+'"'+(ed?'':' disabled')+'>'
+      +' <b>未稅金額</b> <input type="text" class="vi-net" inputmode="decimal" style="width:110px;font-size:15px;text-align:right;" data-eg-skip data-eg-hint="輸入未稅金額，含稅金額自動算（可輸入 1000+2000 這種加總）" value="'+(v.amount===null||v.amount===undefined?'':String(Math.round(v.amount/(1+TAX_RATE))))+'"'+(ed?'':' disabled')+'>'
+      +' <b>含稅金額</b> <input type="text" class="vi-amt" inputmode="decimal" style="width:120px;font-size:15px;text-align:right;" data-eg-skip data-eg-hint="依未稅自動算；發票稅額有尾差時可直接改這格" value="'+(v.amount===null||v.amount===undefined?'':esc(String(v.amount)))+'"'+(ed?'':' disabled')+'>'
+      +(ed&&invs.length>1?' <button type="button" class="vi-del" title="移除這張" style="font-size:14px;">✕</button>':'')+'</div>';
+  });
+  $b.html('<div id="vinvPanel" style="background:#FFF1D6;border:2px solid #F0A24B;border-radius:8px;padding:12px 14px;margin:8px 0;font-size:15px;">'
+    +'<div style="font-weight:bold;color:#7a4a12;margin-bottom:8px;"><i class="fa fa-arrow-circle-right"></i> 下一步：登錄廠商發票 → 開立傳票'
+    +(no?' <span style="color:#5C7A2E;">（已登錄 '+invs.length+' 張：'+esc(invs.map(function(v){return v.inv_no;}).join('、'))+'）</span>':'')+'</div>'
+    +'<div id="vinvRows">'+rows+'</div>'
+    +'<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:4px;">'
+    +(ed?'<button type="button" id="vinvAdd" style="font-size:14px;">＋再加一張發票</button>':'')
+    +(ed?' <button type="button" id="vinvSave" class="btn-warm" style="font-size:15px;">儲存發票並開傳票</button>':'')
+    +' <button type="button" id="vinvVch" title="'+(no?'':'尚無廠商發票也可直接開傳票')+'" style="font-size:15px;">只開立傳票</button>'
+    +' <a href="allowance.php?side=ap" target="_blank" style="text-decoration:none;"><button type="button" style="font-size:14px;" title="廠商發票有折讓時，先到這裡開應付折讓，再回來開傳票時勾選列入">開應付折讓</button></a>'
+    +' <span id="vinvSum" style="font-size:13.5px;color:#7a4a12;"></span></div>'
+    +'<div style="color:#8a6d45;font-size:12.5px;margin-top:6px;">發票記錄在這份對帳底稿上，傳票管理頁可依發票號碼查詢。開多張發票時請每張都填含稅金額，開傳票時「應付帳款」會依每張發票拆成一列；沒有發票可留空直接開傳票。</div></div>').show();
+  vinvSum();
+  if(focusVinv && ed){
+    focusVinv=false;
+    var el=document.getElementById('vinvPanel'); if(el) el.scrollIntoView({behavior:'smooth',block:'center'});
+    setTimeout(function(){
+      var $n=$('#vinvPanel .vi-no').filter(function(){ return !$(this).val(); }).first();
+      if(!$n.length) $n=$('#vinvPanel .vi-no').first();
+      $n.trigger('focus');
+    },450);
+  }
 }
+var focusVinv=false;
+function openVoucherTab(w){
+  var no=sheet.vendor_inv_no||'';
+  var url='voucher.php?side=ap&bm='+encodeURIComponent(sheet.billing_month)+'&party='+encodeURIComponent(sheet.party_id)
+    +(no?'&inv='+encodeURIComponent(no)+'&idate='+encodeURIComponent(sheet.vendor_inv_date||''):'');
+  if(w) w.location=url; else window.open(url,'_blank');
+}
+function vinvRead(){
+  var out=[];
+  $('#vinvRows .vinv-row').each(function(){
+    out.push({inv_no:($(this).find('.vi-no').val()||'').trim().toUpperCase(), inv_date:$(this).find('.vi-date').val()||'', amount:(function(v){ var n=vnum(v); return n===null?'':String(n); })($(this).find('.vi-amt').val())});
+  });
+  return out;
+}
+function vnum(v){   /* 支援 1000+2000 這種加總；空白回 null，無法解析回 NaN */
+  v=String(v||'').replace(/,/g,'').replace(/\s/g,''); if(v==='') return null;
+  var t=v.split('+'), s=0; for(var i=0;i<t.length;i++){ if(t[i]===''||isNaN(t[i])) return NaN; s+=parseFloat(t[i]); } return s;
+}
+$(document).on('input','.vi-net',function(){
+  var n=vnum($(this).val()), $a=$(this).closest('.vinv-row').find('.vi-amt');
+  if(n===null) $a.val(''); else if(!isNaN(n)) $a.val(String(n+Math.round(n*TAX_RATE)));
+  vinvSum();
+});
+$(document).on('blur','.vi-net,.vi-amt',function(){
+  var n=vnum($(this).val()); if(n!==null && !isNaN(n) && /\+/.test($(this).val())){ $(this).val(String(n)).trigger('input'); }
+});
+function vinvSum(){
+  var r=vinvRead(), s=0, n=0; r.forEach(function(x){ if(x.amount!==''&&!isNaN(x.amount)){ s+=parseFloat(x.amount); n++; } });
+  var tot=parseFloat(($('#dkSelTotal').text()||'0').replace(/,/g,''))||0;
+  if(!n){ $('#vinvSum').text(''); return; }
+  var d=Math.round((s-tot)*100)/100;
+  $('#vinvSum').html('發票合計 <b>'+nf(s)+'</b>　對帳單含稅 <b>'+nf(tot)+'</b>　'+(Math.abs(d)<1?'<span style="color:#5C7A2E;">✓ 相符</span>':'<span style="color:#DD5138;">差 '+nf(d)+'</span>'));
+}
+$(document).on('input','.vi-amt',vinvSum);
+/* 鍵盤：號碼 Enter→日期、日期 Enter→金額、金額 Enter／↓→下一張（最後一張就新增並停在發票號碼） */
+$(document).on('keydown','.vi-no,.vi-date,.vi-net,.vi-amt',function(e){
+  var k=e.key; if(k!=='Enter' && !(k==='ArrowDown' && $(this).hasClass('vi-amt'))) return;
+  e.preventDefault();
+  var $row=$(this).closest('.vinv-row');
+  if($(this).hasClass('vi-no')){ $row.find('.vi-date').trigger('focus'); return; }
+  if($(this).hasClass('vi-date')){ $row.find('.vi-net').trigger('focus').select(); return; }
+  if($(this).hasClass('vi-net')){ $row.find('.vi-amt').trigger('focus').select(); return; }
+  var $next=$row.next('.vinv-row');
+  if($next.length){ $next.find('.vi-no').trigger('focus').select(); return; }
+  if($('#vinvAdd').length) $('#vinvAdd').trigger('click');
+});
+$(document).on('click','#vinvAdd',function(){
+  sheet.vendor_invs=vinvRead().map(function(x){ return {inv_no:x.inv_no,inv_date:x.inv_date,amount:x.amount}; });
+  sheet.vendor_invs.push({inv_no:'',inv_date:sheet.vendor_invs.length?sheet.vendor_invs[0].inv_date:'',amount:null});
+  renderVinv(true); $('#vinvRows .vinv-row:last .vi-no').trigger('focus');
+});
+$(document).on('click','.vi-del',function(){
+  var i=$(this).closest('.vinv-row').index();
+  sheet.vendor_invs=vinvRead(); sheet.vendor_invs.splice(i,1); renderVinv(true);
+});
 $(document).on('click','#vinvSave',function(){
   var $b=$(this).prop('disabled',true);
-  $.post(API+'?action=sheet_vendor_inv',{csrf:CSRF, sheet_id:sheet.sheet_id, inv_no:$('#vinvNo').val(), inv_date:$('#vinvDate').val()},function(r){
+  var w=window.open('','_blank');   // 點擊當下先開分頁，免得非同步回來後被彈出視窗封鎖擋掉
+  var rows=vinvRead();
+  $.post(API+'?action=sheet_vendor_invs',{csrf:CSRF, sheet_id:sheet.sheet_id, invs:JSON.stringify(rows)},function(r){
     $b.prop('disabled',false);
-    if(!r.ok){ toast(esc(r.error||'儲存失敗'), true); return; }
-    sheet.vendor_inv_no=r.vendor_inv_no; sheet.vendor_inv_date=$('#vinvDate').val();
+    if(!r.ok){ if(w) w.close(); toast(esc(r.error||'儲存失敗'), true); return; }
+    sheet.vendor_inv_no=r.vendor_inv_no; sheet.vendor_inv_date=rows[0].inv_date; sheet.vendor_invs=r.vendor_invs;
     toast(esc(r.message)); renderVinv(true);
-  },'json').fail(function(){ $b.prop('disabled',false); toast('儲存失敗', true); });
+    openVoucherTab(w);      // 發票存好直接帶到傳票頁（發票號碼與日期一併帶入）
+  },'json').fail(function(x){ $b.prop('disabled',false); if(w) w.close(); var m='儲存失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){} toast(esc(m), true); });
 });
 $(document).on('click','#vinvVch',function(){
   if(!sheet) return;
   var no=sheet.vendor_inv_no||'';
-  if(($('#vinvNo').val()||'').toUpperCase()!==no || $('#vinvDate').val()!==(sheet.vendor_inv_date||'')){
-    toast('發票號碼或日期已修改，請先按「儲存發票」；不需發票請清空欄位', true); return; }
+  var cur=vinvRead(), saved=sheet.vendor_invs||[];
+  var dirty=(no==='' ? cur.some(function(x){return x.inv_no||x.amount;}) :
+    cur.length!==saved.length || cur.some(function(x,i){ var s=saved[i]; return x.inv_no!==s.inv_no || x.inv_date!==s.inv_date || (x.amount===''?null:parseFloat(x.amount))!==(s.amount===null||s.amount===undefined?null:s.amount); }));
+  if(dirty){
+    toast('發票內容已修改，請先按「儲存發票」；不需發票請清空欄位', true); return; }
   window.open('voucher.php?side=ap&bm='+encodeURIComponent(sheet.billing_month)+'&party='+encodeURIComponent(sheet.party_id)
     +(no?'&inv='+encodeURIComponent(no)+'&idate='+encodeURIComponent(sheet.vendor_inv_date||''):''),'_blank');
 });
@@ -1763,6 +1905,7 @@ $('#btnConfirm').on('click',function(){
       $b.prop('disabled',false).html('<i class="fa fa-check"></i> 確認正確（鎖帳）');
       if(!c.ok){ toast(esc(c.error||'確認失敗'), true); return; }
       toast('<b>'+esc(c.message)+'</b>');
+      if(SIDE==='ap') focusVinv=true;     // 應付鎖帳後：自動捲到「廠商發票」並游標停在發票號碼
       loadSheet(); loadParties();
     },'json').fail(function(){ $b.prop('disabled',false).html('<i class="fa fa-check"></i> 確認正確（鎖帳）');
                                toast('確認失敗', true); });
@@ -1771,7 +1914,7 @@ $('#btnConfirm').on('click',function(){
 });
 $('#btnToInvoice').on('click',function(){
   if(!sheet) return;
-  window.location='invoice_export.php?bm='+encodeURIComponent(sheet.billing_month)+'&customer='+encodeURIComponent(sheet.party_id);
+  window.open('invoice_export.php?bm='+encodeURIComponent(sheet.billing_month)+'&customer='+encodeURIComponent(sheet.party_id),'_blank');
 });
 $('#btnReopen').on('click',function(){ $('#roReason').val(''); openMask('mkReopen'); });
 $('#roOk').on('click',function(){
@@ -1933,7 +2076,19 @@ function drawSyncBox(){
       +'<button class="btn-mini" id="btnExclAuto" style="margin-left:auto;">不加入這 '+autoAdded.length+' 筆</button>'
       +'<button class="btn-mini" id="btnShowMissing">看看是哪幾筆</button></div>';
   }
-  if(syncMissing.length){
+  if(syncMissing.length && sheet && sheet.status==='confirmed' && canEdit){
+    /* 已鎖帳後又有新的單據（每週／每兩週對帳）：不必退回重對，可直接勾選追加鎖帳；原本已鎖的列不動 */
+    h+='<div class="info" id="apBox"><b>此底稿已鎖帳，另有 '+syncMissing.length+' 筆單據尚未對帳。</b>'
+      +'勾選已對好的明細（單價有差可直接改「對帳單價」）後按「追加鎖帳」，會一併鎖帳並標為已對完。'
+      +'<div style="max-height:260px;overflow:auto;margin:6px 0;"><table class="grid" style="width:100%;"><thead><tr>'
+      +'<th><input type="checkbox" id="apAll"></th><th>單號</th><th>日期</th><th>品名／規格</th><th>數量</th><th>原單價</th><th>對帳單價</th><th>金額</th></tr></thead><tbody>'
+      +syncMissing.map(function(l,i){
+        return '<tr data-i="'+i+'"><td><input type="checkbox" class="apck"></td><td>'+esc(l.doc_no||'')+'</td><td>'+esc(dispDate(l.doc_date||''))+'</td>'
+          +'<td style="text-align:left;">'+esc((l.product_id||'')+' '+(l.spec||''))+'</td><td class="r">'+nf(l.orig_qty)+'</td><td class="r">'+nf(l.orig_price)+'</td>'
+          +'<td><input type="number" step="0.0001" class="apprice" style="width:90px;" value="'+esc(l.orig_price===null?'':l.orig_price)+'"></td><td class="r">'+nf(l.orig_amount)+'</td></tr>';
+      }).join('')
+      +'</tbody></table></div><button class="btn-mini" id="btnAppend">追加鎖帳（已勾選）</button></div>';
+  } else if(syncMissing.length){
     var sum=0; syncMissing.forEach(function(l){ sum+=Number(l.orig_amount)||0; });
     h+='<div class="warn" style="display:flex;align-items:center;gap:10px;">'
       +'<span>有 <b>'+syncMissing.length+'</b> 筆符合對帳區間的單據不在這份底稿裡（合計 '+nf(sum)+'）。</span>'
@@ -1965,6 +2120,23 @@ function drawSyncBox(){
   staleIds = (stale||[]).map(function(x){ return Number(x.line_id); });
 }
 var staleIds=[];
+$(document).on('change','#apAll',function(){ $('#apBox .apck').prop('checked',this.checked); });
+$(document).on('click','#btnAppend',function(){
+  var items=[];
+  $('#apBox tbody tr').each(function(){
+    if(!$(this).find('.apck').prop('checked')) return;
+    var l=syncMissing[$(this).data('i')];
+    items.push({key:l.src_type+'-'+l.src_id, price:$(this).find('.apprice').val()});
+  });
+  if(!items.length){ toast('請先勾選要追加的明細', true); return; }
+  if(!confirm('把勾選的 '+items.length+' 筆追加到已鎖帳的底稿並鎖帳？')) return;
+  var $b=$(this).prop('disabled',true);
+  $.post(API+'?action=sheet_append',{csrf:CSRF, sheet_id:sheet.sheet_id, items:JSON.stringify(items)},function(r){
+    if(!r.ok){ $b.prop('disabled',false); toast(esc(r.error||'追加失敗'), true); return; }
+    toast(esc(r.message||'已追加鎖帳'));
+    loadSheet();
+  },'json').fail(function(x){ $b.prop('disabled',false); var m='追加失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){} toast(esc(m), true); });
+});
 $(document).on('click','#btnUseSetlBm',function(){
   if(!SETL || !SETL.billing_month) return;
   bmTouched = true;
@@ -2395,9 +2567,10 @@ $('#otApply').on('click',function(){
    對應之後歷史與往後匯入的出貨都會自動歸戶，不必逐列去改出貨單。 */
 var UNB={rows:[],customers:[],aliases:[],canBind:false};
 
-function paintUnbBar(n, canBind){
+function paintUnbBar(n, canBind, names){
   if(SIDE!=='ar' || !n){ $('#unbBar').hide(); return; }
-  $('#unbTxt').html('本月有 <b>'+n+'</b> 個對象在客戶主檔裡找不到，'
+  var nm = (names&&names.length) ? '（<b>'+names.map(esc).join('、')+'</b>）' : '';
+  $('#unbTxt').html('本月有 <b>'+n+'</b> 個對象'+nm+'在客戶主檔裡找不到，'
     + '統編／發票資料／結帳日都套不上去'
     + (canBind ? '' : '（請會計管理員處理）'));
   $('#btnUnbind').toggle(!!canBind);
@@ -2873,6 +3046,13 @@ function doPrint(m){
 }
 
 })(jQuery);
+</script>
+<button type="button" id="btnToTop" title="回頂端" style="display:none;position:fixed;right:22px;bottom:84px;z-index:900;width:42px;height:42px;border-radius:50%;border:0;background:#E08A2E;color:#fff;font-size:18px;box-shadow:0 2px 8px rgba(0,0,0,.3);cursor:pointer;"><i class="fa fa-arrow-up"></i></button>
+<script>
+(function(){ var b=document.getElementById('btnToTop'); if(!b) return;
+  window.addEventListener('scroll',function(){ b.style.display=(window.pageYOffset>300)?'block':'none'; });
+  b.addEventListener('click',function(){ window.scrollTo({top:0,behavior:'smooth'}); });
+})();
 </script>
 </body>
 </html>
