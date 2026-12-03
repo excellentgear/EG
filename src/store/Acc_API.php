@@ -1121,20 +1121,6 @@ case 'vch_pending': {
                 'bm' => $x['invoice_ym'], 'cnt' => (int)$x['cnt'], 'amount' => (float)$x['amount']];
         }
         $rows = array_values(array_filter($rows, fn($x) => isset($conf[$x['id'] . '|' . $x['bm']])));
-        // 點開後實際可開的明細範圍（鎖帳對帳單上的憑證）才是真相；彙總是依帳款月份撈來源憑證，
-        // 鎖帳後才出現在該月的單不在對帳單上，點開後清單不會列出，造成「待開有、點進去全開完」
-        $chk = [];
-        foreach ($rows as $x) {
-            try {
-                $c = acc_voucher_candidates($db, $side, (string)$x['id'], (string)$x['bm']);
-                $cnt = 0; $amt = 0.0;
-                foreach ($c['items'] as $it) if (empty($it['locked'])) { $cnt++; $amt += (float)$it['amount']; }
-                if ($cnt === 0) continue;
-                $x['cnt'] = $cnt; $x['amount'] = $amt;
-            } catch (Throwable $e) { error_log('vch_pending verify: ' . $e->getMessage()); }
-            $chk[] = $x;
-        }
-        $rows = $chk;
     }
     // 折扣%：客戶主檔設定且接受扣%者（應付沒有）；開立傳票時會自動以此計「銷貨折讓」
     foreach ($rows as &$dx) {
@@ -1156,7 +1142,23 @@ case 'vch_pending': {
     $total = count($rows);
     // 批次開立用：全部符合條件的組別（只帶鍵與顯示用欄位，供「全選全部」跨頁勾選）
     $allKeys = array_map(fn($x) => ['id' => $x['id'], 'bm' => $x['bm'], 'name' => $x['name'], 'code' => $x['code'], 'cnt' => $x['cnt'], 'amount' => $x['amount'], 'disc_pct' => $x['disc_pct']], $rows);
-    acc_out(['rows' => array_slice($rows, ($page - 1) * $per, $per), 'total' => $total, 'page' => $page, 'per_page' => $per, 'all' => $allKeys]);
+    // 點開後實際可開的明細範圍（鎖帳對帳單上的憑證）才是真相：只驗證「目前這一頁」，
+    // 全部逐組重算要數秒（200 多組），會讓清單一直停在載入中
+    $pageRows = [];
+    foreach (array_slice($rows, ($page - 1) * $per, $per) as $x) {
+        try {
+            $c = acc_voucher_candidates($db, $side, (string)$x['id'], (string)$x['bm']);
+            $cnt = 0; $amt = 0.0;
+            foreach ($c['items'] as $it) if (empty($it['locked'])) { $cnt++; $amt += (float)$it['amount']; }
+            if ($cnt === 0) continue;
+            if ($cnt !== (int)$x['cnt']) {
+                $x['cnt'] = $cnt; $x['amount_gross'] = $amt;
+                $x['amount'] = $amt - ($side === 'ar' ? acc_disc_amount($amt, (float)$x['disc_pct']) : 0);
+            }
+        } catch (Throwable $e) { error_log('vch_pending verify: ' . $e->getMessage()); }
+        $pageRows[] = $x;
+    }
+    acc_out(['rows' => $pageRows, 'total' => $total, 'page' => $page, 'per_page' => $per, 'all' => $allKeys]);
 }
 
 case 'vch_batch_one': {

@@ -698,7 +698,7 @@ function loadItems(){
     DISCPCT=Number(r.disc_pct)||0; VINVG=r.vinv_gross||{}; SEL={}; $('#vKw').val(''); $('#vBox').show();
     PARTY_NAME=r.party_name||''; $('#vColPid').text($('#vSide').val()==='ap'?'廠商':'料號');
     var lk=items.filter(function(i){return i.locked;}).length;
-    $('#vInfo').html('<div class="info"><b>'+esc(r.party_name)+'</b>　共 '+items.length+' 筆明細'+(lk?'，其中 '+lk+' 筆已有傳票（灰底，不可重複開立）':'')+'。</div>'
+    $('#vInfo').html('<div class="info"><b style="font-size:20px;">'+esc(r.party_name)+'</b>　共 '+items.length+' 筆明細'+(lk?'，其中 '+lk+' 筆已有傳票（灰底，不可重複開立）':'')+'。</div>'
       +(Number(r.allow_pct)>0?'<div class="warn">此廠商主檔設定有折讓 '+(Math.round(Number(r.allow_pct)*100)/100)+'%（廠商折給我們的），請確認是否需要開立折讓單（若已直接扣在單價內可不開）。</div>':''));
     renderItems();
     if(window.afterItems){ var f=window.afterItems; window.afterItems=null; f(); }
