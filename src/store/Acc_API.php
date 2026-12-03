@@ -817,7 +817,7 @@ case 'erp_stmt_keys': {
     require_once $document_root . '/EGsystem/src/common/acc_erp_batch_lib.php';
     $stash = acc_erp_stash_get((string)($_POST['token'] ?? ''), $uid);
     if (!$stash) acc_err('ERP 對帳單比對結果已逾時（只保留最近 3 份），請回匯入頁重新上傳');
-    acc_out(['keys' => acc_erp_stmt_checked_keys($db, $stash)]);
+    acc_out(['keys' => acc_erp_stmt_drop_locked($db, acc_erp_stmt_checked_keys($db, $stash))]);
 }
 
 case 'erp_stmt_apply': {
@@ -2484,7 +2484,7 @@ case 'sheet_load': {
             require_once $document_root . '/EGsystem/src/common/acc_erp_stmt_lib.php';
             require_once $document_root . '/EGsystem/src/common/acc_erp_batch_lib.php';
             $stE = acc_erp_stash_get($erpTok, $uid);
-            if ($stE) $rgOpt['want_keys'] = acc_erp_stmt_source_keys($db, $stE);
+            if ($stE) $rgOpt['want_keys'] = acc_erp_stmt_source_keys($db, $stE, true);
         } catch (Throwable $e) { error_log('sheet_load erp keys: ' . $e->getMessage()); }
     }
 

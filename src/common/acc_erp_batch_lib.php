@@ -172,9 +172,9 @@ function acc_erp_batch_prepare(PDO $db, array $stash, ?array $user, string $user
         foreach (acc_erp_batch_file_keys($db, $stash, $side) as $k) if (!isset($inSheet[$k])) $miss++;
         $appended = 0;
         if ($miss) {   // 每週／每兩週對帳：同月較晚的一份對帳單，把它「已對到」的明細追加進已鎖帳的底稿一起鎖（原本已鎖的列不動）
-            $keys0 = array_flip(acc_erp_stmt_checked_keys($db, $stash));
+            $keys0 = array_flip(acc_erp_stmt_drop_locked($db, acc_erp_stmt_checked_keys($db, $stash)));
             $b0 = acc_sheet_build($db, $side, $party, $bm, ['date_from' => $t['date_from'], 'date_to' => $t['date_to'], 'with_prior' => true,
-                                                            'want_keys' => acc_erp_stmt_source_keys($db, $stash)]);
+                                                            'want_keys' => acc_erp_stmt_source_keys($db, $stash, true)]);
             $fileKeys = array_flip(acc_erp_batch_file_keys($db, $stash, $side));
             $nl = [];
             foreach ($b0['lines'] as $l) {
@@ -194,9 +194,9 @@ function acc_erp_batch_prepare(PDO $db, array $stash, ?array $user, string $user
                 'multi_month' => $t['multi_month'], 'synced' => (int)($sy['updated'] ?? 0), 'created' => (int)($sy['created'] ?? 0),
                 'skipped' => $sy['skipped'] ?? [], 'status' => acc_erp_batch_status($db, $party, $bm, $side), 'side' => $side];
 
-    $keys = array_flip(acc_erp_stmt_checked_keys($db, $stash));
+    $keys = array_flip(acc_erp_stmt_drop_locked($db, acc_erp_stmt_checked_keys($db, $stash)));   // 已鎖帳的單據不再自動勾選
     $built = acc_sheet_build($db, $side, $party, $bm, ['date_from' => $t['date_from'], 'date_to' => $t['date_to'], 'with_prior' => true,
-                                                       'want_keys' => acc_erp_stmt_source_keys($db, $stash)]);
+                                                       'want_keys' => acc_erp_stmt_source_keys($db, $stash, true)]);
     $lines = [];
     if ($cur) {                                   // 既有草稿：原樣保留，只補來源新增的列
         $have = [];

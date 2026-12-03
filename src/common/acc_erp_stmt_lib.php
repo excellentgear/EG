@@ -530,7 +530,7 @@ function acc_erp_stmt_ap_resolve(PDO $db, array $stash): array
 }
 
 /** ERP 對帳單涵蓋的全部網頁單據 key（IS-／IR-／TLOG-／PURC-），不論一致與否；對帳底稿用它確保一筆都不漏 */
-function acc_erp_stmt_source_keys(PDO $db, array $stash): array
+function acc_erp_stmt_source_keys(PDO $db, array $stash, bool $dropLocked = false): array
 {
     $k = [];
     foreach ($stash['entries'] as $e) {
@@ -538,7 +538,36 @@ function acc_erp_stmt_source_keys(PDO $db, array $stash): array
         if (!empty($e['ir_id'])) $k[] = 'IR-' . (int)$e['ir_id'];
     }
     foreach (acc_erp_stmt_ap_resolve($db, $stash) as $r) $k[] = $r['kind'] === 'tlog' ? 'TLOG-' . $r['tl_id'] : 'PURC-' . $r['req_id'];
-    return array_values(array_unique(array_merge($k, acc_erp_stmt_checked_keys($db, $stash))));
+    $all = array_values(array_unique(array_merge($k, acc_erp_stmt_checked_keys($db, $stash))));
+    // $dropLocked：給「帶入新底稿」用，已在鎖帳對帳單的單據不再帶；算發票／傳票狀態時要保留完整清單
+    return $dropLocked ? acc_erp_stmt_drop_locked($db, $all) : $all;
+}
+
+/**
+ * 去掉「已在已確認鎖帳的對帳單裡」的單據 key（IS-／IR-／TLOG-／PURC-）。
+ * 這些單據早已核對並鎖帳，ERP 匯入不可再帶進新底稿、也不可再被勾成「已對到」，否則看起來像沒被核對過。
+ */
+function acc_erp_stmt_drop_locked(PDO $db, array $keys): array
+{
+    if (!$keys) return $keys;
+    $locked = [];
+    try {
+        $by = [];
+        foreach ($keys as $k) {
+            if (!preg_match('/^([A-Z]+)-(\d+)$/', (string)$k, $m)) continue;
+            $by[$m[1]][] = (int)$m[2];
+        }
+        foreach ($by as $type => $ids) {
+            foreach (array_chunk($ids, 500) as $part) {
+                $ph = implode(',', array_fill(0, count($part), '?'));
+                $st = $db->prepare("SELECT DISTINCT l.src_id FROM acc_recon_line l JOIN acc_recon_sheet s ON s.sheet_id = l.sheet_id
+                                    WHERE s.status = 'confirmed' AND l.src_type = ? AND l.src_id IN ($ph)");
+                $st->execute(array_merge([$type], $part));
+                foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $id) $locked[$type . '-' . (int)$id] = true;
+            }
+        }
+    } catch (Throwable $e) { return $keys; }
+    return array_values(array_filter($keys, fn($k) => !isset($locked[$k])));
 }
 
 /**
