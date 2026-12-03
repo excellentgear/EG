@@ -551,6 +551,29 @@ function qaa_recurrence(PDO $db, array $settings): array
         if (count($v['items']) < $threshold) continue;
         usort($v['items'], function ($a, $b) { return strcmp($b['date'], $a['date']); });
         $v['count'] = count($v['items']);
+        $v['kind'] = 'part';
+        $out[] = $v;
+    }
+
+    // 廠商重複異常：同一責任廠商在窗口內累計（一張單只算一次）達門檻
+    $vg = [];
+    foreach ($rows as $r) {
+        $vid = trim((string)($r['responsible_vendor_id'] ?? ''));
+        if ($vid === '') continue;
+        if (!isset($vg[$vid])) {
+            $vg[$vid] = ['part_no' => '', 'client' => '', 'cause' => '', 'vendor' => ($r['resp_vendor_name'] ?: $vid),
+                         'items' => [], 'causes' => []];
+        }
+        $vg[$vid]['items'][] = ['id' => (int)$r['id'], 'no' => $r['abnormal_order_no'], 'date' => $r['busdate']];
+        foreach ($r['cause_ids'] as $cid) $vg[$vid]['causes'][$map[$cid]['path'] ?? '(未分類)'] = true;
+    }
+    foreach ($vg as $v) {
+        if (count($v['items']) < $threshold) continue;
+        usort($v['items'], function ($a, $b) { return strcmp($b['date'], $a['date']); });
+        $v['count'] = count($v['items']);
+        $v['cause'] = implode('；', array_slice(array_keys($v['causes']), 0, 3));
+        unset($v['causes']);
+        $v['kind'] = 'vendor';
         $out[] = $v;
     }
     usort($out, function ($a, $b) { return $b['count'] <=> $a['count']; });

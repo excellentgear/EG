@@ -458,10 +458,10 @@ case 'inv_change_no': {
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') acc_err('必須用 POST', 405);
     if (!$perms['canEdit']) acc_err('無會計登錄權限', 403);
     if (!acc_csrf_ok($_POST['csrf'] ?? '')) acc_err('CSRF 驗證失敗，請重新整理頁面');
-    $r = acc_invoice_change_no($db, (int)($_POST['invoice_id'] ?? 0), (string)($_POST['invoice_no'] ?? ''), (string)$uid);
+    $r = acc_invoice_change_no($db, (int)($_POST['invoice_id'] ?? 0), (string)($_POST['invoice_no'] ?? ''), (string)$uid, (string)($_POST['invoice_date'] ?? ''));
     if (!$r['success']) acc_err($r['message']);
     acc_audit($db, 'ACC_EDIT', 'invoice', (int)($_POST['invoice_id'] ?? 0), $r['new_no'],
-              ['invoice_no' => [$r['old_no'], $r['new_no']]], '更正發票號碼（未開傳票）', $u);
+              ['invoice_no' => [$r['old_no'], $r['new_no']], 'invoice_date' => [$r['old_date'], $r['new_date']]], '更正發票號碼／開立日期（未開傳票）', $u);
     acc_out($r);
 }
 

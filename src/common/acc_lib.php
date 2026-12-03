@@ -4017,16 +4017,19 @@ function acc_invoice_backfill(PDO $db, array $pairs, string $userId): array
 }
 
 /** 已開立但尚未開傳票的發票：更正發票號碼（不必作廢重開） */
-function acc_invoice_change_no(PDO $db, int $invoiceId, string $newNo, string $userId): array
+function acc_invoice_change_no(PDO $db, int $invoiceId, string $newNo, string $userId, string $newDate = ''): array
 {
     $no = strtoupper(trim($newNo));
     if (!preg_match('/^[A-Z]{2}\d{8}$/', $no)) return ['success' => false, 'message' => '發票號碼格式不正確（應為 2 個英文字母＋8 位數字）'];
-    $st = $db->prepare("SELECT invoice_no, status, doc_type FROM acc_invoice WHERE invoice_id=?");
+    $newDate = trim($newDate);
+    if ($newDate !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $newDate)) return ['success' => false, 'message' => '開立日期格式不正確'];
+    $st = $db->prepare("SELECT invoice_no, status, doc_type, DATE_FORMAT(invoice_date,'%Y-%m-%d') AS invoice_date FROM acc_invoice WHERE invoice_id=?");
     $st->execute([$invoiceId]);
     $iv = $st->fetch(PDO::FETCH_ASSOC);
     if (!$iv) return ['success' => false, 'message' => '找不到發票'];
     if ($iv['status'] !== 'issued' || $iv['doc_type'] === 'ALLOWANCE') return ['success' => false, 'message' => '只有已開立的發票可更正號碼'];
-    if ($iv['invoice_no'] === $no) return ['success' => false, 'message' => '號碼與原本相同'];
+    if ($newDate === '') $newDate = (string)$iv['invoice_date'];
+    if ($iv['invoice_no'] === $no && (string)$iv['invoice_date'] === $newDate) return ['success' => false, 'message' => '號碼與日期都與原本相同'];
     $v = $db->prepare("SELECT 1 FROM acc_invoice_item xi
                          JOIN acc_voucher_item vi ON vi.src_type = xi.src_type AND vi.src_id = xi.src_id
                          JOIN acc_voucher av ON av.voucher_id = vi.voucher_id AND av.status <> 'void'
@@ -4038,13 +4041,15 @@ function acc_invoice_change_no(PDO $db, int $invoiceId, string $newNo, string $u
     $v->execute([$invoiceId, $invoiceId]);
     if ($v->fetchColumn()) return ['success' => false, 'message' => '此發票已開傳票，不可更改號碼（請先作廢傳票）'];
     try {
-        $db->prepare("UPDATE acc_invoice SET invoice_no=?, Modified_By=?, Modified_At=NOW() WHERE invoice_id=? AND status='issued'")
-           ->execute([$no, $userId, $invoiceId]);
+        $db->prepare("UPDATE acc_invoice SET invoice_no=?, invoice_date=?, Modified_By=?, Modified_At=NOW() WHERE invoice_id=? AND status='issued'")
+           ->execute([$no, $newDate, $userId, $invoiceId]);
+        if ((string)$iv['invoice_date'] !== $newDate) acc_invoice_align_bm_by_date($db, $invoiceId, $newDate);
     } catch (PDOException $e) {
         return ['success' => false, 'message' => "發票號碼 {$no} 已存在於系統"];
     }
     return ['success' => true, 'old_no' => (string)$iv['invoice_no'], 'new_no' => $no,
-            'message' => "已將發票號碼 {$iv['invoice_no']} 更正為 {$no}"];
+            'old_date' => (string)$iv['invoice_date'], 'new_date' => $newDate,
+            'message' => "已更正：號碼 {$iv['invoice_no']} → {$no}，開立日期 {$iv['invoice_date']} → {$newDate}"];
 }
 
 /** 作廢發票（憑證會釋放回待開立清單；已沖帳者不可作廢） */

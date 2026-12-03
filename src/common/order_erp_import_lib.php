@@ -333,11 +333,15 @@ function oei_match(PDO $db, array $rows): array {
         }
         $d = [];
         $e = $unused[0];
+        // 轉入時要覆蓋修正的目標＝這一筆（同單號同料號、尚未被其他列認領的第一筆），並標記已認領避免兩列指到同一筆
+        $r['existing_order_id'] = (int)$e['Order_id'];
+        foreach ($exist[$r['order_oo']] as &$ex2) { if ((int)$ex2['Order_id'] === (int)$e['Order_id']) { $ex2['used'] = true; break; } }
+        unset($ex2);
         if ((int)$e['Qty'] !== $r['qty']) $d[] = "數量 {$e['Qty']}→{$r['qty']}";
         if (!oei_proc_ok((string)$e['Processing_items'], $r['process_text'])) $d[] = '製程「' . $e['Processing_items'] . '」→「' . $r['process_text'] . '」';
         if ($e['unit_price'] !== null && $r['unit_price'] !== null && abs((float)$e['unit_price'] - $r['unit_price']) >= 0.005) $d[] = "單價 " . (float)$e['unit_price'] . "→" . $r['unit_price'];
         $r['match_status'] = 'diff';
-        $r['match_note'] = $d ? '同單號已有此產品但 ' . implode('；', $d) . '（不覆蓋，需要才勾選補入）' : '同單號此產品已有 ' . count($same) . ' 筆且都已對應完（相同明細第 N 筆，需要才勾選補入）';
+        $r['match_note'] = $d ? '同單號已有此產品但 ' . implode('；', $d) . '（轉入時將覆蓋修正既有訂單，不新增）' : '同單號此產品已有 ' . count($same) . ' 筆且都已對應完（相同明細第 N 筆，需要才勾選補入）';
     }
     unset($r);
     foreach ($rows as &$r) { unset($r['_cust_ok'], $r['_lknote']); }
@@ -379,6 +383,21 @@ function oei_convert_one(PDO $db, int $stageId, int $uid): array {
                ->execute(['轉入時發現訂單內此料號筆數已足夠，略過', $stageId]);
             return [false, '訂單內此料號筆數已足夠，已略過', null];
         }
+    }
+    // 同單號同料號·內容不同：是用補資料「覆蓋修正」既有那一筆（數量／製程／單價），不新增一筆
+    if ($r['match_status'] === 'diff' && (int)$r['existing_order_id'] > 0) {
+        $t = $db->prepare("SELECT Order_id, d_id, d_id_ID FROM order_track WHERE Order_id=? AND Order_oo=? FOR UPDATE");
+        $t->execute([(int)$r['existing_order_id'], strtoupper(trim((string)$r['order_oo']))]);
+        $tg = $t->fetch(PDO::FETCH_ASSOC);
+        if ($tg && ((int)$tg['d_id_ID'] === (int)$r['d_id_id'] || (string)$tg['d_id'] === (string)$r['part_no'])) {
+            $db->prepare("UPDATE order_track SET Qty=?, Processing_items=COALESCE(NULLIF(?,''),Processing_items),
+                          unit_price=COALESCE(?,unit_price), Modified_At=NOW(), Modified_By=? WHERE Order_id=?")
+               ->execute([(int)$r['qty'], (string)$r['process_text'], $r['unit_price'], (string)$uid, (int)$tg['Order_id']]);
+            $db->prepare("UPDATE order_erp_import_stage SET state='converted', match_note=CONCAT('已覆蓋修正訂單 #',?), converted_order_id=?, converted_by=?, converted_at=NOW() WHERE id=?")
+               ->execute([(int)$tg['Order_id'], (int)$tg['Order_id'], $uid, $stageId]);
+            return [true, 'ok', (int)$tg['Order_id']];
+        }
+        return [false, '找不到要覆蓋的既有訂單（可能已被刪除或改料號），請重新比對', null];
     }
     $cn = $db->prepare("SELECT customer FROM customer_list WHERE customer_id=?"); $cn->execute([$r['client_id']]);
     $clientName = $cn->fetchColumn();

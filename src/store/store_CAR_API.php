@@ -1856,6 +1856,8 @@ try {
             if ($pdo->inTransaction()) $pdo->rollBack();
             jerr('刪除失敗：' . $e->getMessage(), 500);
         }
+        // 單據已不存在，通知一併收回（否則鈴鐺會永遠卡著點進去查無此單）
+        try { car_notify_retire_all($pdo, $id); } catch (Throwable $e) {}
         jout(['success' => true, 'message' => '已刪除單據 ' . ($o['car_no'] ?: '（未配號）')]);
     }
 

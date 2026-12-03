@@ -102,7 +102,8 @@ window.GEAR_TOOL_DOCK_OFFSET_SEL = <?= json_encode($gear_tool_dock_offset) ?>;
         .gear-tab-btn.gear-tab-ext:hover { color:#8a5a2b; border-bottom-color:#C77C1A; }
         .gear-tab-pane { display: none; padding: 14px; }
         .gear-tab-pane.active { display: block; }
-        #gear-tool-body { max-height: calc(85vh - 90px); overflow-y: auto; }
+        /* 視窗頂端 55px＋標題列＋分頁列（可能換行）都要算進去，否則底部按鈕會超出螢幕被遮住 */
+        #gear-tool-body { max-height: calc(100vh - 200px); overflow-y: auto; }
         #gear-tool-body::-webkit-scrollbar-button { display: none; height: 0; width: 0; }
 
         /* 齒輪工具：輸入/輸出欄位 */

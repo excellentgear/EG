@@ -17,15 +17,29 @@ if (!function_exists('dt_palette')) {
 function dt_palette(): array
 {
     return [
-        0 => ['砂',   '#F7E0BD', '#5A3A12'],
-        1 => ['琥珀', '#F0A24B', '#3E2200'],
-        2 => ['橘',   '#E8833A', '#3E2200'],
-        3 => ['珊瑚', '#DD5138', '#FFFFFF'],
-        4 => ['赭',   '#B5651D', '#FFFFFF'],
-        5 => ['暖棕', '#8A5A3B', '#FFFFFF'],
-        6 => ['淺橘', '#FBD5A5', '#5A3A12'],
-        7 => ['磚紅', '#A8412C', '#FFFFFF'],
+        0 => ['砂',     '#F7E0BD', '#5A3A12'],
+        1 => ['黃',     '#F2C94C', '#3E2200'],
+        2 => ['琥珀',   '#F0A24B', '#3E2200'],
+        3 => ['橘',     '#E8833A', '#3E2200'],
+        4 => ['金褐',   '#B8860B', '#FFFFFF'],
+        5 => ['赭',     '#B5651D', '#FFFFFF'],
+        6 => ['棕',     '#8A5A3B', '#FFFFFF'],
+        7 => ['深棕',   '#4E342E', '#FFFFFF'],
     ];
+}
+
+/** 驗證 #RRGGBB，合法回大寫字串，否則空字串 */
+function dt_hex($v): string
+{
+    $v = trim((string)$v);
+    return preg_match('/^#[0-9A-Fa-f]{6}$/', $v) ? strtoupper($v) : '';
+}
+
+/** 依底色亮度挑深棕或白字，確保可讀 */
+function dt_text_color(string $bg): string
+{
+    $r = hexdec(substr($bg, 1, 2)); $g = hexdec(substr($bg, 3, 2)); $b = hexdec(substr($bg, 5, 2));
+    return (0.299 * $r + 0.587 * $g + 0.114 * $b) > 150 ? '#3E2200' : '#FFFFFF';
 }
 
 function dt_ensure_schema(PDO $db): void
@@ -43,6 +57,11 @@ function dt_ensure_schema(PDO $db): void
         created_by INT NULL, created_at DATETIME NULL, updated_by INT NULL, updated_at DATETIME NULL,
         KEY idx_sort (sort_order)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='料號設計提示標籤主檔'");
+    // 2026-11-10：顏色改為任意色（#RRGGBB），color_idx 只保留給舊資料（本機 MySQL 沒有 ADD COLUMN IF NOT EXISTS）
+    if (!$db->query("SHOW COLUMNS FROM design_tag LIKE 'color_hex'")->fetch()) {
+        try { $db->exec("ALTER TABLE design_tag ADD COLUMN color_hex VARCHAR(7) NULL COMMENT '按鈕底色 #RRGGBB（優先於 color_idx）' AFTER color_idx"); }
+        catch (Throwable $e) { error_log('[design_tag] add color_hex failed: ' . $e->getMessage()); }
+    }
     $db->exec("CREATE TABLE IF NOT EXISTS d_setting_design_tag (
         d_id INT NOT NULL,
         tag_id INT NOT NULL,
@@ -55,7 +74,7 @@ function dt_ensure_schema(PDO $db): void
 function dt_list(PDO $db, bool $activeOnly = true): array
 {
     dt_ensure_schema($db);
-    $sql = "SELECT id, name, color_idx, sort_order, is_active FROM design_tag"
+    $sql = "SELECT id, name, color_idx, color_hex, sort_order, is_active FROM design_tag"
          . ($activeOnly ? " WHERE is_active=1" : "") . " ORDER BY sort_order, id";
     $pal = dt_palette();
     $rows = $db->query($sql)->fetchAll(PDO::FETCH_ASSOC) ?: [];
@@ -63,9 +82,10 @@ function dt_list(PDO $db, bool $activeOnly = true): array
         $r['id'] = (int)$r['id'];
         $r['color_idx'] = isset($pal[(int)$r['color_idx']]) ? (int)$r['color_idx'] : 0;
         $r['is_active'] = (int)$r['is_active'];
-        $c = $pal[$r['color_idx']];
-        $r['bg'] = $c[1];
-        $r['fg'] = $c[2];
+        $hex = dt_hex($r['color_hex'] ?? '');
+        $r['bg'] = $hex ?: $pal[$r['color_idx']][1];
+        $r['fg'] = dt_text_color($r['bg']);
+        $r['color_hex'] = $r['bg'];
     }
     unset($r);
     return $rows;
@@ -107,7 +127,9 @@ function dt_save_all(PDO $db, array $items, int $uid): array
         $names[$k] = true;
         $ci = (int)($it['color_idx'] ?? 0);
         if (!isset($pal[$ci])) $ci = 0;
-        $clean[] = ['id' => (int)($it['id'] ?? 0), 'name' => $name, 'color_idx' => $ci, 'is_active' => !empty($it['is_active']) ? 1 : 0];
+        $hex = dt_hex($it['color_hex'] ?? '');
+        if ($hex === '') $hex = $pal[$ci][1];
+        $clean[] = ['id' => (int)($it['id'] ?? 0), 'name' => $name, 'color_idx' => $ci, 'color_hex' => $hex, 'is_active' => !empty($it['is_active']) ? 1 : 0];
     }
     $have = [];
     foreach ($db->query("SELECT id, name FROM design_tag")->fetchAll(PDO::FETCH_ASSOC) as $r) $have[(int)$r['id']] = (string)$r['name'];
@@ -120,7 +142,15 @@ function dt_save_all(PDO $db, array $items, int $uid): array
         $p = (int)($usage[$id]['parts'] ?? 0); $r = (int)($usage[$id]['rules'] ?? 0);
         if ($p > 0 || $r > 0) $blocked[] = "「{$nm}」（{$p} 個料號、{$r} 則設計提醒規則在用）";
     }
-    if ($blocked) throw new InvalidArgumentException('以下標籤還在使用中，不能刪除（請改按「停用」）：' . implode('、', $blocked));
+    // 使用中的標籤：文字不可改、不可停用（顏色與排序可調）
+    foreach ($clean as $c) {
+        if ($c['id'] <= 0 || !isset($have[$c['id']])) continue;
+        $p = (int)($usage[$c['id']]['parts'] ?? 0); $r = (int)($usage[$c['id']]['rules'] ?? 0);
+        if ($p === 0 && $r === 0) continue;
+        if ($c['name'] !== $have[$c['id']]) throw new InvalidArgumentException("標籤「{$have[$c['id']]}」已被 {$p} 個料號、{$r} 則設計提醒規則使用，不能修改文字");
+        if (!$c['is_active']) throw new InvalidArgumentException("標籤「{$have[$c['id']]}」已被 {$p} 個料號、{$r} 則設計提醒規則使用，不能停用");
+    }
+    if ($blocked) throw new InvalidArgumentException('以下標籤還在使用中，不能刪除：' . implode('、', $blocked));
     $db->beginTransaction();
     try {
         foreach ($have as $id => $nm) {
@@ -128,11 +158,11 @@ function dt_save_all(PDO $db, array $items, int $uid): array
         }
         foreach ($clean as $i => $c) {
             if ($c['id'] > 0 && isset($have[$c['id']])) {
-                $db->prepare("UPDATE design_tag SET name=?, color_idx=?, sort_order=?, is_active=?, updated_by=?, updated_at=NOW() WHERE id=?")
-                   ->execute([$c['name'], $c['color_idx'], $i + 1, $c['is_active'], ($uid ?: null), $c['id']]);
+                $db->prepare("UPDATE design_tag SET name=?, color_idx=?, color_hex=?, sort_order=?, is_active=?, updated_by=?, updated_at=NOW() WHERE id=?")
+                   ->execute([$c['name'], $c['color_idx'], $c['color_hex'], $i + 1, $c['is_active'], ($uid ?: null), $c['id']]);
             } else {
-                $db->prepare("INSERT INTO design_tag (name, color_idx, sort_order, is_active, created_by, created_at, updated_by, updated_at) VALUES (?,?,?,?,?,NOW(),?,NOW())")
-                   ->execute([$c['name'], $c['color_idx'], $i + 1, $c['is_active'], ($uid ?: null), ($uid ?: null)]);
+                $db->prepare("INSERT INTO design_tag (name, color_idx, color_hex, sort_order, is_active, created_by, created_at, updated_by, updated_at) VALUES (?,?,?,?,?,?,NOW(),?,NOW())")
+                   ->execute([$c['name'], $c['color_idx'], $c['color_hex'], $i + 1, $c['is_active'], ($uid ?: null), ($uid ?: null)]);
             }
         }
         $db->commit();

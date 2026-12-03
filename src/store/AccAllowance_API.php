@@ -11,6 +11,7 @@ require_once __DIR__ . '/../common/api_guard.php';
 include_once $document_root . '/EGsystem/src/common/_config.php';
 include_once $document_root . '/EGsystem/src/common/DBConnection.php';
 include_once $document_root . '/EGsystem/src/common/acc_allowance_lib.php';
+include_once $document_root . '/EGsystem/src/common/acc_ap_allowance_lib.php';
 
 function aal_out(array $a) { header('Content-Type: application/json; charset=utf-8'); echo json_encode(array_merge(['ok' => true], $a), JSON_UNESCAPED_UNICODE); exit; }
 function aal_err(string $m, int $c = 400) { header('Content-Type: application/json; charset=utf-8'); http_response_code($c); echo json_encode(['ok' => false, 'error' => $m], JSON_UNESCAPED_UNICODE); exit; }
@@ -35,7 +36,7 @@ aca_ensure_schema($db);
 if (empty($_SESSION['aca_csrf'])) $_SESSION['aca_csrf'] = bin2hex(random_bytes(16));
 $action = $_GET['action'] ?? $_POST['action'] ?? '';
 
-$WRITE = ['create', 'update', 'set_no', 'void', 'format_save', 'attach_add', 'attach_del', 'attach_setting_save'];
+$WRITE = ['create', 'update', 'set_no', 'void', 'format_save', 'attach_add', 'attach_del', 'attach_setting_save', 'ap_create', 'ap_set_no', 'ap_void'];
 if (in_array($action, $WRITE, true)) {
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') aal_err('必須用 POST', 405);
     $tok = $_POST['csrf'] ?? '';
@@ -64,6 +65,57 @@ case 'log_list': {
 
 case 'attach_setting_save': {
     $r = aca_attach_setting_save($db, aal_u8((string)($_POST['dir'] ?? '')), $u);
+    if (empty($r['success'])) aal_err($r['message']);
+    aal_out($r);
+}
+
+case 'ap_maker_suggest':
+    aal_out(['makers' => apa_maker_suggest($db, aal_u8(trim((string)($_GET['kw'] ?? ''))))]);
+
+case 'ap_invoice_options': {
+    $s = $_POST ?: $_GET;
+    $its = json_decode((string)($s['items'] ?? ''), true);
+    if (!is_array($its)) $its = [];
+    $clean = [];
+    foreach ($its as $x) if (in_array(($x['type'] ?? ''), ['TLOG', 'PURC'], true)) $clean[] = ['type' => $x['type'], 'id' => (int)($x['id'] ?? 0), 'date' => (string)($x['date'] ?? '')];
+    aal_out(apa_invoice_options($db, trim((string)($s['maker_id_no'] ?? '')), $clean));
+}
+
+case 'ap_search': {
+    $s = $_POST ?: $_GET;
+    aal_out(apa_search($db, [
+        'maker_id_no' => trim((string)($s['maker_id_no'] ?? '')), 'part' => aal_u8(trim((string)($s['part'] ?? ''))), 'doc_no' => aal_u8(trim((string)($s['doc_no'] ?? ''))),
+        'date_from' => $s['date_from'] ?? '', 'date_to' => $s['date_to'] ?? '', 'src' => $s['src'] ?? 'all',
+    ]));
+}
+
+case 'ap_create': {
+    $d = json_decode((string)($_POST['payload'] ?? ''), true);
+    if (!is_array($d)) aal_err('資料格式錯誤');
+    foreach (['note', 'allow_no'] as $k) if (isset($d[$k])) $d[$k] = aal_u8((string)$d[$k]);
+    $r = apa_create($db, $d, $u);
+    if (empty($r['success'])) aal_err($r['message']);
+    aal_out($r);
+}
+
+case 'ap_list':
+    $s = $_POST ?: $_GET;
+    aal_out(apa_list($db, ['kw' => aal_u8(trim((string)($s['kw'] ?? ''))), 'bm' => $s['bm'] ?? '', 'status' => $s['status'] ?? '', 'page' => $s['page'] ?? 1, 'per_page' => $s['per_page'] ?? 20]));
+
+case 'ap_get': {
+    $a = apa_get($db, (int)($_GET['id'] ?? 0));
+    if (!$a) aal_err('找不到折讓單', 404);
+    aal_out(['allowance' => $a]);
+}
+
+case 'ap_set_no': {
+    $r = apa_set_no($db, (int)($_POST['id'] ?? 0), aal_u8((string)($_POST['allow_no'] ?? '')), $u);
+    if (empty($r['success'])) aal_err($r['message']);
+    aal_out($r);
+}
+
+case 'ap_void': {
+    $r = apa_void($db, (int)($_POST['id'] ?? 0), aal_u8((string)($_POST['reason'] ?? '')), $u);
     if (empty($r['success'])) aal_err($r['message']);
     aal_out($r);
 }

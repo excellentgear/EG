@@ -650,7 +650,7 @@ function eg_demo_seed(PDO $db, array $opt = []): array
     // 該年度已經有「真實」的管理審查會議紀錄就不再產生假的（同一天兩場一模一樣的會議只會混淆）
     $realMr = (int)eg_demo_q1($db, "SELECT COUNT(*) n FROM meeting_record WHERE subject LIKE '%管理審查%' AND subject NOT LIKE ? AND YEAR(meeting_date)=?", [EG_DEMO_TAG . '%', $Y])['n'];
     if (!$draft && $DT['mr'] !== '' && $realMr > 0) { $warn[] = '管理審查會議：' . $Y . ' 年已有實際建立的管理審查會議紀錄，不產生假資料'; $DT['mr'] = ''; }
-    if ($DT['mr'] !== '')     $meetings[] = ['subj' => '管理審查會議', 'mk' => 'mr', 'date' => $DT['mr'], 'loc' => '大會議室'];
+    if ($DT['mr'] !== '')     $meetings[] = ['subj' => '管理審查會議', 'mk' => 'mr', 'date' => $DT['mr'], 'loc' => '二廠會議室'];
     if ($draft) $meetings = [];
     foreach ($draft ? [] : ['mr' => '管理審查會議'] as $k => $nm) if ($DT[$k] === '') $warn[] = $nm . '：日期留白，已略過不建立';
     $deptList = eg_demo_qa($db, "SELECT id, name FROM department ORDER BY CHAR_LENGTH(name) DESC");
@@ -806,7 +806,7 @@ function eg_demo_mr_create(PDO $db, string $date): int
     try {
         $db->prepare("INSERT INTO meeting_record (subject, meeting_date, start_time, end_time, location, chair_user_id, chair_name, recorder_user_id, recorder_name, status, created_at, created_by, created_by_name, updated_at)
                       VALUES (?,?,?,?,?,?,?,?,?,'done',?,1,'超級管理員',?)")
-           ->execute([EG_DEMO_TAG . '管理審查會議', $date, '09:00', '10:30', '大會議室', $chair['id'], $chair['name'], $own['管理課']['id'], $own['管理課']['name'], $date . ' 08:30:00', $date . ' 11:00:00']);
+           ->execute([EG_DEMO_TAG . '管理審查會議', $date, '09:00', '10:30', '二廠會議室', $chair['id'], $chair['name'], $own['管理課']['id'], $own['管理課']['name'], $date . ' 08:30:00', $date . ' 11:00:00']);
         $mid = (int)$db->lastInsertId();
         $ia = $db->prepare("INSERT INTO meeting_attendee (meeting_id, user_id, user_name, dept_name, position_name, is_chair, signed, signed_at) VALUES (?,?,?,?,?,?,1,?)");
         foreach ($att as $uid => $a) $ia->execute([$mid, $uid, $a[0], $a[1], $a[2], $a[3], $date . ' 09:05:00']);

@@ -224,6 +224,11 @@ function td_dev_eval_suggest_candidates(PDO $db, string $dateFrom, string $dateT
     require_once __DIR__ . '/order_as_tag_lib.php';
     $out = ot_astag_filter_audit_parts($db, $out, static fn($r) => [$r['part_d_id'] ?? 0, $r['part_no_text'] ?? '', $r['customer_name'] ?? '', $r['customer_id'] ?? '']);
 
+    foreach ($out as &$row) {
+        $row['as_tag_label'] = ot_astag_part_labels($db, $row['part_d_id'] ?? 0, $row['part_no_text'] ?? '', $row['customer_name'] ?? '', $row['customer_id'] ?? '');
+    }
+    unset($row);
+
     usort($out, function($a, $b) {
         $c = strcmp($a['customer_name'], $b['customer_name']);
         return $c !== 0 ? $c : strcmp($a['part_no_text'], $b['part_no_text']);

@@ -256,8 +256,17 @@ switch ($action) {
             }
             foreach ($bomB as &$lst) foreach ($lst as &$x) $x['closed'] = isset($bClosed[$x['bom']]);
             unset($lst, $x);
+            // 報廢品歸還（快速出貨登記，不綁訂單）：記在 is_bom_scrap_map
+            $scrapB = [];
+            try {
+                $phS = implode(',', array_fill(0, count($ids), '?'));
+                $stS = $db->prepare("SELECT IS_id, bom, qty FROM is_bom_scrap_map WHERE IS_id IN ($phS)");
+                $stS->execute($ids);
+                foreach ($stS->fetchAll(PDO::FETCH_ASSOC) as $sr) $scrapB[(int)$sr['IS_id']][] = ['bom' => (string)$sr['bom'], 'qty' => (float)$sr['qty']];
+            } catch (Throwable $e) { /* 表尚未建立＝沒有報廢歸還登記 */ }
             foreach ($rows as &$r) {
-                $r['bind_orders'] = array_map(fn($o) => ['oo' => (string)($o['order_oo'] ?? ''), 'short' => eg_bbs_short_no((string)($o['order_oo'] ?? '')), 'qty' => (int)($o['qty'] ?? 0)], $ordB[(int)$r['id']] ?? []);
+                $r['bind_scrap']  = $scrapB[(int)$r['id']] ?? [];
+                $r['bind_orders'] =array_map(fn($o) => ['oo' => (string)($o['order_oo'] ?? ''), 'short' => eg_bbs_short_no((string)($o['order_oo'] ?? '')), 'qty' => (int)($o['qty'] ?? 0)], $ordB[(int)$r['id']] ?? []);
                 $r['bind_boms']   = $bomB[(int)$r['id']] ?? [];
             }
             unset($r);

@@ -212,7 +212,7 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
       <span id="bNoPrev" style="color:#8a6d45;font-size:12.5px;"></span>
     </div>
     <div style="color:#8a6d45;font-size:12.5px;margin-bottom:6px;">依下列順序逐一開立，每個對象各一張傳票；開立方式與單筆相同（四捨五入、自動沖預收）。需要人工調整分錄的對象會跳過並列出原因；中途失敗時，前面已開立的不會回復，其餘照樣繼續。</div>
-    <div class="a-wrap" style="max-height:50vh;overflow:auto;"><table class="a-t"><thead><tr><th style="width:34px;">#</th><th style="text-align:left;">對象</th><th style="width:80px;">帳款月份</th><th style="width:60px;">折扣%</th><th>結果</th></tr></thead><tbody id="bBody"></tbody></table></div>
+    <div class="a-wrap" style="max-height:50vh;overflow:auto;"><table class="a-t"><thead><tr><th style="width:34px;">#</th><th style="text-align:left;">對象</th><th style="width:80px;">帳款月份</th><th style="width:60px;">折扣%</th><th style="width:130px;">指定號碼<br><span style="font-weight:400;font-size:11px;">（空白＝自動流水）</span></th><th>結果</th></tr></thead><tbody id="bBody"></tbody></table></div>
     <div id="bSum" style="margin-top:8px;font-size:13px;"></div>
   </div>
   <div class="m-foot"><button data-close="mkBatch" id="btnBClose">關閉</button><button class="go" id="btnBGo"><i class="fa fa-play"></i> 開始批次開立</button></div>
@@ -584,7 +584,23 @@ $('#pCkAll').on('change',function(){ var on=this.checked; PPAGE.forEach(function
 $('#btnPAllKeys').on('click',function(){ PALL.forEach(function(p){ PSEL[pKey(p)]=p; }); $('.p-ck').prop('checked',true); pSelRefresh(); });
 $('#btnPNone').on('click',function(){ PSEL={}; $('.p-ck,#pCkAll').prop('checked',false); pSelRefresh(); });
 $('#vSide').on('change',function(){ PSEL={}; pSelRefresh(); });
-var BRUN=false, BLIST=[];
+var BRUN=false, BLIST=[], BCB=null;
+function bConfirmFlow(p,side,d,no,cb){
+  BCB=cb; DOCNO=''; $('#vSide').val(side); $('#vBm').val(p.bm); $('#vBox').hide();
+  function fail(m){ var f=BCB; BCB=null; if(f) f({error:m}); }
+  window.afterParties=function(){
+    if(!$('#vParty option').filter(function(){ return this.value===String(p.id); }).length){ fail('找不到此對象'); return; }
+    $('#vParty').val(String(p.id));
+    window.afterItems=function(){
+      SEL={}; items.forEach(function(it,ix){ if(!it.locked) SEL[ix]=1; });
+      if(!Object.keys(SEL).length){ fail('沒有可開立的明細'); return; }
+      renderItems(); $('#vDate').val(d); $('#vNo').val(no); $('#btnVCreate').prop('disabled',false).trigger('click');
+    };
+    loadItems();
+  };
+  loadParties();
+}
+$(document).on('click','[data-close="mkJ"]',function(){ if(BCB){ var f=BCB; BCB=null; f({cancel:1}); } });
 function bNoPrev(){
   var d=$('#bDate').val(), s=parseInt($('#bSerial').val(),10)||1;
   $('#bNoPrev').text(d?('第一張約為 '+normNo(String(s),d)+'（實際以未被使用的號碼為準）'):'');
@@ -596,7 +612,7 @@ $('#btnPBatch').on('click',function(){
   var t=new Date(), ds=t.getFullYear()+'-'+('0'+(t.getMonth()+1)).slice(-2)+'-'+('0'+t.getDate()).slice(-2);
   if(!$('#bDate').val()) $('#bDate').val(ds);
   var h=''; BLIST.forEach(function(p,i){
-    h+='<tr data-i="'+i+'"><td>'+(i+1)+'</td><td class="l"><div class="obj2"><span class="o-id">'+esc(p.code||p.id)+'</span><span class="o-nm" title="'+esc(p.name)+'"><b>'+esc(p.name)+'</b></span></div></td><td>'+esc(p.bm)+'</td><td class="r">'+discTxt(p.disc_pct)+'</td><td class="l b-res" style="color:#8a6d45;">等待開立</td></tr>';
+    h+='<tr data-i="'+i+'"><td>'+(i+1)+'</td><td class="l"><div class="obj2"><span class="o-id">'+esc(p.code||p.id)+'</span><span class="o-nm" title="'+esc(p.name)+'"><b>'+esc(p.name)+'</b></span></div></td><td>'+esc(p.bm)+'</td><td class="r">'+discTxt(p.disc_pct)+'</td><td><input type="text" class="b-fix" maxlength="30" style="width:120px;" data-eg-hint="填流水號（如 5）或完整傳票號碼；已被使用會失敗"></td><td class="l b-res" style="color:#8a6d45;">等待開立</td></tr>';
   });
   $('#bBody').html(h); $('#bSum').text('共 '+BLIST.length+' 組'); $('#btnBGo').prop('disabled',false).show(); bNoPrev(); openMask('mkBatch');
 });
@@ -616,13 +632,29 @@ $('#btnBGo').on('click',function(){
   function next(){
     if(i>=BLIST.length){ done(); return; }
     var p=BLIST[i], $tr=$('#bBody tr[data-i="'+i+'"]'), $r=$tr.find('.b-res'); $r.css('color','#8a6d45').text('處理中…');
-    $.post(API+'?action=vch_batch_one',{csrf:CSRF,side:side,party_id:p.id,bm:p.bm,voucher_date:d,serial_from:serial},function(r){
+    var fixNo=$.trim($tr.find('.b-fix').val()); $tr.find('.b-fix').prop('disabled',true);
+    function money(v){ return Number(v||0).toLocaleString('en-US',{maximumFractionDigits:2}); }
+    function send(confirmed){
+    $.post(API+'?action=vch_batch_one',{csrf:CSRF,side:side,party_id:p.id,bm:p.bm,voucher_date:d,serial_from:serial,fixed_no:fixNo,confirmed:confirmed?1:0},function(r){
+      if(r.ok && r.status==='confirm'){
+        // 含退貨／折扣：開出「確認傳票」視窗（會計分錄可檢查、修改），確定後才開立；取消＝跳過此對象
+        $r.css('color','#b9770e').text('等待確認分錄…');
+        bConfirmFlow(p,side,d,r.voucher_no,function(res){
+          if(res.ok){ ok++; serial=(Number(r.serial)||serial)+1; $tr.data('st','ok'); $r.css('color','#3f5a1c').html('<b>已開立 <a href="#" class="v-open" data-id="'+res.voucher_id+'">'+esc(res.voucher_no)+'</a></b>　'+esc(res.message||'')); }
+          else if(res.cancel){ sk++; $tr.data('st','skip'); $r.css('color','#b9770e').text('跳過：未確認傳票分錄'); }
+          else { fl++; $tr.data('st','fail'); $r.css('color','#DD5138').text('失敗：'+(res.error||'無法載入明細')); }
+          i++; next();
+        });
+        return;
+      }
       if(!r.ok){ fl++; $tr.data('st','fail'); $r.css('color','#DD5138').text('失敗：'+(r.error||'')); }
-      else if(r.status==='ok'){ ok++; serial=r.serial+1; $tr.data('st','ok'); $r.css('color','#3f5a1c').html('<b>已開立 '+esc(r.voucher_no)+'</b>　'+esc(r.message||'')); }
+      else if(r.status==='ok'){ ok++; serial=r.serial+1; $tr.data('st','ok'); $r.css('color','#3f5a1c').html('<b>已開立 <a href="#" class="v-open" data-id="'+(r.voucher_id||'')+'" title="點一下看傳票明細">'+esc(r.voucher_no)+'</a></b>　'+esc(r.message||'')); }
       else if(r.status==='skip'){ sk++; $tr.data('st','skip'); $r.css('color','#b9770e').text('跳過：'+r.message); }
       else { fl++; $tr.data('st','fail'); $r.css('color','#DD5138').text('失敗：'+r.message); }
       i++; next();
     },'json').fail(function(x){ fl++; $tr.data('st','fail'); $r.css('color','#DD5138').text('失敗：連線或伺服器錯誤'); i++; next(); });
+    }
+    send(false);
   }
   next();
 });
@@ -934,6 +966,7 @@ function autoLines(){
   L.forEach(function(l,i){ l.ai=i; l.sysmemo=l.memo||''; var o=AOVR[i];
     if(o && o.code && !(l.code==='4103000' && l.sysmemo)){ l.code=o.code; l.name=o.name; l.edited=1; }
     if(o && o.memo!=null){ l.memo=o.memo; }
+    if(o && (o.side==='D'||o.side==='C') && !(l.code==='4103000' && l.sysmemo)){ if(o.side!==l.side) l.sideEdited=1; l.side=o.side; }
     if(o && Number(o.amt)>0){ l.amount=Math.round(Number(o.amt)*100)/100; l.amtEdited=1; }   // 所有自動帶出的列都可手改金額（借貸須自行平衡）
     if(o && l.man && o.del) l.del=1; });
   recvIx=recvIx.filter(function(i){ return !L[i].del; });
@@ -959,8 +992,8 @@ $(document).on('change','.j-acode',function(){
       || (function(){ var m=ACCT.filter(function(x){ return (x.code+' '+x.name).toUpperCase().indexOf(up)>=0; }); return m.length===1?m[0]:null; })();
     if(!a){ toast('科目「'+esc(v)+'」不在科目表（或符合多筆），請從清單選擇或輸入完整科目代號', true); journalRender(); return; }
   }
-  var old=AOVR[ai]||{}, keep=old.memo!=null?old.memo:null, ex={}; if(old.amt!=null) ex.amt=old.amt; if(old.del) ex.del=1;
-  if(!a){ delete AOVR[ai]; if(keep!=null||old.amt!=null||old.del) AOVR[ai]=$.extend({memo:keep},ex); } else AOVR[ai]=$.extend({code:a.code,name:a.name,memo:keep},ex);
+  var old=AOVR[ai]||{}, keep=old.memo!=null?old.memo:null, ex={}; if(old.amt!=null) ex.amt=old.amt; if(old.del) ex.del=1; if(old.side) ex.side=old.side;
+  if(!a){ delete AOVR[ai]; if(keep!=null||old.amt!=null||old.del||old.side) AOVR[ai]=$.extend({memo:keep},ex); } else AOVR[ai]=$.extend({code:a.code,name:a.name,memo:keep},ex);
   journalRender();
 });
 /* 無單據發票的分錄列：可改金額、可刪列（還原後回到系統帶出的金額）；借貸仍須平衡，可用「加入科目」補其他收入等 */
@@ -993,6 +1026,10 @@ $(document).on('change','.j-aamt',function(){
     }
   }
   journalRender();
+});
+/* 自動帶出的分錄列可改借貸方向（改了之後借貸須自行平衡） */
+$(document).on('change','.j-aside',function(){
+  var ai=+$(this).data('ai'), o=AOVR[ai]||{}; o.side=this.value; AOVR[ai]=o; journalRender();
 });
 $(document).on('click','.j-adel',function(){ var ai=+$(this).data('ai'), o=AOVR[ai]||{}; o.del=1; AOVR[ai]=o; journalRender(); });
 $(document).on('click','.j-aundo',function(){ var ai=+$(this).data('ai'), o=AOVR[ai]||{}; delete o.del; AOVR[ai]=o; journalRender(); });
@@ -1029,7 +1066,7 @@ function journalRender(){
       ? (CAN_EDIT?'<input type="text" class="j-amemo" data-ai="'+l.ai+'" data-sys="'+esc(l.sysmemo||'')+'" maxlength="100" value="'+esc(l.memo||'')+'" data-eg-skip style="width:100%;box-sizing:border-box;">':esc(l.memo||''))
       : esc(l.memo||'');
     var amtIn=(l.auto&&!l.pp&&CAN_EDIT&&!l.del)?'<input type="text" class="j-aamt" data-ai="'+l.ai+'" value="'+esc(String(l.amount))+'" data-eg-skip title="可直接改金額（借貸須平衡，例如用來調整尾差；開立後留有修改紀錄）" style="width:96px;text-align:right;box-sizing:border-box;'+(l.amtEdited?'background:#FFF3D1;':'')+'">':null;
-    h+='<tr'+(l.del?' style="opacity:.45;text-decoration:line-through;"':'')+'><td>'+(l.auto&&CAN_EDIT&&!lock&&!l.del?'<input type="text" class="j-acode" list="dlAcct" data-ai="'+l.ai+'" value="'+esc(l.code)+'" maxlength="40" autocomplete="off" data-eg-skip title="可直接改：輸入科目代號或名稱，從清單選擇" style="width:100%;box-sizing:border-box;'+(l.edited?'background:#FFF3D1;':'')+'">':esc(l.code))+'</td><td class="l" style="'+(l.side==='C'?'padding-left:26px;':'')+'">'+esc(l.name)+(lock?' <span class="lk">🔒</span>':'')+(l.auto?'':' <span class="lk">（追加）</span> <select class="jxside" data-i="'+l.ix+'" title="借貸方向，可更改" style="font-size:12px;"><option value="D"'+(l.side==='D'?' selected':'')+'>借</option><option value="C"'+(l.side==='C'?' selected':'')+'>貸</option></select>'+($('#vSide').val()==='ap'?' <label style="font-weight:400;cursor:pointer;white-space:nowrap;"><input type="checkbox" class="jxtax" data-i="'+l.ix+'"'+(l.tax?' checked':'')+'> 計稅</label>':''))+'</td>'
+    h+='<tr'+(l.del?' style="opacity:.45;text-decoration:line-through;"':'')+'><td>'+(l.auto&&CAN_EDIT&&!lock&&!l.del?'<input type="text" class="j-acode" list="dlAcct" data-ai="'+l.ai+'" value="'+esc(l.code)+'" maxlength="40" autocomplete="off" data-eg-skip title="可直接改：輸入科目代號或名稱，從清單選擇" style="width:100%;box-sizing:border-box;'+(l.edited?'background:#FFF3D1;':'')+'">':esc(l.code))+'</td><td class="l" style="'+(l.side==='C'?'padding-left:26px;':'')+'">'+esc(l.name)+(lock?' <span class="lk">🔒</span>':'')+(l.auto?((CAN_EDIT&&!lock&&!l.pp&&!l.del)?' <select class="j-aside" data-ai="'+l.ai+'" data-eg-skip title="借貸方向，可更改（改了須自行維持借貸平衡）" style="font-size:12px;'+(l.sideEdited?'background:#FFF3D1;':'')+'"><option value="D"'+(l.side==='D'?' selected':'')+'>借</option><option value="C"'+(l.side==='C'?' selected':'')+'>貸</option></select>':''):' <span class="lk">（追加）</span> <select class="jxside" data-i="'+l.ix+'" title="借貸方向，可更改" style="font-size:12px;"><option value="D"'+(l.side==='D'?' selected':'')+'>借</option><option value="C"'+(l.side==='C'?' selected':'')+'>貸</option></select>'+($('#vSide').val()==='ap'?' <label style="font-weight:400;cursor:pointer;white-space:nowrap;"><input type="checkbox" class="jxtax" data-i="'+l.ix+'"'+(l.tax?' checked':'')+'> 計稅</label>':''))+'</td>'
       +'<td>'+memoCell+'</td>'
       +'<td class="r">'+(l.side==='D'?(amtIn||nf2(l.amount)):'')+'</td><td class="r">'+(l.side==='C'?(amtIn||nf2(l.amount)):'')+'</td>'
       +'<td>'+(l.auto?(l.man&&CAN_EDIT?(l.del?'<button class="btn-mini j-aundo" data-ai="'+l.ai+'">還原</button>':'<button class="btn-mini j-adel" data-ai="'+l.ai+'" title="無單據發票通常不是一般銷貨收入，不需要的列可刪除">刪除</button>'):''):'<button class="btn-mini j-del" data-i="'+l.ix+'">移除</button>')+'</td></tr>';
@@ -1382,6 +1419,7 @@ $('#btnJConfirm').on('click',function(){
     $b.prop('disabled',false);
     if(!r.ok){ toast(esc(r.error||'開立失敗'), true); return; }
     closeMask('mkJ'); toast('<b>'+esc(r.message)+'</b>　可到「傳票查詢」列印或看明細');
+    if(BCB){ var bf=BCB; BCB=null; bf({ok:1,voucher_id:r.voucher_id,voucher_no:noV,message:r.message}); }
     $('#vNo').val(''); $('#vNote').val(''); JX=[]; vNoState(); loadItems(); loadPending();   // 待開清單同步更新（已開完的對象×月份自動消失）
   },'json').fail(function(x){ $b.prop('disabled',false); failMsg(x,'開立失敗'); });
 });
@@ -1464,7 +1502,7 @@ $(document).on('click','.v-open',function(){
     h+='</tbody></table><div style="text-align:right;margin-top:6px;">合計 <b>'+nf(v.total_amount)+'</b></div>';
     var jd=0,jc=0, jh='<div style="font-weight:700;margin:12px 0 4px;"><i class="fa fa-book"></i> 會計分錄</div><table class="a-t" style="max-width:780px;"><thead><tr><th>會計科目</th><th>科目名稱</th><th>借方金額</th><th>貸方金額</th></tr></thead><tbody>';
     if(ed){
-      jh='<div style="font-weight:700;margin:12px 0 4px;"><i class="fa fa-book"></i> 會計分錄（未沖帳，可修改）</div><table class="a-t" style="max-width:860px;"><thead><tr><th>科目代號</th><th>借貸</th><th>金額</th><th>備註</th><th></th></tr></thead><tbody id="evLines">';
+      jh='<div style="font-weight:700;margin:12px 0 4px;"><i class="fa fa-book"></i> 會計分錄（未沖帳，可修改）</div><table class="a-t" style="max-width:860px;"><thead><tr><th>科目代號</th><th>備註</th><th style="width:130px;">借方金額</th><th style="width:130px;">貸方金額</th><th></th></tr></thead><tbody id="evLines">';
       (r.lines||[]).forEach(function(l){ jh+=evLineRow(l); });
       jh+='</tbody></table><div class="a-bar" style="margin-top:6px;"><button id="btnEvLineAdd"><i class="fa fa-plus"></i> 加一列</button><span id="evBal" style="font-size:12.5px;"></span></div>';
     } else {
@@ -1494,18 +1532,26 @@ function evLineRow(l){
     : '<input type="text" class="ev-memo" maxlength="100" style="width:220px;" value="'+esc(l.memo||'')+'">';
   if(disc){   // 客戶折扣列：科目、借貸、金額鎖定成文字（隱藏欄位供儲存時讀取）
     return '<tr data-auto="1" data-disc="1"><td><b>'+esc(l.code)+'</b> 🔒<input type="hidden" class="ev-code" value="'+esc(l.code)+'"><div class="ev-nm" style="font-size:11.5px;color:#8a6d45;">'+esc(l.name||'')+'</div></td>'
-      +'<td>'+(l.side==='C'?'貸':'借')+'<input type="hidden" class="ev-side" value="'+esc(l.side||'D')+'"></td>'
-      +'<td style="text-align:right;">'+nf2(Number(l.amount)||0)+'<input type="hidden" class="ev-amt" value="'+esc(l.amount)+'"></td>'
-      +'<td>'+memoCell+'</td><td></td></tr>';
+      +'<td>'+memoCell+'</td>'
+      +'<td style="text-align:right;">'+(l.side==='C'?'':nf2(Number(l.amount)||0))+'<input type="hidden" class="ev-side" value="'+esc(l.side||'D')+'"><input type="hidden" class="ev-amt" value="'+esc(l.amount)+'"></td>'
+      +'<td style="text-align:right;">'+(l.side==='C'?nf2(Number(l.amount)||0):'')+'</td><td></td></tr>';
   }
   return '<tr data-auto="'+(auto?1:0)+'"><td><input type="text" class="ev-code" list="dlAcct" maxlength="10" style="width:100px;" value="'+esc(l.code||'')+'">'+(l.name?'<div class="ev-nm" style="font-size:11.5px;color:#8a6d45;">'+esc(l.name)+'</div>':'')+'</td>'
-    +'<td><select class="ev-side"><option value="D"'+(l.side==='C'?'':' selected')+'>借</option><option value="C"'+(l.side==='C'?' selected':'')+'>貸</option></select></td>'
-    +'<td><input type="number" step="0.01" class="ev-amt" style="width:130px;text-align:right;" value="'+(l.amount!=null?l.amount:'')+'"></td>'
     +'<td>'+memoCell+'</td>'
+    +'<td><input type="number" step="0.01" class="ev-d" style="width:120px;text-align:right;" value="'+(l.side==='C'?'':(l.amount!=null?l.amount:''))+'"></td>'
+    +'<td><input type="number" step="0.01" class="ev-c" style="width:120px;text-align:right;" value="'+(l.side==='C'?(l.amount!=null?l.amount:''):'')+'"></td>'
     +'<td>'+(auto?'':'<button class="ev-del" title="刪除此列">×</button>')+'</td></tr>';
 }
+/* 一列的借貸方向與金額：折扣列用隱藏欄位，其餘依借方／貸方哪一欄有填 */
+function evSA($t){
+  var $s=$t.find('.ev-side'); if($s.length) return {side:$s.val(),amount:$t.find('.ev-amt').val()};
+  var d=$t.find('.ev-d').val(), c=$t.find('.ev-c').val();
+  if(Number(c)>0 && !(Number(d)>0)) return {side:'C',amount:c};
+  return {side:'D',amount:(d!==''?d:c)};
+}
+$(document).on('input','#evLines .ev-d,#evLines .ev-c',function(){ if(Number(this.value)>0) $(this).closest('tr').find(this.className==='ev-d'?'.ev-c':'.ev-d').val(''); });
 function evBalance(){
-  var d=0,c=0; $('#evLines tr').each(function(){ var a=Number($(this).find('.ev-amt').val())||0; if($(this).find('.ev-side').val()==='D') d+=a; else c+=a; });
+  var d=0,c=0; $('#evLines tr').each(function(){ var x=evSA($(this)), a=Number(x.amount)||0; if(x.side==='D') d+=a; else c+=a; });
   var ok=Math.abs(d-c)<0.01; $('#evBal').html('借方 <b>'+nf2(d)+'</b>　貸方 <b>'+nf2(c)+'</b>　<span style="color:'+(ok?'#5B7F3A':'#DD5138')+';">'+(ok?'平衡':'不平衡')+'</span>');
 }
 /* 改科目代號 → 即時帶出科目名稱（先查已載入的科目表，沒有再向後端查含停用的全部科目） */
@@ -1529,7 +1575,7 @@ $(document).on('click','.ev-del',function(){ $(this).closest('tr').remove(); evB
 $(document).on('input change','#evLines input,#evLines select',evBalance);
 $(document).on('click','#btnVSave',function(){
   var id=$(this).data('id'), d=$('#evDate').val(); if(!d){ toast('請填傳票日期', true); return; }
-  var lines=[]; $('#evLines tr').each(function(){ var $t=$(this); lines.push({code:$.trim($t.find('.ev-code').val()),side:$t.find('.ev-side').val(),amount:$t.find('.ev-amt').val(),memo:(function(){ var $m=$t.find('.ev-memo'), sys=String($m.data('sys')||''), v=$.trim($m.val()); return sys?(sys+(v?' '+v:'')):$m.val(); })(),is_auto:$t.data('auto')}); });
+  var lines=[]; $('#evLines tr').each(function(){ var $t=$(this); var sa=evSA($t); lines.push({code:$.trim($t.find('.ev-code').val()),side:sa.side,amount:sa.amount,memo:(function(){ var $m=$t.find('.ev-memo'), sys=String($m.data('sys')||''), v=$.trim($m.val()); return sys?(sys+(v?' '+v:'')):$m.val(); })(),is_auto:$t.data('auto')}); });
   var post={csrf:CSRF,voucher_id:id,voucher_no:normNo($('#evNo').val(), d),voucher_date:d,note:$('#evNote').val()};
   if($('#evLines').length) post.lines=JSON.stringify(lines);
   $.post(API+'?action=vch_update',post,function(r){

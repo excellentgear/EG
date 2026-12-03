@@ -109,7 +109,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $ph = implode(',', array_fill(0, count($fids), '?'));
             $fs = $pdo->prepare("
                 SELECT qc_form_id, insp_no, bom_ing_fid, batch_no, round_no, incoming_qty, sample_qty, ng_qty,
-                       check_result, main_remark, check_date, created_by, inspector_by, insp_kind, created_at
+                       check_result, main_remark, check_date, created_by, inspector_by, insp_kind, created_at, face_code, piece_no
                 FROM qc_check_form
                 WHERE bom_ing_fid IN ($ph) AND status <> 'DRAFT'
                 ORDER BY bom_ing_fid ASC, batch_no ASC, round_no ASC
@@ -162,7 +162,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     $mq = $pdo->prepare("
                         SELECT m.item_id, m.sample_no, m.measured_value, m.result, m.item_verdict,
                                m.measure_method, m.tool_id, t.Tool_No,
-                               i.item_name, i.standard_text, i.min_value, i.max_value, i.plus_tolerance, i.minus_tolerance, i.sort_order,
+                               i.item_name, i.item_code, i.standard_text, i.min_value, i.max_value, i.plus_tolerance, i.minus_tolerance, i.sort_order,
+                               (SELECT g.ng_action FROM qc_form_item_ng g WHERE g.qc_form_id=m.qc_form_id AND g.item_id=m.item_id LIMIT 1) AS ng_action,
                                (SELECT tl.QC_Tool FROM qc_inspection_item_tool_type itt JOIN qc_tool_list tl ON itt.QC_Tool_List_id=tl.QC_Tool_List_id WHERE itt.item_id=i.item_id ORDER BY itt.is_primary DESC LIMIT 1) AS tool_name
                         FROM qc_measurement m JOIN qc_inspection_item i ON m.item_id=i.item_id
                         LEFT JOIN qc_tool t ON m.tool_id=t.Tool_id
@@ -178,6 +179,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                             $hasRange = $r['min_value'] !== null && $r['max_value'] !== null;
                             $byItem[$iid] = [
                                 'name' => $r['item_name'], 'std' => $r['standard_text'],
+                                'balloon' => (string)($r['item_code'] ?? ''), 'ng_action' => (string)($r['ng_action'] ?? ''),
                                 'mode' => $hasRange ? 'RANGE' : 'TOL', 'min' => $hasRange ? $fmt($r['min_value']) : '', 'max' => $hasRange ? $fmt($r['max_value']) : '',
                                 'up' => $fmt($r['plus_tolerance']), 'lo' => $fmt($r['minus_tolerance']),
                                 'tool' => $r['tool_name'] ?: ($r['measure_method'] ?: ''),
@@ -195,6 +197,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                         'batch_no' => (int)$formRow['batch_no'], 'round_no' => (int)$formRow['round_no'],
                         'insp_no' => $formRow['insp_no'] ?? '',
                         'insp_kind' => $formRow['insp_kind'] ?: 'NORMAL',
+                        'face_code' => (string)($formRow['face_code'] ?? ''), 'piece_no' => (int)($formRow['piece_no'] ?? 0),
                         'date' => substr((string)($formRow['check_date'] ?: $formRow['created_at']), 0, 10),
                         'check_result' => $formRow['check_result'],
                         'creator' => $nameMap[$creatorOf($formRow)] ?? '',
@@ -766,7 +769,7 @@ function buildProcessFullBlock(p, idx){
         // 同一批次內、緊接在前一筆的才算「同批次的上一輪」；tag 邏輯跟封面總覽同一套規則，
         // 不再看 round_no>1 就一律標「重驗」（使用者 2026-09-24 回報：首件接正式批不該叫重驗）。
         var prevInBatch = (bi>0 && blocks[bi-1].batch_no===d.batch_no) ? blocks[bi-1] : null;
-        var tag = d.insp_kind==='FIRST' ? '首件' : d.insp_kind==='LAST' ? '末件'
+        var tag = d.face_code ? ('首件・第'+(d.piece_no||'?')+'顆・'+esc(d.face_code)+'面') : d.insp_kind==='FIRST' ? '首件' : d.insp_kind==='LAST' ? '末件'
             : !prevInBatch ? ('第'+d.batch_no+'批')
             : (prevInBatch.check_result==='NG' ? '重驗' : ('第'+d.batch_no+'批續驗'));
         // 使用者 2026-09-24 回報「每張檢驗表都要顯示檢驗人員」；2026-10-05 回報合併列印也要顯示檢驗單號
@@ -781,7 +784,7 @@ function buildProcessFullBlock(p, idx){
         }
         var body='<table class="pm-items"><thead><tr><th class="c-no">項次</th><th>檢驗項目</th><th>標準</th><th class="c-tol">公差</th>'+pcsHead+'<th>判定</th></tr></thead><tbody>';
         d.items.forEach(function(it,i2){
-            var code=String.fromCharCode(65+(i2%26));
+            var code = d.face_code ? esc(it.balloon||'') : String.fromCharCode(65+(i2%26));   // 多面分段檢驗：編號是圖面球標
             var cells=''; (it.samples||[]).forEach(function(sv){
                 var v=(sv&&sv.v!=null&&sv.v!=='')?sv.v:'';
                 cells+='<td'+((sv&&sv.r==='NG'&&v!=='')?' class="pm-ng-cell"':'')+'>'+esc(v)+'</td>';
@@ -795,7 +798,7 @@ function buildProcessFullBlock(p, idx){
             var tolTd = isRange ? '' : (esc(it.up||'')+(it.lo?('<span class="lo">'+esc(it.lo)+'</span>'):''));
             body+='<tr><td>'+code+'</td><td class="tl">'+esc(it.name)+'</td><td>'+esc(stdTd)+'</td>'
                 + '<td class="c-tol">'+tolTd+'</td>'
-                + cells + '<td>'+(it.verdict==='NG'?'<span class="pm-ng">NG</span>':(it.verdict==='AOD'?'特採':'OK'))+'</td></tr>';
+                + cells + '<td>'+(it.verdict==='NG'?'<span class="pm-ng">NG</span>'+(d.face_code&&it.ng_action?('<br><small>'+(it.ng_action==='ABNORMAL'?'開異常單':'重工')+'</small>'):''):(it.verdict==='AOD'?'特採':'OK'))+'</td></tr>';
         });
         body+='</tbody></table>';
         out += body;

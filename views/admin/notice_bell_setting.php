@@ -131,7 +131,7 @@ if (!$isAdmin && !empty($me['id'])) {
             <div class="nb-err" id="eIcon"></div></div>
         <div class="nb-fld"><label class="t">收哪一類</label>
             <label style="font-weight:normal;margin-right:14px;"><input type="radio" name="fKind" value="all"> 全部</label>
-            <label style="font-weight:normal;margin-right:14px;"><input type="radio" name="fKind" value="todo"> 只看待辦（要回覆／回簽）</label>
+            <label style="font-weight:normal;margin-right:14px;"><input type="radio" name="fKind" value="todo"> 只看待辦（要回覆／回簽／待簽核／待裁示決策）</label>
             <label style="font-weight:normal;"><input type="radio" name="fKind" value="info"> 只看通知（讀了就好）</label></div>
         <div class="nb-fld"><label class="t">來源頁面（可複選；一個都不勾＝不限頁面，只依上面的類型篩）</label>
             <div class="nb-src" id="srcGrid"></div>
@@ -154,7 +154,7 @@ if (!$isAdmin && !empty($me['id'])) {
         通知一多，所有東西擠在同一顆鈴鐺裡，真正要處理的事容易被淹沒。這裡可以在<b>主鈴鐺左側</b>加上「分類鈴鐺」，例如「BOM／品質」「簽核待辦」，每顆各自顯示未讀數。
         <h4>設定方式</h4>
         ・<b>新增分類鈴鐺</b>：取名、選圖示，再選「收哪一類」與「來源頁面」。<br>
-        ・<b>收哪一類</b>：全部／只看待辦（需要回覆或回簽的）／只看通知（讀了就好）。<br>
+        ・<b>收哪一類</b>：全部／只看待辦（需要回覆、回簽，或標題為「待…裁示／決策／簽核／核准」的）／只看通知（讀了就好）。<br>
         ・<b>來源頁面</b>：依通知是從哪一頁發出來的分組（品質異常處理單、報價單、會議紀錄…），可複選；也可在「進階」指定個別通知代碼。後面的數字是近 90 天的通知量。<br>
         ・<b>順序</b>用上下箭頭調整，顯示時由左到右；<b>停用</b>＝暫時不顯示但保留設定。
         <h4>重要行為</h4>

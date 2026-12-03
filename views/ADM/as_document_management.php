@@ -354,6 +354,7 @@ if ($deptPerm === 'R') {
               <select class="form-control input-sm" id="doc_code_sel" style="display:none;margin-top:4px;" title="此部門有多組代碼，請選擇"></select>
             </div>
             <div class="form-group col-md-6"><label>文件名稱 *</label><input type="text" class="form-control" name="doc_name" id="doc_name" required></div>
+            <div class="form-group col-md-6"><label>文件英文名稱</label><input type="text" class="form-control" name="doc_name_en" id="doc_name_en" maxlength="200" placeholder="（選填）供「插入 AS 文件」帶入名稱＋英文名稱"></div>
           </div>
           <div class="row">
             <div class="form-group col-md-3"><label>文件類別</label>
@@ -1393,7 +1394,7 @@ tr.doc-obsolete > td { background:#FBE4E8 !important; }
 
 <!-- ═════════ 系統設定 Modal ═════════ -->
 <div class="modal fade" id="settingsModal" tabindex="-1" role="dialog">
-  <div class="modal-dialog" role="document">
+  <div class="modal-dialog" role="document" style="width:860px;max-width:96vw;">
     <div class="modal-content">
       <div class="modal-header">
         <button type="button" class="close" data-dismiss="modal">&times;</button>
@@ -1416,12 +1417,31 @@ tr.doc-obsolete > td { background:#FBE4E8 !important; }
         </div>
         <div class="form-group">
           <label>AS 負責人（指定人員）</label>
-          <select class="form-control" id="set_owner"><option value="">-- 未指定 --</option></select>
+          <div class="form-control" id="set_owner_txt" style="background:#f5f5f5;height:auto;min-height:34px;">—</div>
         </div>
         <div class="form-group">
           <label>代理人（可不設定）</label>
-          <select class="form-control" id="set_deputy"><option value="">-- 無 --</option></select>
+          <div class="form-control" id="set_deputy_txt" style="background:#f5f5f5;height:auto;min-height:34px;">—</div>
+          <span class="text-muted" style="font-size:12px;">負責人與代理人由下方「任期」決定（今天有效的任期），不在此直接修改。</span>
         </div>
+          <div class="form-group">
+            <label>修改（製表）簽章人員任期</label>
+            <p class="text-muted" style="font-size:12px;margin:0 0 4px;">
+              各階的簽章日期＝<b>該階文件的最新修改日期</b>（可能是好幾年前），簽章要蓋<b>當時</b>的 AS 負責人，不是一律蓋現任。
+              設定每位負責人的任期後，列印時各階會自動帶出當時的人；<b>起日空白＝最早、迄日空白＝至今</b>，任期不可重疊。
+              已離職者也可以設（任期內就算數，不再檢查在職／請假）；日期沒被任何任期涵蓋時，才用「結構總覽」跳窗左下手選的人員。
+            </p>
+            <input type="text" class="form-control input-sm" id="termKw" placeholder="人員太多時可在此打字篩選下拉選項（姓名／部門／職稱）" style="margin-bottom:6px;">
+            <div style="max-height:220px;overflow-y:auto;border:1px solid #ddd;border-radius:4px;padding:6px;">
+              <table class="table table-condensed" style="margin-bottom:0;">
+                <thead><tr><th style="width:13%;">身分</th><th style="width:37%;">簽章人員</th><th style="width:19%;">起日</th><th style="width:19%;">迄日</th><th>備註</th><th style="width:36px;"></th></tr></thead>
+                <tbody id="termList"></tbody>
+              </table>
+            </div>
+            <button type="button" class="btn btn-sm btn-success" id="termAddRow" style="margin-top:6px;"><i class="fa fa-plus"></i> 加一段任期</button>
+            <button type="button" class="btn btn-sm btn-info" id="termSave" style="margin-top:6px;">儲存任期設定</button>
+            <span id="termMsg" class="text-muted" style="margin-left:8px;font-size:12px;"></span>
+          </div>
         </div><!-- /儲存與負責人 -->
         <div class="tab-pane" id="setTabCode">
         <div class="form-group">
@@ -1457,24 +1477,6 @@ tr.doc-obsolete > td { background:#FBE4E8 !important; }
               不勾選＝需送審：於「結構總覽」跳窗左下按「變更送出審核」，由<b>最高核准人員</b>（組織角色設定頁綁定）於通知上核准／退回，
               <b>核准後列印才會顯示簽章</b>；文件內容有異動（各階最新修改日期改變）需重新送審。
             </p>
-          </div>
-          <div class="form-group">
-            <label>修改（製表）簽章人員任期</label>
-            <p class="text-muted" style="font-size:12px;margin:0 0 4px;">
-              各階的簽章日期＝<b>該階文件的最新修改日期</b>（可能是好幾年前），簽章要蓋<b>當時</b>的 AS 負責人，不是一律蓋現任。
-              設定每位負責人的任期後，列印時各階會自動帶出當時的人；<b>起日空白＝最早、迄日空白＝至今</b>，任期不可重疊。
-              已離職者也可以設（任期內就算數，不再檢查在職／請假）；日期沒被任何任期涵蓋時，才用「結構總覽」跳窗左下手選的人員。
-            </p>
-            <input type="text" class="form-control input-sm" id="termKw" placeholder="人員太多時可在此打字篩選下拉選項（姓名／部門／職稱）" style="margin-bottom:6px;">
-            <div style="max-height:220px;overflow-y:auto;border:1px solid #ddd;border-radius:4px;padding:6px;">
-              <table class="table table-condensed" style="margin-bottom:0;">
-                <thead><tr><th style="width:40%;">簽章人員</th><th style="width:24%;">起日</th><th style="width:24%;">迄日</th><th>備註</th><th style="width:36px;"></th></tr></thead>
-                <tbody id="termList"></tbody>
-              </table>
-            </div>
-            <button type="button" class="btn btn-sm btn-success" id="termAddRow" style="margin-top:6px;"><i class="fa fa-plus"></i> 加一段任期</button>
-            <button type="button" class="btn btn-sm btn-info" id="termSave" style="margin-top:6px;">儲存任期設定</button>
-            <span id="termMsg" class="text-muted" style="margin-left:8px;font-size:12px;"></span>
           </div>
           <div class="form-group">
             <label>列印綁定的 AS 文件編號</label>
@@ -1618,12 +1620,6 @@ $(function(){
       if(oVal) $('#filterOwnerDept').val(oVal);
       $('#doc_department_id').html('<option value="">跨部門 / 未指定</option>' + META.departments.map(d=>`<option value="${d.id}">${esc(d.name)}</option>`).join(''));
       // 使用者下拉（負責人/代理人）——重建時保留目前選取值，避免設定跳掉
-      const uOpts = META.users.map(u=>`<option value="${u.id}">${esc(u.user_cname)}</option>`).join('');
-      const ownerVal = $('#set_owner').val(), deputyVal = $('#set_deputy').val();
-      $('#set_owner').html('<option value="">-- 未指定 --</option>'+uOpts);
-      $('#set_deputy').html('<option value="">-- 無 --</option>'+uOpts);
-      if(ownerVal) $('#set_owner').val(ownerVal);
-      if(deputyVal) $('#set_deputy').val(deputyVal);
       renderTagFilter();
       renderPhraseBars();
       if(cb) cb();
@@ -1903,7 +1899,7 @@ $(function(){
         ${canU?`<td><input type="checkbox" class="doc-chk" value="${d.id}"></td>`:''}
         <td class="fq-col${window.asPerm.admin?' fq-editable':''}"${window.asPerm.admin?' title="雙擊設定更新頻率 / 負責課室"':''}>${freqCell(d)}</td>
         <td class="col-nw">${esc(d.doc_no)}${delMark}</td>
-        <td class="col-name">${nameCell}${noFileMark}${docRemarkCell(d)}</td>
+        <td class="col-name">${nameCell}${noFileMark}${d.doc_name_en?`<div class="doc-name-en" style="font-size:12px;color:#8a7a68;line-height:1.3;">${esc(d.doc_name_en)}</div>`:''}${docRemarkCell(d)}</td>
         <td class="col-nw">${esc(d.doc_type)||'-'}</td>
         <td class="col-nw">${esc(d.doc_level)||'-'}</td>
         <td class="col-nw">${esc(d.dept_name)||'<span class="text-muted">跨部門</span>'}</td>
@@ -3310,7 +3306,7 @@ $(function(){
       editOrigNo = d.doc_no || '';                 // 原編號（判斷是否換編號）
       editOrigDept = d.department_id || '';         // 原部門（判斷是否換部門）
       editChildCount = (d.children||[]).length;    // 底下子文件數（換編號時提示連動）
-      $('#doc_id').val(d.id); $('#doc_no').val(d.doc_no); $('#doc_name').val(d.doc_name);
+      $('#doc_id').val(d.id); $('#doc_no').val(d.doc_no); $('#doc_name').val(d.doc_name); $('#doc_name_en').val(d.doc_name_en||'');
       setDeptOptions($('#doc_department_id'), null); // 復原完整部門清單
       $('#doc_type').val(d.doc_type||''); $('#doc_level').val(d.doc_level||''); $('#doc_department_id').val(d.department_id||'');
       syncLevelFromType($('#doc_type'), $('#doc_level'));
@@ -4039,9 +4035,32 @@ $(function(){
 
   // ── 刪除 / 還原 ──
   $('#docTableBody').on('click','.op-del', function(){
-    if(!confirm('確定刪除此文件？（舊版與檔案仍會保留，可於「顯示已刪除」中還原）')) return;
-    $.post(API+'?action=delete_document',{id:$(this).data('id')}, r=>{ if(r.status==='success') loadDocs(true); else alert(r.message); },'json');
+    if(!confirm('刪除文件需經「全站管理員」同意。\n（全站管理員本人會直接刪除；其他人會送出申請並通知全站管理員。舊版與檔案仍會保留，可於「顯示已刪除」中還原）\n\n確定要繼續？')) return;
+    $.post(API+'?action=delete_document',{id:$(this).data('id')}, r=>{
+      if(r.status==='success'){ if(r.message) alert(r.message); loadDocs(true); loadDelReqs(); } else alert(r.message);
+    },'json');
   });
+  // 全站管理員：待同意的刪除申請
+  function loadDelReqs(){
+    $('#delReqBar').remove();
+    $.getJSON(API+'?action=delete_req_list', r=>{
+      if(!r || r.status!=='success' || !(r.rows||[]).length) return;
+      let h = '<div id="delReqBar" class="alert alert-warning" style="margin:8px 0;"><strong>有 '+r.rows.length+' 份文件的刪除申請待您同意：</strong><ul style="margin:6px 0 0;padding-left:18px;">';
+      r.rows.forEach(x=>{
+        h += `<li>${esc(x.doc_no)} ${esc(x.doc_name)}（${esc(x.requester||'')} 於 ${esc(String(x.requested_at||'').slice(0,16))} 申請） `
+          + `<a href="javascript:void(0)" class="delreq-ok" data-id="${x.id}">同意刪除</a>　<a href="javascript:void(0)" class="delreq-no" data-id="${x.id}" style="color:#d9534f;">退回</a></li>`;
+      });
+      $('#docTableBody').closest('table').before(h+'</ul></div>');
+    });
+  }
+  $(document).on('click','.delreq-ok,.delreq-no', function(){
+    const ok = $(this).hasClass('delreq-ok');
+    if(!confirm(ok?'同意後文件會被刪除（可於「顯示已刪除」還原），確定？':'確定退回此刪除申請？')) return;
+    $.post(API+'?action=delete_req_decide',{id:$(this).data('id'),decision:ok?'approved':'rejected'}, r=>{
+      alert(r.message||''); loadDocs(true); loadDelReqs();
+    },'json');
+  });
+  $(function(){ setTimeout(loadDelReqs, 600); });
   $('#docTableBody').on('click','.op-restore', function(){
     $.post(API+'?action=restore_document',{id:$(this).data('id')}, r=>{ if(r.status==='success') loadDocs(true); else alert(r.message); },'json');
   });
@@ -4752,17 +4771,24 @@ $(function(){
   // ── 系統設定：修改（製表）簽章人員任期 ──
   // 各階簽章日期常常是好幾年前，那時的 AS 負責人不一定是現任；依任期回推才不會簽章不實。
   let TERM_CAND = [];
-  function termOpts(sel, kw){
+  function termOpts(sel, kw, selDept){
     kw = (kw||'').toLowerCase();
+    // 同一人有多個職務列：value 用「人:部門」，已存的部門優先；沒存部門的舊資料標第一列
+    const hasExact = TERM_CAND.some(c=>String(c.id)===String(sel) && c.key===String(sel)+':'+(selDept||0));
+    let used = false;
     return '<option value="">請選人員</option>' + TERM_CAND.filter(c=>{
       if(String(c.id)===String(sel)) return true;                 // 已選的人永遠保留，篩選不會把他洗掉
       return !kw || (c.label||c.name).toLowerCase().indexOf(kw)>=0;
-    }).map(c=>`<option value="${c.id}" ${String(c.id)===String(sel)?'selected':''}>${esc(c.label||c.name)}</option>`).join('');
+    }).map(c=>{
+      const on = !used && String(c.id)===String(sel) && (!hasExact || c.key===String(sel)+':'+(selDept||0)); if(on) used = true;
+      return `<option value="${esc(c.key||c.id)}" ${on?'selected':''}>${esc(c.label||c.name)}</option>`;
+    }).join('');
   }
   function termRowHtml(row){
     row = row||{};
     return `<tr class="tm-row">
-      <td><select class="form-control input-sm tm-user">${termOpts(row.user_id||'', $('#termKw').val())}</select></td>
+      <td><select class="form-control input-sm tm-role"><option value="owner" ${row.role!=='deputy'?'selected':''}>負責人</option><option value="deputy" ${row.role==='deputy'?'selected':''}>代理人</option></select></td>
+      <td><select class="form-control input-sm tm-user">${termOpts(row.user_id||'', $('#termKw').val(), row.dept_id||0)}</select></td>
       <td><input type="date" class="form-control input-sm tm-start" value="${esc(row.start_date||'')}" title="空白＝最早"></td>
       <td><input type="date" class="form-control input-sm tm-end" value="${esc(row.end_date||'')}" title="空白＝至今"></td>
       <td><input type="text" class="form-control input-sm tm-note" value="${esc(row.note||'')}" maxlength="100" placeholder="如：交接"></td>
@@ -4784,7 +4810,7 @@ $(function(){
   $('#termKw').on('input', function(){                            // 打字篩選：保留各列已選的人
     const kw=$(this).val();
     $('#termList .tm-row').each(function(){
-      const $s=$(this).find('.tm-user'); $s.html(termOpts($s.val(), kw));
+      const $s=$(this).find('.tm-user'); const k=String($s.val()||'').split(':'); $s.html(termOpts(k[0], kw, parseInt(k[1]||0)));
     });
   });
   $('#termAddRow').on('click', ()=>$('#termList').append(termRowHtml()));
@@ -4792,14 +4818,16 @@ $(function(){
   $('#termSave').on('click', function(){
     const rows=[];
     $('#termList .tm-row').each(function(){
-      const uid=$(this).find('.tm-user').val();
+      const key=String($(this).find('.tm-user').val()||'').split(':'); const uid=key[0];
       if(!uid) return;                                            // 空列忽略
-      rows.push({user_id:uid, start_date:$(this).find('.tm-start').val(), end_date:$(this).find('.tm-end').val(), note:$(this).find('.tm-note').val()});
+      rows.push({user_id:uid, dept_id:key[1]||0, role:$(this).find('.tm-role').val(), start_date:$(this).find('.tm-start').val(), end_date:$(this).find('.tm-end').val(), note:$(this).find('.tm-note').val()});
     });
     $.post(API+'?action=save_tree_editor_terms', {terms:JSON.stringify(rows)}, r=>{
       if(r.status!=='success'){ $('#termMsg').css('color','#DD5138').text(r.message||'儲存失敗'); return; }
       $('#termMsg').css('color','#2e7d32').text('已儲存');
       renderTerms(r.terms||[]);
+      $.getJSON(API+'?action=get_settings', g=>{ const d=g.data||{};
+        $('#set_owner_txt').text(d.owner_label || '尚未設定（請在下方新增「負責人」任期）'); $('#set_deputy_txt').text(d.deputy_label || '無'); });
       if($('#treeModal').hasClass('in')) loadTreeSigners();       // 結構總覽開著就即時反映
       setTimeout(()=>$('#termMsg').text(''), 3000);
     },'json');
@@ -4810,7 +4838,8 @@ $(function(){
     $.getJSON(API+'?action=get_settings', r=>{
       const d=r.data;
       $('#set_nas_dir').val(d.nas_dir);
-      $('#set_owner').val(d.owner_user_id||''); $('#set_deputy').val(d.deputy_user_id||'');
+      $('#set_owner_txt').text(d.owner_label || '尚未設定（請在下方新增「負責人」任期）');
+      $('#set_deputy_txt').text(d.deputy_label || '無');
       if(d.apply_form_tpl){ $('#tplStatus').text('已上傳'); $('#tplDownload').show(); } else { $('#tplStatus').text('未上傳'); $('#tplDownload').hide(); }
       renderDeptCodes();
       $('#settingsModal').modal('show');
@@ -4818,8 +4847,8 @@ $(function(){
   });
   $('#tplDownload').on('click', function(e){ e.preventDefault(); window.location=API+'?action=download_template'; });
   $('#settingsSave').on('click', function(){
-    $.post(API+'?action=save_settings', {nas_dir:$('#set_nas_dir').val(),owner_user_id:$('#set_owner').val(),deputy_user_id:$('#set_deputy').val()}, r=>{
-      if(r.status==='success'){ alert('已儲存'); $('#settingsModal').modal('hide'); loadDocs(true); } else alert(r.message);
+    $.post(API+'?action=save_settings', {nas_dir:$('#set_nas_dir').val()}, r=>{
+      if(r.status==='success'){ alert('已儲存'+(r.message?'\n'+r.message+'（可在「結構總覽列印」分頁調整任期）':'')); $('#settingsModal').modal('hide'); loadDocs(true); } else alert(r.message);
     },'json');
   });
   $('#tplUpload').on('click', function(){

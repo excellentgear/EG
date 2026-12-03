@@ -69,6 +69,7 @@ function oaEnabledCatIds(PDO $pdo): ?array {
 // 這份附件所屬的「訂單編號」底下目前有哪些料號（挑選跳窗的候選清單／後端守門都用這一份）。
 // 附件可能還在暫存批次(batch_key)階段（訂單都還沒建立），那時候料號由前端帶進來，這裡回空陣列。
 function oaSiblingParts(PDO $pdo, int $attId, string $ooFallback = ''): array {
+    if (oaIsTmpKey($ooFallback)) return oaTmpParts($pdo);   // 新增訂單階段（尚未存檔）
     try {
         $st = $pdo->prepare("SELECT ot.Order_oo FROM order_attachments a
                              JOIN order_track ot ON ot.Order_id = a.order_id WHERE a.id=?");
@@ -82,15 +83,38 @@ function oaSiblingParts(PDO $pdo, int $attId, string $ooFallback = ''): array {
     } catch (Exception $e) { return []; }
 }
 
+// 新增訂單階段（訂單還沒存檔）的暫存附件，頁面對應先記在暫存鍵 'TMP#附件ID' 底下；
+// 訂單存檔時由 _NewOrder_Track.php 的 eg_order_attach_promote_maps() 改掛成正式訂單編號。
+// 沒存檔就關閉＝discard_batch／附件過期清除會一併刪掉這些對應與檔案，不留孤兒。
+function oaIsTmpKey(string $oo): bool { return strncmp($oo, 'TMP#', 4) === 0; }
+
+// 新增階段可選的料號：表單上目前填的料號＋同訂單編號（表單上填的）已存在的其他料號
+function oaTmpParts(PDO $pdo): array {
+    $parts = [];
+    $cur = mb_substr(trim((string)($_POST['cur_part'] ?? '')), 0, 50);
+    if ($cur !== '') $parts[] = $cur;
+    $oo = strtoupper(trim((string)($_POST['new_oo'] ?? '')));
+    if ($oo !== '') {
+        try {
+            $q = $pdo->prepare("SELECT DISTINCT d_id FROM order_track WHERE Order_oo=? AND d_id<>'' ORDER BY d_id");
+            $q->execute([$oo]);
+            foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $p) if (!in_array($p, $parts, true)) $parts[] = $p;
+        } catch (Exception $e) {}
+    }
+    return $parts;
+}
+
 // 編輯既有訂單時，剛上傳還沒存檔的暫存附件（order_id 為空）也要能做「頁面對應」：
 // 只有該附件的上傳者本人、且前端帶來的 order_id 真的存在時，才用那張訂單的訂單編號；其餘一律回空字串（維持原行為）。
 function oaTempOo(PDO $pdo, int $attId, int $uid): string {
     $oid = intval($_POST['order_id'] ?? 0);
-    if ($oid <= 0 || $uid <= 0) return '';
+    if ($uid <= 0) return '';
     try {
-        $st = $pdo->prepare("SELECT 1 FROM order_attachments WHERE id=? AND status='temp' AND order_id IS NULL AND uploaded_by=?");
+        // 暫存附件的 order_id 實際寫入的是 0（見 upload_file），所以 0 與 NULL 都要認
+        $st = $pdo->prepare("SELECT 1 FROM order_attachments WHERE id=? AND status='temp' AND (order_id IS NULL OR order_id=0) AND uploaded_by=?");
         $st->execute([$attId, $uid]);
         if (!$st->fetchColumn()) return '';
+        if ($oid <= 0) return 'TMP#' . $attId;   // 新增訂單階段：用暫存鍵，存檔時才換成正式訂單編號
         $q = $pdo->prepare("SELECT Order_oo FROM order_track WHERE Order_id=?");
         $q->execute([$oid]);
         return (string)$q->fetchColumn();
@@ -192,12 +216,20 @@ function oaPurgeExpired(PDO $pdo, string $dir): void {
     try {
         $rows = $pdo->query("SELECT id, filename FROM order_attachments WHERE status='temp' AND expire_at IS NOT NULL AND expire_at < NOW()")->fetchAll(PDO::FETCH_ASSOC);
     } catch (Exception $e) { return; }
-    if (!$rows) return;
-    $del = $pdo->prepare("DELETE FROM order_attachments WHERE id=?");
-    foreach ($rows as $r) {
-        $fp = $dir . $r['filename'];
-        if (is_file($fp)) @unlink($fp);
-        try { $del->execute([$r['id']]); } catch (Exception $e) {}
+    if ($rows) {
+        $del = $pdo->prepare("DELETE FROM order_attachments WHERE id=?");
+        foreach ($rows as $r) {
+            $fp = $dir . $r['filename'];
+            if (is_file($fp)) @unlink($fp);
+            try { $del->execute([$r['id']]); } catch (Exception $e) {}
+        }
+    }
+    // 保險：暫存鍵(TMP#)底下的頁面對應，若對應的暫存附件已不存在（被刪、過期、瀏覽器直接被關掉）一律清掉
+    foreach (['order_attachment_pages', 'order_attachment_tag_pages'] as $t) {
+        try {
+            $pdo->exec("DELETE p FROM $t p WHERE p.order_oo LIKE 'TMP#%'
+                        AND NOT EXISTS (SELECT 1 FROM order_attachments a WHERE a.status='temp' AND CONCAT('TMP#', a.id) = p.order_oo)");
+        } catch (Exception $e) {}
     }
 }
 
@@ -404,9 +436,28 @@ switch ($action) {
                 }
             } catch (Exception $e) {}
         }
+        // 新增訂單階段的暫存附件：頁面對應記在暫存鍵 TMP#附件ID 底下，同樣要顯示摘要
+        $tmpOrigById = []; $tmpTagById = [];
+        $tmpIds = array_column(array_filter($rows, fn($r) => $r['status'] === 'temp'), 'id');
+        if ($tmpIds) {
+            try {
+                $tk = array_map(fn($i) => 'TMP#' . (int)$i, $tmpIds);
+                $phT = implode(',', array_fill(0, count($tk), '?'));
+                $q1 = $pdo->prepare("SELECT order_oo, part_no, pages FROM order_attachment_pages WHERE order_oo IN ($phT)");
+                $q1->execute($tk);
+                foreach ($q1->fetchAll(PDO::FETCH_ASSOC) as $m) { $tmpOrigById[(int)substr($m['order_oo'], 4)][$m['part_no']] = $m['pages']; }
+                $q2 = $pdo->prepare("SELECT order_oo, category_id, part_no, pages FROM order_attachment_tag_pages WHERE order_oo IN ($phT)");
+                $q2->execute($tk);
+                foreach ($q2->fetchAll(PDO::FETCH_ASSOC) as $m) { $tmpTagById[(int)substr($m['order_oo'], 4)][$m['category_id']][$m['part_no']] = $m['pages']; }
+            } catch (Exception $e) {}
+        }
         foreach ($rows as &$r) {
             $r['origin_pages'] = $pageMapByFile[$r['filename']] ?? new stdClass();
             $r['tag_pages'] = $tagPagesByFile[$r['filename']] ?? new stdClass();
+            if ($r['status'] === 'temp') {
+                if (!empty($tmpOrigById[(int)$r['id']])) $r['origin_pages'] = $tmpOrigById[(int)$r['id']];
+                if (!empty($tmpTagById[(int)$r['id']]))  $r['tag_pages']    = $tmpTagById[(int)$r['id']];
+            }
             $ids = array_values(array_filter(array_map('intval', explode(',', (string)$r['category_ids']))));
             $r['category_name'] = implode('、', array_map(fn($i) => $catMap[$i] ?? ('#'.$i), $ids));
             $r['is_shared'] = isset($sharedSet[$r['filename']]);
@@ -864,6 +915,37 @@ switch ($action) {
         if (is_file($fp)) @unlink($fp);
         $msg = $linkedRemoved > 0 ? ('已刪除（含自動連動的 ' . $linkedRemoved . ' 筆）') : '已刪除';
         echo json_encode(['success' => true, 'message' => $msg, 'linked_removed' => max(0, $linkedRemoved)]);
+        break;
+    }
+
+    // ── 新增訂單視窗沒存檔就關閉：把「已設定頁面對應」的暫存附件連同檔案一併刪除，避免附件孤兒 ──
+    // 只動自己上傳、仍是暫存(temp)、且帶有 TMP# 頁面對應的附件；沒設定過對應的暫存附件維持原本的到期清除機制。
+    case 'discard_batch': {
+        $batchKey = trim($_POST['batch_key'] ?? '');
+        if ($uid <= 0 || $batchKey === '') { echo json_encode(['success'=>true,'removed'=>0]); break; }
+        $q = $pdo->prepare("SELECT a.id, a.filename FROM order_attachments a
+                            WHERE a.batch_key=? AND a.status='temp' AND a.uploaded_by=?
+                              AND (EXISTS (SELECT 1 FROM order_attachment_pages p WHERE p.order_oo = CONCAT('TMP#', a.id) OR p.filename = a.filename)
+                                OR EXISTS (SELECT 1 FROM order_attachment_tag_pages t WHERE t.order_oo = CONCAT('TMP#', a.id) OR t.filename = a.filename))");
+        $q->execute([$batchKey, $uid]);
+        $removed = 0;
+        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $key = 'TMP#' . (int)$r['id'];
+            $pdo->prepare("DELETE FROM order_attachments WHERE id=? AND status='temp'")->execute([$r['id']]);
+            // 實體檔與以檔名為鍵的對應，只有在沒有其他列參照同一檔名時才刪（共用附件不受影響）
+            $cnt = $pdo->prepare("SELECT COUNT(*) FROM order_attachments WHERE filename=?");
+            $cnt->execute([$r['filename']]);
+            $gone = ((int)$cnt->fetchColumn() === 0);
+            foreach (['order_attachment_pages', 'order_attachment_tag_pages'] as $t) {
+                try {
+                    $pdo->prepare("DELETE FROM $t WHERE order_oo=?")->execute([$key]);
+                    if ($gone) $pdo->prepare("DELETE FROM $t WHERE filename=?")->execute([$r['filename']]);
+                } catch (Exception $e) {}
+            }
+            if ($gone) { $fp = $dir . $r['filename']; if (is_file($fp)) @unlink($fp); }
+            $removed++;
+        }
+        echo json_encode(['success'=>true,'removed'=>$removed]);
         break;
     }
 

@@ -160,10 +160,10 @@ $perms = td_dev_eval_perms($db, $teUser);
             <table class="sg-table" id="sgTable">
                 <thead><tr>
                     <th><input type="checkbox" id="chkAll"></th>
-                    <th>客戶</th><th>料號</th><th>來源</th><th>BOM編號</th><th>BOM日期</th><th>最早報工日期</th>
+                    <th>客戶</th><th>料號</th><th>來源</th><th>訂單標籤</th><th>BOM編號</th><th>BOM日期</th><th>最早報工日期</th>
                     <th>訂單日期</th><th>建立日期（=訂單日，無訂單者手動決定）</th><th>操作</th>
                 </tr></thead>
-                <tbody id="sgBody"><tr><td colspan="9" style="padding:20px;color:#8a6d45;">請先查詢</td></tr></tbody>
+                <tbody id="sgBody"><tr><td colspan="11" style="padding:20px;color:#8a6d45;">請先查詢</td></tr></tbody>
             </table>
         </div>
 <?php endif; ?>
@@ -291,6 +291,7 @@ function rowHtml(r, idx){
         + '<td>'+esc(r.customer_name)+'</td>'
         + '<td class="t-left">'+partCell+'</td>'
         + '<td>'+srcBadges(r)+'</td>'
+        + '<td>'+esc(r.as_tag_label||'')+'</td>'
         + '<td>'+esc(r.bom_no||'')+'</td>'
         + '<td>'+(r.bom_created_at?fmtDate(r.bom_created_at.substring(0,10)):'')+'</td>'
         + '<td>'+(r.earliest_report_date?fmtDate(r.earliest_report_date):'')+'</td>'
@@ -407,7 +408,7 @@ function renderPage(){
         var msg = ROWS.length
             ? '沒有符合料號篩選「'+esc(PART_KW)+'」的資料<br><span style="font-size:12px;">（已建立過評估表、或已被忽略的客戶＋料號組合，本來就不會出現在候選清單）</span>'
             : '此區間內查無候選料號';
-        $('#sgBody').html('<tr><td colspan="9" style="padding:20px;color:#8a6d45;">'+msg+'</td></tr>');
+        $('#sgBody').html('<tr><td colspan="11" style="padding:20px;color:#8a6d45;">'+msg+'</td></tr>');
         updateSelCount(); return;
     }
     var start = (CUR_PAGE-1)*PAGE_SIZE, end = start+PAGE_SIZE;
@@ -422,16 +423,16 @@ function loadList(){
     var srcs = $('.sg-src:checked').map(function(){ return this.value; }).get();
     if (!srcs.length){
         $('#listHint').text('請至少勾選一個偵測來源。');
-        $('#sgBody').html('<tr><td colspan="9" style="padding:20px;color:#8a6d45;">請至少勾選一個偵測來源</td></tr>');
+        $('#sgBody').html('<tr><td colspan="11" style="padding:20px;color:#8a6d45;">請至少勾選一個偵測來源</td></tr>');
         $('#sgPager').html('');
         return;
     }
     $('#listHint').text('載入中…');
     $.getJSON(API, {action:'list', sources: srcs.join(','), date_from:$('#dateFrom').val(), date_to:$('#dateTo').val()}, function(res){
-        if (!res.success){ $('#sgBody').html('<tr><td colspan="9" style="padding:20px;color:#DD5138;">'+esc(res.message||'載入失敗')+'</td></tr>'); return; }
+        if (!res.success){ $('#sgBody').html('<tr><td colspan="11" style="padding:20px;color:#DD5138;">'+esc(res.message||'載入失敗')+'</td></tr>'); return; }
         if (res.no_customer_configured){
             $('#listHint').text('尚未設定客戶名單，請先按「客戶名單設定」選擇要掃描的客戶。');
-            $('#sgBody').html('<tr><td colspan="9" style="padding:20px;color:#8a6d45;">尚未設定客戶名單</td></tr>');
+            $('#sgBody').html('<tr><td colspan="11" style="padding:20px;color:#8a6d45;">尚未設定客戶名單</td></tr>');
             $('#sgPager').html('');
             return;
         }

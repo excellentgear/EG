@@ -766,7 +766,7 @@ function build_gear_spec_sql(string $id_expr): string {
         '{spec_starts}'       => "COALESCE(CAST(NULLIF(g.spec_starts,0) AS CHAR),'')",
         '{X_PART}'            => "IF(g.Profile_Shift_X IS NOT NULL AND g.Profile_Shift_X<>0, CONCAT('X',TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM CAST(g.Profile_Shift_X AS CHAR)))), '')",
         '{GRADE}'             => "IF(g.gear_quality_std IS NOT NULL AND g.gear_quality_std<>'', CONCAT(g.gear_quality_std,COALESCE(CAST(g.gear_quality_grade AS CHAR),'')), '')",
-        '{spec_chain_size}'   => "COALESCE(g.spec_chain_size,'')",
+        '{spec_chain_size}'   => "COALESCE(NULLIF(g.spec_chain_size,'custom'),'')",
         '{spec_pulley_profile}' => "COALESCE(g.spec_pulley_profile,'')",
         '{spec_spline_type}'  => "COALESCE(g.spec_spline_type,'')",
         '{spec_spline_major_dia}' => "IF(g.spec_spline_major_dia IS NOT NULL AND g.spec_spline_major_dia>0, TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM CAST(g.spec_spline_major_dia AS CHAR))), '')",

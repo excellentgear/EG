@@ -23,6 +23,7 @@ function safe_html($val) {
 require_once __DIR__ . '/../../src/common/eng_log_lib.php';
 require_once __DIR__ . '/../../src/common/design_alert_lib.php';   // 設計提醒（規則→設計備註系統提醒，2026-10-14）
 require_once __DIR__ . '/../../src/common/attach_lib.php';          // 設計備註問答附件（圖面／截圖，2026-10-16）
+require_once __DIR__ . '/../../src/common/qab_remake_track_lib.php'; // 報廢重製追蹤：設計未補發圖者列入批圖中、置頂（2026-12-02）
 
 // 將報價項目 process_notes（逗號分隔的 sub_tag_id）轉為製程名稱字串（・連接），寫回每列 'processes'
 function eg_build_process_names($pdo, array $rows) {
@@ -174,6 +175,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 'datepicker_ate'     => $row['datepicker_ate'] ?? '',
                 'Order_status'       => $row['Order_status'] ?? null,
                 'is_urgent'          => (int)($row['is_urgent'] ?? 0),
+                'from_stock'         => (int)($row['from_stock'] ?? 0),
                 // 需設計繪圖／由樣品繪圖（2026-10-07）：純標記旗標，SELECT ot.* 本來就撈到了。
                 'need_design_draw'   => (int)($row['need_design_draw'] ?? 0),
                 'need_sample_draw'   => (int)($row['need_sample_draw'] ?? 0),
@@ -1484,6 +1486,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         exit;
     }
 
+    // ── 料號綁定的舊料號／其他料號（新增/編輯訂單 Modal 料號 ID 右側顯示用）──────
+    if ($_POST['action'] === 'get_part_links') {
+        header('Content-Type: application/json');
+        try {
+            echo json_encode(['success' => true, 'links' => ot_part_links($pdo, (int)($_POST['pk'] ?? 0))]);
+        } catch (Exception $e) {
+            echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+        }
+        exit;
+    }
+
     // ── 依料號查庫存（新增/編輯訂單 Modal 用）──────────────────────────────
     if ($_POST['action'] === 'get_stock_by_did') {
         header('Content-Type: application/json');
@@ -1495,7 +1508,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $stk_has_loc  = in_array('location_id', $stk_cols_chk);
             $stk_loc_join = $stk_has_loc ? "LEFT JOIN stock_locations _sl ON _sl.location_id = si.location_id" : "";
             $stk_loc_sel  = $stk_has_loc ? "COALESCE(_sl.location_code, si.storage_location)" : "si.storage_location";
+            // 料號有綁定舊料號／其他料號（d_setting_alias.linked_d_id，雙向）時，一併列出那些料號的庫存（2026-11-25）。
+            // stock_items.d_id 實際混存「料號文字」與「d_setting.d_id 數字字串」兩種寫法，所以被綁定的料號兩種都比；
+            // 本料號本身維持原本只比料號文字（不改變既有顯示）。沒帶 pk（舊呼叫端）＝與改版前完全相同。
+            $stkPk     = (int)($_POST['pk'] ?? 0);
+            $stkLinks  = $stkPk > 0 ? ot_part_links($pdo, $stkPk) : [];
+            $stkKeys   = [$did];
+            $stkIdText = [];
+            foreach ($stkLinks as $_l) {
+                $stkKeys[] = (string)$_l['part_no'];
+                $stkKeys[] = (string)$_l['d_id'];
+                $stkIdText[(string)$_l['d_id']] = (string)$_l['part_no'];
+            }
+            $stkKeys = array_values(array_unique($stkKeys));
+            $stkPh   = implode(',', array_fill(0, count($stkKeys), '?'));
             $sq = $pdo->prepare("SELECT $stk_loc_sel AS storage_location,
+                si.d_id AS src_key,
                 si.qty,
                 COALESCE(si.remark1,'') AS remark,
                 COALESCE(sic.category_name,'') AS category_name,
@@ -1504,10 +1532,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 FROM stock_items si
                 LEFT JOIN stock_item_categories sic ON sic.category_id = si.item_type
                 $stk_loc_join
-                WHERE si.d_id = ? AND si.is_active = 1
-                ORDER BY (si.group_id IS NULL) DESC, si.qty DESC");
-            $sq->execute([$did]);
-            echo json_encode(['success'=>true, 'data'=>$sq->fetchAll(PDO::FETCH_ASSOC)]);
+                WHERE si.d_id IN ($stkPh) AND si.is_active = 1
+                ORDER BY (si.d_id = ?) DESC, (si.group_id IS NULL) DESC, si.qty DESC");
+            $sq->execute(array_merge($stkKeys, [$did]));
+            $stkRows = $sq->fetchAll(PDO::FETCH_ASSOC);
+            foreach ($stkRows as &$_sr) {
+                $k = (string)$_sr['src_key'];
+                $_sr['part_no'] = $stkIdText[$k] ?? $k;
+                unset($_sr['src_key']);
+            }
+            unset($_sr);
+            echo json_encode(['success'=>true, 'data'=>$stkRows, 'links'=>$stkLinks]);
         } catch (Exception $e) {
             echo json_encode(['success'=>false, 'message'=>$e->getMessage()]);
         }
@@ -1758,6 +1793,77 @@ function ot_hasF(string $f): bool {
     return in_array('all', $_ot_features, true) || in_array($f, $_ot_features, true);
 }
 
+/** 某料號（d_setting.d_id）綁定的舊料號／其他料號（d_setting_alias.linked_d_id，雙向）。
+ *  回傳 [['d_id','part_no','customer_name','rel']]，rel＝正向是別名類型名稱（舊料號…），反向是「綁定料號」；不含自己。 */
+function ot_part_links(PDO $pdo, int $pk): array {
+    if ($pk <= 0) return [];
+    require_once __DIR__ . '/../../src/common/part_alias_lib.php';
+    $out = [];
+    try {
+        $st = $pdo->prepare("SELECT a.linked_d_id AS did, ld.D_Setting_Id AS part_no, lc.customer AS cust, a.alias_type
+                               FROM d_setting_alias a
+                               JOIN d_setting ld ON ld.d_id = a.linked_d_id
+                               LEFT JOIN customer_list lc ON lc.customer_id = ld.Customer_Id
+                              WHERE a.d_id = ? AND a.linked_d_id IS NOT NULL ORDER BY a.sort_order, a.alias_id");
+        $st->execute([$pk]);
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            if ((int)$r['did'] === $pk) continue;
+            $out[(int)$r['did']] = ['d_id' => (int)$r['did'], 'part_no' => (string)$r['part_no'],
+                                    'customer_name' => (string)($r['cust'] ?? ''), 'rel' => eg_part_alias_type_label($r['alias_type'])];
+        }
+        $st = $pdo->prepare("SELECT a.d_id AS did, d.D_Setting_Id AS part_no, c.customer AS cust
+                               FROM d_setting_alias a
+                               JOIN d_setting d ON d.d_id = a.d_id
+                               LEFT JOIN customer_list c ON c.customer_id = d.Customer_Id
+                              WHERE a.linked_d_id = ?");
+        $st->execute([$pk]);
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $did = (int)$r['did'];
+            if ($did === $pk || isset($out[$did])) continue;
+            $out[$did] = ['d_id' => $did, 'part_no' => (string)$r['part_no'],
+                          'customer_name' => (string)($r['cust'] ?? ''), 'rel' => '綁定料號'];
+        }
+    } catch (Exception $e) { return []; }
+    return array_values($out);
+}
+
+/** 用關鍵字找「綁定了舊料號／其他料號」的料號（2026-11-25）：查舊料號時也要查到它的新料號。
+ *  回傳 [d_id(命中的那個料號主檔) => ['舊料號VN17015', ...]]；雙向綁定與別名代碼文字都比對。 */
+function ot_alias_hits(PDO $pdo, string $term): array {
+    $out = [];
+    $term = trim($term);
+    if ($term === '') return $out;
+    require_once __DIR__ . '/../../src/common/part_alias_lib.php';
+    $like = '%' . $term . '%';
+    $qs = [
+        "SELECT a.d_id AS pk, ld.D_Setting_Id AS txt, a.alias_type AS t FROM d_setting_alias a JOIN d_setting ld ON ld.d_id = a.linked_d_id WHERE ld.D_Setting_Id LIKE ? LIMIT 800",
+        "SELECT a.linked_d_id AS pk, d.D_Setting_Id AS txt, NULL AS t FROM d_setting_alias a JOIN d_setting d ON d.d_id = a.d_id WHERE a.linked_d_id IS NOT NULL AND d.D_Setting_Id LIKE ? LIMIT 800",
+        "SELECT a.d_id AS pk, a.alias_code AS txt, a.alias_type AS t FROM d_setting_alias a WHERE a.alias_code LIKE ? LIMIT 800",
+    ];
+    foreach ($qs as $sql) {
+        try {
+            $st = $pdo->prepare($sql);
+            $st->execute([$like]);
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $pk = (int)$r['pk'];
+                if ($pk <= 0 || (string)$r['txt'] === '') continue;
+                $lab = ($r['t'] !== null && $r['t'] !== '') ? eg_part_alias_type_label($r['t']) : '綁定料號';
+                $out[$pk][(string)$r['txt']] = $lab . '：' . $r['txt'];
+            }
+        } catch (Exception $e) {}
+    }
+    foreach ($out as $pk => $v) $out[$pk] = array_values($v);
+    return $out;
+}
+
+/** 「未開BOM」判定（2026-11-25）：已轉生管、未結案/未暫停、不是出庫存、自己與拆批子單都沒有任何 BOM 綁定。
+ *  已結案(9)不列入——舊訂單在 BOM 綁定機制之前結案的很多，列進來只會是雜訊。 */
+function ot_no_bom_sql(string $a = 'ot'): string {
+    return "($a.pmGet IS NOT NULL AND $a.Order_status IS NULL AND IFNULL($a.from_stock,0) = 0"
+         . " AND NOT EXISTS (SELECT 1 FROM bom_order_process_map _nb WHERE _nb.order_id = $a.Order_id)"
+         . " AND NOT EXISTS (SELECT 1 FROM order_track _nc JOIN bom_order_process_map _nm ON _nm.order_id = _nc.Order_id WHERE _nc.parent_order_id = $a.Order_id))";
+}
+
 // ── 本頁功能清單（角色設定勾選用；依功能分組）────────────────────────────
 $OT_PAGE_FEATURES = [
     ['group'=>'訂單基本操作', 'code'=>'ot_view',                 'label'=>'檢視訂單'],
@@ -1801,7 +1907,11 @@ $OT_PAGE_FEATURES = [
     // 2026-10-02 使用者要求：新增/編輯訂單時要選「這張單在 AS 認定上屬於哪一種」（單製齒研／全製含齒研／
     // 全製／單製非AS認證／廠內治具…）。**標籤本身看得到本頁的人都點得到**（那是填單的一部分）；
     // 本項只管「哪些製程算稽核製程」「存檔要不要強制必選」「舊資料批次補設定」這三件管理動作。
-    ['group'=>'稽核製程標籤', 'code'=>'ot_as_tag_setting',       'label'=>'設定稽核製程標籤（含存檔必選開關與舊資料批次補設定）'],
+    // 2026-11-26：新增訂單「是否檢附報告」的選項設定（名稱＋對應製程大類），三個動作各自授權；刪除僅限未被訂單使用的項目。
+    ['group'=>'是否檢附報告', 'code'=>'ot_report_opt_add',       'label'=>'新增報告項目'],
+    ['group'=>'是否檢附報告', 'code'=>'ot_report_opt_edit',      'label'=>'修改報告項目（名稱／對應製程大類／啟用／排序）'],
+    ['group'=>'是否檢附報告', 'code'=>'ot_report_opt_delete',    'label'=>'刪除報告項目（僅限未被訂單使用者）'],
+    ['group'=>'稽核製程標籤', 'code'=>'ot_as_tag_setting',      'label'=>'設定稽核製程標籤（含存檔必選開關與舊資料批次補設定）'],
     // 2026-10-05 使用者要求：把工程處理紀錄(eng_log)併入設計備註，問答元件的基本操作
     // （新增問題／回覆）沿用上面的 ot_edit；這裡只新增「標記已處理」的設計身分門檻，
     // 刻意與 ot_design_note（舊 textarea 能不能打字）分開，不自動套用在既有「設計」角色上。
@@ -1951,6 +2061,7 @@ require_once __DIR__ . '/../../src/common/order_client_reminder_lib.php';
 // 會自動種好，稽核製程則由管理員在「設定」跳窗自己加；**「存檔必選」預設關閉**，
 // 所以在管理員真的去開啟之前，畫面只是多出一排可點的標籤，不影響任何人的既有操作。
 require_once __DIR__ . '/../../src/common/order_as_tag_lib.php';
+require_once __DIR__ . '/../../src/common/order_report_lib.php';   // 是否檢附報告（唯一實作）
 require_once __DIR__ . '/../../src/common/order_track_perm_lib.php';   // ot_is_admin()（本頁其他地方是在各自區塊內才載入，這裡的管理員按鈕要在頁面主體用到）
 require_once __DIR__ . '/../../src/common/order_client_mismatch_lib.php';   // 客戶與料號主檔客戶不一致：篩選＋診斷（僅管理員）
 ot_astag_ensure_schema($db);
@@ -3300,6 +3411,11 @@ if (isset($_POST['action']) && $_POST['action'] === 'load_page_data') {
     catch (Exception $_eUrg) {
         try { $pdo->exec("ALTER TABLE order_track ADD COLUMN is_urgent TINYINT(1) NOT NULL DEFAULT 0 COMMENT '急件=1；篩選批圖中時排最上方(多筆依接單日新到舊)，清單以淺暖粉紅底色標示'"); } catch (Exception $_eUrg2) {}
     }
+    // 相容舊表：from_stock（出庫存旗標，2026-11-25）首次執行自動補欄（統計/篩選 SQL 會引用）
+    try { $pdo->query("SELECT from_stock FROM order_track LIMIT 1"); }
+    catch (Exception $_eFs) {
+        try { $pdo->exec("ALTER TABLE order_track ADD COLUMN from_stock TINYINT(1) NOT NULL DEFAULT 0 COMMENT '出庫存=1（從庫存出貨、不開BOM；不列入未開BOM篩選）'"); } catch (Exception $_eFs2) {}
+    }
     // 相容舊表：need_design_draw／need_sample_draw（需設計繪圖／由樣品繪圖旗標）首次執行自動補欄（2026-10-07）
     try { $pdo->query("SELECT need_design_draw, need_sample_draw FROM order_track LIMIT 1"); }
     catch (Exception $_eNd) {
@@ -3309,6 +3425,7 @@ if (isset($_POST['action']) && $_POST['action'] === 'load_page_data') {
 
     $whereClauses = ["1=1", "(ot.parent_order_id IS NULL OR ot.parent_order_id = 0)"];
     $params = [];
+    $otAliasHit = [];   // d_id(料號主檔) => ['舊料號：VN17015']：搜尋命中舊料號時，在訂單料號下方標示
     // 「單價為0」卡片要排除哪些標籤（2026-10-06 使用者要求；管理員在「設定」跳窗維護）：
     // 統計與清單篩選共用同一套判定，一次算好，兩處都接上（唯一實作 order_as_tag_lib.php）。
     $zpExclSql = ot_astag_zeroprice_excl_sql($pdo, 'ot');
@@ -3340,11 +3457,15 @@ if (isset($_POST['action']) && $_POST['action'] === 'load_page_data') {
             $dnStmt->execute(["%$part%"]);
             $dnMatchIds = $dnStmt->fetchAll(PDO::FETCH_COLUMN);
         } catch (Exception $_e) { $dnMatchIds = []; }
+        // 綁定的舊料號／其他料號命中時，一併列出它的新料號訂單（2026-11-25）
+        $otAliasHit = ot_alias_hits($pdo, (string)$part);
+        $aliasPkSql = '';
+        if (!empty($otAliasHit)) $aliasPkSql = ' OR ot.d_id_ID IN (' . implode(',', array_map('intval', array_keys($otAliasHit))) . ')';
         if (!empty($dnMatchIds)) {
             $dnInSql = implode(',', array_map([$pdo, 'quote'], $dnMatchIds));
-            $whereClauses[] = "(ot.d_id LIKE :part OR ot.d_id IN ($dnInSql))";
+            $whereClauses[] = "(ot.d_id LIKE :part OR ot.d_id IN ($dnInSql){$aliasPkSql})";
         } else {
-            $whereClauses[] = "ot.d_id LIKE :part";
+            $whereClauses[] = "(ot.d_id LIKE :part{$aliasPkSql})";
         }
     }
     if ($unbound === 1) {
@@ -3392,11 +3513,14 @@ if (isset($_POST['action']) && $_POST['action'] === 'load_page_data') {
         $whereClauses[] = "(ot.Order_status = 9)";
     }
     if ($status === 'in_progress') {
-        $whereClauses[] = "(ot.pmGet IS NULL AND (ot.Order_status IS NULL OR ot.Order_status != 6))";
+        $whereClauses[] = "((ot.pmGet IS NULL OR " . qrt_pin_sql('ot') . ") AND (ot.Order_status IS NULL OR ot.Order_status != 6))";
     } elseif ($status === 'transferred') {
-        $whereClauses[] = "(ot.pmGet IS NOT NULL AND (ot.Order_status IS NULL OR ot.Order_status != 6))";
+        $whereClauses[] = "(ot.pmGet IS NOT NULL AND NOT " . qrt_pin_sql('ot') . " AND (ot.Order_status IS NULL OR ot.Order_status != 6))";
     } elseif ($status === 'communication') {
         $whereClauses[] = "(ot.pmGet IS NULL AND " . el_order_open_exists_sql('ot') . " AND (ot.Order_status IS NULL OR ot.Order_status != 6))";
+    } elseif ($status === 'no_bom') {
+        // 未開BOM＝已轉生管、還沒有任何 BOM 綁定、且不是「出庫存」的未結案訂單（2026-11-25）
+        $whereClauses[] = ot_no_bom_sql('ot');
     } elseif ($status === 'proc_wait') {
         // 製程中待回覆＝製程中紀錄還有未處理的問題（2026-10-19 取代原「PS」卡）
         $whereClauses[] = "(" . el_order_open_exists_sql('ot', 'order_process') . " AND (ot.Order_status IS NULL OR ot.Order_status != 6))";
@@ -3426,6 +3550,12 @@ if (isset($_POST['action']) && $_POST['action'] === 'load_page_data') {
                 $ors[] = "$f LIKE $ph";
                 $params[$ph] = "%$tk%";
             }
+            // 舊料號／其他料號命中 → 其新料號的訂單也算命中（2026-11-25）
+            $_gAl = ot_alias_hits($pdo, $tk);
+            if (!empty($_gAl)) {
+                foreach ($_gAl as $_pk => $_v) { $otAliasHit[$_pk] = array_values(array_unique(array_merge($otAliasHit[$_pk] ?? [], $_v))); }
+                $ors[] = 'ot.d_id_ID IN (' . implode(',', array_map('intval', array_keys($_gAl))) . ')';
+            }
             $whereClauses[] = '(' . implode(' OR ', $ors) . ')';
         }
     }
@@ -3439,11 +3569,12 @@ if (isset($_POST['action']) && $_POST['action'] === 'load_page_data') {
     $ocrPendingExistsSql = ocr_pending_exists_sql('ot');
     if ($order_status_filter === 'unfinished') {
         $mainStatsSql = "SELECT COUNT(*) as total_records,
-            SUM(CASE WHEN (ot.pmGet IS NULL AND ot.Order_status IS NULL) THEN 1 ELSE 0 END) as processing,
-            SUM(CASE WHEN (ot.pmGet IS NOT NULL AND ot.Order_status IS NULL) THEN 1 ELSE 0 END) as done,
+            SUM(CASE WHEN ((ot.pmGet IS NULL OR " . qrt_pin_sql('ot') . ") AND ot.Order_status IS NULL) THEN 1 ELSE 0 END) as processing,
+            SUM(CASE WHEN (ot.pmGet IS NOT NULL AND NOT " . qrt_pin_sql('ot') . " AND ot.Order_status IS NULL) THEN 1 ELSE 0 END) as done,
             SUM(CASE WHEN (ot.pmGet IS NULL AND " . el_order_open_exists_sql('ot') . " AND ot.Order_status IS NULL) THEN 1 ELSE 0 END) as communication,
             SUM(CASE WHEN (" . el_order_open_exists_sql('ot', 'order_process') . " AND ot.Order_status IS NULL) THEN 1 ELSE 0 END) as proc_cnt,
             SUM(CASE WHEN (ot.pmGet IS NULL AND " . oda_pending_exists_sql('ot') . " AND ot.Order_status IS NULL) THEN 1 ELSE 0 END) as design_pending,
+            SUM(CASE WHEN (" . ot_no_bom_sql('ot') . ") THEN 1 ELSE 0 END) as no_bom,
             SUM(CASE WHEN (/* ot.quote_no IS NULL OR ot.quote_no = '' OR */ ot.unit_price IS NULL OR ot.unit_price = 0){$zpExclSql} THEN 1 ELSE 0 END) as unbound_op,
             SUM(CASE WHEN (ot.qty_over_range = 1) THEN 1 ELSE 0 END) as qty_over,
             SUM(CASE WHEN ($ocrPendingExistsSql) THEN 1 ELSE 0 END) as pending_reminder
@@ -3452,11 +3583,12 @@ if (isset($_POST['action']) && $_POST['action'] === 'load_page_data') {
         // 無半高篩選（paused/closed/無選）：正常計算 processing/done/communication
         // paused/closed 時後端已在 $whereSql 加入 Order_status=6/9 條件，這三個自然會是0
         $mainStatsSql = "SELECT COUNT(*) as total_records,
-            SUM(CASE WHEN (ot.pmGet IS NULL AND (ot.Order_status IS NULL OR ot.Order_status != 6)) THEN 1 ELSE 0 END) as processing,
-            SUM(CASE WHEN (ot.pmGet IS NOT NULL AND (ot.Order_status IS NULL OR ot.Order_status != 6)) THEN 1 ELSE 0 END) as done,
+            SUM(CASE WHEN ((ot.pmGet IS NULL OR " . qrt_pin_sql('ot') . ") AND (ot.Order_status IS NULL OR ot.Order_status != 6)) THEN 1 ELSE 0 END) as processing,
+            SUM(CASE WHEN (ot.pmGet IS NOT NULL AND NOT " . qrt_pin_sql('ot') . " AND (ot.Order_status IS NULL OR ot.Order_status != 6)) THEN 1 ELSE 0 END) as done,
             SUM(CASE WHEN (ot.pmGet IS NULL AND " . el_order_open_exists_sql('ot') . " AND (ot.Order_status IS NULL OR ot.Order_status != 6)) THEN 1 ELSE 0 END) as communication,
             SUM(CASE WHEN (" . el_order_open_exists_sql('ot', 'order_process') . " AND (ot.Order_status IS NULL OR ot.Order_status != 6)) THEN 1 ELSE 0 END) as proc_cnt,
             SUM(CASE WHEN (ot.pmGet IS NULL AND " . oda_pending_exists_sql('ot') . " AND (ot.Order_status IS NULL OR ot.Order_status != 6)) THEN 1 ELSE 0 END) as design_pending,
+            SUM(CASE WHEN (" . ot_no_bom_sql('ot') . ") THEN 1 ELSE 0 END) as no_bom,
             SUM(CASE WHEN (/* ot.quote_no IS NULL OR ot.quote_no = '' OR */ ot.unit_price IS NULL OR ot.unit_price = 0){$zpExclSql} THEN 1 ELSE 0 END) as unbound_op,
             SUM(CASE WHEN (ot.qty_over_range = 1) THEN 1 ELSE 0 END) as qty_over,
             SUM(CASE WHEN ($ocrPendingExistsSql) THEN 1 ELSE 0 END) as pending_reminder
@@ -3483,6 +3615,7 @@ if (isset($_POST['action']) && $_POST['action'] === 'load_page_data') {
         'communication' => $mainResult['communication'] ?? 0,
         'proc_wait'     => $mainResult['proc_cnt'] ?? 0,
         'design_pending'=> $mainResult['design_pending'] ?? 0,
+        'no_bom'        => $mainResult['no_bom'] ?? 0,
         'unbound_op'    => $mainResult['unbound_op'] ?? 0,
         'qty_over'      => $mainResult['qty_over'] ?? 0,
         'pending_reminder' => $mainResult['pending_reminder'] ?? 0,
@@ -3491,10 +3624,21 @@ if (isset($_POST['action']) && $_POST['action'] === 'load_page_data') {
         'unfinished'    => $globalResult['unfinished'] ?? 0,
     ];
 
-    // 排序（使用者明確要求，2026-10-15 更正 09-03 版）：所有篩選一律依接單日(Order_date)由新到舊；
-    // 「急件且尚未轉生管(pmGet 為空)」才置頂（同樣依接單日新到舊），轉生管後即回到一般排序。
-    // 接單日相同時再依建檔時間新到舊，讓順序固定不跳動（分頁才不會重複/漏筆）。
-    $orderBySql = "ORDER BY (ot.is_urgent = 1 AND ot.pmGet IS NULL) DESC, ot.Order_date DESC, ot.Created_At DESC";
+    // 排序（使用者要求，2026-11-26 更正 10-15 版）：預設依接單日(Order_date)由新到舊，避免事後補登的舊單排到最前面；
+    // 但「建檔日距今兩週內」的訂單改用建檔時間(Created_At)排序，避免業務幾天前才建立的單因接單日較早而沉到後面、被誤會是設計漏單。
+    // 「急件且尚未轉生管(pmGet 為空)」仍置頂。排序鍵相同時再依建檔時間新到舊，讓順序固定（分頁才不會重複/漏筆）。
+    // 唯讀角色（沒有新建/編輯權限者，2026-11-25 使用者要求）：急件轉生管後仍置頂，直到生管開立 BOM
+    // （bom_order_process_map 有綁定）為止；設計／業務等可編輯者維持原規則，完全不受影響。
+    $_urgentExpr = "(ot.is_urgent = 1 AND ot.pmGet IS NULL)";
+    if (empty($show_op_col)) {
+        $_urgentExpr = "(ot.is_urgent = 1 AND (ot.pmGet IS NULL OR NOT EXISTS (SELECT 1 FROM bom_order_process_map _bm WHERE _bm.order_id = ot.Order_id)))";
+    }
+    // 超級管理員(id=1)建立或更新的訂單一律視為補舊資料，固定依接單日排序，不套用兩週建檔日規則。
+    $_sortDateExpr = "IF(ot.Created_At >= DATE_SUB(CURDATE(), INTERVAL 14 DAY) AND IFNULL(ot.Created_By,'') <> '1' AND IFNULL(ot.Modified_By,'') <> '1', ot.Created_At, ot.Order_date)";
+    // 報廢重製追蹤（2026-12-02）：原訂單被標成「需補件」、設計還沒按【補發圖】者置頂
+    $_qrtPin = '';
+    try { require_once __DIR__ . '/../../src/common/qab_remake_track_lib.php'; $_qrtPin = qrt_pin_prefix($pdo); } catch (Throwable $e) { $_qrtPin = ''; }
+    $orderBySql = "ORDER BY {$_qrtPin}{$_urgentExpr} DESC, {$_sortDateExpr} DESC, ot.Created_At DESC";
 
     $dataSql = "SELECT ot.*, 
         CONCAT(DATE_FORMAT(ot.Order_date, '%y'), 'y/', DATE_FORMAT(ot.Order_date, '%c/%e')) AS Order_date_formatted, 
@@ -3521,6 +3665,7 @@ if (isset($_POST['action']) && $_POST['action'] === 'load_page_data') {
     // 判定規則收斂到 src/common/order_price_lib.php，與編輯跳窗共用同一套（2026-09-15）
     if (!empty($order_list)) {
         eg_order_price_fill($pdo, $order_list);
+        eg_order_price_ship_fix($pdo, $order_list); // 多製程分批出貨單價顯示修正（不寫回）
     }
 
     // 設計師當月接單統計（1 分鐘 Session 快取）
@@ -4256,6 +4401,17 @@ if (isset($_POST['action']) && $_POST['action'] === 'load_page_data') {
         require_once __DIR__ . '/../../src/common/qa_abnormal_lib.php';
         $qabRmkMap = qab_remake_tags_for_orders($pdo, array_column($order_list, 'Order_id'));
     } catch (Throwable $e) { $qabRmkMap = []; }
+    // 報廢重製追蹤：原訂單的「異常報廢重補 N PCS」標籤與【補發圖】鈕資料（順路偵測重補 BOM）
+    $qrtMarks = [];
+    try {
+        require_once __DIR__ . '/../../src/common/qab_remake_track_lib.php';
+        qrt_sync_bom($pdo);
+        $qrtMarks = qrt_marks_for_orders($pdo, array_column($order_list, 'Order_id'));
+    } catch (Throwable $e) { $qrtMarks = []; }
+    $qrtAutoPs = [];       // 異常單補做自動建立的訂單：業務備註不可修改，以文字顯示
+    try { $qrtAutoPs = qrt_auto_order_ids($pdo, array_column($order_list, 'Order_id')); } catch (Throwable $e) { $qrtAutoPs = []; }
+    $qrtPendingRow = [];   // 設計尚未補發圖的訂單（淺藍底）
+    foreach ($qrtMarks as $__oid => $__ms) foreach ($__ms as $__m) if (empty($__m['drawn'])) $qrtPendingRow[(int)$__oid] = 1;
 
     // 「銑3孔+打PIN」對手件訂單：業務備註下方純顯示（不寫入備註；失敗不影響清單）
     $ompPairMap = [];
@@ -4274,6 +4430,9 @@ if (isset($_POST['action']) && $_POST['action'] === 'load_page_data') {
     if ($ordShipMap) {
         try { require_once __DIR__ . '/../../src/common/shipping_lib.php'; $otCanShipInsight = (bool)(sq_perms($pdo, sq_current_user($pdo))['canView'] ?? false); } catch (Throwable $e) {}
     }
+
+    // 訂單預收（有開「預收貨款」傳票者標示；傳票模組 acc_voucher_order）
+    try { require_once __DIR__ . '/../../src/common/acc_voucher_lib.php'; $ordPrepayMap = acc_voucher_prepaid_map($pdo, array_column($order_list, 'Order_id')); } catch (Throwable $e) { error_log('PREPAY '.$e->getMessage()); $ordPrepayMap = []; }
 
     // 3. 第二層緩衝區：專心抓取 HTML
     ob_start();
@@ -4309,8 +4468,13 @@ if (isset($_POST['action']) && $_POST['action'] === 'load_page_data') {
                 $_bomIconHtml = ' <a href="' . safe_html($_bomHref) . '" target="_blank" title="' . safe_html($_bomTitleRow) . '" style="text-decoration:none;">'
                                . '<i class="fa ' . $_bomIconRow . '" style="color:' . $_bomColorRow . ';font-size:12px;margin-left:4px;"></i></a>';
             }
+            // 出庫存（2026-11-25）：從庫存出貨、不開 BOM。附在 $_bomIconHtml 上，JS 更新狀態欄後會跟著補回。
+            // 一定要自己指定 line-height（Gentelella 全站 td span{line-height:28px}，不寫會把整列撐高）。
+            if (!empty($order['from_stock'])) {
+                $_bomIconHtml .= ' <span title="這張訂單從庫存出貨，不開BOM（不列入「未開BOM」篩選）" style="display:inline-block;font-size:11px;line-height:16px;padding:1px 5px;border:1px solid #E0C46A;border-radius:3px;background:#FFF1B8;color:#6b5200;vertical-align:middle;white-space:nowrap;"><i class="fa fa-archive"></i> 出庫存</span>';
+            }
 ?>
-            <tr class="<?= !empty($order['is_urgent']) ? 'order-urgent' : '' ?>" data-orderid="<?= safe_html($order['Order_id']) ?>" data-bom-icon="<?= htmlspecialchars($_bomIconHtml, ENT_QUOTES, 'UTF-8') ?>">
+            <tr class="<?= trim((!empty($order['is_urgent']) ? 'order-urgent ' : '') . (!empty($qrtPendingRow[(int)$order['Order_id']]) ? 'order-remake-wait' : '')) ?>" data-orderid="<?= safe_html($order['Order_id']) ?>" data-bom-icon="<?= htmlspecialchars($_bomIconHtml, ENT_QUOTES, 'UTF-8') ?>">
                 <?php if ($show_op_col): ?>
                 <td style="text-align: center;">
                     <div style="display: flex; flex-direction: column; align-items: center; gap: 3px;">
@@ -4534,6 +4698,11 @@ if (isset($_POST['action']) && $_POST['action'] === 'load_page_data') {
                             <i class="fa fa-archive" style="font-size:9px;margin-right:2px;"></i>庫存：<?= number_format($_stk_t, 0) ?></button>
                         <?php endif; ?>
                     </div>
+                    <?php $_alHit = $otAliasHit[(int)($order['d_id_ID'] ?? 0)] ?? []; if (!empty($_alHit)): ?>
+                    <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;line-height:1.3;">
+                        <span style="font-size:10px;line-height:14px;background:#FCE3C4;color:#7a4a12;border-radius:3px;padding:0 4px;" title="搜尋命中的是這個料號綁定的舊料號／其他料號"><?= safe_html(implode('、', $_alHit)) ?></span>
+                    </div>
+                    <?php endif; ?>
                     <?php $_drawing_no_disp = $drawing_no_map[(int)($order['d_id_ID'] ?? 0)] ?? ''; ?>
                     <?php if (!empty($_drawing_no_disp)): ?>
                     <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;margin-top:-3px;line-height:1.2;">
@@ -4652,7 +4821,15 @@ if (isset($_POST['action']) && $_POST['action'] === 'load_page_data') {
                     $upDisplay = rtrim(rtrim(number_format(floatval($upRaw), 4, '.', ''), '0'), '.');
                 }
                 ?>
-                <td class="col-qty" style="color:#27ae60;"><?= $can_view_amount ? $upDisplay : '' ?></td>
+                <?php
+                $upFixHtml = '';
+                if (isset($order['ship_fix_price'])) {
+                    $__fx = function ($v) { return rtrim(rtrim(number_format((float)$v, 4, '.', ''), '0'), '.'); };
+                    $upDisplay = $__fx($order['ship_fix_price']);
+                    $upFixHtml = '<div style="font-size:10px;line-height:1.4;color:#B8620A;font-weight:600;white-space:nowrap;" title="此訂單綁定多張數量相同的出貨單（多製程分批出貨），依訂單製程對應的出貨單價自動修正顯示；僅畫面顯示，未改動訂單資料">自動依出貨<br>修正' . $__fx($order['ship_fix_old']) . '-&gt;' . $upDisplay . '</div>';
+                }
+                ?>
+                <td class="col-qty" style="color:#27ae60;"><?= $can_view_amount ? $upDisplay . $upFixHtml : '' ?></td>
                 <td>
                     <?php [$_psLocked, $_psRest] = ocr_ps_split((string)($order['Order_ps'] ?? '')); ?>
                     <?php foreach (($hint_open_map[(int)$order['Order_id']] ?? []) as $_hi): ?>
@@ -4660,10 +4837,19 @@ if (isset($_POST['action']) && $_POST['action'] === 'load_page_data') {
                         <?php else: ?><div class="ps-hint-info" title="製程中紀錄對這個料號設的提示"><i class="fa fa-bell-o"></i> 料號提示：<?= safe_html($_hi['content']) ?></div><?php endif; ?>
                     <?php endforeach; ?>
                     <?php foreach ($_psLocked as $_pl): $_plPend = (mb_strpos($_pl, '【', 0, 'UTF-8') === 0); ?><div class="ps-locked" title="<?= $_plPend ? '待處理的提醒，不可刪除；確認完成後會顯示為已確認' : '已確認的提醒／提示，不可刪除' ?>"><i class="fa <?= $_plPend ? 'fa-clock-o' : 'fa-check-circle' ?>"<?= $_plPend ? ' style="color:#D9822B;"' : '' ?>></i> <?= safe_html($_pl) ?></div><?php endforeach; ?>
+                    <?php foreach (($qrtMarks[(int)$order['Order_id']] ?? []) as $_qm): ?>
+                    <div class="ps-locked" style="background:#FFF3E2;border:1px solid #F0A24B;border-radius:3px;padding:2px 6px;color:#7A3E00;" title="報廢重製追蹤（系統顯示，不是備註內容，不可刪除）"><i class="fa fa-refresh" style="color:#D9822B;"></i> <b>異常報廢重補 <?= (int)$_qm['qty'] ?>PCS</b><br><a href="../QA/qa_abnormal_list.php?kw=<?= urlencode($_qm['no']) ?>" target="_blank" rel="noopener" title="新視窗開啟：篩選這筆異常單"><?= safe_html($_qm['no']) ?></a></div>
+                    <?php endforeach; ?>
+                    <?php if (!empty($qrtAutoPs[(int)$order['Order_id']])): ?>
+                    <?php /* 異常單補做自動建立的訂單：備註由系統寫入，不可修改。隱藏的唯讀欄位保留原值，讓整列儲存時送出的仍是原內容 */ ?>
+                    <div class="ps-auto-text" style="font-size:12px;line-height:1.5;color:#3b2a14;white-space:normal;word-break:break-word;max-width:260px;" title="異常單補做自動建立的訂單，業務備註由系統產生，不能修改"><i class="fa fa-lock" style="color:#8A5A2B;"></i> <?= nl2br(safe_html($_psRest)) ?></div>
+                    <textarea name="Order_ps" readonly style="display:none;" data-orig="<?= safe_html($_psRest) ?>"><?= safe_html($_psRest) ?></textarea>
+                    <?php else: ?>
                     <div class="textarea-wrap">
                         <textarea class="table-textarea" name="Order_ps" <?= $can_update ? '' : 'readonly' ?> rows="1" data-orig="<?= safe_html($_psRest) ?>" oninput="autoResize(this)" onfocus="autoResize(this)" onblur="autoResize(this)" onkeydown="handleKeyDown(event, this, '<?= $order['Order_id'] ?>')"><?= safe_html($_psRest) ?></textarea>
                         <span class="note-more-hint" title="內容超過5行，點擊欄位可展開查看全文"><i class="fa fa-ellipsis-h"></i> 還有更多</span>
                     </div>
+                    <?php endif; ?>
                     <?php if (!empty($ompPairMap[(int)$order['Order_id']])): $__omp = $ompPairMap[(int)$order['Order_id']]; ?>
                     <div style="margin-top:3px;font-size:11px;line-height:1.5;color:#8C5A2B;" title="此為系統顯示，不是備註內容">
                         <i class="fa fa-link"></i> <?= $__omp['role'] === 'main' ? '對手件' : '主件' ?>：<?= safe_html($__omp['other_part']) ?>（<?= safe_html($__omp['other_oo']) ?>）
@@ -4871,6 +5057,14 @@ if (isset($_POST['action']) && $_POST['action'] === 'load_page_data') {
                                 echo '<button type="button" class="btn btn-xs btn-danger" style="padding: 1px 5px; font-size: 11px;" onclick="cancelPmGet(\'' . $order['Order_id'] . '\')">X</button> ';
                             }
                             echo '<span style="font-size: 12px;">' . $order['pmGet_formatted'] . '</span>';
+                            // 報廢重製追蹤：原訂單被標成需補件、設計尚未補發圖 → 多一顆【補發圖】（按下後取消置頂）
+                            if (!empty($qrtMarks[(int)$order['Order_id']]) && count(array_filter($qrtMarks[(int)$order['Order_id']], function ($m) { return empty($m['drawn']) && (int)$m['track'] === 1; })) > 0) {
+                                if ($_row_can_to_pm || $_row_can_batch_draw) {
+                                    echo ' <button type="button" class="btn btn-xs" style="padding:2px 6px;font-size:11px;background:#DD5138;border:1px solid #c14631;color:#fff;" onclick="qrtDraw(\'' . (int)$order['Order_id'] . '\')"title="異常報廢重補：重新出圖後按此鈕，會取消置頂並通知追蹤頁已出圖"><i class="fa fa-paint-brush"></i> 補發圖</button>';
+                                } else {
+                                    echo ' <span style="font-size:11px;color:#DD5138;"><i class="fa fa-refresh"></i> 待補發圖</span>';
+                                }
+                            }
                             // 系統依「指定特定設計自動轉生管」設定蓋上的，標一個小圖示讓人知道改掉指派設計就會自動退回
                             if (!empty($order['pmGet_auto'])) {
                                 echo ' <i class="fa fa-magic" style="color:#F0A24B;font-size:10px;" title="依「指定特定設計自動轉生管」設定自動標記；把指派設計改成名單外的對象即自動退回"></i>';
@@ -4885,7 +5079,7 @@ if (isset($_POST['action']) && $_POST['action'] === 'load_page_data') {
                 </td>
                 <td>
                     <div style="font-size: 11px; color: #999; line-height: 1.3;">
-                        <?php if(!empty($order['Order_oo'])): ?><div title="訂單編號"><i class="fa fa-hashtag"></i> <?= safe_html($order['Order_oo']) ?><?php if (!empty($order['quote_no'])): ?> <span style="font-size:10px;color:#8a5a2b;background:#FFF3E2;border:1px solid #E4D3BC;border-radius:3px;padding:0 4px;white-space:nowrap;" title="由此報價單(OP)轉入/綁定">來自 <?= safe_html($order['quote_no']) ?></span><?php endif; ?></div><?php endif; ?>
+                        <?php if(!empty($order['Order_oo'])): ?><div title="訂單編號"><i class="fa fa-hashtag"></i> <?= safe_html($order['Order_oo']) ?><?php if (!empty($ordPrepayMap[(int)$order['Order_id']])): $__pp = $ordPrepayMap[(int)$order['Order_id']]; ?> <span style="font-size:10px;color:#3f5a1c;background:#EAF1DA;border:1px solid #B7CC8C;border-radius:3px;padding:0 4px;white-space:nowrap;" title="已開預收貨款傳票 <?= safe_html($__pp['nos']) ?>"><i class="fa fa-money"></i> 已預收 <?= number_format($__pp['amount']) ?></span><?php endif; ?><?php if (!empty($order['quote_no'])): ?> <span style="font-size:10px;color:#8a5a2b;background:#FFF3E2;border:1px solid #E4D3BC;border-radius:3px;padding:0 4px;white-space:nowrap;" title="由此報價單(OP)轉入/綁定">來自 <?= safe_html($order['quote_no']) ?></span><?php endif; ?></div><?php endif; ?>
                         <?php if(!empty($order['C_order'])): ?><div title="客戶單號"><i class="fa fa-user"></i> <?= safe_html($order['C_order']) ?></div><?php endif; ?>
                         <?php if(!empty($order['Containers'])): ?><div title="容器"><i class="fa fa-cube"></i> <?= safe_html($order['Containers']) ?></div><?php endif; ?>
                         <?php if($order['Sample'] || $order['JIG']): ?>
@@ -5015,6 +5209,11 @@ try { $conn->getPDO()->query("SELECT is_urgent FROM order_track LIMIT 1"); }
 catch (Exception $_eUrg) {
     try { $conn->getPDO()->exec("ALTER TABLE order_track ADD COLUMN is_urgent TINYINT(1) NOT NULL DEFAULT 0 COMMENT '急件=1；篩選批圖中時排最上方(多筆依接單日新到舊)，清單以淺暖粉紅底色標示'"); } catch (Exception $_eUrg2) {}
 }
+// 相容舊表：from_stock（出庫存旗標，2026-11-25）首次載入自動補欄
+try { $conn->getPDO()->query("SELECT from_stock FROM order_track LIMIT 1"); }
+catch (Exception $_eFs) {
+    try { $conn->getPDO()->exec("ALTER TABLE order_track ADD COLUMN from_stock TINYINT(1) NOT NULL DEFAULT 0 COMMENT '出庫存=1（從庫存出貨、不開BOM；不列入未開BOM篩選）'"); } catch (Exception $_eFs2) {}
+}
 // 相容舊表：need_design_draw／need_sample_draw（需設計繪圖／由樣品繪圖旗標）首次載入自動補欄（2026-10-07）
 try { $conn->getPDO()->query("SELECT need_design_draw, need_sample_draw FROM order_track LIMIT 1"); }
 catch (Exception $_eNd) {
@@ -5042,11 +5241,12 @@ $initResult = $conn->getPDO()->query($initStatsSql)->fetch(PDO::FETCH_ASSOC);
 
 // 初始 processing/done/communication：排除 Order_status=6（暫停），計算全部訂單
 $processingSql = "SELECT
-    SUM(CASE WHEN (ot.pmGet IS NULL AND (ot.Order_status IS NULL OR ot.Order_status != 6)) THEN 1 ELSE 0 END) as processing,
-    SUM(CASE WHEN (ot.pmGet IS NOT NULL AND (ot.Order_status IS NULL OR ot.Order_status != 6)) THEN 1 ELSE 0 END) as done,
+    SUM(CASE WHEN ((ot.pmGet IS NULL OR " . qrt_pin_sql('ot') . ") AND (ot.Order_status IS NULL OR ot.Order_status != 6)) THEN 1 ELSE 0 END) as processing,
+    SUM(CASE WHEN (ot.pmGet IS NOT NULL AND NOT " . qrt_pin_sql('ot') . " AND (ot.Order_status IS NULL OR ot.Order_status != 6)) THEN 1 ELSE 0 END) as done,
     SUM(CASE WHEN (ot.pmGet IS NULL AND " . el_order_open_exists_sql('ot') . " AND (ot.Order_status IS NULL OR ot.Order_status != 6)) THEN 1 ELSE 0 END) as communication,
     SUM(CASE WHEN (" . el_order_open_exists_sql('ot', 'order_process') . " AND (ot.Order_status IS NULL OR ot.Order_status != 6)) THEN 1 ELSE 0 END) as proc_cnt,
-    SUM(CASE WHEN (ot.pmGet IS NULL AND " . oda_pending_exists_sql('ot') . " AND (ot.Order_status IS NULL OR ot.Order_status != 6)) THEN 1 ELSE 0 END) as design_pending
+    SUM(CASE WHEN (ot.pmGet IS NULL AND " . oda_pending_exists_sql('ot') . " AND (ot.Order_status IS NULL OR ot.Order_status != 6)) THEN 1 ELSE 0 END) as design_pending,
+    SUM(CASE WHEN (" . ot_no_bom_sql('ot') . ") THEN 1 ELSE 0 END) as no_bom
     FROM order_track ot $yearCondInit";
 $processingResult = $conn->getPDO()->query($processingSql)->fetch(PDO::FETCH_ASSOC);
 
@@ -5057,6 +5257,7 @@ $stats = [
     'communication'=> $processingResult['communication'] ?? 0,
     'proc_wait'    => $processingResult['proc_cnt'] ?? 0,
     'design_pending' => $processingResult['design_pending'] ?? 0,
+    'no_bom'       => $processingResult['no_bom'] ?? 0,
     'unbound_op'   => $initResult['unbound_op'] ?? 0,
     'qty_over'     => $initResult['qty_over'] ?? 0,
     'pending_reminder' => $initResult['pending_reminder'] ?? 0,
@@ -5166,6 +5367,8 @@ $stats = [
         .stat-card-stack .stat-card .stat-value { font-size: 18px; margin: 0; line-height: 1.2; }
         .stat-card-stack .stat-card .stat-label { font-size: 12px; letter-spacing: 0; margin: 0; line-height: 1.2; }
         /* PS／設計待處理（2026-10-14）：暖色系（ai-rules/10） */
+        .stat-card.card-no-bom { border-left-color: #DD5138; }
+        .stat-card.card-no-bom.active { box-shadow: 0 0 0 3px #DD5138; }
         .stat-card.card-proc-wait { border-left-color: #B8956A; }
         .stat-card.card-proc-wait.active { box-shadow: 0 0 0 3px #B8956A; }
         .ate-proc-peek { font-size:10px; color:#8a5a2b; max-width:300px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:1px; cursor:pointer; }
@@ -5221,6 +5424,9 @@ $stats = [
         table.dataTable tbody tr:hover { background-color: #FAFBFE !important; }
         /* 急件（2026-09-03）：淺暖粉紅底色，需蓋過 table-striped 的斑馬紋故用 !important */
         #orderTable tbody tr.order-urgent > td { background-color: #FBE3DD !important; }
+        /* 報廢重補：設計尚未補發圖——淺藍底（使用者指定；急件的暖粉紅底優先） */
+        #orderTable tbody tr.order-remake-wait:not(.order-urgent) > td { background-color: #E3F1FB !important; }
+        #orderTable tbody tr.order-remake-wait:not(.order-urgent):hover > td { background-color: #D3E8F7 !important; }
         #orderTable tbody tr.order-urgent:hover > td { background-color: #F7D5CC !important; }
         /* 急件徽章的高度（2026-09-03 使用者回報「急件標示太高，導致整列變高影響閱讀」）：
            原本只寫 font-size:10px 沒寫 line-height，就會去繼承表格列的 line-height（實測 28px），
@@ -5793,10 +5999,17 @@ $stats = [
                                 <span class="stat-value" id="count-proc-wait"><?= number_format($stats['proc_wait'] ?? 0) ?></span>
                             </div>
                         </div>
-                        <div class="stat-card card-done">
-                            <i class="fa fa-check-circle stat-icon"></i>
-                            <div class="stat-value" id="count-done"><?= number_format($stats['done']) ?></div>
-                            <div class="stat-label">已轉生管</div>
+                        <!-- 已轉生管（上）／未開BOM（下，2026-11-25）：未開BOM＝已轉生管、未結案、尚無任何 BOM 綁定，
+                             且不含勾了「出庫存」的訂單（出庫存不開 BOM）。兩者各自可點擊篩選。 -->
+                        <div class="stat-card-stack">
+                            <div class="stat-card card-done" title="已轉生管的訂單">
+                                <span class="stat-label">已轉生管</span>
+                                <span class="stat-value" id="count-done"><?= number_format($stats['done']) ?></span>
+                            </div>
+                            <div class="stat-card card-no-bom" title="已轉生管、未結案，但生管還沒開 BOM 的訂單（不含勾選「出庫存」者）">
+                                <span class="stat-label">未開BOM</span>
+                                <span class="stat-value" id="count-no-bom"><?= number_format($stats['no_bom'] ?? 0) ?></span>
+                            </div>
                         </div>
                         <?php if ($can_create): ?>
                         <div class="stat-card card-unbound-op" id="stat-card-unbound-op" onclick="toggleUnboundOp(this)" style="cursor:pointer;">
@@ -6246,6 +6459,7 @@ $stats = [
                                     <div class="col-xs-6 form-group" style="padding:0 5px;position:relative;">
                                         <label class="ctrl-label">料號 <span class="text-danger">*</span>
                                             <small id="part-id-badge" style="display:none;background:#d4edda;color:#155724;padding:1px 5px;border-radius:10px;font-size:10px;font-weight:600;margin-left:3px;"></small>
+                                            <span id="part-links-badge" style="display:none;"></span>
                                             <small id="part-id-missing" style="display:none;color:#c0392b;font-size:10px;margin-left:3px;">⚠未綁定</small>
                                             <small id="part-drawing-no-badge" style="display:none;font-size:10px;color:#1a7abf;margin-left:4px;"></small>
                                             <button type="button" id="btn-quick-add-part" class="btn btn-xs btn-link" style="display:none;color:#27ae60;padding:0;margin-left:4px;font-size:10px;" onclick="openQuickAddPart()"><i class="fa fa-plus-circle"></i>新增</button>
@@ -6298,6 +6512,15 @@ $stats = [
                                         <label class="ctrl-label">數量 <span class="text-danger">*</span></label>
                                         <input type="number" class="form-control input-sm" name="Qty" id="qty_input" placeholder="數量" min="1">
                                         <small id="qty-warn" style="display:none;color:#e67e22;font-size:10px;line-height:1.2;"></small>
+                                        <?php /* 出庫存（2026-11-25）：該料號有庫存時才出現（編輯中已勾選者一律保留顯示，才取消得掉）。
+                                                 勾選＝這張訂單從庫存出貨、不開 BOM → 清單「轉生管日/BOM開立」顯示「出庫存」，且不列入「未開BOM」。
+                                                 hidden 0＋checkbox 1 同名：沒勾也會送出 0，後端才知道是「取消」而不是「沒送欄位」。 */ ?>
+                                        <div id="from-stock-wrap" style="display:none;margin-top:3px;padding:2px 4px;border-radius:3px;line-height:1.3;">
+                                            <input type="hidden" name="from_stock" value="0">
+                                            <label style="margin:0;font-weight:600;font-size:11px;cursor:pointer;white-space:normal;">
+                                                <input type="checkbox" name="from_stock" id="from_stock_chk" value="1" style="margin:0 3px 0 0;vertical-align:middle;">出庫存（不開BOM）
+                                            </label>
+                                        </div>
                                     </div>
                                     <div class="col-xs-3 form-group" style="padding:0 5px;">
                                         <label class="ctrl-label">單價
@@ -6420,6 +6643,16 @@ $stats = [
                     </div>
                 </div>
                 <div class="modal-footer" style="padding:8px 15px;">
+                    <!-- 是否檢附報告（必選）：「否」或管理員設定的報告項目；選「否」就隱藏其他項目 -->
+                    <div id="rpt-row" style="text-align:left;margin-bottom:8px;padding-bottom:8px;border-bottom:1px dashed #E8D5B5;">
+                        <div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;">
+                            <span style="font-weight:700;color:#5A3A1A;font-size:13px;">是否檢附報告 <span id="rpt-req-star" style="color:#DD5138;">*</span></span>
+                            <label class="rpt-chip" id="rpt-none-chip"><input type="checkbox" id="rpt-none"> 否（不需檢附報告）</label>
+                            <span id="rpt-opts" style="display:inline-flex;flex-wrap:wrap;gap:6px 8px;"></span>
+                            <button type="button" id="rpt-cfg-btn" class="btn btn-xs btn-default" style="display:none;" onclick="rptCfgOpen()" title="設定報告項目（管理員）"><i class="fa fa-cog"></i></button>
+                            <span id="rpt-warn" style="display:none;color:#DD5138;font-size:12px;font-weight:700;">請勾選「否」，或勾選需檢附的報告項目</span>
+                        </div>
+                    </div>
                     <?php if ($can_delete): ?>
                         <button type="button" id="btn-delete" class="btn btn-danger btn-sm pull-left" style="display:none;" onclick="deleteOrder()"><i class="fa fa-trash"></i> 刪除</button>
                     <?php endif; ?>
@@ -6429,9 +6662,41 @@ $stats = [
                     </button>
                     <button type="button" class="btn btn-default btn-sm" data-dismiss="modal">關閉</button>
                     <?php if ($can_create || $can_update): ?>
+                        <button type="button" id="btn-save-astag" class="btn btn-warning btn-sm" style="display:none;" onclick="saveAsTagOnly()" title="已結案／暫停取消的訂單其他欄位鎖定，但仍可修正上方的稽核製程標籤">儲存標籤</button>
                         <button type="button" id="btn-save-copy" class="btn btn-success btn-sm" onclick="submitNewOrder(true)">新增並複製</button>
                         <button type="button" id="btn-save" class="btn btn-primary btn-sm" onclick="submitNewOrder(false)">確認新增</button>
                     <?php endif; ?>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 是否檢附報告：管理員設定（名稱＋對應製程大類） -->
+    <style>
+        .rpt-chip{margin:0;padding:3px 10px;border:1px solid #D9B98A;border-radius:14px;background:#FFF8EC;color:#5A3A1A;font-size:12px;font-weight:600;cursor:pointer;line-height:18px;}
+        .rpt-chip input{margin:0 3px 0 0;vertical-align:middle;}
+        .rpt-chip.on{background:#F0A24B;border-color:#D98B33;color:#4A2A0A;}
+        .rpt-chip small{font-weight:400;color:#8a5a2b;}
+    </style>
+    <div class="modal fade" id="rptCfgModal" tabindex="-1" role="dialog" style="z-index:1065;">
+        <div class="modal-dialog" role="document" style="width:700px;">
+            <div class="modal-content">
+                <div class="modal-header" style="padding:10px 15px;">
+                    <button type="button" class="close" data-dismiss="modal"><span>&times;</span></button>
+                    <h5 class="modal-title"><i class="fa fa-cog"></i> 報告項目設定（是否檢附報告）</h5>
+                </div>
+                <div class="modal-body" style="padding:12px;font-size:12px;">
+                    <div style="color:#8a5a2b;margin-bottom:8px;">「否」是固定選項。這裡設定需要檢附的報告名稱，並指定對應的製程大類（例：熱處理報告 → 大類 7）。大類與檔名後綴都可以不選（只設定名稱即可）；不用的項目可取消「啟用」，已被訂單使用的項目不能刪除（只能取消「啟用」）。新增／修改／刪除各自需要角色權限。</div>
+                    <table class="table table-condensed" style="margin-bottom:6px;">
+                        <thead><tr><th>項目名稱</th><th style="width:170px;">對應製程大類</th><th style="width:170px;" title="綁定 part_viewer「ERP/資材報告 檔名標籤」的檔名後綴，供自動判定是否已有該報告">對應檔名後綴</th><th style="width:56px;">啟用</th><th style="width:36px;"></th></tr></thead>
+                        <tbody id="rptCfgBody"></tbody>
+                    </table>
+                    <button type="button" id="rptCfgAddBtn" class="btn btn-xs btn-default" onclick="rptCfgAdd()"><i class="fa fa-plus"></i> 新增項目</button>
+                    <span id="rptCfgMsg" style="margin-left:10px;color:#DD5138;"></span>
+                </div>
+                <div class="modal-footer" style="padding:8px 15px;">
+                    <button type="button" class="btn btn-default btn-sm" data-dismiss="modal">關閉</button>
+                    <button type="button" class="btn btn-primary btn-sm" onclick="rptCfgSave()">儲存設定</button>
                 </div>
             </div>
         </div>
@@ -7571,7 +7836,8 @@ $stats = [
             setInterval(ompRefresh, 500);   // 客戶／訂單編號是程式直接塞值（不觸發事件），用輕量輪詢跟上
         });
         window.canUpdatePmget = <?= json_encode($can_to_pm) ?>; // 轉生管操作權限（ot_to_pm）
-        window.canChangeClient = <?= json_encode((bool)$can_order_change_client) ?>; // 更改已建立訂單的客戶（ot_order_change_client）
+        window.RPT_PERM = <?= json_encode(orp_perms($conn->getPDO(), (int)($_SESSION['id'] ?? 0))) ?>; // 是否檢附報告設定權限（新增/修改/刪除）
+        window.canChangeClient =<?= json_encode((bool)$can_order_change_client) ?>; // 更改已建立訂單的客戶（ot_order_change_client）
         window.OT_CAN_CHANGE_SETTING = <?= json_encode((bool)$can_order_change_setting) ?>; // 訂單變更設定（ot_order_change_setting）
         // 稽核製程標籤（2026-10-02）：必選開關一律取後端同一支 ot_astag_require_save()，
         // 不在前端另存一份；開跳窗時 options 回來還會再更新一次（管理員剛改過也立刻生效）
@@ -7729,24 +7995,25 @@ $stats = [
             $('#count-communication').text(s.communication || 0);
             $('#count-proc-wait').text(s.proc_wait || 0);
             $('#count-design-pending').text(s.design_pending || 0);
+            $('#count-no-bom').text(s.no_bom || 0);
             // 全部訂單卡片標題 & 暫停備註
             if (currentStatusCardFilter === 'unfinished') {
                 $('.stat-card.card-all .stat-label').text('全部未結案訂單');
                 $('#count-paused-note').hide();
                 // 未結案時批圖/溝通/轉生管可以點擊
-                $('.stat-card.card-processing, .stat-card.card-communication, .stat-card.card-done, .stat-card.card-proc-wait, .stat-card.card-design-pending').css({'opacity':'','pointer-events':'','cursor':''});
+                $('.stat-card.card-processing, .stat-card.card-communication, .stat-card.card-done, .stat-card.card-proc-wait, .stat-card.card-design-pending, .stat-card.card-no-bom').css({'opacity':'','pointer-events':'','cursor':''});
             } else if (currentStatusCardFilter === 'paused') {
                 $('.stat-card.card-all .stat-label').text('全部暫停/取消訂單');
                 $('#count-paused-note').hide();
                 // 暫停/已結案時批圖/溝通/轉生管禁用
-                $('.stat-card.card-processing, .stat-card.card-communication, .stat-card.card-done, .stat-card.card-proc-wait, .stat-card.card-design-pending').css({'opacity':'0.4','pointer-events':'none','cursor':'not-allowed'});
+                $('.stat-card.card-processing, .stat-card.card-communication, .stat-card.card-done, .stat-card.card-proc-wait, .stat-card.card-design-pending, .stat-card.card-no-bom').css({'opacity':'0.4','pointer-events':'none','cursor':'not-allowed'});
             } else if (currentStatusCardFilter === 'closed') {
                 $('.stat-card.card-all .stat-label').text('全部已結案訂單');
                 $('#count-paused-note').hide();
-                $('.stat-card.card-processing, .stat-card.card-communication, .stat-card.card-done, .stat-card.card-proc-wait, .stat-card.card-design-pending').css({'opacity':'0.4','pointer-events':'none','cursor':'not-allowed'});
+                $('.stat-card.card-processing, .stat-card.card-communication, .stat-card.card-done, .stat-card.card-proc-wait, .stat-card.card-design-pending, .stat-card.card-no-bom').css({'opacity':'0.4','pointer-events':'none','cursor':'not-allowed'});
             } else {
                 $('.stat-card.card-all .stat-label').text('全部訂單');
-                $('.stat-card.card-processing, .stat-card.card-communication, .stat-card.card-done, .stat-card.card-proc-wait, .stat-card.card-design-pending').css({'opacity':'','pointer-events':'','cursor':''});
+                $('.stat-card.card-processing, .stat-card.card-communication, .stat-card.card-done, .stat-card.card-proc-wait, .stat-card.card-design-pending, .stat-card.card-no-bom').css({'opacity':'','pointer-events':'','cursor':''});
                 var p = parseInt(s.paused) || 0;
                 if (p > 0) { $('#count-paused-note').text(p + '筆訂單已暫停/取消').show(); }
                 else { $('#count-paused-note').hide(); }
@@ -7890,6 +8157,10 @@ $stats = [
                     currentFilters.status = 'in_progress';
                     isStatCardFilter = (currentStatusCardFilter === null); // 有半高篩選時不鎖定統計
                     lockedStats = null;
+                } else if ($card.hasClass('card-no-bom')) {
+                    currentFilters.status = 'no_bom';
+                    isStatCardFilter = (currentStatusCardFilter === null);
+                    lockedStats = null;
                 } else if ($card.hasClass('card-done')) {
                     currentFilters.status = 'transferred';
                     isStatCardFilter = (currentStatusCardFilter === null);
@@ -7936,7 +8207,7 @@ $stats = [
                 $('.stat-card').removeClass('active');
                 $('.stat-card.card-all').addClass('active');
                 $('.stat-card-half').removeClass('active');
-                $('.stat-card.card-processing, .stat-card.card-communication, .stat-card.card-done, .stat-card.card-proc-wait, .stat-card.card-design-pending').css({'opacity':'','pointer-events':'','cursor':''});
+                $('.stat-card.card-processing, .stat-card.card-communication, .stat-card.card-done, .stat-card.card-proc-wait, .stat-card.card-design-pending, .stat-card.card-no-bom').css({'opacity':'','pointer-events':'','cursor':''});
                 // 重置未綁定OP按鈕
                 $('#stat-card-unbound-op').removeClass('active');
                 // 隱藏未綁定橫幅
@@ -8177,9 +8448,40 @@ $stats = [
 
         // ── 料號庫存面板：依料號查詢並渲染 ──────────────────────────────────
         var _stockLoadTimer = null;
-        function loadPartStock(did) {
+        // 出庫存勾選框（2026-11-25）：有庫存才顯示；已勾選者一律保留顯示（否則取消不掉）；勾選時整塊淺黃底
+        var _partStockQty = 0;
+        function otSyncFromStock() {
+            var on = $('#from_stock_chk').prop('checked');
+            $('#from-stock-wrap').toggle(_partStockQty > 0 || on)
+                .css('background', on ? '#FFF1B8' : '');
+        }
+        function setFromStock(on) { $('#from_stock_chk').prop('checked', !!on); otSyncFromStock(); }
+        $(document).on('change', '#from_stock_chk', otSyncFromStock);
+        // 料號綁定的舊料號／其他料號：顯示在「料號 ID」右側；同一個料號只查一次（updateIdBadges 會被頻繁呼叫）
+        var _partLinksPk = null;
+        function otLoadPartLinks(pk) {
+            pk = String(pk || '');
+            var $b = $('#part-links-badge');
+            if (!pk || pk === '0') { _partLinksPk = null; $b.hide().empty(); return; }
+            if (pk === _partLinksPk) return;
+            _partLinksPk = pk;
+            $b.hide().empty();
+            $.post('', { action: 'get_part_links', pk: pk }, function(res) {
+                if (_partLinksPk !== pk) return;   // 回來時使用者已換料號
+                var links = (res && res.success && res.links) || [];
+                if (!links.length) return;
+                var h = '';
+                links.forEach(function(l) {
+                    h += '<small style="display:inline-block;font-size:10px;line-height:1.4;font-weight:600;color:#8a5a2b;background:#FFF3E2;border:1px solid #E4D3BC;border-radius:3px;padding:0 5px;margin-left:3px;" '
+                       + 'title="此料號綁定的' + escapeHtml(l.rel) + '（庫存狀況會一併列出）">'
+                       + escapeHtml(l.rel) + '：' + escapeHtml(l.part_no) + (l.customer_name ? '（' + escapeHtml(l.customer_name) + '）' : '') + '</small>';
+                });
+                $b.html(h).show();
+            }, 'json');
+        }
+        function loadPartStock(did, pk) {
             did = (did || '').trim();
-            if (!did) { $('#part-stock-panel').hide(); return; }
+            if (!did) { $('#part-stock-panel').hide(); _partStockQty = 0; otSyncFromStock(); return; }
 
             // 防抖：300ms 內連續觸發只執行最後一次
             clearTimeout(_stockLoadTimer);
@@ -8187,13 +8489,14 @@ $stats = [
                 $('#part-stock-content').html('<span style="color:#aaa;font-size:10px;"><i class="fa fa-spinner fa-spin"></i> 載入中...</span>');
                 $('#part-stock-panel').show();
 
-                $.post('', { action: 'get_stock_by_did', d_id: did }, function(res) {
+                $.post('', { action: 'get_stock_by_did', d_id: did, pk: pk || '' }, function(res) {
                     if (!res || !res.success) {
                         $('#part-stock-content').html('<span style="color:#c0392b;font-size:10px;">載入失敗</span>');
                         return;
                     }
                     var rows = res.data || [];
                     if (rows.length === 0) {
+                        _partStockQty = 0; otSyncFromStock();
                         $('#part-stock-content').html('<span style="color:#aaa;font-size:10px;"><i class="fa fa-inbox"></i> 無庫存紀錄</span>');
                         return;
                     }
@@ -8203,6 +8506,7 @@ $stats = [
                         var q = parseFloat(r.qty) || 0;
                         if (r.is_combo == 1) totalCombo += q; else totalSingle += q;
                     });
+                    _partStockQty = totalSingle + totalCombo; otSyncFromStock();
                     // 合計行
                     var totalHtml = '<div style="margin-bottom:4px;font-size:10px;">';
                     totalHtml += '<i class="fa fa-archive" style="color:' + ((totalSingle+totalCombo)>0?'#27ae60':'#bbb') + ';margin-right:3px;"></i>';
@@ -8210,8 +8514,11 @@ $stats = [
                     if (totalCombo  > 0) totalHtml += (totalSingle>0?'  ':'') + '<span style="color:#3498db;font-weight:700;">' + totalCombo.toFixed(0) + '</span><span style="color:#888;"> 組合件</span>';
                     totalHtml += '</div>';
                     // 明細表格
+                    // 有綁定舊料號／其他料號時，最左側加「料號」欄，分得出每一筆庫存是哪個料號的（2026-11-25）
+                    var hasLinks = !!(res.links && res.links.length);
                     var tableHtml = '<table style="width:100%;border-collapse:collapse;font-size:10px;">';
                     tableHtml += '<tr style="border-bottom:1px solid #e0e0e0;color:#999;">'
+                               + (hasLinks ? '<th style="padding:2px 4px;font-weight:600;">料號</th>' : '')
                                + '<th style="padding:2px 4px;font-weight:600;">儲位</th>'
                                + '<th style="padding:2px 4px;font-weight:600;">種類</th>'
                                + '<th style="padding:2px 4px;font-weight:600;text-align:right;">數量</th>'
@@ -8227,6 +8534,7 @@ $stats = [
                             ? '<span style="background:' + catBg + ';color:#fff;border-radius:3px;padding:0 4px;">' + escapeHtml(r.category_name) + '</span>'
                             : '<span style="color:#aaa;">-</span>';
                         tableHtml += '<tr style="border-bottom:1px solid #f5f5f5;">'
+                                   + (hasLinks ? '<td style="padding:2px 4px;font-family:Consolas,monospace;font-weight:600;color:#555;word-break:break-all;">' + escapeHtml(r.part_no || '') + '</td>' : '')
                                    + '<td style="padding:2px 4px;">' + escapeHtml(r.storage_location || '-') + '</td>'
                                    + '<td style="padding:2px 4px;">' + catHtml + comboTag + '</td>'
                                    + '<td style="padding:2px 4px;text-align:right;font-weight:700;color:' + qtyColor + ';">' + qty.toFixed(0) + '</td>'
@@ -8432,6 +8740,7 @@ $stats = [
             var partDrawingNo = $('#selected_part_drawing_no').val() || '';
             if (partPk && partPk !== '' && partPk !== '0') {
                 $('#part-id-badge').text('ID: ' + partPk).show();
+                otLoadPartLinks(partPk);   // 料號綁定的舊料號／其他料號（2026-11-25）
                 $('#part-id-missing').hide();
                 $('#btn-quick-add-part').hide();
                 if (partDrawingNo) {
@@ -8441,8 +8750,9 @@ $stats = [
                 }
                 var _partChanged = (partTxt !== _lastLoadedPart);
                 loadQuotesAndHistory(partTxt);
-                if (_partChanged) loadPartStock(partTxt);   // 料號沒變就不重載（避免點欄位時庫存面板一直重畫跳動）
+                if (_partChanged) loadPartStock(partTxt, partPk);   // 料號沒變就不重載（避免點欄位時庫存面板一直重畫跳動）
             } else if (partTxt !== '') {
+                otLoadPartLinks('');
                 $('#part-id-badge').hide();
                 $('#part-id-missing').show();
                 $('#btn-quick-add-part').show();
@@ -8451,6 +8761,7 @@ $stats = [
                 loadQuotesAndHistory(partTxt);
                 if (_partChanged) loadPartStock(partTxt);   // 料號沒變就不重載（避免點欄位時庫存面板一直重畫跳動）
             } else {
+                otLoadPartLinks('');
                 $('#part-id-badge').hide();
                 $('#part-id-missing').hide();
                 $('#btn-quick-add-part').hide();
@@ -9645,6 +9956,8 @@ $stats = [
             $form.find('input[type="text"], input[type="number"], input[type="date"], textarea, select').prop('readonly', isLocked).prop('disabled', isLocked);
             $('#unit_price_input').prop('readonly', isLocked);
             $('#btn-save, #btn-save-copy').prop('disabled', isLocked);
+            // 鎖定的訂單（已結案／暫停取消）仍可修正稽核製程標籤：只送標籤，不動其他欄位
+            $('#btn-save-astag').toggle(isLocked && !!$('#hidden_Order_id').val());
             if (window.canDelete) { $('#btn-delete').prop('disabled', isLocked); }
             if (window.canUpdate || window.canCreate) {
                 $('#btn-toggle-paused').show();
@@ -9668,6 +9981,29 @@ $stats = [
             } else {
                 $('#btn-toggle-closed').hide();
             }
+        }
+
+        function saveAsTagOnly() {
+            var orderId = $('#hidden_Order_id').val();
+            if (!orderId) return;
+            var $b = $('#btn-save-astag').prop('disabled', true);
+            $.post(astagApiBase(), {
+                action: 'order_set', order_id: orderId,
+                as_tag_id: $('#hidden_as_tag_id').val() || 0,
+                as_tag_scope: $('#hidden_as_tag_scope').val() || ''
+            }, function (res) {
+                $b.prop('disabled', false);
+                if (res && res.success) {
+                    showToast('標籤已儲存');
+                    fetchTableData(currentPage);
+                } else {
+                    alert((res && res.message) || '儲存標籤失敗');
+                }
+            }, 'json').fail(function (xhr) {
+                $b.prop('disabled', false);
+                var m = ''; try { m = JSON.parse(xhr.responseText).message; } catch (e) {}
+                alert(m || '儲存標籤失敗（HTTP ' + xhr.status + '）');
+            });
         }
 
         function toggleOrderStatus(type) {
@@ -9716,7 +10052,7 @@ $stats = [
                 $('.stat-card').not('.stat-card-half').removeClass('active');
                 $('#stat-card-all').addClass('active');
                 // 恢復主卡片可點擊
-                $('.stat-card.card-processing, .stat-card.card-communication, .stat-card.card-done, .stat-card.card-proc-wait, .stat-card.card-design-pending').css({'opacity':'','pointer-events':'','cursor':''});
+                $('.stat-card.card-processing, .stat-card.card-communication, .stat-card.card-done, .stat-card.card-proc-wait, .stat-card.card-design-pending, .stat-card.card-no-bom').css({'opacity':'','pointer-events':'','cursor':''});
             } else {
                 // 啟用半高篩選：清除主卡片 status 篩選（避免衝突），保留 unbound
                 currentStatusCardFilter = statusKey;
@@ -12606,6 +12942,15 @@ $stats = [
             });
         }
 
+        function qrtDraw(orderId) {
+            if (!confirm('確定已重新出圖（補發圖）？按下後會取消這張訂單的置頂，並在「報廢重製追蹤」記錄已出圖日期。')) return;
+            $.post("../../src/store/QabRemakeTrack_API.php", { action: 'draw', order_id: orderId, csrf: (window.OT_CSRF || '') }, function(res) {
+                var d = (typeof res === 'object') ? res : JSON.parse(res);
+                if (d.success) { if (typeof showToast === 'function') showToast('已記錄補發圖'); location.reload(); }
+                else alert(d.message || '操作失敗');
+            }, 'json').fail(function(x){ alert((x.responseJSON && x.responseJSON.message) || '連線失敗'); });
+        }
+
         function updatePmGet(orderId) {
             var cell = $(`tr[data-orderid='${orderId}'] td[name='pmGetCell']`);
             var oldCellHtml = cell.html();
@@ -12819,11 +13164,161 @@ $stats = [
         }
 
         // --- New Order Modal Functions ---
+        // ───── 是否檢附報告（2026-11-26）─────
+        // 必選：「否」，或管理員設定的報告項目（名稱＋對應製程大類）。選「否」就隱藏其他項目。
+        // 新增一律必選；編輯舊訂單（從未選過）不強迫補選。後端 order_report_lib.php 同規則再驗。
+        var RPT = { opts: [], none: false, ids: [], saved: false, loaded: false };
+        var RPT_API = '../../src/store/OrderReport_API.php';
+        function rptLoad(orderId) {
+            RPT.none = false; RPT.ids = []; RPT.saved = false;
+            rptRender();
+            $.post(RPT_API, { action: 'options', order_id: orderId || 0 }, function (res) {
+                if (!res || !res.success) return;
+                RPT.opts = res.options || [];
+                var s = res.selected || {};
+                RPT.none = !!s.none; RPT.ids = (s.ids || []).map(Number); RPT.saved = !!s.saved;
+                RPT.loaded = true;
+                rptRender();
+            }, 'json');
+            $('#rpt-cfg-btn').toggle(!!(window.RPT_PERM && (RPT_PERM.add || RPT_PERM.edit || RPT_PERM.del)));
+        }
+        function rptRender() {
+            $('#rpt-none').prop('checked', RPT.none);
+            $('#rpt-none-chip').toggleClass('on', RPT.none);
+            var h = '';
+            if (!RPT.none) {
+                RPT.opts.forEach(function (o) {
+                    var on = RPT.ids.indexOf(o.opt_id) >= 0;
+                    h += '<label class="rpt-chip' + (on ? ' on' : '') + '" title="' + (o.process_type_id ? '對應製程大類 ' + o.process_type_id + (o.ptype_name ? '（' + $('<i>').text(o.ptype_name).html() + '）' : '') : '未綁定製程大類') + '">'
+                      + '<input type="checkbox" class="rpt-opt" value="' + o.opt_id + '"' + (on ? ' checked' : '') + '> ' + $('<i>').text(o.opt_name).html()
+                      + '</label>';
+                });
+                if (!RPT.opts.length) h = '<span style="color:#8a5a2b;font-size:12px;">（尚未設定報告項目，管理員可按右側齒輪新增）</span>';
+            }
+            $('#rpt-opts').html(h);
+            $('#rpt-warn').hide();
+        }
+        function rptRequired() { return !$('#hidden_Order_id').val() || RPT.saved; }
+        function rptValidate() {
+            if (!RPT.loaded) return true;   // 設定讀取失敗時不擋存檔（後端仍會驗）
+            if (!rptRequired() || RPT.none || RPT.ids.length) return true;
+            $('#rpt-warn').show();
+            showOrderAlert('請選擇「是否檢附報告」：勾選「否」，或勾選需檢附的報告項目。');
+            return false;
+        }
+        function rptAppend(fd) {
+            if (!RPT.loaded) return;
+            fd.append('rpt_form', '1');
+            fd.append('rpt_none', RPT.none ? '1' : '0');
+            fd.append('rpt_opts', JSON.stringify(RPT.none ? [] : RPT.ids));
+        }
+        $(document).on('change', '#rpt-none', function () {
+            RPT.none = this.checked;
+            if (RPT.none) RPT.ids = [];
+            rptRender();
+        });
+        $(document).on('change', '.rpt-opt', function () {
+            var id = parseInt(this.value, 10), i = RPT.ids.indexOf(id);
+            if (this.checked && i < 0) RPT.ids.push(id);
+            if (!this.checked && i >= 0) RPT.ids.splice(i, 1);
+            if (RPT.ids.length) RPT.none = false;
+            rptRender();
+        });
+        // 管理員設定
+        var RPTCFG = { rows: [], types: [], perm: {}, used: [], suffixes: [] };
+        function rptCfgOpen() {
+            $.post(RPT_API, { action: 'defs' }, function (res) {
+                if (!res || !res.success) { alert((res && res.message) || '讀取失敗'); return; }
+                RPTCFG.rows = res.options || []; RPTCFG.types = res.types || [];
+                RPTCFG.perm = res.perm || {}; RPTCFG.used = res.used || []; RPTCFG.suffixes = res.suffixes || [];
+                rptCfgRender(); $('#rptCfgMsg').text('');
+                $('#rptCfgModal').modal('show');
+            }, 'json').fail(function () { alert('讀取失敗'); });
+        }
+        function rptCfgRender() {
+            var h = '';
+            var P = RPTCFG.perm || {};
+            $('#rptCfgAddBtn').toggle(!!P.add);
+            RPTCFG.rows.forEach(function (r, i) {
+                var isNew = !(r.opt_id > 0), lock = (!isNew && !P.edit) ? ' disabled' : '';
+                var used = !isNew && (RPTCFG.used || []).indexOf(r.opt_id) >= 0;
+                var delCell = (isNew || (P.del && !used))
+                    ? '<button type="button" class="btn btn-xs btn-link" style="color:#DD5138;" onclick="rptCfgDel(' + i + ')">✕</button>'
+                    : (used ? '<span style="color:#aaa;font-size:11px;" title="已被訂單使用，不能刪除（可取消啟用）">使用中</span>' : '');
+                var sel = '<select class="form-control input-sm rpt-cfg-pt"' + lock + '><option value="">（不綁定）</option>'
+                    + RPTCFG.types.map(function (t) {
+                        return '<option value="' + t.id + '"' + (String(t.id) === String(r.process_type_id) ? ' selected' : '') + '>' + t.id + '　' + $('<i>').text(t.name).html() + '</option>';
+                    }).join('') + '</select>';
+                var curSfx = (r.tag_suffixes || []).slice();
+                var sfx = '<div class="rpt-cfg-sfx" data-val="' + $('<i>').text(JSON.stringify(curSfx)).html().replace(/"/g, '&quot;') + '">'
+                    + '<button type="button" class="btn btn-default btn-sm rpt-sfx-btn"' + lock + ' style="width:100%;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + rptSfxLabel(curSfx) + '</button></div>';
+                h += '<tr data-id="' + (r.opt_id || 0) + '"><td><input type="text" class="form-control input-sm rpt-cfg-name" maxlength="30"' + lock + ' value="' + $('<i>').text(r.opt_name || '').html().replace(/"/g, '&quot;') + '" placeholder="例：熱處理報告"></td>'
+                    + '<td>' + sel + '</td>'
+                    + '<td>' + sfx + '</td>'
+                    + '<td style="text-align:center;"><input type="checkbox" class="rpt-cfg-act"' + lock + (r.is_active === 0 ? '' : ' checked') + '></td>'
+                    + '<td>' + delCell + '</td></tr>';
+            });
+            if (!h) h = '<tr><td colspan="5" style="color:#999;">尚未設定，請按「新增項目」</td></tr>';
+            $('#rptCfgBody').html(h);
+        }
+        // 對應後綴（可多選）：按鈕顯示已選，點開勾選面板；任一後綴有檔案即視為已附
+        function rptSfxGet($d) { try { return JSON.parse($d.attr('data-val') || '[]') || []; } catch (e) { return []; } }
+        function rptSfxLabel(arr) { return arr.length ? $('<i>').text(arr.join('、')).html() : '<span style="color:#999;">（不綁定）</span>'; }
+        function rptSfxClose() { $('#rptSfxPanel').remove(); $(document).off('mousedown.rptsfx'); }
+        $(document).on('click', '.rpt-sfx-btn', function () {
+            var $btn = $(this), $d = $btn.closest('.rpt-cfg-sfx'), cur = rptSfxGet($d);
+            rptSfxClose();
+            var all = (RPTCFG.suffixes || []).slice();
+            cur.forEach(function (c) { if (!all.some(function (x) { return x.suffix === c; })) all.push({ suffix: c, label: '（已不在標籤設定）' }); });
+            var h = '<div id="rptSfxPanel" style="position:fixed;z-index:1090;background:#fff;border:1px solid #ccb89c;border-radius:4px;box-shadow:0 4px 14px rgba(0,0,0,.25);padding:6px 8px;max-height:260px;overflow:auto;min-width:200px;font-size:12px;">'
+                + all.map(function (x) {
+                    return '<label style="display:block;margin:0;padding:2px 0;font-weight:400;cursor:pointer;"><input type="checkbox" value="' + $('<i>').text(x.suffix).html() + '"' + (cur.indexOf(x.suffix) >= 0 ? ' checked' : '') + '> '
+                        + $('<i>').text(x.suffix + '　' + x.label).html() + '</label>';
+                }).join('') + '</div>';
+            var $p = $(h).appendTo('body'), off = $btn.offset();
+            var top = off.top - $(window).scrollTop() + $btn.outerHeight() + 2, left = off.left - $(window).scrollLeft();
+            if (top + $p.outerHeight() > $(window).height() - 8) top = Math.max(8, off.top - $(window).scrollTop() - $p.outerHeight() - 2);
+            $p.css({ top: top, left: left });
+            $p.on('change', 'input', function () {
+                var v = $p.find('input:checked').map(function () { return this.value; }).get();
+                $d.attr('data-val', JSON.stringify(v)); $btn.html(rptSfxLabel(v));
+            });
+            setTimeout(function () { $(document).on('mousedown.rptsfx', function (e) { if (!$(e.target).closest('#rptSfxPanel, .rpt-sfx-btn').length) rptSfxClose(); }); }, 0);
+        });
+        $('#rptCfgModal').on('hide.bs.modal', rptSfxClose);
+        function rptCfgCollect() {
+            var rows = [];
+            $('#rptCfgBody tr[data-id]').each(function () {
+                var $r = $(this);
+                rows.push({ opt_id: parseInt($r.data('id'), 10) || 0, opt_name: $r.find('.rpt-cfg-name').val().trim(),
+                            process_type_id: parseInt($r.find('.rpt-cfg-pt').val(), 10) || 0, tag_suffixes: rptSfxGet($r.find('.rpt-cfg-sfx')),
+                            is_active: $r.find('.rpt-cfg-act').prop('checked') ? 1 : 0 });
+            });
+            return rows;
+        }
+        function rptCfgAdd() { RPTCFG.rows = rptCfgCollect(); RPTCFG.rows.push({ opt_id: 0, opt_name: '', process_type_id: null, is_active: 1 }); rptCfgRender(); }
+        function rptCfgDel(i) { RPTCFG.rows = rptCfgCollect(); RPTCFG.rows.splice(i, 1); rptCfgRender(); }
+        function rptCfgSave() {
+            $.post(RPT_API, { action: 'save_defs', rows: JSON.stringify(rptCfgCollect()) }, function (res) {
+                if (!res || !res.success) { $('#rptCfgMsg').text((res && res.message) || '儲存失敗'); return; }
+                $('#rptCfgModal').modal('hide');
+                showToast('報告項目設定已儲存');
+                var oid = $('#hidden_Order_id').val();
+                var keepNone = RPT.none, keepIds = RPT.ids.slice();
+                $.post(RPT_API, { action: 'options', order_id: oid || 0 }, function (r2) {
+                    if (r2 && r2.success) { RPT.opts = r2.options || []; RPT.none = keepNone; RPT.ids = keepIds.filter(function (id) { return RPT.opts.some(function (o) { return o.opt_id === id; }); }); rptRender(); }
+                }, 'json');
+            }, 'json').fail(function () { $('#rptCfgMsg').text('儲存失敗'); });
+        }
+        // 疊在訂單跳窗上的第二層跳窗關閉後，底層跳窗要保持可捲動（Bootstrap3 會把 body 的 modal-open 拿掉）
+        $('#rptCfgModal').on('hidden.bs.modal', function () { if ($('#newOrderModal').hasClass('in')) $('body').addClass('modal-open'); });
+
         function openNewOrderModal() {
             $('#newOrderForm')[0].reset();
             $('#btn-save-bom-tag').hide();   // 新增模式沒有既有訂單可單獨存標示
             $('#op-cust-diff-hint').hide().empty();
             window._cuOrig = null; otResetClientUnlock();   // 新增模式客戶本來就可自由輸入，不帶著上一張訂單的解鎖狀態
+            rptLoad('');   // 是否檢附報告：新增模式一律重新選
             astagOnOrderLoaded('', 0, '');   // 稽核製程標籤：新增模式尚未選客戶（廠內治具要等選到本公司才出現）
             ocrOnCustomerLoaded('');   // 客戶提醒：新增模式尚未選定任何客戶
             ocrOnPartLoaded('');       // 料號提示：新增模式尚未綁定料號
@@ -12854,6 +13349,7 @@ $stats = [
 
             // 重置 badge
             $('#customer-id-badge,#customer-id-missing,#part-id-badge,#part-id-missing,#part-drawing-no-badge,#btn-quick-add-customer,#btn-quick-add-part').hide();
+            otLoadPartLinks('');
 
             $('#btn-save-copy').text('新增並複製');
             $('#btn-save').text('確認新增');
@@ -12882,6 +13378,7 @@ $stats = [
             setUrgentFlag(false);
             setNeedDesignDrawFlag(false);
             setSampleDrawFlag(false);
+            _partStockQty = 0; setFromStock(false);
 
             // 附件：新增模式尚無 Order_id，先產生暫存批次碼，存檔後由後端歸屬到新訂單
             $('#order_attach_batch_key').val(orderAttachNewBatchKey());
@@ -14114,6 +14611,7 @@ $stats = [
                 form.find('input[type="text"], input[type="number"], input[type="date"], textarea, select').val('');
 
                 $('#hidden_Order_id').val(data.Order_id || '');
+                rptLoad(data.Order_id || '');   // 是否檢附報告：帶入這張訂單已存的選擇
                 $('#selected_customer_pk').val(data.Client_name_ID || '');
                 $('#selected_part_pk').val(data.d_id_ID || '');
                 // 記下開啟當下的客戶／料號，供「客戶是不是被換掉了」的即時判定用（2026-09-03）
@@ -14156,6 +14654,7 @@ $stats = [
                 setUrgentFlag(parseInt(data.is_urgent || 0) === 1);
                 setNeedDesignDrawFlag(parseInt(data.need_design_draw || 0) === 1);
                 setSampleDrawFlag(parseInt(data.need_sample_draw || 0) === 1);
+                setFromStock(parseInt(data.from_stock || 0) === 1);
 
                 $('#btn-save-copy').text('更新並複製');
                 $('#btn-save').text('確認更新');
@@ -14303,7 +14802,8 @@ $stats = [
                 // 客戶訂單 PDF 內含多個料號的原圖：預覽縮圖、逐頁指定屬於哪個料號（只有已存檔、同訂單編號有多料號的 PDF 才給）
                 oaOriginPagesHtml(f) + oaTagPagesHtml(f, cats) +
                 // 編輯既有訂單時，剛上傳還沒存檔的暫存附件（status=temp）也可立即做頁面對應（訂單編號已知；後端 oaTempOo 會再驗證）
-                (((f.status === 'active' || (f.status === 'temp' && !availableParts && (parseInt($('#hidden_Order_id').val()) || 0) > 0)) && /\.pdf$/i.test(f.filename || f.original_name || '') && showPart)
+                // 新增訂單（尚未存檔）時同樣可以設定：對應先記在暫存鍵，訂單存檔時才轉正；沒存檔就關閉＝連同附件刪除（見 otDiscardUnsavedMaps）
+                (((f.status === 'active' || (f.status === 'temp' && !availableParts)) && /\.pdf$/i.test(f.filename || f.original_name || '') && showPart)
                     ? '<span class="oa-page-btn" style="cursor:pointer;color:#8a5a2b;font-size:10px;' + (oaHasAnyCat(cats, checkedIds) ? '' : 'display:none;') + '" title="預覽這份 PDF，依已勾選的標籤（原圖、規格書…），指定每一頁屬於哪個料號"><i class="fa fa-th"></i> 頁面對應</span>' : '') +
                 delHtml +
                 '</div>' +
@@ -14433,9 +14933,12 @@ $stats = [
             cats.sort(function(a, b) { return (b.orig ? 1 : 0) - (a.orig ? 1 : 0); }); // 原圖排最前
             // 點開即刷新：料號與既有對照一律跟後端要最新的（原圖走舊 action，其他標籤走 tag_page_map_get）
             var opmOid = parseInt($('#hidden_Order_id').val()) || 0;
-            $.post(ORDER_ATTACH_API, { action: 'page_map_get', attachment_id: attId, order_id: opmOid }, function(res) {
+            // 新增訂單（還沒存檔）：把表單上目前的訂單編號、料號一起帶給後端，當作可選料號
+            var opmNew = opmOid ? {} : opmNewCtx();
+            $.post(ORDER_ATTACH_API, $.extend({ action: 'page_map_get', attachment_id: attId, order_id: opmOid }, opmNew), function(res) {
                 if (!res.success) { showToast(res.message || '讀取失敗', 'info'); return; }
-                $.post(ORDER_ATTACH_API, { action: 'tag_page_map_get', attachment_id: attId, order_id: opmOid }, function(r2) {
+                if (!opmOid && !(res.all_parts || []).length) { showToast('請先在表單填入料號（或訂單編號）後再設定頁面對應', 'info'); return; }
+                $.post(ORDER_ATTACH_API, $.extend({ action: 'tag_page_map_get', attachment_id: attId, order_id: opmOid }, opmNew), function(r2) {
                     var tmaps = (r2 && r2.success && r2.maps) ? r2.maps : {};
                     opm = { attId: attId, parts: res.all_parts || [], sets: {}, all: {}, cats: cats, cat: cats[0].id, active: (res.all_parts || [])[0] || '', numPages: 0, token: Date.now(), doc: null, focus: 0, bigTok: 0 };
                     cats.forEach(function(c) {
@@ -14560,6 +15063,22 @@ $stats = [
             if (s[opm.focus]) delete s[opm.focus]; else s[opm.focus] = true;
             opmRefreshBadges();
         }
+        // 新增訂單（尚未存檔）時給後端的情境：表單上目前的訂單編號與料號（頁面對應可選的料號就取自這兩個）
+        function opmNewCtx() {
+            return { new_oo: ($('input[name="OrderNo"]').val() || '').trim().toUpperCase(), cur_part: ($('#part_id_input').val() || '').trim() };
+        }
+        // 新增訂單沒存檔就關閉視窗：把「已設定頁面對應」的暫存附件連同檔案一併刪除，避免附件孤兒。
+        // 儲存中（按鈕被鎖）不處理；存檔成功時附件已轉正，後端查不到暫存附件，不會有任何動作。
+        function otDiscardUnsavedMaps() {
+            if ($('#btn-save').prop('disabled')) return;
+            var bk = $('#order_attach_batch_key').val() || '';
+            if (!bk) return;
+            var fd = new FormData(); fd.append('action', 'discard_batch'); fd.append('batch_key', bk);
+            try { if (navigator.sendBeacon) { navigator.sendBeacon(ORDER_ATTACH_API, fd); return; } } catch (e) {}
+            $.ajax({ url: ORDER_ATTACH_API, type: 'POST', data: fd, processData: false, contentType: false });
+        }
+        $('#newOrderModal').on('hidden.bs.modal', function() { otDiscardUnsavedMaps(); });
+        $(window).on('pagehide', function() { if ($('#newOrderModal').hasClass('in')) otDiscardUnsavedMaps(); });
         function opmSave() {
             // 每個標籤各自整份送出：原圖走舊 action（行為不變），其他標籤走 tag_page_map_save
             var origMap = null, tagMaps = {}, hasTag = false;
@@ -14576,13 +15095,15 @@ $stats = [
             }
             function saveTags(msg) {
                 if (!hasTag) { done(msg); return; }
-                $.post(ORDER_ATTACH_API, { action: 'tag_page_map_save', attachment_id: opm.attId, order_id: (parseInt($('#hidden_Order_id').val()) || 0), maps: JSON.stringify(tagMaps) }, function(r) {
+                var oid0 = parseInt($('#hidden_Order_id').val()) || 0;
+                $.post(ORDER_ATTACH_API, $.extend({ action: 'tag_page_map_save', attachment_id: opm.attId, order_id: oid0, maps: JSON.stringify(tagMaps) }, oid0 ? {} : opmNewCtx()), function(r) {
                     if (!r.success) { $('#opm-err').text(r.message || '儲存失敗').show(); return; }
                     done(r.message);
                 }, 'json').fail(function() { $('#opm-err').text('儲存失敗').show(); });
             }
             if (origMap === null) { saveTags(); return; }
-            $.post(ORDER_ATTACH_API, { action: 'page_map_save', attachment_id: opm.attId, order_id: (parseInt($('#hidden_Order_id').val()) || 0), map: JSON.stringify(origMap) }, function(r) {
+            var oid1 = parseInt($('#hidden_Order_id').val()) || 0;
+            $.post(ORDER_ATTACH_API, $.extend({ action: 'page_map_save', attachment_id: opm.attId, order_id: oid1, map: JSON.stringify(origMap) }, oid1 ? {} : opmNewCtx()), function(r) {
                 if (!r.success) { $('#opm-err').text(r.message || '儲存失敗').show(); return; }
                 saveTags(r.message);
             }, 'json').fail(function() { $('#opm-err').text('儲存失敗').show(); });
@@ -14983,6 +15504,7 @@ $stats = [
                 setUrgentFlag(false);
                 setNeedDesignDrawFlag(false);
                 setSampleDrawFlag(false);
+                setFromStock(false);   // 出庫存也不繼承
                 $('#btn-toggle-paused').hide();
                 $('#btn-toggle-closed').hide();
                 $('#newOrderForm').find('input, textarea, select').prop('readonly', false).prop('disabled', false);
@@ -15096,9 +15618,11 @@ $stats = [
             // 後端 _NewOrder_Track.php 用同一套規則再擋一次（鐵律8）
             if (!astagValidateBeforeSave()) return;
             if (!millPinValidate()) return;   // 銑3孔+打PIN：對手件料號必填
+            if (!rptValidate()) return;       // 是否檢附報告：必選「否」或至少一個報告項目
 
             var formData = new FormData(document.getElementById('newOrderForm'));
             var orderId = $('#hidden_Order_id').val();
+            rptAppend(formData);
             
             // Debug: 確認單價有帶入
             console.log('[submitNewOrder] unit_price:', formData.get('unit_price'), '| quote_no:', formData.get('quote_no'), '| orderId:', orderId);

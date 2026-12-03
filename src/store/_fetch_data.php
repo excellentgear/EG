@@ -125,6 +125,7 @@ $baseSql = "
     ) unshipped_orders ON unshipped_orders.d_id = b.d_id
     WHERE b.d_id <> ''
       AND b.processing_state IS NULL
+" . (isset($_GET['bom_only']) && preg_match('/^[A-Za-z0-9\-]{3,40}$/', (string)$_GET['bom_only']) ? " AND b.bom = '" . $_GET['bom_only'] . "' " : "") . "
 ";
 
 try { // ✅ 建議：使用 try-catch 捕捉所有資料庫操作的錯誤
@@ -452,6 +453,8 @@ if (is_array($OreadyReply_list_base)) {
         $all_boms_for_pm = array_values(array_filter(array_unique(array_column($OreadyReply_list_base, 'bom'))));
         require_once __DIR__ . '/../common/pm_face_report_lib.php';
         $pm_face_map = pm_face_report_map($db, $all_boms_for_pm);
+        require_once __DIR__ . '/../common/bom_outsource_lib.php';
+        $report_proc_map = eg_bom_report_proc_list($db, $all_boms_for_pm);
 
         if (!empty($all_boms_for_pm)) {
             $ph_pm = implode(',', array_fill(0, count($all_boms_for_pm), '?'));
@@ -705,6 +708,7 @@ if (is_array($OreadyReply_list_base)) {
             $item['latest_report_faces']         = $pm_face_map[$item['bom']]['faces'] ?? '';
             $item['latest_report_machines']      = $pm_face_map[$item['bom']]['machines'] ?? '';
             $item['latest_report_finished'] = !empty($pm_face_map[$item['bom']]['finished']);
+            $item['report_procs'] = $report_proc_map[$item['bom']] ?? [];
             $item['latest_report_activity_time'] = $l_rpt['report_activity_time'] ?? null;
             // NG 明細：優先用最新報工的 NG（跨製程），無則用目前製程累計 NG
             $item['latest_ng_info_str'] = ($l_rpt && !empty($l_rpt['ng_info']))
@@ -825,7 +829,7 @@ if (!empty($current_page_boms)) {
         if ($_fk) {
             try {
                 // 實際發單批次可能全掛在其中一筆 bom_ing 底下，所以以「群組＋廠商」加總，再分給同廠商的那一筆
-                foreach ($db->query("SELECT bom_ing_fid, maker_id_no, SUM(send_qty) s FROM bom_ing_outsource_batch WHERE bom_ing_fid IN (" . implode(',', array_keys($_fk)) . ") GROUP BY bom_ing_fid, maker_id_no")->fetchAll(PDO::FETCH_ASSOC) as $_s) {
+                foreach ($db->query("SELECT bom_ing_fid, maker_id_no, SUM(send_qty) s FROM bom_ing_outsource_batch WHERE bom_ing_fid IN (" . implode(',', array_keys($_fk)) . ") AND rework_order_id IS NULL GROUP BY bom_ing_fid, maker_id_no")->fetchAll(PDO::FETCH_ASSOC) as $_s) {
                     $_kk = $_fk[(int)$_s['bom_ing_fid']] . '|' . $_s['maker_id_no'];
                     $_mergedSendQty[$_kk] = ($_mergedSendQty[$_kk] ?? 0) + ($_s['s'] + 0);
                 }
@@ -903,13 +907,13 @@ if (!empty($current_page_boms)) {
         // 欄位需與頁面初載查詢一致（含日期/廠商/數量/備註），否則 AJAX 更新後「加工單價歷史」彈窗的本 BOM 列只剩單價
         $stmt_tp = $db->prepare("
             SELECT tl.bom, tl.bom_sn, tl.maker_from, tl.sqty, tl.transfer_date,
-                   tl.price, tl.modified_unit_price, tl.note,
+                   tl.price, tl.modified_unit_price, tl.process_amount, tl.note,
                    ml.maker_id AS maker_name
             FROM bom_ing_transfer_log tl
             INNER JOIN (
                 SELECT bom, bom_sn, MAX(transfer_id) AS max_id
                 FROM bom_ing_transfer_log
-                WHERE (price > 0 OR modified_unit_price > 0) AND bom IN ($ph_tp)
+                WHERE (price > 0 OR modified_unit_price > 0) AND (process_amount IS NULL OR process_amount >= 0) AND bom IN ($ph_tp)
                 GROUP BY bom, bom_sn
             ) latest ON tl.bom = latest.bom AND tl.bom_sn = latest.bom_sn AND tl.transfer_id = latest.max_id
             LEFT JOIN maker_list ml ON ml.maker_id_no = tl.maker_from
@@ -1009,6 +1013,8 @@ try {
     foreach ($ing_active_map as $_ob_procs) foreach ($_ob_procs as $_ob_p) { if (!empty($_ob_p['bom_ing_fid'])) $_ob_fids[] = (int)$_ob_p['bom_ing_fid']; }
     $ob_batch_map = eg_bom_outsource_batch_map($db, $_ob_fids);
 } catch (Throwable $e) { error_log('ob_batch_map error: ' . $e->getMessage()); $ob_batch_map = []; }
+$inhouse_report_map = [];
+try { $inhouse_report_map = eg_bom_inhouse_report_map($db, $_ob_fids ?? []); } catch (Throwable $e) { $inhouse_report_map = []; }
 
 // 類似料號（2026-10-16）：本批製令料號中有 A/B 級類似料號者；失敗就當沒有，不影響其他欄位
 $sim_map = [];
@@ -1050,6 +1056,7 @@ echo json_encode([
     'transfer_price_map' => $transfer_price_map,
     'ing_active_map' => $ing_active_map ?: (object)[],
     'ob_batch_map' => $ob_batch_map ?: (object)[],
+    'inhouse_report_map' => $inhouse_report_map ?: (object)[],
     'maker_info_map' => $maker_info_map ?: (object)[],
 ]);
 

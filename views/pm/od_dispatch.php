@@ -83,6 +83,7 @@ $roleLabel = $perms['isAdmin'] ? '管理者' : ($perms['canAdmin'] ? '批次發�
         .qtybox input { width:90px; text-align:right; border:1px solid #D8BE93; border-radius:4px; padding:3px 6px; }
         .qtybox input.bad, .od-tbl input.bad { border:2px solid #DD5138; background:#FDE8E2; }
         .warn { color:#B8431F; font-size:12px; }
+        .rwrow { margin:4px 0 2px; padding:4px 8px; background:#FBE9E3; border-left:3px solid #DD5138; font-size:12px; color:#5b3a12; }
         .pill { display:inline-block; padding:0 7px; border-radius:9px; font-size:11px; line-height:18px; background:#F7E0BD; color:#5b3a12; }
         .pill.u { background:#F0A24B; } .pill.e { background:#DD5138; color:#fff; }
 
@@ -94,6 +95,10 @@ $roleLabel = $perms['isAdmin'] ? '管理者' : ($perms['canAdmin'] ? '批次發�
         .od-tbl input[type=date], .od-tbl input.rm { border:1px solid #D8BE93; border-radius:4px; padding:2px 5px; }
         .od-tbl input.rm { width:160px; }
         .od-tbl tr.grp td { background:#FDF3E3; font-weight:bold; color:#B8431F; }
+        .od-tbl tr.mkgrp td { background:#F0A24B; color:#3b2a10; font-size:15px; padding:7px 8px; border-top:3px solid #fff; }
+        .od-tbl tr.mkgrp td .mkname { font-size:17px; color:#3b2a10; }
+        .od-tbl tr.mkgrp.none td { background:#F7E0BD; color:#B8431F; }
+        .od-tbl tr.sub td { background:#FDF3E3; color:#6b4a1f; font-size:12px; padding:3px 8px; }
         .od-tbl tr[draggable=true] { cursor:grab; }
         .tw { overflow-x:auto; }
         .tray { display:flex; gap:8px; flex-wrap:wrap; align-items:center; padding:8px; border:1px dashed #d98a33; border-radius:6px; background:#FDF3E3; margin-bottom:8px; }
@@ -110,12 +115,12 @@ $roleLabel = $perms['isAdmin'] ? '管理者' : ($perms['canAdmin'] ? '批次發�
         .slipbox .hd { display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:6px; font-weight:bold; color:#5b3a1e; }
         .slip-prev { background:#fff; color:#222; border:1px solid #999; padding:8px 12px; font-family:"MingLiU","Noto Sans TC",monospace; font-size:12px; overflow-x:auto; }
         .slip-prev .pg { box-sizing:border-box; position:relative; background:#fff; color:#000; font-family:"MingLiU","Noto Sans TC",monospace; font-size:12px; border:1px solid #bbb; margin:0 0 8px; overflow:hidden; zoom:.8; }
-        .slip-prev .t1 { text-align:center; font-size:16px; font-weight:bold; } .slip-prev .t2 { text-align:center; font-size:14px; margin-bottom:4px; }
+        .slip-prev .t1 { text-align:center; font-size:16px; font-weight:bold; } .slip-prev .t2 { text-align:center; font-size:14px; margin-bottom:4px; text-decoration:underline; text-underline-offset:3px; }
         .slip-prev .cp { font-size:11px; border:1px solid #000; padding:0 4px; }
         .slip-prev table { border-collapse:collapse; width:100%; } .slip-prev table.shd td { vertical-align:top; border:0; padding:0 2px; }
         .slip-prev .vname { font-size:15px; font-weight:bold; } .slip-prev td.mt { text-align:right; width:45%; }
-        .slip-prev table.ln { margin-top:4px; } .slip-prev table.ln th, .slip-prev table.ln td { border:1px solid #000; padding:1px 4px; font-size:12px; background:#fff; color:#000; white-space:nowrap; }
-        .slip-prev .ft { margin-top:6px; } .slip-prev .ft2 { font-size:11px; margin-top:4px; white-space:pre-line; }
+        .slip-prev table.ln { margin-top:4px; } .slip-prev table.ln th, .slip-prev table.ln td { border:0; border-top:1px solid #000; border-bottom:1px solid #000; padding:1px 4px; font-size:12px; background:#fff; color:#000; }
+        .slip-prev .ct{display:flex;justify-content:center;gap:18px;margin-bottom:2px} .slip-prev .inf{margin:3px 0} .slip-prev .inf .r1{display:flex;justify-content:space-between;gap:10px} .slip-prev .inf .r2{display:flex;gap:10px;align-items:flex-start} .slip-prev .inf .tl{flex:0 0 45%} .slip-prev .inf .ad{flex:1 1 auto;word-break:break-all} .slip-prev .fbar{display:flex;margin-top:4px}.slip-prev .fbar .fl{flex:0 0 75%;box-sizing:border-box;padding:2px 4px;white-space:pre-line}.slip-prev .fbar .fr{flex:1 1 auto;padding:2px 4px;display:flex;flex-direction:column;justify-content:space-between;min-height:1.8em} .slip-prev .ft2 { font-size:11px; margin-top:4px; white-space:pre-line; }
         .slip-prev .bt { position:absolute; left:9mm; right:9mm; bottom:4mm; display:flex; justify-content:space-between; font-size:10px; }
         .od-mask { display:none; position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:10500; align-items:center; justify-content:center; }
         .od-mask.on { display:flex; }
@@ -152,6 +157,7 @@ $roleLabel = $perms['isAdmin'] ? '管理者' : ($perms['canAdmin'] ? '批次發�
             <span class="hint">目前角色：<b><?= htmlspecialchars($roleLabel) ?></b></span>
             <span id="asdocHint" class="hint"></span>
             <?php if ($perms['canAdmin']): ?><button id="btnAsdoc" class="btn-o sm">綁定 AS 文件</button><?php endif; ?>
+            <?php if ($perms['canAdmin']): ?><a class="btn-o sm" href="../user/user_permissions.php#od-role-section" target="_blank" title="開新分頁：指派檢閱／發單人員／管理員角色"><i class="fa fa-users"></i> 角色設定</a><?php endif; ?>
         </div>
         <div class="od-tabs" id="tabs">
             <?php if ($perms['canIssue']): ?>
@@ -188,6 +194,7 @@ $roleLabel = $perms['isAdmin'] ? '管理者' : ($perms['canAdmin'] ? '批次發�
                 <span class="pc sug">本次建議</span><span class="pc sel">已選取</span>
             </div>
             <div class="hint" style="margin:4px 0 8px;">點製程方塊＝選取（再點取消，可多選，也可跨 BOM）。藍色虛線是依上一關進度建議現在該發的製程。可發量＝上一關<b>已驗合格數</b>－本製程已發量；第一關客供料（製程 138）實收數量可多於或少於 BOM，只提醒不擋。</div>
+            <div id="sugBar" class="od-filters" style="display:none;margin:0 0 8px;"></div>
             <div id="chainBox"><div class="hint">按「查詢」載入。</div></div>
             <div id="moreBox" style="margin-top:6px;"></div>
           </div>
@@ -232,7 +239,7 @@ $roleLabel = $perms['isAdmin'] ? '管理者' : ($perms['canAdmin'] ? '批次發�
             </div>
             <div class="od-filters">
               <label>料號／客戶／廠商／BOM／備註<input id="pKw" size="20"></label>
-              <label>類型<select id="pKind"><option value="">全部</option><option value="bom">製令價格</option><option value="quote">報價詢價</option></select></label>
+              <label>類型<select id="pKind"><option value="">全部</option><option value="bom">製令價格</option><option value="quote">報價詢價</option><option value="history">加工紀錄（移轉憑單）</option></select></label>
               <button class="btn-o pri" id="pSearch">查詢</button>
               <button class="btn-o" id="pNewBom">＋ 新增製令價格</button><button class="btn-o" id="pNewQuote">＋ 新增報價詢價</button>
             </div>
@@ -280,7 +287,7 @@ $roleLabel = $perms['isAdmin'] ? '管理者' : ($perms['canAdmin'] ? '批次發�
 <ul><li>已全數發單回廠的製程預設發單量 0；只有後段報廢補料或訂單追加（須先改 BOM 數量）才需重發。</li>
 <li>發單量少於 BOM 總量時，該站回廠結清後請到 BOM 總覽按「發單完成（其餘不再發）」，與原本分批發單相同。</li>
 <li>備註欄預設帶入 BOM 製程列的備註（ps），可逐列修改，會印在單上。</li></ul>
-<h4>權限</h4><p>角色：批次發單檢閱／發單人員／管理員（在使用者權限設定頁指派），管理者固定全權。</p>
+<h4>權限（三種角色的差別）</h4><ul><li><b>批次發單檢閱</b>：只能看「⑤ 發單與列印紀錄」，不能發單。</li><li><b>發單人員</b>：檢閱＋① 挑製程、② 指派廠商、③ 分張列印與重印、⑥ 加工價格表（新增／作廢價格）。</li><li><b>管理員</b>：發單人員＋④ 列印格式設定（欄位順序、每頁列數、表尾、紙張）與「綁定 AS 文件」，並可點頁首「角色設定」替其他人指派角色。</li></ul><p>沒有指派角色就看不到本頁；全站管理者固定全權。</p>
 </div></div></div>
 
 <!-- 價格編輯 -->
@@ -308,7 +315,7 @@ $roleLabel = $perms['isAdmin'] ? '管理者' : ($perms['canAdmin'] ? '批次發�
 <div class="od-mbd"><div id="hsBody"></div></div></div></div>
 
 <!-- 其他廠商搜尋 -->
-<div class="od-mask" id="mkMask"><div class="od-modal" style="width:720px;"><div class="od-mhd"><span>選擇廠商（只列加工廠與客戶；右側為廠商主檔設定的加工項目）</span><span class="x" data-close>&times;</span></div>
+<div class="od-mask" id="mkMask"><div class="od-modal" style="width:720px;"><div class="od-mhd"><span>選擇廠商（與 BOM 總覽移轉時相同，列出全部未停用廠商；右側為廠商主檔設定的加工項目）</span><span class="x" data-close>&times;</span></div>
 <div class="od-mbd"><input id="mkQ" class="od-inp" style="width:100%;" placeholder="輸入廠商編號或名稱…"><div id="mkList" style="margin-top:8px;"></div></div></div></div>
 
 <script src="../../resource/js/jquery.min.js"></script>
@@ -370,24 +377,62 @@ function chipHtml(c){
   else{sub=c.suggest?'未發・建議':'未發';}
   if(c.suggest)cls+=' sug';
   var qc='';
-  if(c.qc.mode==='full')qc='<small class="qcl">'+QCG+' QC檢驗</small>';
-  else if(c.qc.mode==='partial')qc='<small class="qcl qp">'+QCH+' QC檢驗 '+fmtQ(c.qc.insp)+'/'+fmtQ(c.qc.ret)+'</small>';
-  return '<span class="'+cls+'" data-fid="'+c.bom_ing_fid+'"><i>'+esc(snL(c.bom_sn))+' '+esc(c.name)+'</i><small>'+sub+'</small>'+qc+'</span>';
+  var qd=c.qc.date?' '+esc(c.qc.date):'';
+  if(c.qc.mode==='full')qc='<small class="qcl">'+QCG+' QC檢驗'+qd+'</small>';
+  else if(c.qc.mode==='partial')qc='<small class="qcl qp">'+QCH+' QC檢驗'+qd+' '+fmtQ(c.qc.insp)+'/'+fmtQ(c.qc.ret)+'</small>';
+  return '<span class="'+cls+'" data-fid="'+c.bom_ing_fid+'" data-pt="'+(+c.ptype_id||0)+'"><i>'+esc(snL(c.bom_sn))+' '+esc(c.name)+'</i><small>'+sub+'</small>'+qc+'</span>';
 }
+/* 建議發單的製程大類快篩：只列「本次建議」製程所屬的大類，點了只留有該類建議製程的 BOM（用顯示／隱藏，不重畫，已選取的不會掉） */
+var SUGT=0;
+function buildSugBar(){
+  var cnt={},nm={},total=0;
+  $.each(CHAIN,function(bi,b){var seen={},any=false;
+    $.each(b.chain,function(i,c){if(!c.suggest||c.state==='skip')return;any=true;var t=+c.ptype_id||0;nm[t]=c.ptype||'未分類';if(!seen[t]){seen[t]=1;cnt[t]=(cnt[t]||0)+1;}});
+    if(any)total++;});
+  var ids=Object.keys(cnt).sort(function(a,b){return cnt[b]-cnt[a];});
+  if(!ids.length){SUGT=0;$('#sugBar').hide().empty();return;}
+  if(SUGT&&!cnt[SUGT])SUGT=0;
+  var h='<b>建議發單的製程大類：</b><button class="btn-o sm sugF'+(SUGT?'':' pri')+'" data-t="0">全部（'+CHAIN.length+'）</button>';
+  $.each(ids,function(i,t){h+=' <button class="btn-o sm sugF'+(SUGT==t?' pri':'')+'" data-t="'+t+'">'+esc(nm[t])+'（'+cnt[t]+'）</button>';});
+  $('#sugBar').html(h).show();applySugFilter();
+}
+function applySugFilter(){
+  $('#sugBar .sugF').each(function(){$(this).toggleClass('pri',+$(this).data('t')===SUGT);});
+  $('#chainBox .pc').removeClass('sugdim');
+  $('.bomcard').each(function(){
+    var $c=$(this),ok=!SUGT||$c.find('.pc.sug[data-pt="'+SUGT+'"]').length>0;
+    $c.toggle(ok);
+  });
+}
+$(document).on('click','.sugF',function(){SUGT=+$(this).data('t')||0;applySugFilter();});
 function renderChain(){
   var h='';
   $.each(CHAIN,function(bi,b){
     var urg=b.priority_type==='U'?'<span class="pill u">U</span>':(b.priority_type==='E'?'<span class="pill e">E</span>':'');
-    h+='<div class="bomcard" data-bi="'+bi+'"><div class="bh"><b>'+esc(b.bom)+'</b> '+esc(b.part_no)+'　'+esc(b.client)+' '+urg
+    h+='<div class="bomcard" data-bi="'+bi+'"><div class="bh"><a href="#" class="lnkBom" data-bom="'+esc(b.bom)+'" title="新視窗開啟 BOM 總覽並篩選此筆"><b>'+esc(b.bom)+'</b></a> '
+      +'<a href="#" class="lnkPart" data-bom="'+esc(b.bom)+'" data-did="'+(+b.did||0)+'" title="開啟圖面（同 BOM 總覽）">'+esc(b.part_no)+'</a>　'+esc(b.client)+' '+urg
       +'<span class="hint">BOM總量 '+fmtQ(b.sqty)+(b.Delivery_date?'　交期 '+fd(b.Delivery_date):'')+'</span>'
       +'<span style="margin-left:auto;"><button class="btn-o sm" data-sug="'+bi+'">選建議製程</button></span></div><div class="chain">';
     $.each(b.chain,function(i,c){h+=chipHtml(c);});
-    h+='</div><div class="qtyslot"></div></div>';
+    h+='</div>';
+    /* 重工發單：異常單判定重工的件數才能發（數量鎖定＝重工數量－已發，不可多發或錯發）；一般發單的製程挑選與此無關 */
+    $.each(b.chain,function(i,c){if(!c.rework)return;
+      h+='<div class="rwrow"><span class="pill e">重工</span> <b>'+esc(snL(c.bom_sn)+' '+c.name)+'</b>　異常單 '+esc(c.rework.no)+'（第'+c.rework.round+'次）判定重工 '+fmtQ(c.rework.qty)
+        +(c.rework.issued>0?'、已發 '+fmtQ(c.rework.issued):'')+'，<b>尚可發 '+fmtQ(c.rework.left)+' 件</b>　<button class="btn-o sm rwAdd" data-fid="'+c.bom_ing_fid+'">加入重工發單</button></div>';});
+    h+='<div class="qtyslot"></div></div>';
   });
   $('#chainBox').html(h||'<div class="hint">沒有符合的 BOM。</div>');
+  buildSugBar();
   $('#moreBox').html(MORE?'<button class="btn-o" id="btnMore">再載入更多（已列出 '+CHAIN.length+' 張；BOM 共 '+CHAINTOTAL+' 張，依條件往後掃描）</button>':(CHAIN.length?'<span class="hint">已列出全部符合條件的 BOM（共 '+CHAIN.length+' 張）</span>':''));
   refreshSel();
 }
+$(document).on('click','.lnkBom',function(e){e.preventDefault();e.stopPropagation();
+  window.open('OreadyReply_ForPm_BaseOfTime.php?bom_only='+encodeURIComponent($(this).data('bom')),'_blank');});
+$(document).on('click','.lnkPart',function(e){e.preventDefault();e.stopPropagation();
+  var bom=String($(this).data('bom')||''),did=+$(this).data('did')||0;
+  var w=screen.availWidth,h=screen.availHeight,pw=Math.min(1400,Math.round(w*0.85)),ph=Math.min(900,Math.round(h*0.88));
+  var url=did?'part_viewer.php?d_id='+encodeURIComponent(did)+(bom?'&bom='+encodeURIComponent(bom):''):'bom_viewer.php?bom='+encodeURIComponent(bom);
+  window.open(url,did?('part_dv_'+did):('bom_viewer_'+bom),'width='+pw+',height='+ph+',left='+Math.round((w-pw)/2)+',top='+Math.round((h-ph)/2)+',resizable=yes,scrollbars=yes');});
 function search(reset){
   if(reset){OFFSET=0;CHAIN=[];SELQ={};}
   get({action:'chain',part:$('#fPart').val(),bom:$('#fBom').val(),client:$('#fClient').val(),process_type_id:$('#fType').val(),
@@ -402,6 +447,18 @@ $(document).on('click','.chain .pc',function(){
   var fid=+$(this).data('fid'),c=findChip(fid);
   if(c&&c.state==='done'&&!$(this).hasClass('sel')&&!confirm('此製程已全數發單且回廠。只有「後段關卡報廢補料」或「訂單追加（須先修改 BOM 數量）」才需要重發，確定要選取？'))return;
   $(this).toggleClass('sel');refreshSel();
+});
+$(document).on('click','.rwAdd',function(){
+  var fid=+$(this).data('fid'),c=findChip(fid),b=null;
+  $.each(CHAIN,function(bi,x){$.each(x.chain,function(i,y){if(y.bom_ing_fid===fid)b=x;});});
+  if(!c||!c.rework||!b)return;
+  if(LINES.some(function(x){return x.fid===fid&&x.rw;})){alert('這筆重工已在發單清單內。');return;}
+  LINES.push({fid:fid,rw:{id:c.rework.order_id,no:c.rework.no,round:c.rework.round,left:c.rework.left},bom:b.bom,part:b.part_no,client:b.client,name:c.name+'（重工）',pno:c.process_no,sn:c.bom_sn,ptype:c.ptype_id,ptypeName:c.ptype,
+    qty:c.rework.left,price:'',priceAuto:false,sug:null,ct:c.container||'',lim:c.rework.left,first:false,maker_no:c.maker_no||'',maker:c.maker||'',flag:false,remark:'',due:'',sel:false});
+  var add=[LINES[LINES.length-1]];
+  $.getJSON(API,{action:'due_date',from:$('#issueDate').val()||META.today,days:META.due_days},function(r){
+    $.each(LINES,function(i,l){if(!l.due)l.due=r.due;});
+    suggestPrices(add,function(){go('p2');});});
 });
 $(document).on('click','[data-sug]',function(){var bi=+$(this).data('sug');$('.bomcard[data-bi='+bi+'] .pc.sug').addClass('sel');refreshSel();});
 function findChip(fid){var r=null;$.each(CHAIN,function(bi,b){$.each(b.chain,function(i,c){if(c.bom_ing_fid===fid)r={b:b,c:c,bi:bi};});});return r?r.c:null;}
@@ -453,7 +510,7 @@ $('#btnToList').on('click',function(){
     var b=CHAIN[bi],L=bomLimit(sel),inp=$(this).find('.qtyin'),v=num(inp.val());
     if(!checkQty(inp,L)){bad=bad||('「'+b.bom+'」發單量不合法，請修正紅框');return;}
     $.each(sel,function(i,c){
-      if(LINES.some(function(x){return x.fid===c.bom_ing_fid;}))return;
+      if(LINES.some(function(x){return x.fid===c.bom_ing_fid&&!x.rw;}))return;
       add.push({fid:c.bom_ing_fid,bom:b.bom,part:b.part_no,client:b.client,name:c.name,pno:c.process_no,sn:c.bom_sn,ptype:c.ptype_id,ptypeName:c.ptype,
         qty:v,price:'',priceAuto:false,sug:null,ct:c.container||'',lim:L.lim,first:L.first,maker_no:c.maker_no||'',maker:c.maker||'',flag:false,remark:[c.remark,c.remark2].filter(function(x){return x;}).join(' '),due:'',sel:false});
     });
@@ -488,13 +545,23 @@ function renderList(){
   ensureCommon(function(){
     renderTray();
     var h='<tr><th></th><th><input type="checkbox" id="selAll"></th><th>BOM／料號</th><th>製程</th><th>廠商</th><th class="num">發包數量</th><th>容器</th><th class="num">單價</th><th>交期</th><th>備註（BOM_ING）</th><th></th></tr>';
-    var order=LINES.map(function(l,i){return i;}).sort(function(a,b){var A=LINES[a],B=LINES[b];return (A.ptypeName||'').localeCompare(B.ptypeName||'')||A.bom.localeCompare(B.bom)||A.sn-B.sn;});
-    var last=null;
-    $.each(order,function(k,i){var l=LINES[i];
-      if(l.ptypeName!==last){last=l.ptypeName;h+='<tr class="grp"><td colspan="11">▼ '+esc(l.ptypeName||'未分類')+'（相同大類排在一起，預設同一廠商）</td></tr>';}
+    /* 同一個廠商＝同一張發單：先依廠商分組（尚未指定的排最前），組內再依製程分小標；改廠商後重畫就會自動換組、重排 */
+    var order=LINES.map(function(l,i){return i;}).sort(function(a,b){var A=LINES[a],B=LINES[b];
+      return (A.maker_no?1:0)-(B.maker_no?1:0)||(A.maker||'').localeCompare(B.maker||'')||(A.maker_no||'').localeCompare(B.maker_no||'')
+        ||(A.ptypeName||'').localeCompare(B.ptypeName||'')||(+A.pno||0)-(+B.pno||0)||A.bom.localeCompare(B.bom)||A.sn-B.sn;});
+    var cntM={};$.each(LINES,function(i,l){var k=l.maker_no||'';cntM[k]=(cntM[k]||0)+1;});
+    var lastM=null,lastP=null;
+    $.each(order,function(k,i){var l=LINES[i],mk=l.maker_no||'';
+      if(mk!==lastM){lastM=mk;lastP=null;
+        h+='<tr class="grp mkgrp'+(mk?'':' none')+'"><td colspan="11"><span class="mkname">'+(mk?'🏭 '+esc(l.maker):'⚠ 尚未指定廠商')+'</span>'
+          +(mk?'　<small>'+esc(mk)+(l.flag?'　<b style="color:#DD5138;">非此製程廠商</b>':'')+'</small>':'')+'　<small>共 '+cntM[mk]+' 列'+(mk?'（同一張發單）':'')+'</small></td></tr>';}
+      if(l.name!==lastP){lastP=l.name;
+        var gi=$.grep(LINES,function(x){return (x.maker_no||'')===mk&&x.name===l.name;}),allSel=gi.length&&gi.every(function(x){return x.sel;});
+        h+='<tr class="sub"><td></td><td><input type="checkbox" class="grpSel" data-mk="'+esc(mk)+'" data-nm="'+esc(l.name)+'" title="一次勾選／取消此製程底下全部列"'+(allSel?' checked':'')+'></td>'
+          +'<td colspan="9">製程：<b>'+esc(l.name)+'</b>　<small>'+esc(l.ptypeName||'')+'　共 '+gi.length+' 列</small></td></tr>';}
       var tag=l.maker_no?'<span class="vtag'+(l.flag?' x':'')+'">'+esc(l.maker)+(l.flag?'　非此製程廠商':'')+'</span>':'<span class="vtag none">尚未指定</span>';
-      h+='<tr draggable="true" data-i="'+i+'"><td>⠿</td><td><input type="checkbox" class="rowSel"'+(l.sel?' checked':'')+'></td><td>'+esc(l.bom)+' '+esc(l.part)+'</td><td>'+esc(snL(l.sn)+' '+l.name)+'</td><td>'+tag+'</td>'
-        +'<td class="num"><input type="number" min="0" step="any" class="rowQty" value="'+esc(l.qty)+'"><div class="warn rowErr"></div></td>'
+      h+='<tr draggable="true" data-i="'+i+'"><td>⠿</td><td><input type="checkbox" class="rowSel"'+(l.sel?' checked':'')+'></td><td><b>'+esc(l.bom)+'</b><div style="color:#6b4a1f;margin-top:2px;">'+esc(l.part)+'</div></td><td>'+(l.rw?'<span class="pill e">重工</span> ':'')+esc(snL(l.sn)+' '+l.name)+(l.rw?'<div class="hint">異常單 '+esc(l.rw.no)+'，數量鎖定</div>':'')+'</td><td>'+tag+'</td>'
+        +'<td class="num"><input type="number" min="0" step="any" class="rowQty" value="'+esc(l.qty)+'"'+(l.rw?' readonly title="重工發單數量依異常單判定，不可修改"':'')+'><div class="warn rowErr"></div></td>'
         +'<td><input class="rm rowCt" style="width:96px" maxlength="60" placeholder="容器" value="'+esc(l.ct)+'"></td>'
         +'<td class="num">'+priceCell(l)+'</td>'
         +'<td><input type="date" class="rowDue" value="'+esc(l.due)+'"></td><td><input class="rm rowRm" maxlength="200" value="'+esc(l.remark)+'"></td>'
@@ -561,6 +628,9 @@ $(document).on('input','.rowDue',function(){LINES[+$(this).closest('tr').data('i
 $(document).on('input','.rowCt',function(){LINES[+$(this).closest('tr').data('i')].ct=$(this).val();});
 $(document).on('input','.rowRm',function(){LINES[+$(this).closest('tr').data('i')].remark=$(this).val();});
 $(document).on('change','.rowSel',function(){LINES[+$(this).closest('tr').data('i')].sel=this.checked;});
+$(document).on('change','.grpSel',function(){var mk=String($(this).data('mk')||''),nm=String($(this).data('nm')),c=this.checked;
+  $.each(LINES,function(i,l){if((l.maker_no||'')===mk&&l.name===nm)l.sel=c;});
+  $(this).closest('tr').nextUntil('tr.sub,tr.grp').find('.rowSel').prop('checked',c);});
 $(document).on('change','#selAll',function(){var c=this.checked;$.each(LINES,function(i,l){l.sel=c;});$('.rowSel').prop('checked',c);});
 $(document).on('click','.rowDel',function(){LINES.splice(+$(this).closest('tr').data('i'),1);renderList();});
 $('#issueDate').on('change',function(){ // 發單日改了，交期跟著重算（只重算尚未手動改過的？一律重算，提示使用者）
@@ -568,7 +638,7 @@ $('#issueDate').on('change',function(){ // 發單日改了，交期跟著重算�
   $.getJSON(API,{action:'due_date',from:d,days:META.due_days},function(r){$.each(LINES,function(i,l){l.due=r.due;});if($('#p2').hasClass('on'))renderList();});
 });
 var _asgT=null;
-function assign(rows,no,nm){$.each(rows,function(i,l){l.maker_no=no;l.maker=nm;l.flag=!isCommon(l,no)&&!l._other;});
+function assign(rows,no,nm){$.each(rows,function(i,l){l.maker_no=no;l.maker=nm;l.flag=!isCommon(l,no)&&!l._other;l.sel=false;});   // 指派完就取消勾選，避免之後點別的廠商誤改
   clearTimeout(_asgT);_asgT=setTimeout(function(){suggestPrices(LINES,function(){if($('#p2').hasClass('on'))renderList();});},150);}
 $(document).on('click','#tray .vchip[data-no]',function(){
   var no=String($(this).data('no')),nm=String($(this).data('nm'));
@@ -619,7 +689,7 @@ function groups(){var g={};$.each(LINES,function(i,l){(g[l.maker_no]=g[l.maker_n
 function renderSlipPrev(){
   var f=curFmt(),h='';
   $.each(groups(),function(i,g){
-    var pay={slip:{slip_no:'（確認發單後配號）',maker_id:g.name,maker_addr:'（取自廠商主檔）',maker_tel:'',issue_date:$('#issueDate').val(),issued_by_name:META.perms.name,
+    var pay={print_date:META.today,company_addr:(META.company_info||{}).addr||'',company_tel:(META.company_info||{}).tel||'',company_fax:(META.company_info||{}).fax||'',slip:{slip_no:'（確認發單後配號）',maker_id:g.name,maker_addr:'（取自廠商主檔）',maker_tel:'',issue_date:$('#issueDate').val(),issued_by_name:META.perms.name,
       lines:$.map(g.lines,function(l,k){return {sort_no:k+1,bom:l.bom,part_no:l.part,client_name:l.client,process_name:l.name,qty:l.qty,unit_price:l.price,container:l.ct,due_date:l.due,remark:l.remark};})},
       config:f.config,company:META.company||'（本公司全名）',form_name:META.asdoc?META.asdoc.doc_name:'外發加工單',doc_no:META.asdoc?META.asdoc.doc_no:'',columns:META.columns};
     h+='<div class="slipbox"><div class="hd"><span>'+esc(g.name)+'　'+g.lines.length+' 列／合計 '+fmtQ(g.lines.reduce(function(a,l){return a+num(l.qty);},0))+' 件</span></div><div class="slip-prev">'+slipBody(pay,0,1,false)+'</div></div>';
@@ -627,15 +697,23 @@ function renderSlipPrev(){
   $('#slipPrev').html(h||'<div class="hint">沒有資料</div>');sizePrev($('#slipPrev'),f.config);
 }
 function doIssue(thenPrint){
-  var items=$.map(LINES,function(l){return {bom_ing_fid:l.fid,qty:num(l.qty),maker_no:l.maker_no,price:l.price,container:l.ct,due_date:l.due,remark:l.remark};});
+  var items=$.map(LINES,function(l){return {bom_ing_fid:l.fid,rework_order_id:(l.rw?l.rw.id:0),qty:num(l.qty),maker_no:l.maker_no,price:l.price,container:l.ct,due_date:l.due,remark:l.remark};});
   if(!confirm('確認發單？將寫入 '+items.length+' 個製程的發包資料（發包日、廠商、狀態轉加工中），依廠商分成 '+groupCount()+' 張單。'))return;
   $('#btnIssueOnly,#btnIssuePrint').prop('disabled',true);
   $.post(API,{action:'issue',csrf:CSRF,items:JSON.stringify(items),issue_date:$('#issueDate').val(),format_id:curFmt().format_id,two_part:$('#twoPart').is(':checked')?1:0},function(r){
     $('#btnIssueOnly,#btnIssuePrint').prop('disabled',false);
     if(!r.ok){alert(r.error);return;}
-    ISSUED=r.slips;LINES=[];CHAIN=[];
+    ISSUED=r.slips;LINES=[];CHAIN=[];SELQ={};
+    $('#chainBox .pc.sel').removeClass('sel');
+    search(true);   // 重新載入製程鏈：清掉已選並反映剛發單後的最新狀態
     var h='<div class="od-card"><h4>已發單 '+r.slips.length+' 張</h4>';
-    $.each(r.slips,function(i,s){h+='<div class="fld"><b>'+esc(s.slip_no)+'</b> '+esc(s.maker)+'　'+s.lines+' 列　<button class="btn-o sm pr1" data-id="'+s.slip_id+'">列印此張</button></div>';});
+    $.each(r.slips,function(i,s){
+      h+='<div class="fld" style="display:block;border:1px solid #EADFC8;border-radius:6px;padding:6px 10px;margin-bottom:8px;background:#fff;">'
+        +'<div><b>'+esc(s.slip_no)+'</b>　<b style="color:#B8431F;font-size:15px;">'+esc(s.maker)+'</b>　'+s.lines+' 列　<button class="btn-o sm pr1" data-id="'+s.slip_id+'">列印此張</button></div>';
+      $.each(s.detail||[],function(k,d){
+        h+='<div class="hint" style="color:#4a3a22;margin-top:2px;">・<b>'+esc(d.bom)+'</b>　'+esc(d.part_no||'')+'　'+esc(d.process)+'　<b>'+esc(fmtQ(d.qty))+'</b> 件'
+          +(d.due?'　交期 '+esc(fd(d.due)):'')+(d.price?'　單價 '+esc(fmtP(d.price)):'')+'</div>';});
+      h+='</div>';});
     h+='<button class="btn-o pri" id="prAll">全部列印（'+r.slips.length+' 張，每廠商換紙）</button></div>';
     $('#issuedBox').html(h);$('#slipPrev').empty();
     if(thenPrint)printSlips($.map(r.slips,function(s){return s.slip_id;}));
@@ -647,42 +725,49 @@ $(document).on('click','.pr1',function(){printSlips([+$(this).data('id')]);});
 $(document).on('click','#prAll',function(){printSlips($.map(ISSUED,function(s){return s.slip_id;}));});
 
 /* ───── 列印版（單頁一廠商；列數太多才續頁） ───── */
+function wrapLong(v,n){v=String(v||'');var o=[];for(var i=0;i<v.length;i+=n)o.push(esc(v.substr(i,n)));return o.join('<br>');}
+function fontFam(cfg){var q=function(n){return '\''+String(n).replace(/[^\w\- ]/g,'')+'\'';},a=[];
+  if(cfg.font_latin)a.push(q(cfg.font_latin));if(cfg.font_cjk)a.push(q(cfg.font_cjk));a.push('\'Noto Sans TC\'','\'Microsoft JhengHei\'','sans-serif');return a.join(',');}
 function slipBody(p,pageIdx,pages,forPrint,copyLabel){
   var s=p.slip,cfg=p.config,cols=cfg.cols,C=p.columns,lines=s.lines,per=cfg.rows_per_page;
   var chunks=[];for(var i=0;i<lines.length;i+=per)chunks.push(lines.slice(i,i+per));if(!chunks.length)chunks=[[]];
   var h='';
   $.each(chunks,function(ci,ch){
     var last=ci===chunks.length-1;
-    h+='<div class="pg'+(forPrint?'':' pgprev')+'">';
-    h+='<div class="t1">'+esc(p.company)+'</div><div class="t2">'+esc(p.form_name)+(copyLabel?'　<span class="cp">'+esc(copyLabel)+'</span>':'')+'</div>';
-    h+='<table class="shd"><tr><td class="vn"><div class="vname">'+esc(s.maker_id)+'</div><div>'+(s.maker_addr?'地址：'+esc(s.maker_addr):'')+'</div><div>'+(s.maker_tel?'電話：'+esc(s.maker_tel):'')+'</div></td>'
-      +'<td class="mt">單號：'+esc(s.slip_no)+'<br>發單日：'+esc(fd(s.issue_date))+'　發單人：'+esc(s.issued_by_name||'')+(chunks.length>1?'<br>第 '+(ci+1)+' / '+chunks.length+' 頁（同廠商續頁）':'')+'</td></tr></table>';
-    h+='<table class="ln"><tr>';$.each(cols,function(k,c){h+='<th>'+esc(C[c])+'</th>';});h+='</tr>';
-    $.each(ch,function(k,l){h+='<tr>';$.each(cols,function(j,c){var v='';
+    h+='<div class="pg'+(forPrint?'':' pgprev')+'" style="font-family:'+fontFam(cfg)+(+cfg.weight>=1?';font-weight:bold':'')+(+cfg.weight>=2?';-webkit-text-stroke:.35px #000':'')+';color:#000">';
+    h+='<div class="t1" style="font-size:'+cfg.fs_company+'px">'+esc(p.company)+'</div>'
+      +'<div class="ct" style="font-size:'+cfg.fs_contact+'px"><span>'+(p.company_addr?'地址：'+esc(p.company_addr):'')+'</span><span>'+(p.company_tel?'電話：'+esc(p.company_tel):'')+'</span><span>'+(p.company_fax?'傳真：'+esc(p.company_fax):'')+'</span></div>'
+      +'<div class="t2" style="font-size:'+cfg.fs_form+'px">'+esc(p.form_name)+(copyLabel?'　<span class="cp">'+esc(copyLabel)+'</span>':'')+'</div>';
+    h+='<div class="inf" style="font-size:'+cfg.fs_info+'px"><div class="r1"><span><b>印表日期：</b>'+esc(fd(p.print_date))+'</span></div>'
+      +'<div class="r1"><span><b>加工廠商：</b>'+esc(s.maker_id)+(chunks.length>1?'　（第 '+(ci+1)+' / '+chunks.length+' 頁）':'')+'</span><span class="isu1">發單人：'+esc(s.issued_by_name||'')+'</span></div>'
+      +'<div class="r2"><span class="tl"><b>聯絡電話：</b>'+esc(s.maker_tel||'')+'</span><span class="ad"><b>工廠地址：</b>'+esc(s.maker_addr||'')+'</span></div></div>';
+    h+='<table class="ln" style="font-size:'+cfg.fs_table+'px"><tr>';$.each(cols,function(k,c){h+='<th>'+esc(C[c])+'</th>';});h+='</tr>';
+    $.each(ch,function(k,l){var longRm=cols.indexOf('remark')>=0&&String(l.remark||'').length>12;h+='<tr>';$.each(cols,function(j,c){var v='';
       if(c==='no')v=l.sort_no;else if(c==='bom')v=l.bom;else if(c==='part_no')v=l.part_no;else if(c==='drawing_no')v=l.drawing_no||'';else if(c==='client')v=l.client_name;
-      else if(c==='process')v=l.process_name;else if(c==='qty')v=fmtQ(l.qty)+' PCS';else if(c==='container')v=l.container||'';
-      else if(c==='price')v=num(l.unit_price)>0?fmtP(l.unit_price):'';else if(c==='amount')v=num(l.unit_price)>0?String(Math.round(num(l.unit_price)*num(l.qty)*100)/100):'';else if(c==='due')v=l.due_date?fd(l.due_date).slice(5):'';else if(c==='remark')v=l.remark;
-      h+='<td'+((c==='qty'||c==='price'||c==='amount')?' style="text-align:right"':'')+'>'+esc(v)+'</td>';});h+='</tr>';});
+      else if(c==='process')v=l.process_name;else if(c==='qty')v=fmtQ(l.qty);else if(c==='unit')v='PCS';else if(c==='container')v=l.container||'';
+      else if(c==='price')v=num(l.unit_price)>0?fmtP(l.unit_price):'';else if(c==='amount')v=num(l.unit_price)>0?String(Math.round(num(l.unit_price)*num(l.qty)*100)/100):'';else if(c==='due')v=l.due_date?fd(l.due_date).slice(5):'';else if(c==='remark')v=longRm?'':l.remark;
+      h+='<td style="'+((c==='qty'||c==='price'||c==='amount')?'text-align:right;':'')+'font-size:'+(c==='remark'?cfg.fs_remark:cfg.fs_body)+'px;white-space:nowrap;'+(longRm?'border-bottom:0;':'')+'">'+((c==='part_no'||c==='drawing_no')?wrapLong(v,20):esc(v))+'</td>';});h+='</tr>';
+      if(longRm)h+='<tr class="rmrow"><td colspan="'+cols.length+'" style="font-size:'+cfg.fs_remark+'px;border-top:0;word-break:break-all;white-space:normal">備註：'+esc(l.remark)+'</td></tr>';});
     h+='</table>';
     if(last){
       var tot=0;$.each(lines,function(i,l){tot+=num(l.qty);});
-      if(cfg.footer_text)h+='<div class="ft2">'+esc(cfg.footer_text)+'</div>';
-      h+='<div class="ft">'+(cfg.show_total?'合計 '+fmtQ(tot)+' PCS　　':'')+(cfg.show_sign?'收貨簽收：__________　　':'')+'</div>';
+      h+='<div class="fbar"><div class="fl" style="font-size:'+cfg.fs_footer+'px">'+esc(cfg.footer_text||'')+'</div>'
+        +'<div class="fr" style="font-size:'+cfg.fs_table+'px">'+(cfg.show_total?'<div>合計　'+fmtQ(tot)+' PCS</div>':'')+(cfg.show_sign?'<div>收貨簽收：</div>':'')+'</div></div>';
     }
-    h+='<div class="bt"><span>'+(chunks.length>1?'第 '+(ci+1)+' 頁／共 '+chunks.length+' 頁':'')+'</span><span>'+esc(p.doc_no||'')+'</span></div></div>';
+    h+='<div class="bt" style="font-size:'+cfg.fs_table+'px"><span>'+(chunks.length>1?'第 '+(ci+1)+' 頁／共 '+chunks.length+' 頁':'')+'</span><span>'+esc(p.doc_no||'')+'</span></div></div>';
   });
   return h;
 }
 function paperCss(cfg){
   if(cfg.paper==='a4p')return '@page{size:210mm 297mm;margin:0}.pg{width:210mm;height:297mm;padding:12mm 12mm 14mm;}';
   if(cfg.paper==='a5l')return '@page{size:210mm 148mm;margin:0}.pg{width:210mm;height:148mm;padding:8mm 10mm 10mm;}';
-  return '@page{size:241mm 140mm;margin:0}.pg{width:241mm;height:140mm;padding:6mm 9mm 8mm;}'; // 中一刀 9.5"×5.5"
+  return '@page{size:214mm 140mm;margin:0}.pg{width:214mm;height:140mm;padding:6mm 9mm 8mm;}'; // 中一刀實際列印範圍 21.4×14 公分
 }
 var PCSS='body{margin:0;font-family:"MingLiU","Noto Sans TC","Microsoft JhengHei",monospace;color:#000;font-size:12px}.pg{box-sizing:border-box;page-break-after:always;position:relative;overflow:hidden}'
- +'.t1{text-align:center;font-size:16px;font-weight:bold}.t2{text-align:center;font-size:14px;margin-bottom:4px}.cp{font-size:11px;border:1px solid #000;padding:0 4px}'
+ +'.t1{text-align:center;font-size:16px;font-weight:bold}.t2{text-align:center;font-size:14px;margin-bottom:4px;text-decoration:underline;text-underline-offset:3px}.cp{font-size:11px;border:1px solid #000;padding:0 4px}'
  +'table{border-collapse:collapse;width:100%}table.shd td{vertical-align:top;border:0;padding:0 2px}.vname{font-size:15px;font-weight:bold}td.mt{text-align:right;width:45%}'
- +'table.ln{margin-top:4px}table.ln th,table.ln td{border:1px solid #000;padding:1px 4px;font-size:12px}table.ln th{font-weight:bold}'
- +'.ft{margin-top:6px}.ft2{font-size:11px;margin-top:4px;white-space:pre-line}.bt{position:absolute;left:9mm;right:9mm;bottom:4mm;display:flex;justify-content:space-between;font-size:10px}';
+ +'table.ln{margin-top:4px}table.ln th,table.ln td{word-break:break-all;border:0;border-top:1px solid #000;border-bottom:1px solid #000;padding:1px 4px;font-size:12px}table.ln th{font-weight:bold}'
+ +'.ct{display:flex;justify-content:center;gap:18px;margin-bottom:2px}.inf{margin:3px 0}.inf .r1{display:flex;justify-content:space-between;gap:10px}.inf .r2{display:flex;gap:10px;align-items:flex-start}.inf .tl{flex:0 0 45%}.inf .ad{flex:1 1 auto;word-break:break-all}.fbar{display:flex;margin-top:4px}.fbar .fl{flex:0 0 75%;box-sizing:border-box;padding:2px 4px;white-space:pre-line}.fbar .fr{flex:1 1 auto;padding:2px 4px;display:flex;flex-direction:column;justify-content:space-between;min-height:1.8em}.ft2{font-size:11px;margin-top:4px;white-space:pre-line}.bt{position:absolute;left:9mm;right:9mm;bottom:4mm;display:flex;justify-content:space-between;font-size:10px}';
 function printSlips(ids){
   var w=window.open('','_blank');if(!w){alert('瀏覽器擋住了列印視窗，請允許本站的彈出視窗後再按一次。');return;}
   w.document.write('<html><body style="font-family:sans-serif">準備列印中…</body></html>');
@@ -692,7 +777,7 @@ function printSlips(ids){
     var id=ids[idx++];
     $.getJSON(API,{action:'slip_print',slip_id:id},function(r){
       if(!r.ok){w.close();alert(r.error);return;}
-      docs.push(r);
+      r.print_date=META.today;docs.push(r);
       $.post(API,{action:'print_record',csrf:CSRF,slip_id:id},function(){},'json');
       next();
     }).fail(function(x){w.close();xhrErr(x);});
@@ -711,17 +796,26 @@ function printSlips(ids){
 }
 
 /* ───── 格式預覽（編輯時即時更新；③ 分張預覽共用同一套尺寸） ───── */
-var PAPER={continuous:[241,140],a4p:[210,297],a5l:[210,148]};
+var PAPER={continuous:[214,140],a4p:[210,297],a5l:[210,148]};
 function sizePrev($el,cfg){var d=PAPER[cfg.paper]||PAPER.continuous;$el.find('.pg').css({width:d[0]+'mm',height:d[1]+'mm',padding:cfg.paper==='a4p'?'12mm 12mm 14mm':'6mm 9mm 8mm'});}
+function savedToast(){var d=new Date(),z=function(n){return ('0'+n).slice(-2);},t=d.getFullYear()+'.'+z(d.getMonth()+1)+'.'+z(d.getDate())+' '+z(d.getHours())+':'+z(d.getMinutes())+':'+z(d.getSeconds());
+  $('#savedToast').remove();var $t=$('<div id="savedToast" style="position:fixed;right:20px;bottom:20px;z-index:20000;background:#7FB069;color:#fff;padding:10px 18px;border-radius:6px;box-shadow:0 2px 8px rgba(0,0,0,.25);font-size:14px;font-weight:bold;">已儲存　'+t+'</div>').appendTo('body');
+  setTimeout(function(){$t.fadeOut(300,function(){$t.remove();});},5000);}
+function fsv(id,d){var v=+$(id).val();return v>0?v:d;}
+function fmtCfg(){return {paper:$('#fmP').val(),rows_per_page:+$('#fmR').val()||8,cols:FMT.config.cols,footer_text:$('#fmF').val(),two_part:$('#fm2').is(':checked')?1:0,show_total:$('#fmT').is(':checked')?1:0,show_sign:$('#fmS').is(':checked')?1:0,
+  fs_company:fsv('#fsC',16),fs_contact:fsv('#fsK',11),fs_form:fsv('#fsF',14),fs_info:fsv('#fsI',12),fs_table:fsv('#fsT',12),fs_remark:fsv('#fsR',12),fs_body:fsv('#fsD',12),fs_footer:fsv('#fsB',11),font_cjk:$('#fnC').val(),font_latin:$('#fnL').val(),weight:+$('#fnW').val()||0};}
 function fmtPreview(){
   if(!FMT||!$('#fmtPrev').length)return;
-  var cfg={paper:$('#fmP').val(),rows_per_page:+$('#fmR').val()||8,cols:FMT.config.cols,footer_text:$('#fmF').val(),two_part:$('#fm2').is(':checked')?1:0,show_total:$('#fmT').is(':checked')?1:0,show_sign:$('#fmS').is(':checked')?1:0};
-  var sample=[['B-1151103012','OB321500200','熱處理',492,12.5,'11/19','硬度 HRC58-62'],['B-1151103012','OB321500200','倒角',492,3,'11/19',''],['B-1151105004','OB321500310','熱處理',197,'','11/19','']];
+  var cfg=fmtCfg();
+  var sample=[['B-1151103012','OB321500200','熱處理',492,12.5,'11/19','硬度 HRC58-62'],['B-1151103012','OB321500200','倒角',492,3,'11/19',''],['B-1151105004','OB321500310','熱處理',197,'','11/19',''],['B-1151106008','OB3215002003-LONG-PART-NO-ABCDEFG-1234567890','精滾齒',1250,8,'11/21','（長備註範例）請依圖面規定進行熱處理後須檢驗硬度 HRC58-62，齒面不可有裂紋、黑皮及碰傷，包裝時需逐件隔離防撞，出貨前附上材質證明與檢驗報告。']];
   var lines=$.map(sample,function(x,k){return {sort_no:k+1,bom:x[0],part_no:x[1],drawing_no:'',client_name:'範例客戶',process_name:x[2],qty:x[3],unit_price:x[4],due_date:'2026-'+x[5].replace('/','-'),remark:x[6],container:k===0?'3 PP箱':''};});
-  var pay={slip:{slip_no:'D1151112-001（範例）',maker_id:'範例廠商',maker_addr:'台中市○○區○○路 123 號',maker_tel:'04-2xxx-xxxx',issue_date:META.today,issued_by_name:META.perms.name,lines:lines},
+  var pay={print_date:META.today,company_addr:(META.company_info||{}).addr||'',company_tel:(META.company_info||{}).tel||'',company_fax:(META.company_info||{}).fax||'',slip:{slip_no:'D1151112-001（範例）',maker_id:'範例廠商',maker_addr:'台中市○○區○○路 123 號',maker_tel:'04-2xxx-xxxx',issue_date:META.today,issued_by_name:META.perms.name,lines:lines},
     config:cfg,company:META.company||'（本公司全名）',form_name:META.asdoc?META.asdoc.doc_name:'外發加工單',doc_no:META.asdoc?META.asdoc.doc_no:'',columns:META.columns};
   var h=slipBody(pay,0,1,false,cfg.two_part?'廠商聯':'');
   $('#fmtPrev').html(h);sizePrev($('#fmtPrev'),cfg);
+  var over=0;$('#fmtPrev .pg').each(function(){if(this.scrollHeight>this.clientHeight+1)over++;});
+  $('#fmtOver').remove();
+  if(over)$('#fmtPrev').before('<div id="fmtOver" class="err" style="margin:4px 0;font-weight:bold;">⚠ 目前設定下，內容超出紙張範圍（'+(cfg.paper==='continuous'?'中一刀可印範圍 21.4×14 公分':'此紙張範圍')+'），下方內容無法完整顯示／印出。請減少「每頁列數」、縮小字級或拿掉部分欄位。</div>');
 }
 $(document).on('input change','#fmtForm input,#fmtForm select,#fmtForm textarea',fmtPreview);
 
@@ -732,21 +826,29 @@ function renderFmtList(){
   $('#fmtList').html(h);
 }
 $(document).on('click','#fmtList .chip',function(){var id=+$(this).data('fid');$.each(META.formats,function(i,f){if(+f.format_id===id)editFmt($.extend(true,{},f));});});
-$('#fmtNew').on('click',function(){editFmt({format_id:0,name:'',is_default:0,config:{paper:'continuous',rows_per_page:8,cols:['no','bom','part_no','process','qty','due','remark'],footer_text:'',two_part:0,show_total:1,show_sign:1},maker_ids:[]});});
+$('#fmtNew').on('click',function(){editFmt({format_id:0,name:'',is_default:0,config:{paper:'continuous',rows_per_page:8,cols:['bom','part_no','process','qty','unit','due','remark'],footer_text:'',two_part:0,show_total:1,show_sign:1,fs_company:16,fs_contact:11,fs_form:14,fs_info:12,fs_table:12,fs_remark:12,fs_body:12,fs_footer:11},maker_ids:[]});});
 function editFmt(f){
   FMT=f;renderFmtList();$('#fmtTitle').text(f.format_id?'編輯：'+f.name:'新增格式');
   var C=META.columns,cfg=f.config,h='<div class="fld"><b>格式名稱</b><input id="fmN" class="od-inp" size="26" maxlength="60" value="'+esc(f.name)+'"></div>'
+   +(!f.format_id?'<div class="fld"><b>從舊格式複製</b><select id="fmCopy" class="od-inp"><option value="">（不複製，使用預設值）</option>'+$.map(META.formats,function(x){return '<option value="'+x.format_id+'">'+esc(x.name)+'</option>';}).join('')+'</select> <span class="hint">選了就把該格式的全部設定帶進來，再自行修改</span></div>':'<div class="fld"><b></b><button class="btn-o sm" id="fmDup">複製成新格式</button> <span class="hint">以目前畫面上的設定另存成新格式（廠商指定不帶入）</span></div>')
    +'<div class="fld"><b>表頭大標題</b><span class="hint">自動帶入本公司全名（客戶主檔「本公司」），不可改</span></div>'
    +'<div class="fld"><b>表單名稱</b><span class="hint">取自綁定的 AS 文件（上方「綁定 AS 文件」）</span></div>'
    +'<div class="fld"><b>紙張</b><select id="fmP" class="od-inp"><option value="continuous">中一刀 9.5"×5.5"（點陣）</option><option value="a4p">A4 直式</option><option value="a5l">A5 橫式</option></select></div>'
    +'<div class="fld"><b>每頁列數</b><input id="fmR" type="number" min="3" max="40" class="od-inp" style="width:70px;" value="'+cfg.rows_per_page+'"> <span class="hint">同廠商超過才續頁，每頁都印表頭</span></div>'
    +'<div class="fld"><b>欄位（勾選＋排序）</b><div id="fmCols"></div></div>'
+   +'<div class="fld"><b>文字大小(px)</b><span class="hint">統一調整各區塊字級</span></div>'
+   +'<div class="fld"><b></b>'+[['fsC','公司名稱',cfg.fs_company],['fsK','公司地址/電話/傳真列',cfg.fs_contact],['fsF','AS 文件標題',cfg.fs_form],['fsI','印表日期＋加工廠商資訊',cfg.fs_info],['fsT','表格標題＋AS編號＋合計簽收',cfg.fs_table],['fsD','表格內容',cfg.fs_body||cfg.fs_remark],['fsR','備註',cfg.fs_remark],['fsB','表尾文字',cfg.fs_footer||11]].map(function(x){return '<label style="font-weight:normal;">'+x[1]+' <input id="'+x[0]+'" type="number" min="7" max="40" class="od-inp" style="width:60px;" value="'+x[2]+'"></label>';}).join('　')+'</div>'
+   +'<div class="fld"><b>全表字體</b><label style="font-weight:normal;">中文 <select id="fnC" class="od-inp">'+$.map(META.fonts.cjk,function(v,k){return '<option value="'+esc(v)+'"'+(cfg.font_cjk===v?' selected':'')+'>'+esc(k)+'</option>';}).join('')+'</select></label>　<label style="font-weight:normal;">英數 <select id="fnL" class="od-inp">'+$.map(META.fonts.latin,function(v,k){return '<option value="'+esc(v)+'"'+((cfg.font_latin||'')===v?' selected':'')+'>'+esc(k)+'</option>';}).join('')+'</select></label>　<label style="font-weight:normal;">字重 <select id="fnW" class="od-inp"><option value="0"'+(+cfg.weight===0?' selected':'')+'>標準</option><option value="1"'+(+cfg.weight===1?' selected':'')+'>粗體</option><option value="2"'+(+cfg.weight===2?' selected':'')+'>加深（粗體＋描邊）</option></select></label></div>'
+   +'<div class="fld"><b></b><span class="hint">點陣印表機列印顏色偏淡時：改選「微軟正黑體」＋「粗體／加深」，字級不要小於 12。</span></div>'
    +'<div class="fld"><b>表尾文字</b><textarea id="fmF" class="od-inp" rows="3" cols="46" maxlength="500" placeholder="可多行；印在明細表格下方、合計與簽收之上">'+esc(cfg.footer_text)+'</textarea></div>'
    +'<div class="fld"><b>其他</b><label><input type="checkbox" id="fmT"'+(cfg.show_total?' checked':'')+'> 印合計</label> <label><input type="checkbox" id="fmS"'+(cfg.show_sign?' checked':'')+'> 印收貨簽收欄</label> <label><input type="checkbox" id="fm2"'+(+cfg.two_part?' checked':'')+'> 預設印成兩聯</label></div>'
-   +'<div class="fld"><b>預覽</b><span class="hint">依目前設定即時更新（範例資料）；紙張與列數都會反映</span></div><div id="fmtPrev" class="slip-prev" style="overflow:auto;"></div>'
+   +'<div class="fld"><b>預覽</b><span class="hint">依目前設定即時更新（範例資料）；最後一列是「長料號＋長備註」範例，用來看過長文字會自動換行的樣子</span></div><div id="fmtPrev" class="slip-prev" style="overflow:auto;"></div>'
    +'<div style="margin-top:10px;"><button class="btn-o pri" id="fmSave">儲存格式</button> '+(f.format_id&&!+f.is_default?'<button class="btn-o" id="fmDef">設為預設</button> <button class="btn-o" id="fmDel">刪除</button>':'')+'</div><div class="err" id="fmErr"></div>';
   $('#fmtForm').html(h);$('#fmP').val(cfg.paper);renderFmCols();fmtPreview();
 }
+$(document).on('change','#fmCopy',function(){var id=+$(this).val();if(!id)return;var src=null;$.each(META.formats,function(i,f){if(+f.format_id===id)src=f;});if(!src)return;
+  editFmt({format_id:0,name:$('#fmN').val()||('複製 '+src.name),is_default:0,config:$.extend(true,{},src.config),maker_ids:[]});$('#fmCopy').val(String(id));});
+$(document).on('click','#fmDup',function(){var c=fmtCfg();editFmt({format_id:0,name:'複製 '+$('#fmN').val(),is_default:0,config:c,maker_ids:[]});$('#fmErr').css('color','').text('');});
 function renderFmCols(){
   var C=META.columns,cols=FMT.config.cols,h='';
   $.each(cols,function(i,k){h+='<span class="chip on">'+esc(C[k])+' <a href="#" class="fmUp" data-k="'+k+'">↑</a> <a href="#" class="fmDn" data-k="'+k+'">↓</a> <a href="#" class="fmRm" data-k="'+k+'">×</a></span>';});
@@ -759,8 +861,8 @@ $(document).on('click','.fmUp,.fmDn,.fmRm',function(e){e.preventDefault();var k=
 $(document).on('click','.fmAdd',function(){FMT.config.cols.push($(this).data('k'));renderFmCols();});
 $(document).on('click','#fmSave',function(){
   var n=$.trim($('#fmN').val());if(!n){$('#fmErr').text('請輸入格式名稱');return;}
-  var cfg={paper:$('#fmP').val(),rows_per_page:+$('#fmR').val()||8,cols:FMT.config.cols,footer_text:$('#fmF').val(),two_part:$('#fm2').is(':checked')?1:0,show_total:$('#fmT').is(':checked')?1:0,show_sign:$('#fmS').is(':checked')?1:0};
-  post({action:'format_save',format_id:FMT.format_id,name:n,config:JSON.stringify(cfg),maker_ids:JSON.stringify(FMT.maker_ids||[])},function(r){META.formats=r.formats;renderFmtSel();FMT=null;renderFmtList();$('#fmtForm').html('<span class="hint">已儲存。</span>');});
+  var cfg=fmtCfg();
+  post({action:'format_save',format_id:FMT.format_id,name:n,config:JSON.stringify(cfg),maker_ids:JSON.stringify(FMT.maker_ids||[])},function(r){META.formats=r.formats;renderFmtSel();var sv=null;$.each(META.formats,function(i,f){if(+f.format_id===+r.format_id)sv=$.extend(true,{},f);});if(sv)editFmt(sv);else{FMT=null;renderFmtList();}$('#fmErr').text('');savedToast();});
 });
 $(document).on('click','#fmDef',function(){post({action:'format_default',format_id:FMT.format_id},function(r){META.formats=r.formats;renderFmtSel();FMT=null;renderFmtList();$('#fmtForm').html('<span class="hint">已設為預設。</span>');});});
 $(document).on('click','#fmDel',function(){if(!confirm('刪除此格式？（已印過的單據不受影響）'))return;post({action:'format_delete',format_id:FMT.format_id},function(r){META.formats=r.formats;renderFmtSel();FMT=null;renderFmtList();$('#fmtForm').html('<span class="hint">已刪除。</span>');});});
@@ -770,8 +872,8 @@ var PR_KIND='bom',PR_PART=0,PR_MAKER='',PR_EDIT=0,PR_BOM='',PR_PROC=0;
 function loadPrices(){
   get({action:'price_list',kw:$('#pKw').val(),kind:$('#pKind').val()},function(r){
     var h='<tr><th>類型</th><th>BOM</th><th>料號</th><th>客戶</th><th>製程</th><th>廠商</th><th class="num">數量</th><th class="num">單價</th><th>備註</th><th>建立</th><th></th></tr>';
-    $.each(r.prices,function(i,p){h+='<tr><td>'+(p.kind==='bom'?'<span class="pill">製令價格</span>':'<span class="pill u">報價詢價</span>')+'</td><td>'+esc(p.bom||'')+'</td><td>'+esc(p.part_no)+'</td><td>'+esc(p.client_name)+'</td><td>'+esc(p.ProcessName||'')+'</td><td>'+esc(p.maker)+'</td><td class="num">'+esc(fmtQ(p.qty))+'</td><td class="num"><b>'+fmtP(p.unit_price)+'</b></td><td>'+esc(p.note||'')+'</td><td>'+esc(p.created_by_name||'')+'</td>'
-      +'<td><button class="btn-o sm prEdit" data-i="'+i+'">編輯</button> <button class="btn-o sm prVoid" data-id="'+p.price_id+'">作廢</button></td></tr>';});
+    $.each(r.prices,function(i,p){var hist=p.kind==='history';h+='<tr><td>'+(hist?'<span class="pill" style="background:#EADFC8;color:#5a4630;">加工紀錄</span>':p.kind==='bom'?'<span class="pill">製令價格</span>':'<span class="pill u">報價詢價</span>')+'</td><td>'+esc(p.bom||'')+'</td><td>'+esc(p.part_no)+'</td><td>'+esc(p.client_name)+'</td><td>'+esc(p.ProcessName||'')+'</td><td>'+esc(p.maker)+'</td><td class="num">'+esc(fmtQ(p.qty))+'</td><td class="num"><b>'+fmtP(p.unit_price)+'</b></td><td>'+esc(p.note||'')+'</td><td>'+esc(p.created_by_name||'')+'</td>'
+      +'<td>'+(hist?'<span class="hint">唯讀</span>':'<button class="btn-o sm prEdit" data-i="'+i+'">編輯</button> <button class="btn-o sm prVoid" data-id="'+p.price_id+'">作廢</button>')+'</td></tr>';});
     window.__PRICES=r.prices;
     $('#priceTbl').html(r.prices.length?h:'<tr><td class="hint">沒有符合的價格。</td></tr>');});
 }
@@ -852,10 +954,23 @@ $(document).on('click','.prVoid',function(){if(confirm('作廢這筆價格？（
 function loadRecs(){
   get({action:'slips',from:$('#rFrom').val(),to:$('#rTo').val(),kw:$('#rKw').val()},function(r){
     var h='<tr><th>單號</th><th>廠商</th><th>內容</th><th>發單人</th><th>發單日</th><th class="num">列印次數</th><th>最後列印</th><th></th></tr>';
-    $.each(r.slips,function(i,s){h+='<tr><td>'+esc(s.slip_no)+'</td><td>'+esc(s.maker_id)+'</td><td>'+s.line_count+' 列／'+fmtQ(s.total_qty)+' 件</td><td>'+esc(s.issued_by_name)+'</td><td>'+esc(fd(s.issue_date))+'</td><td class="num">'+s.print_count+'</td><td>'+esc(s.last_printed_at||'尚未列印')+'</td>'
+    $.each(r.slips,function(i,s){h+='<tr class="slipRow" data-id="'+s.slip_id+'"><td><a href="#" class="slipOpen" title="點開看這張單的明細">▸ '+esc(s.slip_no)+'</a></td><td>'+esc(s.maker_id)+'</td><td>'+s.line_count+' 列／'+fmtQ(s.total_qty)+' 件</td><td>'+esc(s.issued_by_name)+'</td><td>'+esc(fd(s.issue_date))+'</td><td class="num">'+s.print_count+'</td><td>'+esc(s.last_printed_at||'尚未列印')+'</td>'
       +'<td>'+(META.perms.canIssue?'<button class="btn-o sm pr1" data-id="'+s.slip_id+'">'+(+s.print_count>0?'重印':'列印')+'</button>':'')+'</td></tr>';});
     $('#recTbl').html(r.slips.length?h:'<tr><td class="hint">沒有符合的單據</td></tr>');});
 }
+/* 點單號展開明細：欄位同列印版（項／BOM／料號／客戶／製程／數量／容器／單價／交期／備註） */
+$(document).on('click','.slipOpen',function(e){
+  e.preventDefault();var $tr=$(this).closest('tr'),id=$tr.data('id'),$nx=$tr.next('tr.slipDetail');
+  if($nx.length){$nx.remove();$(this).text($(this).text().replace('▾','▸'));return;}
+  var $a=$(this);$a.text($a.text().replace('▸','▾'));
+  var $d=$('<tr class="slipDetail"><td colspan="8" class="hint">載入中…</td></tr>').insertAfter($tr);
+  get({action:'slip_print',slip_id:id},function(r){
+    var s=r.slip,h='<div style="padding:6px 8px;background:#FDF3E3;"><div class="hint" style="margin-bottom:4px;">廠商：<b>'+esc(s.maker_id)+'</b>　'+esc(s.maker_tel||'')+'　'+esc(s.maker_addr||'')+'　發單日 '+esc(fd(s.issue_date))+'</div>'
+      +'<table class="od-tbl"><tr><th>項</th><th>客戶</th><th>BOM</th><th>料號</th><th>製程</th><th class="num">數量</th><th>容器</th><th class="num">單價</th><th>交期</th><th>備註</th></tr>';
+    $.each(s.lines,function(i,l){h+='<tr><td>'+l.sort_no+'</td><td>'+esc(l.client_name||'')+'</td><td>'+esc(l.bom)+'</td><td>'+esc(l.part_no||'')+'</td><td>'+esc(l.process_name||'')+'</td>'
+      +'<td class="num"><b>'+esc(fmtQ(l.qty))+'</b></td><td>'+esc(l.container||'')+'</td><td class="num">'+(l.unit_price?fmtP(l.unit_price):'')+'</td><td>'+esc(l.due_date?fd(l.due_date):'')+'</td><td>'+esc(l.remark||'')+'</td></tr>';});
+    $d.find('td').removeClass('hint').html(h+'</table></div>');});
+});
 $('#btnRecs').on('click',loadRecs);
 })();
 <?php endif; ?>

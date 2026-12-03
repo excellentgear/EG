@@ -394,6 +394,10 @@ function qs(o){ return Object.keys(o).map(function(k){ return k+'='+encodeURICom
   var d=new Date(); d.setDate(1); d.setMonth(d.getMonth()-1);
   var m=d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2);
   $('#ymFrom').val(m); $('#ymTo').val(m);
+  /* 深連結：?kw=廠商編號&bm=YYYY-MM（對帳單總覽的「應付對帳單」快速連結） */
+  var up=new URLSearchParams(location.search);
+  if(/^\d{4}-\d{2}$/.test(up.get('bm')||'')){ $('#ymFrom').val(up.get('bm')); $('#ymTo').val(up.get('bm')); }
+  if(up.get('kw')) $('#kw').val(up.get('kw'));
 })();
 $('#btnThis').on('click',function(){
   var d=new Date(), m=d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2);

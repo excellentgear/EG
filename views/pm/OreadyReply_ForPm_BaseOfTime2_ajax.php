@@ -931,6 +931,8 @@ else if (isset($_POST['action']) && $_POST['action'] === 'get_orders_for_edit') 
             $o['available_qty_for_bind'] = max(0, (int)$o['Qty'] - (int)$used_by_others);
         }
         unset($o);
+        require_once __DIR__ . '/../../src/common/qab_remake_track_lib.php';
+        $orders = qrt_adjust_order_candidates($db, $orders, (string)($current_bom ?? ''));
 
         // ── 偵測料號 ID 不一致（相同料號文字但不同 d_id_ID 的訂單）──
         $mismatch_info = null;
@@ -1144,7 +1146,13 @@ else if (isset($_POST['action']) && $_POST['action'] === 'save_file_tags_setting
     $user = $_SESSION['id'] ?? 'system';
 
     try {
-        $sql = "INSERT INTO system_parameters (param_group, param_key, param_value, description, updated_by, updated_at) 
+        // 已被「是否檢附報告」項目綁定的後綴不可修改／刪除
+        require_once '../../src/common/order_report_lib.php';
+        $__sfx = []; foreach ((array)json_decode((string)$tags_config, true) as $__t) { if (is_array($__t)) $__sfx[] = (string)($__t['suffix'] ?? ''); }
+        foreach (orp_locked_suffixes($db) as $__ls) {
+            if (!in_array($__ls, $__sfx, true)) { echo json_encode(['success' => false, 'message' => '檔名後綴「' . $__ls . '」已被「訂單追蹤－是否檢附報告」項目綁定，不可修改或刪除']); exit; }
+        }
+        $sql = "INSERT INTO system_parameters (param_group, param_key, param_value, description, updated_by, updated_at)
                 VALUES ('BOM_FILE_TAGS', 'tags_config', :val, 'BOM檔案標籤設定', :user, NOW())
                 ON DUPLICATE KEY UPDATE param_value = :val_upd, updated_by = :user_upd, updated_at = NOW()";
         $stmt = $db->prepare($sql);
@@ -2073,6 +2081,8 @@ else if (isset($_POST['action']) && $_POST['action'] === 'get_orders_for_d_id') 
             } catch(PDOException $eD) { $strategy_errors[] = 'D:'.$eD->getMessage(); }
         }
 
+        require_once __DIR__ . '/../../src/common/qab_remake_track_lib.php';
+        $orders = qrt_adjust_order_candidates($db, $orders);   // 異常報廢重補：加上重補數量並可綁定
         $client = !empty($orders) ? $orders[0]['Client_name'] : '';
         echo json_encode([
             'success'        => true,

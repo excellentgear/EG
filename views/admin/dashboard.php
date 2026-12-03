@@ -172,7 +172,7 @@ $msg = isset($_GET['msg']) ? $_GET['msg'] : '';
     <link href="../../resource/css/green.css" rel="stylesheet">
     <link href="../../resource/css/custom.css" rel="stylesheet">
 
-    <link rel="stylesheet" href="http://code.jquery.com/ui/1.11.4/themes/smoothness/jquery-ui.css">
+    <link rel="stylesheet" href="https://code.jquery.com/ui/1.11.4/themes/smoothness/jquery-ui.css">
 
     <link href='../../resource/css/fullcalendar.css' rel='stylesheet' />
 
@@ -218,6 +218,30 @@ $msg = isset($_GET['msg']) ? $_GET['msg'] : '';
 
                 <div class="clearfix"></div>
 
+                <?php
+                // 「員工特休」分頁僅管理員或角色「首頁特休檢視」可見；非管理員畫面與原本完全相同
+                $dashIsAdmin = false;
+                try {
+                    include_once '../../src/common/dash_leave_lib.php';
+                    $dashIsAdmin = eg_dash_leave_can_view($db, (int)($_SESSION['id'] ?? 0));
+                } catch (Throwable $___e) {}
+                ?>
+                <?php if ($dashIsAdmin): ?>
+                <ul class="nav nav-tabs" id="dashTabs" style="margin-bottom:10px;">
+                    <li class="active"><a href="#" data-dtab="cal">行事曆</a></li>
+                    <li><a href="#" data-dtab="leave">員工特休</a></li>
+                </ul>
+                <div id="dashLeavePane" style="display:none;">
+                    <div class="x_panel">
+                        <div class="x_title"><h2>員工入職日期與特休天數（依主職部門分類）<span style="color:#d9534f;font-size:13px;font-weight:normal;margin-left:15px;">依照入職日計算，實際天數以管理課公告為主</span></h2><div class="clearfix"></div></div>
+                        <div class="x_content">
+                            <p class="text-muted" style="font-size:12px;">特休天數依「員工管理」同一套規則計算（含復職年資設定）；今年未滿6個月者顯示 0 天。</p>
+                            <div id="dashLeaveBody">載入中...</div>
+                        </div>
+                    </div>
+                </div>
+                <?php endif; ?>
+                <div id="dashCalPane">
                 <div class="row">
                     <!-- 修改：行事曆欄 -->
                     <div class="col-md-8 col-sm-12 col-xs-12">
@@ -304,6 +328,7 @@ $msg = isset($_GET['msg']) ? $_GET['msg'] : '';
                     </div>
                 </div>
 
+                </div><!-- /#dashCalPane -->
                 <!-- 行事曆列表 -->
                 <?php if (isset($_POST['btn_go_schdule']) && $stmt->rowCount() > 0) : ?>
                     <form method="POST" action="">
@@ -367,7 +392,7 @@ $msg = isset($_GET['msg']) ? $_GET['msg'] : '';
     <!-- 1. 必須最先載入 jQuery -->
     <script src="../../resource/js/jquery.min.js"></script>
     <!-- 2. 接著載入依賴 jQuery 的插件 -->
-    <script src="http://code.jquery.com/ui/1.11.4/jquery-ui.js"></script>
+    <script src="../../resource/js/jquery-ui.min.js?v=<?= @filemtime(__DIR__."/../../resource/js/jquery-ui.min.js") ?>"></script>
     <!-- Bootstrap -->
     <script src="../../resource/js/bootstrap.min.js"></script>
     <!-- 修正：Moment.js 必須在 FullCalendar 之前載入 -->
@@ -1650,6 +1675,48 @@ $msg = isset($_GET['msg']) ? $_GET['msg'] : '';
             }
         });
     </script>
+<?php if ($dashIsAdmin): ?>
+    <script>
+    (function () {
+        var loaded = false;
+        function esc(s) { return $('<div>').text(s == null ? '' : String(s)).html(); }
+        function fmtD(d) { return d ? String(d).replace(/-/g, '.') : '-'; }
+        function fmtN(n) { return n === null || n === undefined ? '-' : (parseFloat(n) + ' 天'); }
+        function loadLeave() {
+            $.getJSON('../../src/store/DashLeave_API.php', function (res) {
+                if (!res || res.status !== 'success') { $('#dashLeaveBody').text((res && res.message) || '載入失敗'); return; }
+                var y = res.year, groups = {}, order = [];
+                res.data.forEach(function (r) {
+                    var k = r.dept || '未指定部門';
+                    if (!groups[k]) { groups[k] = []; order.push(k); }
+                    groups[k].push(r);
+                });
+                var h = '<table class="table table-bordered table-striped"><thead><tr><th>姓名</th><th>職稱</th><th>入職日期</th><th class="text-right">' + y + ' 年特休</th><th class="text-right">' + (y + 1) + ' 年特休</th></tr></thead><tbody>';
+                order.forEach(function (k) {
+                    h += '<tr style="background:#F7E0BD;"><td colspan="5"><b>' + esc(k) + '</b>（' + groups[k].length + ' 人）</td></tr>';
+                    groups[k].forEach(function (r) {
+                        h += '<tr><td>' + esc(r.name) + '</td><td>' + esc(r.pos) + '</td><td>' + fmtD(r.hire_date) + '</td><td class="text-right">' + fmtN(r.this_year) +
+                            (r.note ? '<div style="font-size:11px;color:#8a6d3b;">' + esc(r.note) + '</div>' : '') + '</td><td class="text-right">' + fmtN(r.next_year) + '</td></tr>';
+                    });
+                });
+                $('#dashLeaveBody').html(h + '</tbody></table>');
+            }).fail(function () { $('#dashLeaveBody').text('載入失敗'); });
+        }
+        $('#dashTabs a').on('click', function (e) {
+            e.preventDefault();
+            var t = $(this).data('dtab');
+            $('#dashTabs li').removeClass('active'); $(this).parent().addClass('active');
+            if (t === 'leave') {
+                $('#dashCalPane').hide(); $('#dashLeavePane').show();
+                if (!loaded) { loaded = true; loadLeave(); }
+            } else {
+                $('#dashLeavePane').hide(); $('#dashCalPane').show();
+                try { $('#calendar').fullCalendar('render'); } catch (x) {}
+            }
+        });
+    })();
+    </script>
+<?php endif; ?>
 </body>
 
 </html>

@@ -881,6 +881,9 @@ try {
     foreach ($bom_ing_active_map as $_ob_procs) foreach ($_ob_procs as $_ob_p) { if (!empty($_ob_p['bom_ing_fid'])) $_ob_fids[] = (int)$_ob_p['bom_ing_fid']; }
     $ob_batch_map = eg_bom_outsource_batch_map($db, $_ob_fids);
 } catch (Throwable $e) { error_log('ob_batch_map error: ' . $e->getMessage()); $ob_batch_map = []; }
+// 非廠內廠商但有廠內報工資料的製程（製程欄位下方提示用）
+$inhouse_report_map = [];
+try { $inhouse_report_map = eg_bom_inhouse_report_map($db, $_ob_fids ?? []); } catch (Throwable $e) { $inhouse_report_map = []; }
 
 // ── 製程主檔（process_no）：新增BOM／新增製程的製程代號只能用這裡面有的 ──
 // 原本只有 AJAX 自動更新回來時才會有（window.allProcessTypes），
@@ -1333,6 +1336,8 @@ if (is_array($OreadyReply_list_base)) {
     // 加工面／機台資訊與分面數量（同一件拆兩面加工，A面＋B面不重複相加）：唯一實作 src/common/pm_face_report_lib.php
     require_once __DIR__ . '/../../src/common/pm_face_report_lib.php';
     $pm_face_map = pm_face_report_map($db, !empty($all_boms) ? array_values($all_boms) : []);
+    require_once __DIR__ . '/../../src/common/bom_outsource_lib.php';
+    $report_proc_map = eg_bom_report_proc_list($db, !empty($all_boms) ? array_values($all_boms) : []); // 各道有報工的製程（報工狀況欄補列用）
 
     foreach ($OreadyReply_list_base as &$item_ref) { // 使用引用來直接修改
         // --- Existing Merges ---
@@ -1426,6 +1431,7 @@ if (is_array($OreadyReply_list_base)) {
         $item_ref['latest_report_faces']    = $pm_face_map[$item_ref['bom']]['faces'] ?? '';
         $item_ref['latest_report_machines'] = $pm_face_map[$item_ref['bom']]['machines'] ?? '';
         $item_ref['latest_report_finished'] = !empty($pm_face_map[$item_ref['bom']]['finished']);
+        $item_ref['report_procs'] = $report_proc_map[$item_ref['bom']] ?? [];
         $item_ref['latest_report_remark']  = $latest_info['remark'] ?? '';
         $item_ref['latest_ng_info_str']    = $latest_info['ng_info'] ?? '';
     }
@@ -1691,6 +1697,7 @@ echo "    window.transferPriceMap = " . json_encode($transfer_price_map ?: []) .
 echo "    window.ingActiveMap = " . json_encode($bom_ing_active_map ?: (object)[]) . "; // [bom] => [{per-process active data}] 供發單日欄位使用\n";
 echo "    window.transferHistoryMap = " . json_encode($transfer_history_map ?: []) . "; // [product_id][bom_sn] 同料號歷史\n";
 echo "    window.obBatchMap = " . json_encode($ob_batch_map ?: (object)[]) . "; // [bom_ing_fid] => 分批回廠各批次明細（2026-10-30）\n";
+echo "    window.inhouseReportMap = " . json_encode($inhouse_report_map ?: (object)[]) . "; // [bom_ing_fid] => 1：非廠內廠商但有廠內報工\n";
 echo "    window.makerInfoMap = " . json_encode($maker_info_map ?: (object)[]) . "; // [maker_id_no] => {tel,tel2,fax,addr} 供廠商名稱浮動視窗使用\n";
 echo "    window.allProcessTypes = " . json_encode($all_process_types_init ?: []) . "; // 製程主檔（process_no）：新增BOM／新增製程的代號只能用這裡面的，AJAX 回來會再覆蓋\n";
 // 批次檢視的「公司預設」（none/lane/flow/both）：管理員設定，個人沒自己設定過就套用這個
@@ -5446,6 +5453,7 @@ echo "</script>\n";
                         // 廠商聯絡資訊：合併而非取代，後端沒回傳時仍沿用初載那份（浮動視窗不會消失）
                         // 分批回廠明細：整份取代（回廠結清後該製程就不該再顯示批次，不能用合併）
                         if (response.ob_batch_map && typeof response.ob_batch_map === 'object') { window.obBatchMap = response.ob_batch_map; }
+                        if (response.inhouse_report_map && typeof response.inhouse_report_map === 'object') { window.inhouseReportMap = response.inhouse_report_map; }
                         if (response.maker_info_map && typeof response.maker_info_map === 'object') {
                             window.makerInfoMap = Object.assign(window.makerInfoMap || {}, response.maker_info_map);
                         }
@@ -7337,7 +7345,7 @@ echo "</script>\n";
                             d.style.cssText = 'margin-bottom:3px;white-space:normal;word-break:break-all;';
                             d.innerHTML = '<span style="' + QT_BTN + 'background:' + t.bg + ';color:' + t.fg + ';">' + escapeHtml(t.main_name || '報廢') + '</span> '
                                 + '<span style="color:#999;">' + escapeHtml(t.md || '') + '</span> ' + (t.proc_name ? escapeHtml(t.proc_name) + ' ' : '') + 'x' + (t.main_qty || 0)
-                                + '<div style="margin:2px 0 0 12px;color:#6B4423;">└ ' + (t.sub_no !== undefined ? escapeHtml(t.sub_text || '') + qabNoLink(t, t.sub_no) : escapeHtml(t.sub)) + '</div>';
+                                + '<div style="margin:2px 0 0 12px;color:' + (t.red ? '#DD5138;font-weight:bold' : '#6B4423') + ';">└ ' + (t.sub_no !== undefined ? escapeHtml(t.sub_text || '') + qabNoLink(t, t.sub_no) : escapeHtml(t.sub)) + '</div>';
                             if (_qtIdx >= QT_FOLD) { d.className = 'qab-tag-extra'; d.style.display = 'none'; }
                             _qtBox.appendChild(d);
                             return;
@@ -7444,6 +7452,21 @@ echo "</script>\n";
                 faceLine.innerHTML = (row.latest_report_faces ? `<span class="label" style="background:#8a4f12;color:#fff;font-size:11px;margin-right:4px;" title="加工面">${escapeHtml(row.latest_report_faces)}面</span>` : '') +
                     (row.latest_report_machines ? `<span title="使用機台"><i class="fa fa-server" style="color:#b9895b;"></i> ${escapeHtml(row.latest_report_machines)}</span>` : '');
                 tdCombined.appendChild(faceLine);
+            }
+
+            // 其他有報工的製程（上面只顯示最近一筆報工的那道製程）：每道一行，例如「銑床 05.20 EG-018 1/0 完工」
+            if (Array.isArray(row.report_procs) && row.report_procs.length > 1) {
+                row.report_procs.forEach(function (rp) {
+                    if (String(rp.process || '') === String(row.latest_report_process || '')) return;
+                    var _rpD = String(rp.date || '').substring(5, 10).replace('-', '.');
+                    var _rpDiv = document.createElement('div');
+                    _rpDiv.style.cssText = 'font-size:12px; color:#6B4423; margin-top:2px; line-height:1.3; white-space:nowrap;';
+                    _rpDiv.innerHTML = '<span class="label label-info" style="font-size:11px;padding:1px 5px;margin-right:4px;">' + escapeHtml(rp.process || '') + '</span>'
+                        + '<span style="color:#337ab7;font-weight:bold;">' + escapeHtml(_rpD) + (rp.finished ? ' <i class="fa fa-check-circle" style="color:#27ae60;" title="這道製程已完工"></i>' : '') + '</span>'
+                        + (rp.machines ? ' <span title="使用機台"><i class="fa fa-server" style="color:#b9895b;"></i> ' + escapeHtml(rp.machines) + '</span>' : '')
+                        + ' <b>' + escapeHtml(String(rp.good)) + ' / <span style="' + (Number(rp.ng) > 0 ? 'color:red;' : 'color:#ccc;') + '">' + escapeHtml(String(rp.ng)) + '</span></b>';
+                    tdCombined.appendChild(_rpDiv);
+                });
             }
 
             // 第二行：報工備註
@@ -7774,6 +7797,20 @@ echo "</script>\n";
                                     tdDynamicProcess.appendChild(_isDiv);
                                 });
                             } catch (_isE) { /* 顯示失敗不影響製程格 */ }
+
+                            // ── 這一關登記的是非廠內廠商，但有廠內報工資料（例如補加工在廠內機台做）：製程欄位下方提示 ──
+                            try {
+                                var _ihM = window.inhouseReportMap || {}, _ihHit = false;
+                                String(processInfo.bom_ing_fid || '').split(',').forEach(function (x) { if (_ihM[x.trim()]) _ihHit = true; });
+                                if (_ihHit) {
+                                    var _ihDiv = document.createElement('div');
+                                    _ihDiv.className = 'station-inhouse-report';
+                                    _ihDiv.style.cssText = 'font-size:10px;line-height:1.4;color:#8A4B0F;font-weight:bold;background:#FDE3BF;border:1px solid #F0A24B;border-radius:3px;padding:0 4px;margin-top:2px;display:inline-block;';
+                                    _ihDiv.textContent = '有廠內報工資料!!';
+                                    _ihDiv.title = '這一關登記的廠商不是廠內加工廠商，但已有廠內報工紀錄（可到加工排程管理查看）';
+                                    tdDynamicProcess.appendChild(_ihDiv);
+                                }
+                            } catch (_ihE) { /* 顯示失敗不影響製程格 */ }
 
                             // ── 加工單價顯示（動態製程欄，A 或 C+D+R 才可見）──────────────
                             if ((window.displayPermissionCode === 'A' || window.displayPermissionCode === 'C+D+R' || window.featSeePrice) && window.egVpReveal) {
@@ -13907,8 +13944,10 @@ echo "</script>\n";
                     }
                     tdC.appendChild(chk); tr.appendChild(tdC);
                     // 基本欄位
-                    [o.Order_oo,o.Qty,o.Open_Qty,o.Delivery_date||'-'].forEach(function(v){
-                        var td=document.createElement('td'); td.textContent=v||''; tr.appendChild(td);
+                    [o.Order_oo,o.Qty,o.Open_Qty,o.Delivery_date||'-'].forEach(function(v,ci){
+                        var td=document.createElement('td'); td.textContent=v||'';
+                        if(ci===0&&o.remake_label){var rb=document.createElement('div'); rb.style.cssText='margin-top:2px;padding:1px 5px;background:#FFF3E2;border:1px solid #F0A24B;border-radius:3px;color:#7A3E00;font-size:11px;line-height:1.4;white-space:nowrap;'; rb.title='異常單 '+(o.remake_no||'')+'：報廢重補，原訂單數量綁完時仍可綁這個數量'; rb.textContent=o.remake_label; td.appendChild(rb);}
+                        tr.appendChild(td);
                     });
                     // 規格
                     var tdSpec=document.createElement('td'); tdSpec.style.cssText='font-size:11px;color:#555;max-width:120px;word-break:break-all;'; tdSpec.textContent=o.Specification||'-'; tr.appendChild(tdSpec);
@@ -15461,6 +15500,7 @@ echo "</script>\n";
                     </td>
                     <td style="white-space:nowrap;">
                         ${escapeHtml(o.Order_oo || '')}
+                        ${o.remake_label ? `<br><span style="padding:1px 5px;background:#FFF3E2;border:1px solid #F0A24B;border-radius:3px;color:#7A3E00;font-size:11px;" title="異常單 ${escapeHtml(o.remake_no||'')}">${escapeHtml(o.remake_label)}</span>` : ''}
                         ${o.Processing_items ? `<br><span class="ord-bind-sub" title="製程：${escapeHtml(o.Processing_items)}">製程：${escapeHtml(o.Processing_items)}</span>` : ''}
                         ${o.Order_ps ? `<span class="ord-bind-sub" title="備註：${escapeHtml(o.Order_ps)}">備註：${escapeHtml(o.Order_ps)}</span>` : ''}
                     </td>

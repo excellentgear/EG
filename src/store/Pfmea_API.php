@@ -58,7 +58,7 @@ function buildItemView(array $it): array {
         'id' => (int)$it['id'], 'seq' => (int)$it['seq'], 'process_code' => $it['process_code'] ?? null,
         'process_desc' => $it['process_desc'], 'function_desc' => $it['function_desc'], 'requirement' => $it['requirement'],
         'failure_mode' => $it['failure_mode'], 'failure_effect' => $it['failure_effect'],
-        'severity' => $s, 'classification' => $it['classification'], 'failure_cause' => $it['failure_cause'],
+        'severity' => $s, 'classification' => (pfmea_classify_value(pfmea_classify_rule_get($GLOBALS['db']), $s, $o) ?? $it['classification']), 'failure_cause' => $it['failure_cause'],
         'occurrence' => $o, 'detection' => $d, 'rpn' => $rpn,
         'recommended_actions' => $it['recommended_actions'], 'target_date' => $it['target_date'],
         'action_date' => $it['action_date'],
@@ -195,11 +195,12 @@ case 'save':
             if ($failureMode === '' && $processDesc === '') continue;
             $seq++;
 
+            if (!isset($clsRule)) $clsRule = pfmea_classify_rule_get($db);
             $vals = [
                 trim((string)($it['process_code'] ?? '')) ?: null,
                 $processDesc ?: null, trim((string)($it['function_desc'] ?? '')) ?: null, trim((string)($it['requirement'] ?? '')) ?: null,
                 $failureMode ?: null, trim((string)($it['failure_effect'] ?? '')) ?: null,
-                pfmea_clamp_rating($it['severity'] ?? null), trim((string)($it['classification'] ?? '')) ?: null,
+                pfmea_clamp_rating($it['severity'] ?? null), (pfmea_classify_value($clsRule, pfmea_clamp_rating($it['severity'] ?? null), pfmea_clamp_rating($it['occurrence'] ?? null)) ?? (trim((string)($it['classification'] ?? '')) ?: null)) ?: null,
                 trim((string)($it['failure_cause'] ?? '')) ?: null, pfmea_clamp_rating($it['occurrence'] ?? null),
                 pfmea_clamp_rating($it['detection'] ?? null),
                 trim((string)($it['recommended_actions'] ?? '')) ?: null,
@@ -277,30 +278,20 @@ case 'ref_process_delete':
 // 製程主檔同步/開放使用設定（2026-08-14使用者要求）：製程代號改從process_no/process_type同步，
 // 管理員逐一或整個大項分類批次決定哪些開放給PFMEA使用
 case 'process_sync_master':
+case 'process_enable_configured':
+case 'process_set_enabled':
+case 'process_set_enabled_by_type':
+    // 2026-10-14：製程開放使用改成與訂單追蹤的「稽核製程」自動連動，不再手動開放
     needAdmin($perms);
-    jout(['success'=>true] + pfmea_process_sync_from_master($db, $uid, $uname));
+    jout(['success'=>false,'message'=>'製程開放使用已改為依訂單追蹤的「稽核製程」設定自動連動，不能在這裡手動開放；請到訂單追蹤→設定→稽核製程標籤調整。']);
 
 case 'process_list_all':
     needAdmin($perms);
-    jout(['success'=>true, 'rows'=>pfmea_process_list_all($db)]);
-
-case 'process_enable_configured':
-    needAdmin($perms);
-    jout(['success'=>true, 'enabled'=>pfmea_process_enable_configured($db)]);
-
-case 'process_set_enabled':
-    needAdmin($perms);
-    $ids = json_decode((string)($_POST['ids'] ?? '[]'), true);
-    if (!is_array($ids)) $ids = [];
-    pfmea_process_set_enabled($db, array_map('intval', $ids), !empty($_POST['enabled']));
-    jout(['success'=>true]);
-
-case 'process_set_enabled_by_type':
-    needAdmin($perms);
-    $typeId = (int)($_POST['master_type_id'] ?? 0);
-    if (!$typeId) jout(['success'=>false,'message'=>'缺少大項分類id']);
-    pfmea_process_set_enabled_by_type($db, $typeId, !empty($_POST['enabled']));
-    jout(['success'=>true]);
+    $plRows = pfmea_process_list_all($db);
+    $plTags = pfmea_audit_process_tag_names($db);
+    foreach ($plRows as &$plr) { $plr['audit_tags'] = $plTags[(int)($plr['master_process_no_id'] ?? $plr['process_code'])] ?? ($plTags[(int)$plr['process_code']] ?? ''); }
+    unset($plr);
+    jout(['success'=>true, 'rows'=>$plRows]);
 
 case 'process_rename':
     needAdmin($perms);
@@ -688,6 +679,18 @@ case 'delete_header':
     if (!$id) jout(['success'=>false,'message'=>'缺少id']);
     $db->prepare("UPDATE pfmea_doc SET is_deleted=1 WHERE id=?")->execute([$id]);
     jout(['success'=>true]);
+
+// 批次刪除（僅管理員）：與單筆刪除同樣是標記 is_deleted，一次處理勾選的多筆
+case 'delete_batch':
+    needAdmin($perms);
+    $ids = json_decode((string)($_POST['ids'] ?? '[]'), true);
+    $ids = is_array($ids) ? array_values(array_unique(array_filter(array_map('intval', $ids)))) : [];
+    if (!$ids) jout(['success'=>false,'message'=>'沒有選取任何單據']);
+    if (count($ids) > 500) jout(['success'=>false,'message'=>'一次最多刪除 500 筆']);
+    $in = implode(',', array_fill(0, count($ids), '?'));
+    $st = $db->prepare("UPDATE pfmea_doc SET is_deleted=1 WHERE is_deleted=0 AND id IN ($in)");
+    $st->execute($ids);
+    jout(['success'=>true,'deleted'=>$st->rowCount()]);
 
 // 更改建立人（僅管理員；補歷史紀錄或建檔者填錯時用）。
 // asof_date 有帶就依該日期回推當時在職者（含已離職者），沒帶則列現況在職者。

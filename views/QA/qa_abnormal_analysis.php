@@ -97,7 +97,8 @@ table.oa-t tbody tr:nth-child(even) { background:#fdfbf8; }
 .badge-stage { background:var(--sand); color:#6B4423; border-radius:9px; padding:1px 8px; font-size:10.5px; line-height:17px; display:inline-block; }
 .ord-link { color:#8a5a2b; border-bottom:1px dotted #8a5a2b; cursor:pointer; text-decoration:none; }
 .ord-link:hover { color:var(--coral); border-bottom-color:var(--coral); }
-.ins-list { display:flex; flex-direction:column; gap:6px; }
+.ins-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px 10px; }
+@media (max-width:991px){ .ins-list { grid-template-columns:1fr; } }
 .ins { display:flex; gap:10px; align-items:flex-start; border:1px solid var(--line); border-left-width:4px;
        border-radius:6px; padding:7px 10px; background:#fffdfa; }
 .ins .ic { font-size:15px; line-height:20px; width:18px; text-align:center; flex:0 0 18px; }
@@ -119,6 +120,12 @@ table.oa-t tbody tr:nth-child(even) { background:#fdfbf8; }
 .m-foot { padding:10px 14px; border-top:1px solid var(--line); text-align:right; }
 .help-doc h4 { color:var(--amber-d); font-size:15px; margin:14px 0 6px; }
 .help-doc li { margin-bottom:4px; line-height:1.7; }
+.act-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:12px;}
+.act-card{display:block;cursor:pointer;border-radius:8px;padding:12px 14px;background:#FBF3E4;border:2px solid #E8D3AE;color:#5A3A1A;}
+.act-card.bad{background:#DD5138;border-color:#DD5138;color:#fff;}
+.act-card .n{font-size:30px;font-weight:700;line-height:1.1;}
+.act-card .t{font-size:13px;font-weight:700;}
+.act-card .d{font-size:12px;opacity:.9;}
 .st-fgrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(160px,1fr)); gap:10px 14px; margin-bottom:10px; }
 .st-fgrid label { display:block; font-size:12px; color:#8a7560; margin-bottom:3px; }
 .st-fgrid input { width:100%; border:1px solid var(--line); border-radius:4px; padding:4px 6px; font-size:13px; }
@@ -179,9 +186,48 @@ table.oa-t tbody tr:nth-child(even) { background:#fdfbf8; }
 
         <div class="kpi-row" id="kpiRow"></div>
 
+        <div id="actionRow" class="act-row"></div>
+
         <div class="sec">
             <h4><i class="fa fa-magic"></i> 自動分析 <span class="hint">每一條都附具體數字</span></h4>
             <div class="ins-list" id="insightList"></div>
+        </div>
+
+        <div class="sec" id="secAging">
+            <h4><i class="fa fa-clock-o"></i> 時效監控 <span class="hint" id="agingHint">目前仍未結案的單，依卡關天數由高到低排列（不受上方期間篩選影響，永遠是現況）</span></h4>
+            <div class="tbl-wrap">
+                <table class="oa-t">
+                    <thead><tr><th style="width:110px;">異常單號</th><th style="width:90px;">業務日期</th><th>客戶</th><th>料號</th>
+                        <th style="width:110px;">目前狀態</th><th style="width:70px;">卡了幾天</th><th style="width:70px;">門檻</th><th style="width:60px;">操作</th></tr></thead>
+                    <tbody id="tblAging"></tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="sec" id="secRecur">
+            <h4><i class="fa fa-repeat"></i> 重複發生警示 <span class="hint" id="recurHint">同料號＋同原因分類、或同一責任廠商，在設定的月數窗口內累計達到門檻次數（只提示，不會擋下結案）</span></h4>
+            <style>
+              .rc-t{table-layout:fixed;width:100%;}
+              .rc-t td,.rc-t th{vertical-align:top;}
+              .rc-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px 14px;}
+              .rc-grid span{white-space:nowrap;}
+              .rc-cnt{display:inline-block;min-width:34px;padding:2px 8px;border-radius:10px;background:#DD5138;color:#fff;font-weight:700;text-align:center;}
+              .rc-sub{font-weight:700;margin:10px 0 4px;color:var(--ink);}
+            </style>
+            <div class="rc-sub"><i class="fa fa-cube"></i> 料號重複（同料號＋同原因分類）</div>
+            <div class="tbl-wrap">
+                <table class="oa-t rc-t">
+                    <thead><tr><th style="width:120px;">料號</th><th style="width:80px;">客戶</th><th style="width:200px;">原因分類</th><th style="width:60px;">次數</th><th>相關異常單（新到舊）</th></tr></thead>
+                    <tbody id="tblRecur"></tbody>
+                </table>
+            </div>
+            <div class="rc-sub"><i class="fa fa-truck"></i> 廠商重複（同一責任廠商）</div>
+            <div class="tbl-wrap">
+                <table class="oa-t rc-t">
+                    <thead><tr><th style="width:140px;">廠商</th><th style="width:200px;">涉及原因分類</th><th style="width:60px;">次數</th><th>相關異常單（新到舊）</th></tr></thead>
+                    <tbody id="tblRecurV"></tbody>
+                </table>
+            </div>
         </div>
 
         <div class="sec">
@@ -196,7 +242,7 @@ table.oa-t tbody tr:nth-child(even) { background:#fdfbf8; }
                 <div>
                     <table class="oa-t">
                         <colgroup><col><col style="width:14%"><col style="width:12%"><col style="width:13%"><col style="width:13%"><col style="width:16%"><col style="width:14%"></colgroup>
-                        <thead><tr><th>分類</th><th>張數</th><th>佔比</th><th>未結案</th><th>不良數</th><th>COPQ(元)</th><th>平均結案天</th></tr></thead>
+                        <thead><tr><th>分類</th><th>張數</th><th>佔比</th><th>未結案</th><th>不良數</th><th title="Cost of Poor Quality 不良品質成本：異常造成的扣款、報廢等已確認損失金額">COPQ(元)</th><th>平均結案天</th></tr></thead>
                         <tbody id="tblCat"></tbody>
                     </table>
                 </div>
@@ -238,27 +284,6 @@ table.oa-t tbody tr:nth-child(even) { background:#fdfbf8; }
             <div class="sec">
                 <h4><i class="fa fa-money"></i> COPQ（不良品質成本）依最終處置</h4>
                 <div id="chCopqDisp" class="chart-box"></div>
-            </div>
-        </div>
-
-        <div class="sec">
-            <h4><i class="fa fa-clock-o"></i> 時效監控 <span class="hint" id="agingHint">目前仍未結案的單，依卡關天數由高到低排列（不受上方期間篩選影響，永遠是現況）</span></h4>
-            <div class="tbl-wrap">
-                <table class="oa-t">
-                    <thead><tr><th style="width:110px;">異常單號</th><th style="width:90px;">業務日期</th><th>客戶</th><th>料號</th>
-                        <th style="width:110px;">目前狀態</th><th style="width:70px;">卡了幾天</th><th style="width:70px;">門檻</th><th style="width:60px;">操作</th></tr></thead>
-                    <tbody id="tblAging"></tbody>
-                </table>
-            </div>
-        </div>
-
-        <div class="sec">
-            <h4><i class="fa fa-repeat"></i> 重複發生警示 <span class="hint" id="recurHint">同料號＋同原因分類，在設定的月數窗口內累計達到門檻次數（只提示，不會擋下結案）</span></h4>
-            <div class="tbl-wrap">
-                <table class="oa-t">
-                    <thead><tr><th>料號</th><th>客戶</th><th>原因分類</th><th style="width:70px;">發生次數</th><th>相關異常單（新到舊）</th></tr></thead>
-                    <tbody id="tblRecur"></tbody>
-                </table>
             </div>
         </div>
 
@@ -454,7 +479,7 @@ function load(){
     renderNote(); renderAlert(); renderKpi(); renderInsights();
     renderTrend(); renderCat(); renderParetoPart(); renderParetoCause();
     renderParetoSource(); renderDisposition(); renderSourceType(); renderCopqDisp();
-    renderAging(); renderRecur();
+    renderAging(); renderRecur(); renderActions();
   }, 'json').fail(function(x){
     $('#noteBar').html('<div class="oa-note oa-warn">載入失敗（HTTP '+x.status+'）'
       + (x.status===403?'：權限不足或連線憑證失效，請重新整理頁面':'') + '</div>');
@@ -667,14 +692,31 @@ function renderAging(){
   $('#agingHint').text('目前仍未結案的單，依卡關天數由高到低排列（不受上方期間篩選影響，永遠是現況；共 '+a.length+' 張，逾期 '+DATA.aging_over_count+' 張）');
 }
 
+function renderActions(){
+  var k = DATA.kpi.cur, rec = DATA.recurrence || [];
+  var recP = rec.filter(function(g){return g.kind!=='vendor';}).length, recV = rec.length - recP;
+  function c(n,t,d,target){ return '<a class="act-card'+(n>0?' bad':'')+'" data-go="'+target+'"><div class="n">'+nf(n)+'</div><div class="t">'+t+'</div><div class="d">'+d+'</div></a>'; }
+  $('#actionRow').html(
+    c(DATA.aging_over_count||0,'逾期未結案','卡關超過門檻，請優先跟進','#secAging') +
+    c(k.pending_gm||0,'待'+GM_LABEL+'裁示','MRB 判定尚未完成','#secAging') +
+    c(recP,'料號重複發生','同料號＋同原因再次發生','#secRecur') +
+    c(recV,'廠商重複異常','同一廠商多次異常','#secRecur'));
+  $('#actionRow .act-card').off('click').on('click', function(){ var t=$($(this).data('go')); if(t.length) $('html,body').animate({scrollTop:t.offset().top-70},300); });
+}
+
 function renderRecur(){
-  var r = DATA.recurrence || [], h='';
+  var r = DATA.recurrence || [], h='', hv='';
   r.forEach(function(g){
-    var items = g.items.map(function(it){ return '<a class="ord-link" onclick="openOrder('+it.id+')">'+esc(it.no)+'</a>（'+dispDate(it.date)+'）'; }).join('、');
-    h += '<tr><td>'+esc(g.part_no)+'</td><td>'+esc(g.client||'')+'</td><td>'+esc(g.cause)+'</td>'
-       + '<td class="n">'+nf(g.count)+'</td><td>'+items+'</td></tr>';
+    var items = '<div class="rc-grid">'+g.items.map(function(it){ return '<span><a class="ord-link" onclick="openOrder('+it.id+')">'+esc(it.no)+'</a> '+dispDate(it.date)+'</span>'; }).join('')+'</div>';
+    var cnt = '<span class="rc-cnt">'+nf(g.count)+'</span>';
+    if (g.kind==='vendor') {
+      hv += '<tr><td><b>'+esc(g.vendor)+'</b></td><td>'+esc(g.cause)+'</td><td>'+cnt+'</td><td>'+items+'</td></tr>';
+    } else {
+      h += '<tr><td><b>'+esc(g.part_no)+'</b></td><td>'+esc(g.client||'')+'</td><td>'+esc(g.cause)+'</td><td>'+cnt+'</td><td>'+items+'</td></tr>';
+    }
   });
-  $('#tblRecur').html(h || '<tr><td colspan="5" style="text-align:center;color:var(--muted);">目前沒有達到重複發生門檻的組合</td></tr>');
+  $('#tblRecur').html(h || '<tr><td colspan="5" style="text-align:center;color:var(--muted);">目前沒有達到門檻的料號</td></tr>');
+  $('#tblRecurV').html(hv || '<tr><td colspan="4" style="text-align:center;color:var(--muted);">目前沒有達到門檻的廠商</td></tr>');
   $('#recurHint').text('同料號＋同原因分類，在最近 '+SETTINGS.recurrence_months+' 個月內累計達到 '+SETTINGS.recurrence_threshold+' 次以上（只提示，不會擋下結案），共 '+r.length+' 組');
 }
 
@@ -794,7 +836,7 @@ function qaaPrintHtml(){
   var cd = DATA.cat_dist || [];
   if (cd.length) {
     var ct = '<table><thead><tr><th>分類</th><th>張數</th><th>佔比</th><th>未結案</th>'
-           + '<th>不良數</th><th>COPQ(元)</th><th>平均結案天</th></tr></thead><tbody>';
+           + '<th>不良數</th><th title="Cost of Poor Quality 不良品質成本：異常造成的扣款、報廢等已確認損失金額">COPQ(元)</th><th>平均結案天</th></tr></thead><tbody>';
     var tc=0,to=0,tn=0,tq=0;
     cd.forEach(function(x){
       tc+=x.count; to+=x.open; tn+=x.ng_qty; tq+=Number(x.copq)||0;
@@ -844,7 +886,7 @@ function qaaPrintHtml(){
 
   var recurRows = ''; (DATA.recurrence||[]).slice(0,20).forEach(function(g){
     var items = g.items.map(function(it){ return it.no+'('+dispDate(it.date)+')'; }).join('、');
-    recurRows += '<tr><td>'+esc(g.part_no)+'</td><td>'+esc(g.client||'')+'</td><td>'+esc(g.cause)+'</td><td class="tr">'+nf(g.count)+'</td><td>'+esc(items)+'</td></tr>';
+    recurRows += '<tr><td>'+(g.kind==='vendor'?'【廠商】'+esc(g.vendor):esc(g.part_no))+'</td><td>'+esc(g.client||'')+'</td><td>'+esc(g.cause)+'</td><td class="tr">'+nf(g.count)+'</td><td>'+esc(items)+'</td></tr>';
   });
   h += '<div class="pr-sec"><div class="pr-sec-title">重複發生警示（最近 '+SETTINGS.recurrence_months+' 個月，達 '+SETTINGS.recurrence_threshold+' 次以上）</div>'+
     '<table><colgroup><col style="width:15%"><col style="width:14%"><col style="width:24%"><col style="width:9%"><col style="width:38%"></colgroup>'+

@@ -36,12 +36,16 @@ if (($_GET['mode'] ?? '') === 'completed') {
         // 這道製程有 qc_check 紀錄、還沒按完工，而且現在不在待驗清單上（狀態不是 Q／P／E，即未發包／加工中）。
         // 這兩種來源在 qc_check 裡長得一樣（沒有來源欄位），所以只能用「製程狀態」判定；
         // 狀態是 Q／P 的是待驗清單上的「簡易檢驗」（允收／異常），不在這裡。
-        $whereStr = "WHERE (bi.qc_completed = 1 OR (
-                         (bi.qc_completed = 0 OR bi.qc_completed IS NULL)
+        // 2026-11-09：「未按完工」＝有檢驗紀錄、但還沒按QC完工（不論製程狀態，含待驗Q／待移轉P／已移轉E）。
+        //   以前只列狀態 N/ing 的補報，待移轉那種「檢驗允收了卻沒按完成」的完全查不到，
+        //   使用者看 BOM總覽有檢驗日、這裡卻沒有而困惑。畫面上以「未按完工」標示並可篩選。
+        $ccStatus = $_GET['status'] ?? 'all';
+        $undoneCond = "((bi.qc_completed = 0 OR bi.qc_completed IS NULL)
                          AND bi.is_schedule_split = 0 AND bi.is_consumed = 0
-                         AND (bi.processing_state IS NULL OR bi.processing_state IN ('N','ing',''))
-                         AND EXISTS (SELECT 1 FROM qc_check qx WHERE qx.bom_ing_fid_ref = CAST(bi.bom_ing_fid AS CHAR) COLLATE utf8mb4_unicode_ci)   -- bom_ing_fid_ref 是 VARCHAR，不轉字串會用不到索引
-                     ))";
+                         AND EXISTS (SELECT 1 FROM qc_check qx WHERE qx.bom_ing_fid_ref = CAST(bi.bom_ing_fid AS CHAR) COLLATE utf8mb4_unicode_ci))";   // bom_ing_fid_ref 是 VARCHAR，不轉字串會用不到索引
+        if ($ccStatus === 'undone')     $whereStr = "WHERE $undoneCond";
+        elseif ($ccStatus === 'done')   $whereStr = "WHERE bi.qc_completed = 1";
+        else                            $whereStr = "WHERE (bi.qc_completed = 1 OR $undoneCond)";
         $binds    = [];
         if ($search !== '') {
             $like = '%' . $search . '%';
@@ -49,7 +53,7 @@ if (($_GET['mode'] ?? '') === 'completed') {
             $binds = [$like, $like, $like, $like];
         }
 
-        $cntStmt = $db->prepare("SELECT COUNT(*) FROM bom_ing bi JOIN bom b ON bi.bom=b.bom $whereStr");
+        $cntStmt = $db->prepare("SELECT COUNT(*) FROM bom_ing bi JOIN bom b ON bi.bom=b.bom $whereStr");   // 篩選只用 bi/b 欄位＋EXISTS，不需 JOIN qc
         $cntStmt->execute($binds);
         $totalRecords = (int)$cntStmt->fetchColumn();
 
@@ -62,6 +66,8 @@ if (($_GET['mode'] ?? '') === 'completed') {
                 bi.bom_ing_fid, bi.bom, b.d_id, b.Client_Name,
                 pn.ProcessName, bi.maker_id, bi.sqty,
                 DATE_FORMAT(COALESCE(bi.qc_completed_at, bi.QC_check_date),'%Y-%m-%d %H:%i') AS qc_completed_at,
+                DATE_FORMAT(COALESCE(qc.max_qc_date, bi.QC_check_date),'%Y-%m-%d %H:%i') AS qc_check_at,
+                IF(bi.qc_completed = 1, 1, 0) AS is_done,
                 COALESCE(u.user_cname, (SELECT u3.user_cname FROM qc_check qy JOIN user u3 ON u3.id = qy.created_by WHERE qy.qc_check_id = qc.max_qc_check_id)) AS qc_completed_by_name,
                 CASE WHEN bi.qc_completed = 1 THEN '' ELSE 'report' END AS rec_kind,
                 bi.QC_ps AS biqc_ps,
@@ -83,14 +89,15 @@ if (($_GET['mode'] ?? '') === 'completed') {
                     SUM(CASE WHEN QC_check='QQ' THEN QC_QQ_sqty ELSE 0 END) AS QC_QQ_sqty,
                     SUM(CASE WHEN QC_check='ok' THEN QC_ok_sqty  ELSE 0 END) AS QC_ok_sqty,
                     SUM(CASE WHEN QC_check='ng' THEN QC_ng_sqty  ELSE 0 END) AS QC_ng_sqty,
-                    MAX(qc_check_id) AS max_qc_check_id
+                    MAX(qc_check_id) AS max_qc_check_id,
+                    MAX(QC_check_date) AS max_qc_date
                 FROM qc_check
                 GROUP BY bom_ing_fid_ref
             ) qc ON qc.bom_ing_fid_ref = bi.bom_ing_fid
             LEFT JOIN qa_abnormal_order qao
                 ON qao.source_type='QC' AND qao.source_id=qc.max_qc_check_id
             $whereStr
-            ORDER BY COALESCE(bi.qc_completed_at, bi.QC_check_date) DESC
+            ORDER BY COALESCE(bi.qc_completed_at, qc.max_qc_date, bi.QC_check_date) DESC
             LIMIT $lim OFFSET $off
         ");
         $dataStmt->execute($binds);
@@ -143,7 +150,7 @@ if ($filterSearch !== '') {
 }
 // 已檢驗數量＝允收＋異常＋驗退＋特採（與正式版 _fetch_qc_data.php 同一算法）；有效量扣外包回廠報廢
 const QC_DONE_SUM = "(COALESCE(qc.QC_ok_sqty,0)+COALESCE(qc.QC_QQ_sqty,0)+COALESCE(qc.QC_ng_sqty,0)+COALESCE(qc.QC_aod_sqty,0))";
-const QC_EFFECTIVE_SQTY = "(bi.sqty - COALESCE(ob.scrap_qty,0))";
+const QC_EFFECTIVE_SQTY = "(bi.sqty - COALESCE(ob.scrap_qty,0) - COALESCE(ob.withdrawn_qty,0))";
 // 2026-10-30 分批回廠：製程還在加工中(ing)，但已有一部分回廠且回廠量還沒驗完 → 可先驗（與正式版 _fetch_qc_data.php 同規則）
 const QC_PARTIAL_SQL = "(bi.processing_state = 'ing' AND COALESCE(ob.ret_sum,0) > " . QC_DONE_SUM . ")";
 // 後站已開工：同 BOM 更後面的站別已發單且進行中／已回廠
@@ -195,6 +202,7 @@ SELECT SQL_CALC_FOUND_ROWS
     bi.ps,
     bi.sqty,
     COALESCE(ob.scrap_qty,0) AS outsource_scrap_qty,
+    COALESCE(ob.withdrawn_qty,0) AS outsource_withdrawn_qty,   -- 取回不加工（含發單短少）：不會回廠，要從可驗量扣掉
     ob.scrap_vendors AS outsource_scrap_vendors,
     COALESCE(ob.ret_sum,0)  AS ob_ret_sum,
     COALESCE(ob.send_sum,0) AS ob_send_sum,
@@ -247,12 +255,13 @@ LEFT JOIN bom_ing newer ON
 JOIN bom b ON bi.bom = b.bom
 LEFT JOIN process_no pn ON pn.ProcessNo = bi.process_no
 LEFT JOIN (
-    SELECT bom_ing_fid, SUM(scrap_qty) AS scrap_qty,
+    SELECT bom_ing_fid, SUM(scrap_qty) AS scrap_qty, SUM(withdrawn_qty) AS withdrawn_qty,
            GROUP_CONCAT(DISTINCT CASE WHEN scrap_qty > 0 THEN NULLIF(maker_id,'') END SEPARATOR '、') AS scrap_vendors,
            SUM(return_qty) AS ret_sum, SUM(send_qty) AS send_sum, SUM(status = 'open') AS open_n,
            COALESCE((SELECT DATE_FORMAT(MAX(r.return_date),'%m/%d') FROM bom_ing_outsource_return r WHERE r.bom_ing_fid = bom_ing_outsource_batch.bom_ing_fid),
                     CASE WHEN SUM(return_qty) > 0 THEN DATE_FORMAT(MAX(updated_at),'%m/%d') END) AS last_ret   -- 逐次回廠紀錄上線前記的回廠沒有日期，退回批次最後更新日
     FROM bom_ing_outsource_batch
+    WHERE rework_order_id IS NULL
     GROUP BY bom_ing_fid
 ) ob ON ob.bom_ing_fid = bi.bom_ing_fid
 LEFT JOIN (

@@ -518,6 +518,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                         pp.priority_type       AS pack_priority,
                         pp.sort_seq,
                         qpi_open.packing_inspection_id AS draft_id,
+                        (SELECT COUNT(*) FROM qc_packing_inspection qc1 WHERE qc1.bom_ing_fid = bi.bom_ing_fid AND qc1.status = 'closed') AS closed_cnt,
+                        (SELECT COALESCE(SUM(qc2.order_qty),0) FROM qc_packing_inspection qc2 WHERE qc2.bom_ing_fid = bi.bom_ing_fid AND qc2.status = 'closed') AS closed_sum,
                         ship_agg.last_ship_date AS ship_date
                     FROM bom_ing bi
                     JOIN bom b               ON bi.bom = b.bom
@@ -543,11 +545,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                       AND (
                             (bi.processing_state = 'ing' AND (b.processing_state <> 1 OR b.processing_state IS NULL))
                             OR qpi_open.packing_inspection_id IS NOT NULL
-                          )
-                      AND NOT EXISTS (
-                          SELECT 1 FROM qc_packing_inspection qpi
-                          WHERE qpi.bom_ing_fid = bi.bom_ing_fid AND qpi.status = 'closed'
-                      )";
+                          )";
             $stmt = $pdo->prepare($sql);
             $stmt->execute($procNos);
             $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -569,6 +567,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     $r['good_qty'] = max(0, $totalQty - qab_bom_scrap_qty($pdo, (string)$r['bom'], (int)$r['bom_sn']));
                 } catch (Throwable $e) { /* 算不出來就先當作沒有報廐，不擋畫面 */ }
             }
+            unset($r);
+
+            // 已有結案紀錄的：累計已包裝數量達到良品數才算包完、不再列；只包了一部分（分批包裝）仍留在待包裝，
+            // 並帶出「已包裝／尚餘」供畫面顯示（2026-11-30 使用者回報：包了6個、BOM還有10個卻從待包裝消失）
+            $rows = array_values(array_filter($rows, function ($r) {
+                if ((int)$r['closed_cnt'] === 0) return true;
+                if (!empty($r['draft_id'])) return true;
+                return (int)$r['closed_sum'] < (int)$r['good_qty'];
+            }));
+            foreach ($rows as &$r) { $r['packed_qty'] = (int)$r['closed_sum']; }
             unset($r);
 
             // 排序：1.手動序號 2.急件等級 3.交期(近→遠，過期在前) 4.BOM
@@ -1081,6 +1089,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $pdo->prepare("INSERT INTO qc_packing_inspection_data (packing_inspection_id, data_json) VALUES (?, ?)")
                 ->execute([$pkgId, json_encode($packagingData)]);
             $pdo->commit();
+
+            // 已包裝數量同步到 BOM總覽「已回廠」（新增／修改／解鎖改數量都重算一次；暫存不影響已結案數量）
+            try { pk_sync_return_from_packing($pdo, $bomIngFid); } catch (Throwable $e) {}
 
             if ($complete && !$isBackfill) {
                 // 通知生管可安排出貨（補登舊資料是補歷史紀錄，不重新觸發即時通知）
@@ -2327,7 +2338,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                             var good = r.good_qty != null ? r.good_qty : total;
                             // 沒有報廐（良品數＝總數）時只印一個數字，免得每一列都多印一次一樣的東西；
                             // 有報廐才印「良品 / 原總數」讓現場一眼看出這批已經少了幾件
-                            return good == total ? fmtNum(total) : (fmtNum(good) + ' <span class="text-muted small">/ ' + fmtNum(total) + '</span>');
+                            var s = good == total ? fmtNum(total) : (fmtNum(good) + ' <span class="text-muted small">/ ' + fmtNum(total) + '</span>');
+                            if (r.packed_qty > 0) s += '<div class="text-muted small" style="font-weight:normal">已包 ' + fmtNum(r.packed_qty) + '，尚餘 ' + fmtNum(Math.max(0, good - r.packed_qty)) + '</div>';
+                            return s;
                         })() + '</strong></td>' +
                         '</tr>';
                 });
@@ -3930,7 +3943,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     '.ft{position:absolute;left:3mm;right:3mm;bottom:1.5mm;border-top:0.8mm solid #000;padding-top:1mm;display:flex;justify-content:space-between;align-items:baseline;gap:2mm}' +
                     '.co{font-size:8.5pt;font-weight:bold;letter-spacing:.5mm;white-space:nowrap;overflow:hidden}.no{font-size:8pt;white-space:nowrap}';
                 var html = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>包裝標籤 ' + pkEsc(res.bom) + '</title><style>' + css + '</style></head><body>' + pages +
-                    '<scr' + 'ipt>window.onload=function(){setTimeout(function(){window.print();},250);};</scr' + 'ipt></body></html>';
+                    '<scr' + 'ipt>window.onload=function(){' +
+                    'var l=document.querySelectorAll(".ln");for(var i=0;i<l.length;i++){var e=l[i],s=13;while(e.scrollWidth>e.clientWidth&&s>6){s-=0.5;e.style.fontSize=s+"pt";}}' +
+                    'setTimeout(function(){window.print();},250);};</scr' + 'ipt></body></html>';
                 var url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
                 window.open(url, '_blank', 'noopener');
                 setTimeout(function () { URL.revokeObjectURL(url); }, 120000);

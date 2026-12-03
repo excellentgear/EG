@@ -8,6 +8,10 @@ require_once '../../src/common/order_track_perm_lib.php';
 require_once '../../src/common/order_auto_pmget_lib.php';  // 指定特定設計＝存檔自動轉生管（唯一實作）
 require_once '../../src/common/order_attach_cat_lib.php';   // 訂單附件「需綁定料號」的類別判定（唯一實作）
 require_once '../../src/common/order_as_tag_lib.php';       // 稽核製程標籤（AS 認定用，唯一實作）
+require_once '../../src/common/order_report_lib.php';       // 是否檢附報告（唯一實作）
+require_once '../../src/common/order_bom_filter_tag_lib.php'; // BOM篩選標示（訂單上輸入、BOM總覽即時帶入）
+require_once '../../src/common/order_mill_pin_lib.php';
+require_once '../../src/common/order_client_reminder_lib.php';  // 業務備註 ✔ 鎖定行（ocr_ps_lock_merge）   // 製程快捷鈕「銑3孔+打PIN」＋對手件訂單（唯一實作）
 
 error_reporting(E_ALL);
 ini_set('display_errors', 0);
@@ -110,6 +114,35 @@ try {
         if (!$rows) return null;
         $names = array_map(fn($r) => $r['original_name'] ?: $r['filename'], $rows);
         return '下列附件尚未設定類別標籤，請設定後再存檔：' . implode('、', $names);
+    }
+
+    // 新增訂單階段（還沒存檔）已設好的「頁面對應」記在暫存鍵 TMP#附件ID 底下；訂單建立後改掛正式訂單編號。
+    // 對應的料號若已不在這個訂單編號底下（例如設定後又改了料號）就丟掉，不留下對不上的殘值。
+    // 必須在暫存附件轉正(UPDATE status='active')之前呼叫，否則 oaPurgeExpired 的保險清除會誤判成孤兒。
+    function eg_order_attach_promote_maps(PDO $db, string $batchKey, string $oo): void {
+        if ($batchKey === '' || $oo === '') return;
+        try {
+            $q = $db->prepare("SELECT id FROM order_attachments WHERE batch_key=? AND status='temp'");
+            $q->execute([$batchKey]);
+            $ids = $q->fetchAll(PDO::FETCH_COLUMN);
+            if (!$ids) return;
+            $pq = $db->prepare("SELECT DISTINCT d_id FROM order_track WHERE Order_oo=?");
+            $pq->execute([$oo]);
+            $parts = $pq->fetchAll(PDO::FETCH_COLUMN);
+            foreach (['order_attachment_pages', 'order_attachment_tag_pages'] as $t) {
+                foreach ($ids as $id) {
+                    $key = 'TMP#' . (int)$id;
+                    if ($parts) {
+                        $ph = implode(',', array_fill(0, count($parts), '?'));
+                        $db->prepare("DELETE FROM $t WHERE order_oo=? AND part_no NOT IN ($ph)")->execute(array_merge([$key], $parts));
+                    } else {
+                        $db->prepare("DELETE FROM $t WHERE order_oo=?")->execute([$key]);
+                    }
+                    $db->prepare("UPDATE IGNORE $t SET order_oo=? WHERE order_oo=?")->execute([$oo, $key]);
+                    $db->prepare("DELETE FROM $t WHERE order_oo=?")->execute([$key]);
+                }
+            }
+        } catch (PDOException $e) { /* 對應表尚未建立（功能尚未使用過）：略過 */ }
     }
 
     // 「需綁定料號」的類別（訂單頁自己的設定，未設定過時沿用報價單那份；唯一實作 order_attach_cat_lib.php）：
@@ -234,6 +267,15 @@ try {
     // 急件旗標（使用者明確要求，2026-09-03）：只收 0/1，權限沿用本區塊上方的 ot_edit 守門。
     $isUrgent = (!empty($_POST['is_urgent']) && $_POST['is_urgent'] !== '0') ? 1 : 0;
 
+    // 相容舊表：from_stock（出庫存旗標，2026-11-25）自動補欄；出庫存的訂單不開 BOM，不列入「未開BOM」篩選。
+    // 有送這個欄位才更新（沒送＝舊呼叫端，維持原值）；新增時沒送＝0。
+    try { $db->query("SELECT from_stock FROM order_track LIMIT 1"); }
+    catch (Exception $_eFs) {
+        try { $db->exec("ALTER TABLE order_track ADD COLUMN from_stock TINYINT(1) NOT NULL DEFAULT 0 COMMENT '出庫存=1（從庫存出貨、不開BOM；不列入未開BOM篩選）'"); } catch (Exception $_eFs2) {}
+    }
+    $hasFromStock = array_key_exists('from_stock', $_POST);
+    $fromStock    = (!empty($_POST['from_stock']) && $_POST['from_stock'] !== '0') ? 1 : 0;
+
     // 相容舊表：need_design_draw／need_sample_draw（需設計繪圖／由樣品繪圖旗標）自動補欄（2026-10-07）。
     try { $db->query("SELECT need_design_draw, need_sample_draw FROM order_track LIMIT 1"); }
     catch (Exception $_eNd) {
@@ -263,7 +305,36 @@ try {
     if ($asTagSent) {
         $__asReq = false;
         try { $__asReq = ot_astag_require_save($db); } catch (Throwable $e) { $__asReq = false; }
-        $asTagCheck = ot_astag_validate($db, $asTagId, $asTagScope, $clientNameId, !$__asReq);
+        $asTagCheck = ot_astag_validate($db, $asTagId, $asTagScope, $clientNameId, !$__asReq,
+                                        isset($_POST['or_update']) ? intval($_POST['Order_id'] ?? 0) : 0);
+    }
+
+    // 銑3孔+打PIN 設定／查詢（2026-10-28）：設定只有管理員能存；查詢只讀。
+    if (($_POST['action'] ?? '') === 'millpin_cfg_save') {
+        if (!ot_is_admin($db, $_ot_uid)) { http_response_code(403); echo json_encode(['success' => false, 'message' => '只有管理員可以設定。']); exit; }
+        $ids = json_decode((string)($_POST['client_ids'] ?? '[]'), true);
+        [$ok, $msg, $cfg] = omp_cfg_save($db, is_array($ids) ? $ids : [], $_POST['price'] ?? '', (string)$_ot_uid);
+        echo json_encode($ok ? ['success' => true, 'cfg' => $cfg] : ['success' => false, 'message' => $msg]);
+        exit;
+    }
+    if (($_POST['action'] ?? '') === 'millpin_info') {
+        ot_require_feature($db, $_ot_uid, 'ot_edit');
+        echo json_encode(['success' => true, 'pair' => omp_pair_of($db, intval($_POST['order_id'] ?? 0))]);
+        exit;
+    }
+
+    // BOM篩選標示單獨存檔（2026-10-28）：編輯既有訂單時只想補標示，不必走整張訂單存檔——
+    // 整張存檔會先過『客戶與料號是否一致』的檢查（全庫有近百張訂單的客戶與料號主檔客戶對不上），沒有改客戶權限者會被擋下。
+    // 這裡只動標示這一個欄位，不碰客戶、料號與任何其他欄位，所以不需要那道檢查；權限仍要有 ot_edit。
+    if (($_POST['action'] ?? '') === 'save_bom_filter_tag') {
+        ot_require_feature($db, $_ot_uid, 'ot_edit');
+        $__tagOid = intval($_POST['Order_id'] ?? 0);
+        $__chk = $db->prepare('SELECT 1 FROM order_track WHERE Order_id = ?');
+        $__chk->execute([$__tagOid]);
+        if (!$__tagOid || !$__chk->fetchColumn()) { echo json_encode(['success' => false, 'message' => '找不到這張訂單']); exit; }
+        ot_bom_filter_tag_save($db, $__tagOid);
+        echo json_encode(['success' => true, 'tag' => (string)(ot_bom_filter_tag_clean($_POST['bom_filter_tag'] ?? '') ?? ''), 'message' => 'BOM篩選標示已儲存']);
+        exit;
     }
 
     if (isset($_POST['or_new']) || isset($_POST['or_new_copy'])) {
@@ -276,6 +347,17 @@ try {
         }
         // 稽核製程標籤：不合法（或管理員已開必選卻沒選）就擋在建立訂單之前
         if (!$asTagCheck['ok']) { echo json_encode(['success' => false, 'message' => $asTagCheck['msg']]); exit; }
+        // 是否檢附報告：新增一律必選「否」或至少一個報告項目（前端送 rpt_form=1 才驗，舊呼叫端不受影響）
+        $__rptChk = orp_validate($db, true, 0);
+        if (!$__rptChk['ok']) { echo json_encode(['success' => false, 'message' => $__rptChk['msg']]); exit; }
+        // 銑3孔+打PIN：對手件料號不合格就擋在建立訂單之前（不會出現主訂單建了、對手件沒建）
+        $__ompErr = omp_validate($db, $clientNameId, $dIdId, 0);
+        if ($__ompErr !== null) { echo json_encode(['success' => false, 'message' => $__ompErr]); exit; }
+        // 接單日不可為未來日期（以資料庫今天為準；PHP 時區是 UTC 會差一天）
+        $__od = trim($_POST['orderindate'] ?? '');
+        if ($__od !== '' && $__od > $db->query("SELECT CURDATE()")->fetchColumn()) {
+            echo json_encode(['success' => false, 'message' => '接單日不可輸入未來日期']); exit;
+        }
         $sql = "INSERT INTO order_track SET
                     Order_oo         = :OrderNo,
                     d_id             = :d_id,
@@ -305,6 +387,7 @@ try {
                     Created_By       = :Created_By,
                     Client_name_ID   = :Client_name_ID,
                     is_urgent        = :is_urgent,
+                    from_stock       = :from_stock,
                     need_design_draw = :need_design_draw,
                     need_sample_draw = :need_sample_draw,
                     d_id_ID          = :d_id_ID";
@@ -331,16 +414,20 @@ try {
         $stmt->bindValue(':quote_no',         $quoteNo);
         $stmt->bindValue(':quote_item_id',    $quoteItemId);
         $stmt->bindValue(':is_urgent',        $isUrgent, PDO::PARAM_INT);
+        $stmt->bindValue(':from_stock',       $fromStock, PDO::PARAM_INT);
         $stmt->bindValue(':need_design_draw', $needDesignDraw, PDO::PARAM_INT);
         $stmt->bindValue(':need_sample_draw', $needSampleDraw, PDO::PARAM_INT);
         $stmt->execute();
         $newId = $db->lastInsertId();
+        ot_bom_filter_tag_save($db, (int)$newId);
+        orp_apply($db, (int)$newId, $__rptChk, $_ot_uid);
         // 稽核製程標籤：寫入一律走 ot_astag_apply_to_order()（唯一寫入點，順便留下設定人與時間）
         if ($asTagSent && (int)$asTagCheck['tag_id'] > 0) {
             ot_astag_apply_to_order($db, (int)$newId, $asTagCheck['tag_id'], $asTagCheck['scope'], $_ot_uid, 'form');
         }
         // 新增訂單附件暫存轉正：畫面開啟時前端產生 batch_key，存檔前上傳的附件先存 temp，這裡歸給剛建立的訂單
         if ($batchKey !== '') {
+            eg_order_attach_promote_maps($db, $batchKey, (string)($_POST['OrderNo'] ?? ''));
             try {
                 $db->prepare("UPDATE order_attachments SET order_id=?, status='active', expire_at=NULL, batch_key=NULL WHERE batch_key=? AND status='temp'")
                    ->execute([$newId, $batchKey]);
@@ -350,7 +437,12 @@ try {
         eg_order_attach_sync_shared_by_orderno($db, $_POST['OrderNo']);
         // 指定特定設計(技術)＝自動轉生管（設定在「指派設計」旁的齒輪；名單外不會有任何動作）
         $autoPm = ot_auto_pmget_apply($db, (int)$newId);
-        echo json_encode(['success' => true, 'new_order_id' => $newId, 'auto_pmget' => $autoPm, 'message' => isset($_POST['or_new_copy']) ? '新增並複製成功' : '新增成功']);
+        $__mate = omp_apply($db, (int)$newId, (string)$_ot_uid);
+        // 對手件與主訂單同訂單編號：共用附件（客戶訂單等不綁料號的類別）重新同步一次，對手件也看得到
+        if ($__mate['created']) eg_order_attach_sync_shared_by_orderno($db, $_POST['OrderNo']);
+        $__mateMsg = $__mate['created'] ? ('，並已同時建立對手件訂單（' . $__mate['part'] . '）') : '';
+        if (omp_requested() && !$__mate['created']) $__mateMsg = '，但對手件訂單建立失敗，請手動新增';
+        echo json_encode(['success' => true, 'new_order_id' => $newId, 'auto_pmget' => $autoPm, 'mate_order_id' => $__mate['order_id'], 'message' => (isset($_POST['or_new_copy']) ? '新增並複製成功' : '新增成功') . $__mateMsg]);
         exit;
     }
 
@@ -366,9 +458,15 @@ try {
         }
         if ($tagErr !== null) { echo json_encode(['success' => false, 'message' => $tagErr]); exit; }
 
-        $selStmt = $db->prepare("SELECT Delivery_date, Delivery_date_2, Order_oo, Client_name_ID, d_id_ID FROM order_track WHERE Order_id = ?");
+        $selStmt = $db->prepare("SELECT Delivery_date, Delivery_date_2, Order_oo, Client_name_ID, d_id_ID, Order_date FROM order_track WHERE Order_id = ?");
         $selStmt->execute([intval($_POST['Order_id'])]);
         $row = $selStmt->fetch(PDO::FETCH_ASSOC);
+        // 接單日不可為未來日期；但沒改動的既有日期（舊資料可能已是未來）不擋，避免影響現有訂單編輯
+        $__od = trim($_POST['orderindate'] ?? '');
+        if ($__od !== '' && $__od !== substr((string)($row['Order_date'] ?? ''), 0, 10)
+            && $__od > $db->query("SELECT CURDATE()")->fetchColumn()) {
+            echo json_encode(['success' => false, 'message' => '接單日不可輸入未來日期']); exit;
+        }
         $curDel  = $row['Delivery_date']  ?? '';
         $curDel2 = $row['Delivery_date_2'] ?? null;
 
@@ -377,8 +475,13 @@ try {
         // 等同「把料號換成另一家客戶底下的料號」，這裡比對的就是覆寫後的最終值。
         // 只有「原本客戶與料號都已綁定、而這次換成不同客戶」才需要權限＋解鎖；補綁空客戶、
         // 未綁料號、客戶沒變等既有流程一律照舊（見 ot_client_change_guard 說明）。
-        $__ocGuard = ot_client_change_guard($db, $_ot_uid, $editOrderId,
-                                            $row['Client_name_ID'] ?? null, $row['d_id_ID'] ?? null, $clientNameId);
+        // 料號沒換時，客戶不可能是使用者換的（客戶由料號決定）：舊資料訂單客戶與料號主檔客戶不一致時，
+        // 只是照舊被料號覆寫，不能被誤判成「更改客戶」而擋下（例：只改標籤存檔卻 403）。
+        $__partUnchanged = !empty($row['d_id_ID']) && (int)$row['d_id_ID'] === (int)($dIdId ?? 0);
+        $__ocGuard = $__partUnchanged
+            ? ['ok' => true, 'msg' => '', 'changed' => false]
+            : ot_client_change_guard($db, $_ot_uid, $editOrderId,
+                                     $row['Client_name_ID'] ?? null, $row['d_id_ID'] ?? null, $clientNameId);
         if (!$__ocGuard['ok']) {
             http_response_code(403);
             echo json_encode(['success' => false, 'message' => $__ocGuard['msg']]);
@@ -387,6 +490,14 @@ try {
 
         // 稽核製程標籤：不合法（或管理員已開必選卻沒選）就擋在更新之前，一個欄位都不要動
         if (!$asTagCheck['ok']) { echo json_encode(['success' => false, 'message' => $asTagCheck['msg']]); exit; }
+
+        // 是否檢附報告：舊訂單從未選過則不強迫補選；已選過就要維持有選
+        $__rptChk = orp_validate($db, false, $editOrderId);
+        if (!$__rptChk['ok']) { echo json_encode(['success' => false, 'message' => $__rptChk['msg']]); exit; }
+
+        // 銑3孔+打PIN：對手件料號不合格就擋在更新之前
+        $__ompErr = omp_validate($db, $clientNameId, $dIdId, $editOrderId);
+        if ($__ompErr !== null) { echo json_encode(['success' => false, 'message' => $__ompErr]); exit; }
 
         $baseFields = "Order_oo=:OrderNo, d_id=:d_id, Specification=NULL,
                        Order_ps=:Order_ps, Client_name=:Client_Name, Qty=:Qty,
@@ -398,7 +509,8 @@ try {
                        Modified_By=:Modified_By, Modified_At=NOW(),
                        Client_name_ID=:Client_name_ID, d_id_ID=:d_id_ID,
                        is_urgent=:is_urgent,
-                       need_design_draw=:need_design_draw, need_sample_draw=:need_sample_draw";
+                       need_design_draw=:need_design_draw, need_sample_draw=:need_sample_draw"
+                       . ($hasFromStock ? ", from_stock=:from_stock" : "");
 
         if ($_POST['orderDdate'] !== $curDel) {
             $sql = "UPDATE order_track SET $baseFields,
@@ -416,7 +528,17 @@ try {
         $stmt = $db->prepare($sql);
         $stmt->bindParam(':OrderNo',          $_POST['OrderNo']);
         $stmt->bindParam(':d_id',             $_POST['d_id']);
-        $stmt->bindParam(':Order_ps',         $_POST['Order_ps']);
+        $__psMerged = ocr_ps_lock_merge($db, $editOrderId, $_POST['Order_ps'] ?? null);   // 已確認的料號提示（✔ 行）鎖定
+        // 異常單補做自動建立的訂單：業務備註由系統寫入，一律維持資料庫原值（後端同規則再擋一次）
+        try {
+            require_once __DIR__ . '/../common/qab_remake_track_lib.php';
+            if (!empty(qrt_auto_order_ids($db, [$editOrderId]))) {
+                $__cur = $db->prepare("SELECT Order_ps FROM order_track WHERE Order_id=?");
+                $__cur->execute([$editOrderId]);
+                $__psMerged = $__cur->fetchColumn();
+            }
+        } catch (Throwable $e) {}
+        $stmt->bindParam(':Order_ps',         $__psMerged);
         $stmt->bindParam(':Client_Name',      $_POST['Client_Name']);
         $stmt->bindParam(':Qty',              $_POST['Qty']);
         $stmt->bindParam(':Order_date',       $_POST['orderindate']);
@@ -438,6 +560,7 @@ try {
         $stmt->bindValue(':is_urgent',        $isUrgent, PDO::PARAM_INT);
         $stmt->bindValue(':need_design_draw', $needDesignDraw, PDO::PARAM_INT);
         $stmt->bindValue(':need_sample_draw', $needSampleDraw, PDO::PARAM_INT);
+        if ($hasFromStock) $stmt->bindValue(':from_stock', $fromStock, PDO::PARAM_INT);
 
         if ($_POST['orderDdate'] !== $curDel) {
             $stmt->bindParam(':newDel',  $newDel);
@@ -447,6 +570,9 @@ try {
             $stmt->bindParam(':Delivery_date', $_POST['orderDdate']);
         }
         $stmt->execute();
+        // BOM篩選標示：沒送這個欄位＝不要動它（舊畫面／別的呼叫端不會把它洗掉）
+        ot_bom_filter_tag_save($db, $editOrderId);
+        orp_apply($db, $editOrderId, $__rptChk, $_ot_uid);
         // 稽核製程標籤：沒送這個欄位＝不要動它（見上方 $asTagSent 的說明）
         if ($asTagSent) {
             ot_astag_apply_to_order($db, $editOrderId, (int)$asTagCheck['tag_id'], (string)$asTagCheck['scope'], $_ot_uid, 'form');
@@ -469,7 +595,13 @@ try {
         eg_order_attach_sync_shared_by_orderno($db, $_POST['OrderNo']);
         // 指定特定設計(技術)＝自動轉生管；改成名單外的設計人員時，系統自動蓋的轉生管日會自動退回
         $autoPm = ot_auto_pmget_apply($db, $editOrderId);
-        echo json_encode(['success' => true, 'auto_pmget' => $autoPm, 'message' => '更新成功']);
+        // 這張訂單的製程已不含「銑3孔+打PIN」＝解除與對手件的結合（之後兩張都可以各自刪除）
+        omp_pair_active($db, $editOrderId);
+        $__mate = omp_apply($db, $editOrderId, (string)$_ot_uid);
+        if ($__mate['created']) eg_order_attach_sync_shared_by_orderno($db, $_POST['OrderNo']);
+        $__mateMsg = $__mate['created'] ? ('，並已同時建立對手件訂單（' . $__mate['part'] . '）') : '';
+        if (omp_requested() && !$__mate['created'] && !omp_pair_of($db, $editOrderId)) $__mateMsg = '，但對手件訂單建立失敗，請手動新增';
+        echo json_encode(['success' => true, 'auto_pmget' => $autoPm, 'mate_order_id' => $__mate['order_id'], 'message' => '更新成功' . $__mateMsg]);
         exit;
     }
 
@@ -477,21 +609,51 @@ try {
     if (isset($_POST['del_order_track'])) {
         ot_require_feature($db, $_ot_uid, 'ot_delete');
         $delId = intval($_POST['Order_id']);
+        // 銑3孔+打PIN 對手件：兩張訂單的製程都還含此字樣＝仍結合中，不能單獨刪除。
+        // 要嘛先把其中一張的製程改掉（解除結合），要嘛兩張一起刪（delete_pair=1）。
+        $__pair = omp_pair_active($db, $delId);
+        $delTargets = [$delId];
+        if ($__pair) {
+            if ((string)($_POST['delete_pair'] ?? '') !== '1') {
+                echo json_encode(['success' => false, 'code' => 'MILLPIN_PAIR',
+                    'message' => '此訂單與訂單 ' . $__pair['other_oo'] . '（' . $__pair['other_part'] . '）以「' . OMP_LABEL . '」結合，不能單獨刪除。',
+                    'other_order_id' => $__pair['other_order_id'], 'other_oo' => $__pair['other_oo'], 'other_part' => $__pair['other_part']]);
+                exit;
+            }
+            $delTargets[] = (int)$__pair['other_order_id'];
+        }
+        // 異常單報廢後「補做」自動建立的訂單：刪除一定要填原因，刪除後該異常單改顯示「報廢不補」（2026-11-05）
+        $__rmk = [];
+        try {
+            require_once __DIR__ . '/../common/qa_abnormal_lib.php';
+            foreach ($delTargets as $__t) { $__r = qab_remake_by_new_order($db, (int)$__t); if ($__r) $__rmk[(int)$__t] = $__r; }
+        } catch (Throwable $e) { $__rmk = []; }
+        $__rmkReason = trim((string)($_POST['qab_reason'] ?? ''));
+        if ($__rmk && $__rmkReason === '') {
+            $__first = reset($__rmk);
+            echo json_encode(['success' => false, 'code' => 'QAB_REMAKE_REASON',
+                'message' => '這張訂單是異常單 ' . $__first['abnormal_order_no'] . ' 判定報廢後，由業務回填「補做」自動建立的訂單。刪除必須填寫原因，刪除後該異常單會改顯示「報廢不補」。']);
+            exit;
+        }
         $db->beginTransaction();
-        // 收集本單＋子批次ID，作廢其變更單並連動移除通知（政策A）
-        $ids = [$delId];
-        $cq = $db->prepare("SELECT Order_id FROM order_track WHERE parent_order_id = ?");
-        $cq->execute([$delId]);
-        foreach ($cq->fetchAll(PDO::FETCH_COLUMN) as $cid) $ids[] = (int)$cid;
-        $onoq = $db->prepare("SELECT Order_oo FROM order_track WHERE Order_id = ?");
-        $onoq->execute([$delId]);
-        $orderNo = (string)$onoq->fetchColumn();
-        $voided = eg_void_order_changes($db, $ids, '訂單刪除（單號 ' . ($orderNo !== '' ? $orderNo : $delId) . '）');
-        // 先刪子批次，再刪主訂單
-        $db->prepare("DELETE FROM order_track WHERE parent_order_id = ?")->execute([$delId]);
-        $db->prepare("DELETE FROM order_track WHERE Order_id = ?")->execute([$delId]);
+        foreach ($delTargets as $delId) {
+            // 收集本單＋子批次ID，作廢其變更單並連動移除通知（政策A）
+            $ids = [$delId];
+            $cq = $db->prepare("SELECT Order_id FROM order_track WHERE parent_order_id = ?");
+            $cq->execute([$delId]);
+            foreach ($cq->fetchAll(PDO::FETCH_COLUMN) as $cid) $ids[] = (int)$cid;
+            $onoq = $db->prepare("SELECT Order_oo FROM order_track WHERE Order_id = ?");
+            $onoq->execute([$delId]);
+            $orderNo = (string)$onoq->fetchColumn();
+            $voided = eg_void_order_changes($db, $ids, '訂單刪除（單號 ' . ($orderNo !== '' ? $orderNo : $delId) . '）');
+            // 先刪子批次，再刪主訂單
+            $db->prepare("DELETE FROM order_track WHERE parent_order_id = ?")->execute([$delId]);
+            $db->prepare("DELETE FROM order_track WHERE Order_id = ?")->execute([$delId]);
+            $db->prepare("DELETE FROM order_mill_pin WHERE main_order_id = ? OR mate_order_id = ?")->execute([$delId, $delId]);
+        }
         $db->commit();
-        echo json_encode(['success' => true, 'message' => '刪除完成', 'voided_changes' => $voided]);
+        foreach ($__rmk as $__t => $__r) qab_remake_on_order_deleted($db, (int)$__t, $__rmkReason, (int)$_ot_uid);
+        echo json_encode(['success' => true, 'message' => '刪除完成', 'voided_changes' => $voided, 'deleted_pair' => count($delTargets) > 1]);
         exit;
     }
 
@@ -881,6 +1043,7 @@ try {
                 $ateRaw       = trim((string)($row['ate'] ?? ''));
                 $ate          = ($ateRaw !== '') ? intval($ateRaw) : 2; // 2 = 無(不經設計)，比照新增訂單表單預設值
                 $ateGet       = trim($row['ateget'] ?? '');
+                $clientOrderNo = mb_substr(trim((string)($row['client_order_no'] ?? '')), 0, 30, 'UTF-8'); // 客戶單號（選填）
 
                 if (!$quoteItemId)          throw new Exception('缺少報價項目ID');
                 if ($orderNo === '')        throw new Exception('缺少訂單編號');
@@ -981,6 +1144,7 @@ try {
 
                 $ins = $db->prepare("INSERT INTO order_track SET
                     Order_oo=:Order_oo, d_id=:d_id, Specification=NULL, Order_ps=:Order_ps,
+                    C_order=:C_order,
                     Client_name=:Client_name, Qty=:Qty,
                     Order_date=CURDATE(), Delivery_date=:Delivery_date,
                     Processing_items=:Processing_items, ate=:ate, ateGet=:ateGet,
@@ -993,6 +1157,7 @@ try {
                     ':Order_oo'         => $orderNo,
                     ':d_id'             => $src['D_Setting_Id'],
                     ':Order_ps'         => $orderPs !== '' ? $orderPs : null,
+                    ':C_order'          => $clientOrderNo !== '' ? $clientOrderNo : null,
                     ':Client_name'      => $clientName,
                     ':Qty'              => $ordQty,
                     ':Delivery_date'    => $deliveryDate,

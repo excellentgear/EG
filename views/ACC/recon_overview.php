@@ -134,6 +134,7 @@ table.a-t tbody tr:hover{background:#FBF0DE;}
 .sd-ar{background:var(--a-ar);color:#fff;}
 .sd-ap{background:var(--a-ap);color:#fff;}
 .st-draft{background:#EFD9B4;color:#7a4a1e;}
+.st-none{background:#fff;color:#DD5138;border:1px solid #DD5138;}
 .st-confirmed{background:var(--a-good);color:#fff;}
 .st-reopened{background:var(--a-bad);color:#fff;}
 .d-zero{color:var(--a-good);font-weight:bold;}
@@ -198,6 +199,8 @@ table.a-t tbody tr:hover{background:#FBF0DE;}
         <span class="pill sd-ap" style="margin:0 3px;">應付</span>徽章區分</span>
       <span class="sb-lnk">
         <a href="reconcile.php" title="到對帳作業頁"><i class="fa fa-check-square-o"></i> 對帳作業</a>
+        <a href="erp_stmt_import.php" target="_blank" rel="noopener" title="新分頁開啟：匯入 ERP 對帳單"><i class="fa fa-upload"></i> 匯入ERP對帳單</a>
+        <a href="voucher.php" target="_blank" rel="noopener" title="新視窗開啟傳票管理"><i class="fa fa-book"></i> 傳票管理</a>
         <a href="ar_statement.php">應收對帳單</a>
         <a href="ap_statement.php">應付對帳單</a>
         <a href="recon_track.php" title="每個客戶/廠商每個結帳月份的流程進度（處理中→已對帳→已送會計→會計已接收→會計已處理）"><i class="fa fa-tasks"></i> 對帳進度追蹤</a>
@@ -238,19 +241,19 @@ table.a-t tbody tr:hover{background:#FBF0DE;}
         <option value="confirmed">已確認鎖帳</option>
         <option value="reopened">已退回重對</option>
       </select>
-      <input type="text" id="kw" placeholder="對象／編號／暫存人／確認人">
+      <input type="text" id="kw" placeholder="客戶／廠商名稱或編號／暫存人／確認人">
       <span class="a-role">目前角色：<b><?= htmlspecialchars($roleLbl) ?></b>
         <i class="fa fa-question-circle" id="btnRoleHelp" title="角色權限說明"></i></span>
     </div>
 
     <div class="a-bar" style="background:var(--a-bg2);">
       <button id="btnOnlyDiff"><i class="fa fa-exclamation-triangle"></i> 只看有差額的</button>
-      <button id="btnOnlyOpen"><i class="fa fa-hourglass-half"></i> 只看還沒對完的</button>
+      <button id="btnOnlyOpen"><i class="fa fa-hourglass-half"></i> 只看還沒鎖帳的（含尚未開始對）</button>
       <span style="width:1px;height:22px;background:var(--a-line);margin:0 4px;"></span>
       <button id="btnExport"><i class="fa fa-file-text-o"></i> 匯出總覽CSV</button>
       <button id="btnPrint"><i class="fa fa-print"></i> 列印／PDF</button>
       <span class="a-hint" style="margin-left:6px;">
-        「差額」＝對方紙本合計 − 我方未稅；對方紙本還沒填的顯示「未填」。
+        「差額」＝對方紙本合計 − 我方金額（應收、應付皆以未稅比對）；對方紙本還沒填的顯示「未填」。
       </span>
     </div>
 
@@ -260,13 +263,14 @@ table.a-t tbody tr:hover{background:#FBF0DE;}
       <div><span class="n" id="stDraft">—</span> <span class="l">暫存中</span></div>
       <div><span class="n good" id="stConfirmed">—</span> <span class="l">已確認鎖帳</span></div>
       <div><span class="n bad" id="stReopened">—</span> <span class="l">已退回重對</span></div>
+      <div><span class="n bad" id="stNone">—</span> <span class="l">尚未開始對</span></div>
       <div class="sep"></div>
       <div><span class="n big bad" id="stDiff">—</span> <span class="l">有差額份數</span></div>
     </div>
 
     <div class="a-pager">
       <span id="pgInfo" style="margin-right:auto;color:#8a6d45;"></span>
-      每頁 <select id="perPage"><option>5</option><option>10</option><option selected>20</option><option>50</option></select> 筆
+      每頁 <select id="perPage"><option>5</option><option selected>10</option><option>20</option><option>50</option></select> 筆
       <span id="pgBtns"></span>
     </div>
 
@@ -280,7 +284,7 @@ table.a-t tbody tr:hover{background:#FBF0DE;}
           <th style="width:96px;">已勾選／列數</th>
           <th style="width:150px;">後續進度</th>
           <th class="sortable" data-sort="adj_cnt" style="width:80px;">調整列數<i class="sa"></i></th>
-          <th class="sortable" data-sort="our_total">我方未稅<i class="sa"></i></th>
+          <th class="sortable" data-sort="our_total">我方金額<i class="sa"></i></th>
           <th>對方紙本</th>
           <th class="sortable" data-sort="abs_diff">差額<i class="sa"></i></th>
           <th class="sortable" data-sort="saved_at">暫存<i class="sa"></i></th>
@@ -360,13 +364,13 @@ var API = '../../src/store/Acc_API.php';
 var P = { canAdmin: <?= $perms['canAdmin'] ? 'true' : 'false' ?> };
 var LOCK_SIDE = <?= json_encode($lockSide) ?>;
 
-var rows = [], page = 1, perPage = 20, total = 0;
+var rows = [], page = 1, perPage = 10, total = 0;
 var sortBy = 'billing_month', sortDir = 'desc';
 var onlyDiff = false, onlyOpen = false;   // 預設顯示全部，不限定
-var CSRF = '', roTarget = null;
+var CSRF = '', roTarget = null, NONE_MSG = '';
 
 var SIDE_LABEL = {ar:'應收', ap:'應付'};
-var ST_LABEL   = {draft:'暫存中', confirmed:'已確認鎖帳', reopened:'已退回重對'};
+var ST_LABEL   = {none:'尚未對帳', draft:'暫存中', confirmed:'已確認鎖帳', reopened:'已退回重對'};
 
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){
   return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
@@ -410,6 +414,8 @@ function load(){
     $('#stDraft').text(nf(s.draft));
     $('#stConfirmed').text(nf(s.confirmed));
     $('#stReopened').text(nf(s.reopened));
+    $('#stNone').text(onlyOpen?nf(s.none):'—');
+    NONE_MSG=s.none_msg||'';
     $('#stDiff').text(nf(s.diff_cnt));
     render(); renderPager();
   },'json').fail(function(){ toast('查詢失敗，請稍後再試', true); });
@@ -418,9 +424,18 @@ function load(){
 function progChips(r){
   if(r.side!=='ar') return '';
   var c=[], chip=function(t,k){ return '<span class="pg pg-'+k+'">'+t+'</span>'; };
-  var IV={draft:['發票草稿','w'],exported:['發票已轉出','m'],issued:['已開立發票','o']};
-  if(IV[r.inv_state]) c.push(chip(IV[r.inv_state][0]+(r.inv_partial?'（部分）':''),IV[r.inv_state][1]));
-  if(r.vch_state==='done') c.push(chip('已開傳票'+(r.vch_partial?'（部分）':''),'o'));
+  var IV={draft:['草稿','w'],exported:['已轉出','m'],issued:['','o']};
+  // 逐張列出發票／折讓單／傳票，點了新分頁直接開啟（明細可能散在不同帳款月份的發票，所以不用月份去猜）
+  (r.docs||[]).forEach(function(d){
+    var al=(d.type==='ALLOWANCE'), st=IV[d.status]||['','o'];
+    var t=(al?'折讓 ':'發票 ')+(d.no?d.no:st[0]||('#'+d.id))+(d.no&&st[0]?'（'+st[0]+'）':'');
+    c.push('<a class="pg pg-'+st[1]+'" href="invoice_export.php?invdoc='+d.id+'" target="_blank" rel="noopener" title="開啟'+(al?'折讓單':'發票')+'（帳款月份 '+esc(d.bm)+'）">'+esc(t)+'</a>');
+  });
+  if(IV[r.inv_state]&&r.inv_partial) c.push(chip('發票未涵蓋全部明細','m'));
+  (r.vchs||[]).forEach(function(v){
+    c.push('<a class="pg pg-o" href="voucher.php?vch='+v.id+'" target="_blank" rel="noopener" title="開啟傳票'+(v.date?'（'+esc(v.date)+'）':'')+'">傳票 '+esc(v.no||('#'+v.id))+'</a>');
+  });
+  if(r.vch_state==='done'&&r.vch_partial) c.push(chip('傳票未涵蓋全部明細','m'));
   var PY={wait:['待入帳','w'],part:['部分入帳','m'],paid:['已入帳','o']};
   if(PY[r.pay_state]) c.push(chip(PY[r.pay_state][0],PY[r.pay_state][1]));
   return c.length?c.join(' '):'<span style="color:#b9a888;font-size:12px;">尚未開票</span>';
@@ -429,7 +444,7 @@ function render(){
   if(!rows.length){
     $('#tbody').html('<tr><td colspan="13" style="padding:22px;color:#8a6d45;">'
       + ((onlyDiff||onlyOpen)
-          ? '這個條件下沒有符合「只看…」篩選的對帳底稿。'
+          ? (NONE_MSG||'這個條件下沒有符合「只看…」篩選的對帳底稿。')
           : '這個條件下還沒有任何對帳底稿。到「對帳作業」開始對帳後，這裡就會出現。')
       + '</td></tr>');
     return;
@@ -444,9 +459,14 @@ function render(){
     var link='reconcile.php?side='+encodeURIComponent(r.side)
            + '&party_id='+encodeURIComponent(r.party_id)
            + '&bm='+encodeURIComponent(r.billing_month);
+    var stmtPage=(r.side==='ap')?'ap_statement.php':'ar_statement.php';
+    var stmtLink=stmtPage+'?kw='+encodeURIComponent(r.party_id||r.party_name)+'&bm='+encodeURIComponent(r.billing_month);
+    var sideTxt=(r.side==='ap')?'應付':'應收';
     var ops='<a class="btn-mini go" href="'+link+'"><i class="fa fa-folder-open-o"></i> 開啟</a> '
-          + '<button class="btn-mini btn-csv" data-side="'+esc(r.side)+'" data-pid="'+esc(r.party_id)
-          + '" data-bm="'+esc(r.billing_month)+'"><i class="fa fa-file-text-o"></i> 底稿</button>';
+          + '<a class="btn-mini pill sd-'+esc(r.side)+'" style="border:0;" href="'+stmtLink+'" target="_blank" rel="noopener" title="新分頁開啟此對象的'
+          + sideTxt+'對帳單"><i class="fa fa-external-link"></i> '+sideTxt+'</a> '
+          + (r.status==='none' ? '' : '<button class="btn-mini btn-csv" data-side="'+esc(r.side)+'" data-pid="'+esc(r.party_id)
+          + '" data-bm="'+esc(r.billing_month)+'"><i class="fa fa-file-text-o"></i> 底稿</button>');
     if(P.canAdmin && r.status==='confirmed'){
       ops += ' <button class="btn-mini btn-reopen" data-id="'+r.sheet_id+'" data-name="'
            + esc(r.party_name)+'" data-bm="'+esc(r.billing_month)+'">'
@@ -470,7 +490,8 @@ function render(){
       +'<td class="r">'+nf(r.checked_cnt)+' / '+nf(r.line_cnt)+'</td>'
       +'<td class="l">'+progChips(r)+'</td>'
       +'<td class="r">'+(r.adj_cnt?'<b style="color:#B9793C;">'+nf(r.adj_cnt)+'</b>':'')+'</td>'
-      +'<td class="r"><b>'+nf(r.our_total)+'</b></td>'
+      +'<td class="r"><b>'+nf(r.side==='ap'?r.total_amount:r.our_total)+'</b>'
+        +(r.side==='ap'?' <span style="color:#a08a6a;font-size:11px;">含稅</span>':'')+'</td>'
       +'<td class="r">'+(r.their_total===null?'<span class="d-none">—</span>':nf(r.their_total))+'</td>'
       +'<td class="r">'+diffCell+'</td>'
       +'<td>'+who+'</td><td>'+who2+'</td>'
@@ -484,7 +505,7 @@ function renderPager(){
   if(page>pages) page=pages;
   var from=total?(page-1)*perPage+1:0, to=Math.min(page*perPage,total);
   $('#pgInfo').text('顯示 '+from+'–'+to+'，共 '+nf(total)+' 份'
-    + (onlyDiff?'（只看有差額）':'') + (onlyOpen?'（只看還沒對完）':''));
+    + (onlyDiff?'（只看有差額）':'') + (onlyOpen?'（只看還沒鎖帳，含尚未開始對）':''));
   if(pages<=1 && total<=10){ $('#pgBtns').html(''); return; }
   var h='<button data-p="1" '+(page===1?'disabled':'')+'>«</button>'
       +'<button data-p="'+(page-1)+'" '+(page===1?'disabled':'')+'>‹</button>';
@@ -497,7 +518,7 @@ function renderPager(){
 $(document).on('click','#pgBtns button',function(){
   var p=parseInt($(this).data('p'),10); if(p>=1){ page=p; load(); }
 });
-$('#perPage').on('change',function(){ perPage=parseInt(this.value,10)||20; page=1; load(); });
+$('#perPage').on('change',function(){ perPage=parseInt(this.value,10)||10; page=1; load(); });
 var kwT; $('#kw').on('input',function(){ clearTimeout(kwT); kwT=setTimeout(function(){ page=1; load(); },350); });
 $('#kw').on('keydown',function(e){ if(e.key==='Enter'){ e.preventDefault(); page=1; load(); } });
 $('#dtFrom,#dtTo,#dateBasis,#side,#status').on('change',function(){ page=1; load(); });

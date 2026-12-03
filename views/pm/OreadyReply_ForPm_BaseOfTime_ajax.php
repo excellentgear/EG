@@ -1147,6 +1147,8 @@ else if (isset($_POST['action']) && $_POST['action'] === 'get_orders_for_edit') 
             $o['available_qty_for_bind'] = max(0, (int)$o['Qty'] - (int)$used_by_others);
         }
         unset($o);
+        require_once __DIR__ . '/../../src/common/qab_remake_track_lib.php';
+        $orders = qrt_adjust_order_candidates($db, $orders, (string)($current_bom ?? ''));
 
         // ── 偵測料號 ID 不一致（相同料號文字但不同 d_id_ID 的訂單）──
         $mismatch_info = null;
@@ -2350,6 +2352,8 @@ else if (isset($_POST['action']) && $_POST['action'] === 'get_orders_for_d_id') 
             } catch(PDOException $eD) { $strategy_errors[] = 'D:'.$eD->getMessage(); }
         }
 
+        require_once __DIR__ . '/../../src/common/qab_remake_track_lib.php';
+        $orders = qrt_adjust_order_candidates($db, $orders);   // 異常報廢重補：加上重補數量並可綁定
         $client = !empty($orders) ? $orders[0]['Client_name'] : '';
         echo json_encode([
             'success'        => true,

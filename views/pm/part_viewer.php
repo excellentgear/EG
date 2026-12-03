@@ -48,7 +48,9 @@ if (isset($_POST['action']) && $_POST['action'] === 'get_file_tags_setting') {
         $st->execute();
         $row = $st->fetch(PDO::FETCH_ASSOC);
         $config = $row ? json_decode($row['param_value'], true) : [];
-        echo json_encode(['success' => true, 'config' => $config ?: []]);
+        // 已被「訂單追蹤－是否檢附報告」項目綁定的後綴：前端反灰，不可改名／刪除（2026-11-26）
+        require_once '../../src/common/order_report_lib.php';
+        echo json_encode(['success' => true, 'config' => $config ?: [], 'locked' => orp_locked_suffixes($pdo_t)]);
     } catch (Exception $e) {
         echo json_encode(['success' => false, 'message' => $e->getMessage()]);
     }
@@ -78,6 +80,15 @@ if (isset($_POST['action']) && $_POST['action'] === 'save_file_tags_setting') {
     $user = $_SESSION['id'] ?? 'system';
     try {
         $pdo_t = (new DBConnection())->getPDO();
+        // 已被報告項目綁定的後綴不可改名或刪除（後端再擋一次，鐵律8）
+        require_once '../../src/common/order_report_lib.php';
+        $newSfx = array_column($clean, 'suffix');
+        foreach (orp_locked_suffixes($pdo_t) as $ls) {
+            if (!in_array($ls, $newSfx, true)) {
+                echo json_encode(['success' => false, 'message' => '檔名後綴「' . $ls . '」已被「訂單追蹤－是否檢附報告」項目綁定，不可修改或刪除']);
+                exit;
+            }
+        }
         $sql = "INSERT INTO system_parameters (param_group, param_key, param_value, description, updated_by, updated_at)
                 VALUES ('BOM_FILE_TAGS', 'tags_config', :val, 'BOM檔案標籤設定', :user, NOW())
                 ON DUPLICATE KEY UPDATE param_value = :val_upd, updated_by = :user_upd, updated_at = NOW()";
@@ -147,8 +158,10 @@ if (isset($_POST['action']) && $_POST['action'] === 'get_files_by_did') {
                     }
                 }
             }
-            // 排序：非 ++（加工圖）在前，再依時間新到舊
+            // 排序：檔名含「作廢」的一律最後 → 含 ++（加工圖）的次之 → 同類再依時間新到舊
             usort($files, function ($a, $b) {
+                $oa = (strpos($a['name'], '作廢') !== false); $ob = (strpos($b['name'], '作廢') !== false);
+                if ($oa !== $ob) return $oa ? 1 : -1;
                 if ($a['is_plus'] !== $b['is_plus']) return $a['is_plus'] ? 1 : -1;
                 return $b['mtime'] - $a['mtime'];
             });
@@ -1028,11 +1041,13 @@ $.post('', { action: 'get_files_by_did', d_id: _d_id, bom: _bom }, function(res)
 var _colorMap = { 'default':'#777777','primary':'#337ab7','success':'#5cb85c','info':'#5bc0de','warning':'#f0ad4e','danger':'#d9534f' };
 
 var _processTypes = null;   // 只查一次，開好幾次跳窗不必重打
+var _lockedSuffix = [];     // 已被「是否檢附報告」項目綁定的後綴（反灰、不可刪）
 function openFileTagsSetting() {
     var go = function () {
         $.post('', { action: 'get_file_tags_setting' }, function(res) {
             if (res.success) {
                 $('#tagsSettingTable tbody').empty();
+                _lockedSuffix = res.locked || [];
                 if (res.config && res.config.length > 0) {
                     res.config.forEach(function(item) { addTagRow(item.suffix, item.label, item.color, item.is_report, item.process_type_id); });
                 }
@@ -1059,13 +1074,16 @@ function procTypeOptHtml(selected) {
 
 function addTagRow(suffix, label, color, isReport, processTypeId) {
     var c = _colorMap[color] || (color && color.startsWith('#') ? color : '#777777');
+    var locked = !!suffix && _lockedSuffix.indexOf(suffix) >= 0;
     var row = '<tr>'
-        + '<td><input type="text" class="form-control input-sm tag-suffix" value="' + escapeHtml(suffix||'') + '" placeholder="-T"></td>'
+        + '<td><input type="text" class="form-control input-sm tag-suffix" value="' + escapeHtml(suffix||'') + '" placeholder="-T"'
+        + (locked ? ' readonly style="background:#eee;color:#888;cursor:not-allowed;" title="已被「訂單追蹤－是否檢附報告」項目綁定，不可修改後綴"' : '') + '></td>'
         + '<td><input type="text" class="form-control input-sm tag-label" value="' + escapeHtml(label||'') + '" placeholder="叫料"></td>'
         + '<td><input type="color" class="form-control input-sm tag-color" value="' + escapeHtml(c) + '"></td>'
         + '<td style="text-align:center;"><input type="checkbox" class="tag-isreport"' + (isReport ? ' checked' : '') + '></td>'
         + '<td><select class="form-control input-sm tag-proctype">' + procTypeOptHtml(processTypeId) + '</select></td>'
-        + '<td><button type="button" class="btn btn-danger btn-xs" onclick="$(this).closest(\'tr\').remove()"><i class="fa fa-trash"></i></button></td>'
+        + '<td>' + (locked ? '<span style="color:#aaa;font-size:11px;" title="已被報告項目綁定，不可刪除">使用中</span>'
+            : '<button type="button" class="btn btn-danger btn-xs" onclick="$(this).closest(\'tr\').remove()"><i class="fa fa-trash"></i></button>') + '</td>'
         + '</tr>';
     $('#tagsSettingTable tbody').append(row);
 }

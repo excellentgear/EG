@@ -79,6 +79,13 @@ if (!function_exists('eg_bom_outsource_ensure_schema')) {
             }
         } catch (Exception $e) {}
         try {
+            // 重工批次（2026-11-17）：異常單決策重工後，生管只能依該單重工數量重新發單；重工批次是原批次的子集（那幾件本來就算在原發單量內），
+            // 所以所有「已發量／良品量」的加總一律排除 rework_order_id 不為空的批次，避免數量重複計算。
+            if (!$db->query("SHOW COLUMNS FROM bom_ing_outsource_batch LIKE 'rework_order_id'")->fetch()) {
+                $db->exec("ALTER TABLE bom_ing_outsource_batch ADD COLUMN rework_order_id INT NULL COMMENT '重工批次：對應造成重工的異常單id，一般發單為NULL' , ADD INDEX idx_rework (rework_order_id)");
+            }
+        } catch (Exception $e) {}
+        try {
             // 人工異動保護：手動改過順序/狀態的列，內網ERP重新匯入時不可覆蓋（見 Transfer_ERP_Commit 的 guard）
             $db->exec("ALTER TABLE bom_ing ADD COLUMN manual_seq_override_at DATETIME NULL COMMENT '人工異動戳記：ERP匯入比對用，比這個時間舊的匯入一律略過' AFTER transfer_changed_at");
         } catch (Exception $e) {}
@@ -122,7 +129,7 @@ if (!function_exists('eg_bom_outsource_open_batch')) {
 if (!function_exists('eg_bom_outsource_latest_open_batch')) {
     function eg_bom_outsource_latest_open_batch(PDO $db, int $bom_ing_fid): ?array {
         eg_bom_outsource_ensure_schema($db);
-        $st = $db->prepare("SELECT * FROM bom_ing_outsource_batch WHERE bom_ing_fid=? AND status='open' ORDER BY batch_id DESC LIMIT 1");
+        $st = $db->prepare("SELECT * FROM bom_ing_outsource_batch WHERE bom_ing_fid=? AND status='open' ORDER BY (rework_order_id IS NOT NULL), batch_id DESC LIMIT 1");   // 一般回廠優先對一般批次，重工批次要明確指定 batch_id
         $st->execute([$bom_ing_fid]);
         $r = $st->fetch(PDO::FETCH_ASSOC);
         return $r ?: null;
@@ -178,6 +185,8 @@ if (!function_exists('eg_bom_outsource_record_return')) {
         } catch (Exception $e) {}
         // 這一站所有批次都結清才算整站回廠完成（只有一批時等同原本行為）
         $allBatchesClosed = $closed && eg_bom_outsource_all_closed($db, $bom_ing_fid);
+        $isReworkBatch = ((int)($batch['rework_order_id'] ?? 0) > 0);   // 重工批次回廠不代表「整站回廠完成」，不可觸發站別狀態變化
+        if ($isReworkBatch) $allBatchesClosed = false;
         $fullySent = eg_bom_outsource_fully_sent($db, $bom_ing_fid);
         // 整站回廠完成 = 全部批次結清 且 已全部發出；分批發單還有量沒發出去時不自動轉狀態（要使用者按「發單完成」）
         $allClosed = $allBatchesClosed && $fullySent;
@@ -201,7 +210,7 @@ if (!function_exists('eg_bom_outsource_record_return')) {
 if (!function_exists('eg_bom_outsource_all_closed')) {
     /** 這一站是否所有批次都已結清（至少要有一批）。 */
     function eg_bom_outsource_all_closed(PDO $db, int $bom_ing_fid): bool {
-        $st = $db->prepare("SELECT COUNT(*) total, SUM(status='open') opened FROM bom_ing_outsource_batch WHERE bom_ing_fid=?");
+        $st = $db->prepare("SELECT COUNT(*) total, SUM(status='open') opened FROM bom_ing_outsource_batch WHERE bom_ing_fid=? AND rework_order_id IS NULL");
         $st->execute([$bom_ing_fid]);
         $r = $st->fetch(PDO::FETCH_ASSOC) ?: ['total'=>0,'opened'=>0];
         return (int)$r['total'] > 0 && (int)$r['opened'] === 0;
@@ -212,7 +221,7 @@ if (!function_exists('eg_bom_outsource_fully_sent')) {
     /** 這一站是否已把 sqty 全部發出去（分批發單時，還有沒發的量就不能算整站回廠完成）。沒有批次視為已全發（舊資料）。 */
     function eg_bom_outsource_fully_sent(PDO $db, int $bom_ing_fid): bool {
         eg_bom_outsource_ensure_schema($db);
-        $st = $db->prepare("SELECT (SELECT COALESCE(SUM(send_qty - withdrawn_qty + short_qty),0) FROM bom_ing_outsource_batch WHERE bom_ing_fid=:f) s, (SELECT sqty FROM bom_ing WHERE bom_ing_fid=:f2) q, (SELECT COUNT(*) FROM bom_ing_outsource_batch WHERE bom_ing_fid=:f3) n");
+        $st = $db->prepare("SELECT (SELECT COALESCE(SUM(send_qty - withdrawn_qty + short_qty),0) FROM bom_ing_outsource_batch WHERE bom_ing_fid=:f AND rework_order_id IS NULL) s, (SELECT sqty FROM bom_ing WHERE bom_ing_fid=:f2) q, (SELECT COUNT(*) FROM bom_ing_outsource_batch WHERE bom_ing_fid=:f3) n");
         $st->execute([':f' => $bom_ing_fid, ':f2' => $bom_ing_fid, ':f3' => $bom_ing_fid]);
         $r = $st->fetch(PDO::FETCH_ASSOC);
         if (!$r || (int)$r['n'] === 0) return true;
@@ -371,19 +380,29 @@ if (!function_exists('eg_bom_outsource_batch_map')) {
         try {
             foreach ($db->query("SELECT DISTINCT src_outsource_batch_id FROM qa_abnormal_order WHERE src_outsource_batch_id IN (" . implode(',', $bids) . ") AND deleted_at IS NULL AND is_closed=1")->fetchAll(PDO::FETCH_COLUMN) as $cb) $coveredB[(int)$cb] = true;
         } catch (Throwable $e) {}
+        $rwNo = [];
+        try {
+            $rids = [];
+            foreach ($by as $lst) foreach ($lst as $bb) if ((int)($bb['rework_order_id'] ?? 0) > 0) $rids[(int)$bb['rework_order_id']] = 1;
+            if ($rids) foreach ($db->query("SELECT id, abnormal_order_no FROM qa_abnormal_order WHERE id IN (" . implode(',', array_keys($rids)) . ")")->fetchAll(PDO::FETCH_ASSOC) as $q) $rwNo[(int)$q['id']] = (string)$q['abnormal_order_no'];
+        } catch (Throwable $e) {}
         $out = [];
         foreach ($need as $fid) {
-            $send = $ret = $scrap = $wdTot = $shortTot = $badTot = $badOpen = 0.0; $bl = [];
+            $send = $ret = $scrap = $wdTot = $shortTot = $badTot = $badOpen = 0.0; $bl = []; $rwl = [];
             foreach ($by[$fid] as $b) {
                 $s = (float)$b['send_qty']; $rq = (float)$b['return_qty']; $sc = (float)$b['scrap_qty']; $wd = (float)($b['withdrawn_qty'] ?? 0);
+                $isRw = ((int)($b['rework_order_id'] ?? 0) > 0);   // 重工批次只列在 batches，不計入本站發單／回廠總量（避免數量重複）
+                if (!$isRw) {
                 $send += $s; $ret += $rq; $scrap += $sc; $wdTot += $wd; $shortTot += (float)($b['short_qty'] ?? 0); $badTot += (float)($b['badmat_qty'] ?? 0); if (empty($coveredB[(int)$b['batch_id']])) $badOpen += (float)($b['badmat_qty'] ?? 0);
+                }
+                if ($isRw) { $rwl[] = ['id'=>(int)$b['batch_id'], 'order_id'=>(int)$b['rework_order_id'], 'order_no'=>(string)($rwNo[(int)$b['rework_order_id']] ?? ''), 'maker'=>(string)($b['maker_id'] ?? ''), 'send'=>$s, 'ret'=>$rq, 'scrap'=>$sc, 'wd'=>$wd, 'outside'=>max(0, $s - $rq - $sc - $wd), 'status'=>$b['status'], 'send_date'=>!empty($b['send_date']) ? date('Y/m/d', strtotime($b['send_date'])) : '', 'returns'=>$logs[(int)$b['batch_id']] ?? []]; continue; }   // 重工批次另列，不混進 batches（畫面上一堆發單／回廠算式都吃 batches）
                 $bl[] = ['id'=>(int)$b['batch_id'], 'no'=>(string)($b['maker_id_no'] ?? ''), 'maker'=>(string)($b['maker_id'] ?? ''),
                          'send'=>$s, 'ret'=>$rq, 'scrap'=>$sc, 'wd'=>$wd, 'outside'=>max(0, $s - $rq - $sc - $wd), 'status'=>$b['status'],
                          'send_date'=>!empty($b['send_date']) ? date('Y/m/d', strtotime($b['send_date'])) : '',
                          'returns'=>$logs[(int)$b['batch_id']] ?? []];
             }
             $total = $sq[$fid] ?? $send;
-            $out[$fid] = ['send'=>$send, 'ret'=>$ret, 'scrap'=>$scrap, 'wd'=>$wdTot, 'short'=>$shortTot, 'badmat'=>$badTot, 'badmat_open'=>$badOpen, 'outside'=>max(0, $send - $ret - $scrap - $wdTot), 'total'=>$total, 'unsent'=>max(0, $total - ($send - $wdTot + $shortTot)), 'batches'=>$bl];
+            $out[$fid] = ['send'=>$send, 'ret'=>$ret, 'scrap'=>$scrap, 'wd'=>$wdTot, 'short'=>$shortTot, 'badmat'=>$badTot, 'badmat_open'=>$badOpen, 'outside'=>max(0, $send - $ret - $scrap - $wdTot), 'total'=>$total, 'unsent'=>max(0, $total - ($send - $wdTot + $shortTot)), 'batches'=>$bl, 'rework_batches'=>$rwl];
         }
         // 與「管理員修正」分支檢視對齊：①同一關(SN，含管理員設定的併入)的多列 bom_ing 是同一關的不同發單列，
         // 關卡總量取該關最大的 sqty，不是各列相加；②批次的「回」若沒登錄回廠，改用分支檢視推出的「從這批移轉出去的憑單數量」。
@@ -525,7 +544,7 @@ if (!function_exists('eg_bom_outsource_remaining_good_qty')) {
     /** 這個製程目前累積下來，扣掉報廢後剩餘的良品數量（開單/回廠當下自動算給使用者看）。 */
     function eg_bom_outsource_remaining_good_qty(PDO $db, int $bom_ing_fid): float {
         eg_bom_outsource_ensure_schema($db);
-        $st = $db->prepare("SELECT COALESCE(SUM(send_qty),0) s, COALESCE(SUM(scrap_qty),0) c FROM bom_ing_outsource_batch WHERE bom_ing_fid=?");
+        $st = $db->prepare("SELECT COALESCE(SUM(CASE WHEN rework_order_id IS NULL THEN send_qty ELSE 0 END),0) s, COALESCE(SUM(scrap_qty),0) c FROM bom_ing_outsource_batch WHERE bom_ing_fid=?");
         $st->execute([$bom_ing_fid]);
         $r = $st->fetch(PDO::FETCH_ASSOC) ?: ['s'=>0,'c'=>0];
         return max(0, (float)$r['s'] - (float)$r['c']);
@@ -606,6 +625,48 @@ if (!function_exists('eg_bom_outsource_scrap_qty')) {
             $sum += $r['qty'];
         }
         return $sum;
+    }
+}
+
+if (!function_exists('eg_bom_outsource_withdrawn_qty')) {
+    /** 外包「取回不加工」數量（含發單短少＝貨根本沒到廠商手上）：這些量不會回廠，不可列入可檢驗／可允收數量。
+     *  站別語意同 eg_bom_outsource_scrap_qty()：$uptoBomSn=null 整張BOM、給值只算該站(含)之前。 */
+    function eg_bom_outsource_withdrawn_qty(PDO $db, string $bom, ?int $uptoBomSn = null): float {
+        $bom = trim($bom);
+        if ($bom === '') return 0.0;
+        eg_bom_outsource_ensure_schema($db);
+        $sql = "SELECT COALESCE(SUM(b.withdrawn_qty),0) FROM bom_ing_outsource_batch b
+                  JOIN bom_ing bi ON bi.bom_ing_fid = b.bom_ing_fid WHERE bi.bom = ?";
+        $args = [$bom];
+        if ($uptoBomSn !== null) { $sql .= " AND (bi.bom_sn IS NULL OR bi.bom_sn <= ?)"; $args[] = $uptoBomSn; }
+        $st = $db->prepare($sql);
+        $st->execute($args);
+        return (float)$st->fetchColumn();
+    }
+}
+
+if (!function_exists('eg_bom_outsource_reports')) {
+    /** 這一站（bom_ing_fid）廠商回廠回報的所有狀況（逐次回廠紀錄；舊資料沒有逐次紀錄時退回批次合計），
+     *  供品管檢驗前一眼看到「廠商說了什麼」：回廠／報廢／發料不良／取回／發單短少與備註。 */
+    function eg_bom_outsource_reports(PDO $db, int $fid): array {
+        eg_bom_outsource_ensure_schema($db);
+        $out = [];
+        $st = $db->prepare("SELECT b.batch_id, b.maker_id, b.send_qty, b.send_date, b.note AS batch_note,
+                                   r.return_qty, r.scrap_qty, r.withdraw_qty, r.short_qty, r.badmat_qty, r.return_date, r.note
+                              FROM bom_ing_outsource_batch b
+                              LEFT JOIN bom_ing_outsource_return r ON r.batch_id = b.batch_id
+                             WHERE b.bom_ing_fid = ? ORDER BY b.batch_id, r.return_id");
+        $st->execute([$fid]);
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $row = ['maker' => (string)($r['maker_id'] ?? ''), 'send_qty' => (float)$r['send_qty'],
+                    'date' => (string)($r['return_date'] ?? $r['send_date'] ?? ''),
+                    'return_qty' => (float)($r['return_qty'] ?? 0), 'scrap_qty' => (float)($r['scrap_qty'] ?? 0),
+                    'withdraw_qty' => (float)($r['withdraw_qty'] ?? 0), 'short_qty' => (float)($r['short_qty'] ?? 0),
+                    'badmat_qty' => (float)($r['badmat_qty'] ?? 0), 'note' => trim((string)($r['note'] ?? ''))];
+            if ($row['note'] === '' && $r['return_qty'] === null) $row['note'] = trim((string)($r['batch_note'] ?? ''));
+            $out[] = $row;
+        }
+        return $out;
     }
 }
 
@@ -708,5 +769,87 @@ if (!function_exists('eg_bom_outsource_short_stats')) {
         $s = $m = 0.0;
         foreach ($rows as $r) { $s += (float)$r['short_qty']; $m += (float)$r['badmat_qty']; }
         return ['short' => $s, 'badmat' => $m, 'rows' => $rows];
+    }
+}
+
+/**
+ * 每張製令「各道有報工的製程」摘要：[bom => [[sn, process, date, machines, good, ng, finished], ...]]（依 bom_sn 排序）。
+ * BOM總覽「報工狀況」欄只顯示最近一筆報工的那道製程；其餘有報工的製程（例如銑床）靠這份補列。
+ */
+if (!function_exists('eg_bom_report_proc_list')) {
+    function eg_bom_report_proc_list(PDO $db, array $boms): array {
+        $boms = array_values(array_unique(array_filter(array_map('strval', $boms))));
+        if (!$boms) return [];
+        $out = [];
+        try {
+            foreach (array_chunk($boms, 300) as $chunk) {
+                $ph = implode(',', array_fill(0, count($chunk), '?'));
+                $st = $db->prepare("
+                    SELECT bi.bom, bi.bom_ing_fid, bi.bom_sn, pn.ProcessName,
+                           MAX(r.report_date) AS last_date,
+                           SUM(COALESCE(r.produced_qty,0)) AS good,
+                           MAX(r.is_finished = 1) AS finished,
+                           GROUP_CONCAT(DISTINCT COALESCE(NULLIF(TRIM(m.field_no),''), m.machine) ORDER BY m.machine_id SEPARATOR '、') AS machines
+                    FROM pm_process_daily_report r
+                    JOIN bom_ing bi ON bi.bom_ing_fid = r.bom_ing_fid
+                    LEFT JOIN process_no pn ON pn.ProcessNo = bi.process_no
+                    LEFT JOIN machine_list m ON m.machine_id = r.machine_id
+                    WHERE bi.bom IN ($ph)
+                    GROUP BY bi.bom, bi.bom_ing_fid, bi.bom_sn, pn.ProcessName
+                    ORDER BY bi.bom, CAST(bi.bom_sn AS UNSIGNED)
+                ");
+                $st->execute($chunk);
+                $fidIdx = [];
+                foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                    $out[$r['bom']][] = [
+                        'sn' => (int)$r['bom_sn'], 'process' => (string)($r['ProcessName'] ?? ''),
+                        'date' => (string)$r['last_date'], 'machines' => (string)($r['machines'] ?? ''),
+                        'good' => (float)$r['good'], 'ng' => 0.0, 'finished' => !empty($r['finished']),
+                        'fid' => (int)$r['bom_ing_fid'],
+                    ];
+                }
+            }
+            // NG 數另外加總（避免與 NG 明細 JOIN 讓良品重複計算）
+            $fids = [];
+            foreach ($out as $lst) foreach ($lst as $x) $fids[] = $x['fid'];
+            $ngMap = [];
+            foreach (array_chunk($fids, 500) as $c) {
+                $in = implode(',', array_map('intval', $c));
+                foreach ($db->query("SELECT r.bom_ing_fid, SUM(n.ng_qty) q FROM pm_process_daily_ng n JOIN pm_process_daily_report r ON r.report_id=n.report_id WHERE r.bom_ing_fid IN ($in) GROUP BY r.bom_ing_fid")->fetchAll(PDO::FETCH_ASSOC) as $n) $ngMap[(int)$n['bom_ing_fid']] = (float)$n['q'];
+            }
+            foreach ($out as &$lst) foreach ($lst as &$x) { $x['ng'] = $ngMap[$x['fid']] ?? 0.0; unset($x['fid']); }
+            unset($lst, $x);
+        } catch (Throwable $e) { error_log('eg_bom_report_proc_list: ' . $e->getMessage()); return []; }
+        return $out;
+    }
+}
+
+/**
+ * 「非廠內廠商的製程卻有廠內報工資料」對照表：[bom_ing_fid => 1]。
+ * 製程登記的廠商不是廠內加工廠商（maker_list.internal<>1），但 pm_process_daily_report 有這道製程的報工
+ * （例如補加工在廠內機台做）。BOM總覽的製程欄位下方據此提示「有廠內報工資料!!」。
+ * 獨立於 ing_active_map 之外（那份 map 三處各建一次容易漏欄位），初載與 AJAX 兩邊都要帶。
+ */
+if (!function_exists('eg_bom_inhouse_report_map')) {
+    function eg_bom_inhouse_report_map(PDO $db, array $fids): array {
+        $fids = array_values(array_unique(array_filter(array_map('intval', $fids))));
+        if (!$fids) return [];
+        $out = [];
+        try {
+            foreach (array_chunk($fids, 500) as $chunk) {
+                $in = implode(',', $chunk);
+                $rows = $db->query("
+                    SELECT bi.bom_ing_fid
+                    FROM bom_ing bi
+                    JOIN maker_list ml ON ml.maker_id_no = bi.maker_id_no
+                    WHERE bi.bom_ing_fid IN ($in)
+                      AND bi.maker_id_no IS NOT NULL AND bi.maker_id_no <> ''
+                      AND (ml.internal IS NULL OR ml.internal <> 1)
+                      AND EXISTS (SELECT 1 FROM pm_process_daily_report r WHERE r.bom_ing_fid = bi.bom_ing_fid)
+                ")->fetchAll(PDO::FETCH_COLUMN);
+                foreach ($rows as $f) $out[(int)$f] = 1;
+            }
+        } catch (Throwable $e) { error_log('eg_bom_inhouse_report_map: ' . $e->getMessage()); }
+        return $out;
     }
 }

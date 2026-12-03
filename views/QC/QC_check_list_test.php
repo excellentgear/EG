@@ -691,7 +691,7 @@ if ($reply_id != "") {
     <!-- <link href="../../resource/css/dataTables.bootstrap.css" rel="stylesheet"> -->
     <!-- <link href="../../resource/css/responsive.bootstrap.css" rel="stylesheet"> -->
     <!-- 日期選單用 -->
-    <link rel="stylesheet" href="http://code.jquery.com/ui/1.11.4/themes/smoothness/jquery-ui.css">
+    <link rel="stylesheet" href="https://code.jquery.com/ui/1.11.4/themes/smoothness/jquery-ui.css">
 
 </head>
 
@@ -758,6 +758,10 @@ if ($reply_id != "") {
                                                 data-target="#myModal_reply_custom">
                                             <i class="fa fa-plus"></i> 新增
                                         </button>
+                                        <a href="inspection_entry_v2.php?adhoc=1" target="_blank" class="btn-qc-add" style="text-decoration:none;"
+                                           title="開啟品管檢驗表 2.0，直接建立無製令／無製程的臨時檢驗單">
+                                            <i class="fa fa-plus-square-o"></i> 無BOM檢驗
+                                        </a>
                                     </div>
                                     <div class="qc-toolbar-right">
                                         <!-- 統計 -->
@@ -946,7 +950,6 @@ if ($reply_id != "") {
                                             <td>
                                                 <div style="display:flex;gap:6px;align-items:center;">
                                                     <input name="dId" type="text" class="form-control input-sm" style="width:66%;" readonly>
-                                                    <button type="button" id="btn-custom-qrcode" class="btn btn-default btn-sm" style="display:none;padding:1px 8px;" title="顯示QR Code"><i class="fa fa-qrcode" style="font-size:1.2em;"></i></button>
                                                 </div>
                                             </td>
                                         </tr>
@@ -979,6 +982,7 @@ if ($reply_id != "") {
                                     </table>
                                 </div>
                                 <div class="modal-footer">
+                                    <button type="button" id="btn-custom-qrcode" class="btn btn-default btn-lg" style="display:none;float:left;" title="列印QR Code"><i class="fa fa-qrcode" style="font-size:1.4em;vertical-align:middle;"></i> 列印QR Code</button>
                                     <button type="button" class="btn btn-default" data-dismiss="modal">關閉</button>
                                 </div>
                             </div>
@@ -1014,7 +1018,7 @@ if ($reply_id != "") {
     <!-- jQuery -->
     <script src="../../resource/js/jquery.min.js"></script>
     <!-- jQuery UI (for Datepicker and other UI widgets) - Moved BEFORE Bootstrap -->
-    <script src="http://code.jquery.com/ui/1.11.4/jquery-ui.js"></script>
+    <script src="../../resource/js/jquery-ui.min.js?v=<?= @filemtime(__DIR__."/../../resource/js/jquery-ui.min.js") ?>"></script>
     <!-- Bootstrap -->
     <script src="../../resource/js/bootstrap.min.js"></script>
     <!-- FastClick -->
@@ -1265,9 +1269,10 @@ if ($reply_id != "") {
         window.qcProgress = function(item) {
             var rawTotal = parseFloat(item && item.sqty) || 0;
             var scrapQty = parseFloat(item && item.outsource_scrap_qty) || 0;
-            var total = Math.max(0, rawTotal - scrapQty);
+            var withdrawnQty = parseFloat(item && item.outsource_withdrawn_qty) || 0;   // 取回不加工（含發單短少）
+            var total = Math.max(0, rawTotal - scrapQty - withdrawnQty);
             var done = (parseFloat(item.QC_ok_sqty)||0) + (parseFloat(item.QC_QQ_sqty)||0) + (parseFloat(item.QC_ng_sqty)||0) + (parseFloat(item.QC_aod_sqty)||0);
-            return { total: total, rawTotal: rawTotal, scrapQty: scrapQty, done: done, short: Math.max(0, total - done),
+            return { total: total, rawTotal: rawTotal, scrapQty: scrapQty, withdrawnQty: withdrawnQty, done: done, short: Math.max(0, total - done),
                      full: (total > 0 && done >= total), part: (done > 0 && (total <= 0 || done < total)) };
         };
 
@@ -1974,7 +1979,7 @@ if ($reply_id != "") {
                 const processNameEsc = he(item.ProcessName);
                 const makerIdEsc = he(item.maker_id);
                 const _pq = window.qcPartialQty(item);   // 部分回廠：自動帶入的數量一律以「本次回廠可驗量」為準
-                const sqtyEsc = he(_pq !== null ? _pq : item.sqty);
+                const sqtyEsc = he(_pq !== null ? _pq : window.qcProgress(item).total);   // 允收／異常預設量＝發單量扣掉報廢、取回、發單短少
                 const itemPsEsc = he(item.ps); // bom_ing.ps (general remark)
 
                 // Modal for QR Code
@@ -2305,6 +2310,9 @@ if ($reply_id != "") {
                     if (_prog.scrapQty > 0) {
                         _badges += `<span class="qc-prog-badge" style="background:#FFF3E2;border:1px solid #E4D3BC;color:#6B4423;" title="${_scrapNote}"><i class="fa fa-truck"></i> 已扣外包報廢 ${he(String(_prog.scrapQty))}</span>`;
                     }
+                    if (_prog.withdrawnQty > 0) {
+                        _badges += `<span class="qc-prog-badge" style="background:#FFF3E2;border:1px solid #E4D3BC;color:#6B4423;" title="發包量 ${he(String(_prog.rawTotal))}，取回不加工／發單短少 ${he(String(_prog.withdrawnQty))} 件（不會回廠，已從可驗量扣除）"><i class="fa fa-truck"></i> 已扣取回／短少 ${he(String(_prog.withdrawnQty))}</span>`;
+                    }
                     if (+item.next_started) {
                         var _ni = String(item.next_started_info || '').split('|');
                         var _nName = _ni[0] || '';
@@ -2362,7 +2370,6 @@ if ($reply_id != "") {
             <button type="button" class="btn btn-primary btn-xs" onclick="openInspectionEntry('${he(item.bom_ing_fid)}')" title="開啟檢驗結果輸入（設定+輸入合一）">檢驗</button>
             <button type="button" class="btn btn-warning btn-xs" onclick="openQCModal('qq','${he(item.bom_ing_fid)}')" title="記錄異常">異常</button>
             <button type="button" class="btn btn-success btn-xs" onclick="openQCModal('ok','${he(item.bom_ing_fid)}')" title="允收">允收</button>
-            <button type="button" class="btn btn-info btn-xs"    onclick="openQCModal('complete','${he(item.bom_ing_fid)}')" title="完成檢驗">完成</button>
             </div>`;
 
                     // Push data
@@ -4494,6 +4501,7 @@ if ($reply_id != "") {
                         });
                         // 顯示操作列
                         $modal.find('.custom-modal-options').show();
+                        $('#btn-custom-qrcode').show();
                     } else {
                         $sel.append('<option value="">此BOM無製程資料</option>');
                         $modal.find('.custom-modal-options').hide();
@@ -4805,6 +4813,38 @@ if ($reply_id != "") {
             }, 200); // 將延遲增加到 200 毫秒，可以根據需要微調
         });
 
+        // 2026-11-20 取消【完成】按鈕：整站回齊後(processing_state Q/P)，允收/異常存檔當下詢問「本站已驗完嗎？」
+        // 分批回廠(加工中 ing)一律不詢問、不完工，才能繼續分次報工。只作用於本測試頁，不改共用的存檔端點。
+        var qcAskDoneBusy = {};
+        $(document).ajaxSuccess(function(ev, xhr, opt) {
+            var url = String(opt.url || '');
+            var m = url.match(/_updateQC_check_list_(ok|QQ)\.php\?(?:.*&)?bi=(\d+)/);
+            if (!m || /action=fetch/.test(url)) return;
+            var res = xhr.responseJSON;
+            if (!res || !res.success) return;
+            if (/clear_remark_only=1/.test(String(opt.data || ''))) return;
+            var st = String(res.processing_state || '');
+            if (st !== 'Q' && st !== 'P') return;   // 加工中(分批回廠)不問
+            var fid = m[2];
+            if (qcAskDoneBusy[fid]) return;
+            qcAskDoneBusy[fid] = true;
+            setTimeout(function() {
+                var done = confirm('本站（整站已回廠）檢驗已全部驗完嗎？\n\n按「確定」＝本站檢驗完工，離開待驗清單、寫入QC完工紀錄。\n按「取消」＝繼續保留在待驗清單，之後還能再報工。');
+                if (!done) { qcAskDoneBusy[fid] = false; return; }
+                $.post('../../src/store/_update_qc_completion.php', { bom_ing_fid: fid }, function(r) {
+                    qcAskDoneBusy[fid] = false;
+                    if (!r || !r.success) { alert('完工失敗：' + ((r && r.message) || '')); return; }
+                    window.allRawData = (window.allRawData || []).filter(function(it) { return String(it.bom_ing_fid) !== String(fid); });
+                    if (dataTableInstance) {
+                        dataTableInstance.rows(function(idx, data) { return String(data[0]) === String(fid); }).remove().draw(false);
+                    }
+                    $('[id^="myModal_"][id$="_' + fid + '"]').remove();
+                    qcPagination.totalRecords = Math.max(0, qcPagination.totalRecords - 1);
+                    $('#qc-count-badge').text('共 ' + qcPagination.totalRecords + ' 筆');
+                }, 'json').fail(function() { qcAskDoneBusy[fid] = false; alert('完工請求失敗'); });
+            }, 600);
+        });
+
         // 顯示允收內容器與箱數資料
         $(document).on('show.bs.modal', '[id^="myModal_ok_"]', function(e) {
             var modal = $(this);
@@ -4948,11 +4988,20 @@ if ($reply_id != "") {
         </div>
         <!-- 篩選列 -->
         <div style="padding:10px 16px;border-bottom:1px solid #E4E9F0;display:flex;gap:8px;align-items:center;flex-shrink:0;">
-            <input type="text" id="cc-search-input" placeholder="搜尋 BOM / 料號 / 客戶 / 廠商..."
+            <input type="text" id="cc-search-input" placeholder="輸入即篩選：BOM / 料號 / 客戶 / 廠商..." autocomplete="off"
                    style="flex:1;border:1px solid #ddd;border-radius:4px;padding:5px 10px;font-size:13px;">
-            <button onclick="ccSearch()" style="padding:5px 12px;background:#2E6DA4;color:#fff;border:none;border-radius:4px;font-size:13px;cursor:pointer;">搜尋</button>
             <button onclick="ccReset()" style="padding:5px 10px;background:#f5f5f5;border:1px solid #ddd;border-radius:4px;font-size:13px;cursor:pointer;">重設</button>
         </div>
+        <!-- 狀態快速篩選 -->
+        <div id="cc-status-chips" style="padding:6px 16px;border-bottom:1px solid #E4E9F0;display:flex;gap:6px;flex-shrink:0;">
+            <button type="button" class="cc-chip active" data-st="all"   onclick="ccSetStatus('all')">全部</button>
+            <button type="button" class="cc-chip"        data-st="undone" onclick="ccSetStatus('undone')">未按完工</button>
+            <button type="button" class="cc-chip"        data-st="done"  onclick="ccSetStatus('done')">已完工</button>
+        </div>
+        <style>
+            .cc-chip{padding:3px 12px;border:1px solid #ddd;border-radius:12px;background:#fff;font-size:12px;cursor:pointer;color:#555;line-height:1.4;}
+            .cc-chip.active{background:#E8A33D;border-color:#E8A33D;color:#fff;font-weight:600;}
+        </style>
         <div class="qc-drawer-body" id="qcCompletedBody">
             <div class="text-center text-muted" style="padding:40px;"><i class="fa fa-spinner fa-spin fa-2x"></i></div>
         </div>
@@ -4962,7 +5011,7 @@ if ($reply_id != "") {
 
     <script>
     // ── QC完工紀錄 Drawer ─────────────────────────────────────
-    var ccState = { page:1, perPage:5, search:'', totalPages:1, totalRecords:0, loading:false };
+    var ccState = { page:1, perPage:5, search:'', status:'all', totalPages:1, totalRecords:0, loading:false, seq:0 };
 
     function openCompletedDrawer() {
         document.getElementById('qcCompletedOverlay').style.display = 'block';
@@ -4983,7 +5032,18 @@ if ($reply_id != "") {
     function ccReset() {
         document.getElementById('cc-search-input').value = '';
         ccState.search = '';
-        loadCompletedRecords(1, '');
+        ccSetStatus('all');
+    }
+    function ccSetStatus(st) {
+        ccState.status = st;
+        $('#cc-status-chips .cc-chip').each(function(){ $(this).toggleClass('active', $(this).data('st') === st); });
+        loadCompletedRecords(1, ccState.search);
+    }
+    // 輸入即篩選（300ms 防抖）
+    var _ccTimer = null;
+    function ccLiveSearch() {
+        clearTimeout(_ccTimer);
+        _ccTimer = setTimeout(ccSearch, 300);
     }
     function ccGoPage(p) {
         if (p < 1 || p > ccState.totalPages || p === ccState.page) return;
@@ -4992,7 +5052,10 @@ if ($reply_id != "") {
     // 搜尋欄按 Enter
     document.addEventListener('DOMContentLoaded', function() {
         var inp = document.getElementById('cc-search-input');
-        if (inp) inp.addEventListener('keydown', function(e){ if(e.key==='Enter') ccSearch(); });
+        if (inp) {
+            inp.addEventListener('input', ccLiveSearch);
+            inp.addEventListener('keydown', function(e){ if(e.key==='Enter'){ clearTimeout(_ccTimer); ccSearch(); } });
+        }
     });
 
     // 安全 escape（不依賴 ready 裡的 he()）
@@ -5002,7 +5065,8 @@ if ($reply_id != "") {
     }
 
     function loadCompletedRecords(page, search) {
-        if (ccState.loading) return;
+        // 輸入即篩選時連續送出請求：以序號丟棄過期回應（不再用 loading 旗標擋掉最新的一次）
+        var mySeq = ++ccState.seq;
         ccState.loading = true;
         ccState.page    = page  || 1;
         ccState.search  = (search !== undefined) ? search : ccState.search;
@@ -5020,9 +5084,11 @@ if ($reply_id != "") {
                 mode:    'completed',
                 page:    ccState.page,
                 perPage: ccState.perPage,
-                search:  ccState.search
+                search:  ccState.search,
+                status:  ccState.status
             },
             success: function(res) {
+                if (mySeq !== ccState.seq) return;
                 ccState.loading = false;
                 if (!res.success) {
                     $body.html('<p class="text-danger text-center" style="padding:20px;">API錯誤：' + _esc(res.message || '') + '</p>');
@@ -5078,7 +5144,12 @@ if ($reply_id != "") {
                                 ncrHtml +
                             '</div>' +
                             '<div class="cc-time" style="text-align:right;flex-shrink:0;margin-left:8px;">' +
-                                _esc(r.qc_completed_at) + '<br>' +
+                                (+r.is_done === 1
+                                    ? '完工 ' + _esc(r.qc_completed_at) + '<br>' +
+                                      (r.qc_check_at && r.qc_check_at.substr(0,10) !== String(r.qc_completed_at||'').substr(0,10)
+                                          ? '<span style="color:#8A5A2B;" title="最後一筆檢驗紀錄的時間（與按完工的日期不同）">檢驗 ' + _esc(r.qc_check_at) + '</span><br>' : '')
+                                    : '<button type="button" class="cc-set-done" data-fid="' + _esc(r.bom_ing_fid) + '" data-bom="' + _esc(r.bom) + '" title="點擊設定為QC完工" style="background:#E8A33D;color:#fff;border:0;border-radius:3px;padding:1px 7px;font-size:11px;font-weight:600;cursor:pointer;">未按完工</button><br>' +
+                                      '檢驗 ' + _esc(r.qc_check_at || r.qc_completed_at) + '<br>') +
                                 '<span style="color:#27AE60;font-weight:600;">' + _esc(r.qc_completed_by_name || '-') + '</span>' +
                             '</div>' +
                         '</div>' +
@@ -5088,11 +5159,39 @@ if ($reply_id != "") {
                 renderCcPagination();
             },
             error: function(xhr, status) {
+                if (mySeq !== ccState.seq) return;
                 ccState.loading = false;
                 $body.html('<p class="text-danger text-center" style="padding:20px;">載入失敗 HTTP ' + xhr.status + '：' + _esc(status) + '</p>');
             }
         });
     }
+
+    // 完工紀錄內「未按完工」：確認後沿用既有 QC 完工端點
+    $(document).on('click', '.cc-set-done', function() {
+        var $b = $(this), fid = $b.data('fid');
+        if (!fid || $b.prop('disabled')) return;
+        if (!confirm('是否設定 ' + ($b.data('bom') || '') + ' 此製程為QC完工？')) return;
+        $b.prop('disabled', true).text('處理中...');
+        $.ajax({
+            url: '../../src/store/_update_qc_completion.php',
+            type: 'POST',
+            data: { bom_ing_fid: fid },
+            dataType: 'json',
+            success: function(res) {
+                if (res.success) {
+                    $b.replaceWith('<span style="color:#27AE60;font-weight:600;">已完工</span>');
+                    try { loadCompletedRecords(ccState.page, ccState.search); } catch (e) {}
+                } else {
+                    alert('設定失敗：' + (res.message || ''));
+                    $b.prop('disabled', false).text('未按完工');
+                }
+            },
+            error: function(xhr) {
+                alert('設定失敗 HTTP ' + xhr.status);
+                $b.prop('disabled', false).text('未按完工');
+            }
+        });
+    });
 
     function renderCcPagination() {
         var p = ccState;

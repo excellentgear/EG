@@ -585,6 +585,7 @@ function acc_voucher_create(PDO $db, string $side, string $partyId, string $bm, 
     $amtLog = [];
     foreach ($autoOvr as $ai => $ocode) {
         $omemo = null; $oamt = null; $odel = false;
+        $oside = is_array($ocode) && in_array($ocode['side'] ?? '', ['D', 'C'], true) ? $ocode['side'] : null;
         if (is_array($ocode)) { $omemo = $ocode['memo'] ?? null; $oamt = $ocode['amt'] ?? null; $odel = !empty($ocode['del']); $ocode = $ocode['code'] ?? ''; }
         // 無單據發票的分錄列：可改金額、可刪列（通常不是一般銷貨收入，要自己調整；借貸仍須平衡）
         if (isset($autoLines[(int)$ai]) && !empty($autoLines[(int)$ai]['man'])) {
@@ -614,6 +615,10 @@ function acc_voucher_create(PDO $db, string $side, string $partyId, string $bm, 
             $autoLines[(int)$ai]['memo'] = $m;
         }
         if ($isDisc) continue;
+        if ($oside !== null && $oside !== $autoLines[(int)$ai]['side']) {
+            $amtLog[] = '第' . ((int)$ai + 1) . '列 ' . $autoLines[(int)$ai]['code'] . ' ' . $autoLines[(int)$ai]['name'] . '：借貸方向 ' . ($autoLines[(int)$ai]['side'] === 'D' ? '借' : '貸') . ' → ' . ($oside === 'D' ? '借' : '貸');
+            $autoLines[(int)$ai]['side'] = $oside;
+        }
         if ($ocode === '') continue;
         if (!preg_match('/^\d{4,10}$/', $ocode)) return ['success' => false, 'message' => '分錄第 ' . ((int)$ai + 1) . ' 列：科目代號須為 4~10 位數字'];
         $q = $db->prepare("SELECT name FROM acc_account WHERE code=?"); $q->execute([$ocode]);
@@ -1695,7 +1700,7 @@ function acc_vch_prepay_avail(PDO $db, array $pick): array
  * 需要人工調整分錄的情形一律不開，回 status=skip 與原因；其餘比照單筆開立的預設值（四捨五入、AP 合併）。
  * 回 ['status'=>'ok'|'skip'|'fail','message'=>…,'voucher_no'=>…,'serial'=>…]
  */
-function acc_voucher_batch_one(PDO $db, string $side, string $partyId, string $bm, string $date, int $serialFrom, string $userName): array
+function acc_voucher_batch_one(PDO $db, string $side, string $partyId, string $bm, string $date, int $serialFrom, string $userName, string $fixedNo = '', bool $confirmed = false): array
 {
     $side = ($side === 'ap') ? 'ap' : 'ar';
     if (!preg_match('/^\d{4}-\d{2}$/', $bm)) return ['status' => 'fail', 'message' => '帳款月份格式錯誤'];
@@ -1721,12 +1726,37 @@ function acc_voucher_batch_one(PDO $db, string $side, string $partyId, string $b
     $roc = sprintf('%03d', (int)$dm[1] - 1911) . $dm[2] . $dm[3];
     $q = $db->prepare("SELECT 1 FROM acc_voucher WHERE voucher_no=? LIMIT 1");
     $no = null; $sn = max(1, $serialFrom);
-    for (; $sn <= 999; $sn++) {
-        $try = 'V-' . $roc . sprintf('%03d', $sn);
-        $q->execute([$try]);
-        if (!$q->fetchColumn()) { $no = $try; break; }
+    $fixedNo = strtoupper(trim($fixedNo));
+    if ($fixedNo !== '') {
+        // 手動指定：純數字視為當日流水號；否則視為完整傳票號碼。已被使用則失敗（不自動換號）
+        if (preg_match('/^\d{1,3}$/', $fixedNo)) $fixedNo = 'V-' . $roc . sprintf('%03d', (int)$fixedNo);
+        elseif (!preg_match('/^[A-Z0-9\-]{3,30}$/', $fixedNo)) return ['status' => 'fail', 'message' => '指定的傳票號碼格式不正確'];
+        $q->execute([$fixedNo]);
+        if ($q->fetchColumn()) return ['status' => 'fail', 'message' => '指定的傳票號碼 ' . $fixedNo . ' 已被使用'];
+        $no = $fixedNo; $sn = $serialFrom - 1;   // 不消耗自動流水
+    } else {
+        for (; $sn <= 999; $sn++) {
+            $try = 'V-' . $roc . sprintf('%03d', $sn);
+            $q->execute([$try]);
+            if (!$q->fetchColumn()) { $no = $try; break; }
+        }
+        if ($no === null) return ['status' => 'fail', 'message' => '當日傳票流水號已用完（999）'];
     }
-    if ($no === null) return ['status' => 'fail', 'message' => '當日傳票流水號已用完（999）'];
+    // 有退貨或客戶折扣時，開立前須由使用者確認（回 status=confirm 附明細，前端確認後帶 confirmed=1 再呼叫）
+    if (!$confirmed) {
+        $shipT = 0.0; $retT = 0.0;
+        foreach ($open as $it) { $a = (float)$it['amount']; if ($a >= 0) $shipT += $a; else $retT += -$a; }
+        $discPct = 0.0; $discAmt = 0.0;
+        if ($side === 'ar') {
+            $discPct = (float)acc_disc_pct_of(acc_customer_of_name($db, $partyId));
+            $discAmt = (float)acc_disc_amount(round($shipT - $retT, 2), $discPct);
+            if ($discAmt <= 0) $discPct = 0.0;
+        }
+        if ($retT > 0 || $discAmt > 0) {
+            return ['status' => 'confirm', 'ship' => round($shipT, 2), 'ret' => round($retT, 2), 'disc_pct' => $discPct,
+                    'disc' => round($discAmt, 2), 'net' => round($shipT - $retT - $discAmt, 2), 'message' => '含退貨或折扣，需確認', 'voucher_no' => $no, 'serial' => $sn];
+        }
+    }
     $sel = array_map(fn($i) => ['src_type' => $i['src_type'], 'src_id' => $i['src_id']], $open);
     $r = acc_voucher_create($db, $side, $partyId, $bm, $date, $no, '', $sel, $userName, [], 'round', [], [], '', [], $side === 'ap' ? 'merge' : 'auto', 'merge');
     if (empty($r['success'])) return ['status' => 'fail', 'message' => (string)$r['message']];

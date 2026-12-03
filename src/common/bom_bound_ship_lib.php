@@ -143,6 +143,30 @@ if (!function_exists('eg_bom_bound_ships')) {
     }
 
     /**
+     * 這些訂單的製令所登記的「報廢品歸還客戶」出貨（is_bom_scrap_map，不掛訂單，只靠製令連回訂單）
+     * @return array Order_id => [['is_id','no','date','qty','pno','bom'], …]
+     */
+    function eg_order_scrap_returns(PDO $db, array $orderIds): array {
+        $orderIds = array_values(array_unique(array_filter(array_map('intval', $orderIds))));
+        if (!$orderIds) return [];
+        $out = [];
+        try {
+            $ph = implode(',', array_fill(0, count($orderIds), '?'));
+            $st = $db->prepare("SELECT DISTINCT p.order_id, il.IS_id, il.IS_number, DATE_FORMAT(il.Order_date,'%Y-%m-%d') d, il.Product_id, m.qty, m.bom
+                FROM bom_order_process_map p
+                JOIN is_bom_scrap_map m ON m.bom = p.bom
+                JOIN is_list il ON il.IS_id = m.IS_id
+                WHERE p.order_id IN ($ph) ORDER BY d DESC");
+            $st->execute($orderIds);
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $out[(int)$r['order_id']][] = ['is_id' => (int)$r['IS_id'], 'no' => (string)$r['IS_number'], 'date' => (string)$r['d'],
+                                               'qty' => (int)$r['qty'], 'pno' => (string)$r['Product_id'], 'bom' => (string)$r['bom']];
+            }
+        } catch (Throwable $e) { error_log('eg_order_scrap_returns: ' . $e->getMessage()); }
+        return $out;
+    }
+
+    /**
      * 反查：這些出貨單綁定到哪張製令（與 eg_bom_bound_ships 同一套規則，供出貨分析等以出貨為主的畫面）
      * @return array IS_id => [['bom','qty','src'], …]
      */

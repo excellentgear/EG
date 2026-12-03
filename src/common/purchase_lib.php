@@ -822,19 +822,35 @@ function purchase_create_nodoc_receipt(PDO $db, string $vendorNo, string $erpNo,
     $vendName = $vn->fetchColumn();
     if ($vendName === false) throw new RuntimeException('廠商 ' . $vendorNo . ' 在主檔找不到');
     if (!$lines) throw new RuntimeException('沒有明細');
+    // 申請人姓名：呼叫端傳來的常是登入帳號（如 012），要顯示成人名
+    $cn = $db->prepare("SELECT user_cname FROM user WHERE id=? LIMIT 1");
+    $cn->execute([$uid]);
+    $cname = trim((string)$cn->fetchColumn());
+    if ($cname !== '') $uname = $cname;
+    // 部門：申請人的主要部門（與一般申請單同一個取法）
+    $dp = $db->prepare("SELECT d.id, d.name FROM department d JOIN user_department_position_map m ON m.department_id=d.id
+                        WHERE m.user_id=? ORDER BY m.is_main DESC, d.id ASC LIMIT 1");
+    $dp->execute([$uid]);
+    $dep = $dp->fetch(PDO::FETCH_ASSOC) ?: null;
+    // 單號直接用 ERP 進貨單號（找不到重複時）；標題：一件寫品名、多件寫「品名 等N項」
+    $dupNo = $db->prepare("SELECT 1 FROM purchase_request WHERE req_no=? LIMIT 1");
+    $dupNo->execute([$erpNo]);
+    $first = trim((string)($lines[0]['name'] ?? ''));
+    $title = count($lines) > 1 ? mb_substr($first, 0, 60) . ' 等' . count($lines) . '項' : $first;
+    if ($title === '') $title = 'ERP進貨單 ' . $erpNo;
     $db->beginTransaction();
     try {
-        $reqNo = purchase_next_req_no($db);
-        $db->prepare("INSERT INTO purchase_request (req_no,title,requester_id,requester_name,reason,status,vendor_id,vendor_name,tax_type,
+        $reqNo = $dupNo->fetchColumn() ? purchase_next_req_no($db) : $erpNo;
+        $db->prepare("INSERT INTO purchase_request (req_no,title,dept_id,dept_name,requester_id,requester_name,reason,status,vendor_id,vendor_name,tax_type,
                       approved_at,ordered_at,order_date,apply_date,pay_status,no_doc,Created_By)
-                      VALUES (?,?,?,?,?,'received',?,?,'taxable',NOW(),NOW(),?,?, 'unpaid',1,?)")
-           ->execute([$reqNo, 'ERP進貨單 ' . $erpNo, $uid ?: null, $uname, '由 ERP 對帳單匯入補登（無申請單據）',
-                      $vendorNo, $vendName, $date, $date, $uid ?: null]);
+                      VALUES (?,?,?,?,?,?,?,'received',?,?,'taxable',NOW(),?,?,?, 'unpaid',1,?)")
+           ->execute([$reqNo, $title, $dep ? (int)$dep['id'] : null, $dep ? (string)$dep['name'] : null, $uid ?: null, $uname, '由 ERP 對帳單匯入補登（無申請單據）',
+                      $vendorNo, $vendName, $date, $date, $date, $uid ?: null]);   // ordered_at 也用 ERP 進貨日：帳款月份才會落在進貨當月
         $reqId = (int)$db->lastInsertId();
         $insI = $db->prepare("INSERT INTO purchase_request_item (req_id,item_name,qty_requested,buy_qty,qty_received,unit_price,amount,receive_mode,sort_order)
-                              VALUES (?,?,?,?,?,?,?,'service',?)");
+                              VALUES (?,?,?,?,?,?,?,'expense',?)");
         $insR = $db->prepare("INSERT INTO purchase_receipt (req_id,pr_item_id,rcpt_date,qty,receive_mode,remark,Created_By,vendor_id,vendor_name,erp_rcpt_no)
-                              VALUES (?,?,?,?, 'service', ?, ?,?,?,?)");
+                              VALUES (?,?,?,?, 'expense', ?, ?,?,?,?)");
         $i = 0;
         foreach ($lines as $l) {
             $q = (float)$l['qty']; $pr = (float)$l['price'];

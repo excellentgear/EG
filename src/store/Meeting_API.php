@@ -782,7 +782,8 @@ case 'save': {
             $db->prepare("UPDATE meeting_record SET cal_event_id=? WHERE meeting_id=? AND cal_event_id IS NULL")->execute([$calId, $id]);
     }
     meeting_sync_calendar($db, $id);
-    jout(['meeting_id'=>$id, 'auto_submitted'=>meeting_try_auto_submit($db, $id)]);
+    // 使用者回報「按存草稿卻被自動送出」：儲存時只有前端明確帶 allow_auto_submit（存檔並送出）才可能自動送簽核
+    jout(['meeting_id'=>$id, 'auto_submitted'=>!empty($_POST['allow_auto_submit']) && meeting_try_auto_submit($db, $id)]);
 }
 
 case 'delete': {

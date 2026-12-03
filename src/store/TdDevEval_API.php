@@ -84,10 +84,16 @@ case 'estimate_qty':
     $fillDate = trim((string)($_GET['fill_date'] ?? ''));
     jout(['success'=>true, 'est_qty'=>td_dev_eval_estimate_qty($db, $partDId, $fillDate)]);
 
+case 'part_spec':
+    needView($perms);
+    $st = $db->prepare("SELECT Spec_No FROM d_setting WHERE d_id=?");
+    $st->execute([(int)($_GET['part_d_id'] ?? 0)]);
+    jout(['success'=>true, 'spec'=>trim((string)$st->fetchColumn())]);
+
 case 'list':
     needView($perms);
     $kw = trim((string)($_GET['kw'] ?? ''));
-    $sql = "SELECT h.id, h.doc_no, h.customer_name, h.part_d_id, COALESCE(ds.D_Setting_Id, h.part_no_text,'') AS part_no,
+    $sql = "SELECT h.id, h.doc_no, h.customer_name, h.part_d_id, COALESCE(ds.D_Setting_Id, h.part_no_text,'') AS part_no, ds.Spec_No AS spec_no,
                    h.product_name, h.fill_date, h.decision, h.status, h.created_by_name, h.created_at,
                    (SELECT COUNT(*) FROM td_dev_eval_signoff s WHERE s.doc_id=h.id AND s.signed_by IS NOT NULL) AS signed_count,
                    (SELECT MAX(s2.signed_at) FROM td_dev_eval_signoff s2 WHERE s2.doc_id=h.id AND s2.signed_by IS NOT NULL) AS last_signed_at,
@@ -109,7 +115,11 @@ case 'list':
     $st = $db->prepare($sql); $st->execute($args);
     $rows = $st->fetchAll(PDO::FETCH_ASSOC);
     $statusLabels = ['draft'=>'草稿', 'submitted'=>'簽核中', 'closed'=>'已結案'];
+    require_once __DIR__ . '/../common/order_as_tag_lib.php';
     foreach ($rows as &$r) {
+        // 訂單標籤＝該料號訂單上的稽核製程標籤；產品名稱優先顯示料號規格(d_setting.Spec_No)，沒有才用表單上的產品名稱
+        $r['as_tag_label'] = ot_astag_part_labels($db, $r['part_d_id'] ?? 0, $r['part_no'] ?? '', $r['customer_name'] ?? '');
+        if (trim((string)($r['spec_no'] ?? '')) !== '') $r['product_name'] = trim($r['spec_no']);
         $r['decision_label'] = TD_DEV_EVAL_DECISIONS[$r['decision']] ?? '';
         $r['is_complete'] = ((int)$r['signed_count'] >= count(TD_DEV_EVAL_SLOTS));
         $r['status_label'] = $statusLabels[$r['status']] ?? $r['status'];
@@ -120,12 +130,13 @@ case 'list':
 case 'get':
     needView($perms);
     $id = (int)($_GET['id'] ?? 0);
-    $st = $db->prepare("SELECT h.*, COALESCE(ds.D_Setting_Id, h.part_no_text,'') AS part_no
+    $st = $db->prepare("SELECT h.*, COALESCE(ds.D_Setting_Id, h.part_no_text,'') AS part_no, ds.Spec_No AS spec_no
                          FROM td_dev_eval h LEFT JOIN d_setting ds ON ds.d_id = h.part_d_id
                          WHERE h.id=? AND h.is_deleted=0");
     $st->execute([$id]);
     $doc = $st->fetch(PDO::FETCH_ASSOC);
     if (!$doc) jout(['success'=>false,'message'=>'找不到該筆']);
+    if (trim((string)($doc['spec_no'] ?? '')) !== '') $doc['product_name'] = trim($doc['spec_no']); // 產品名稱優先顯示料號規格
 
     $st = $db->prepare("SELECT item_no, result FROM td_dev_eval_answer WHERE doc_id=?");
     $st->execute([$id]);
@@ -449,12 +460,13 @@ case 'as_doc_save':
 case 'print_get':
     needView($perms);
     $id = (int)($_GET['id'] ?? 0);
-    $st = $db->prepare("SELECT h.*, COALESCE(ds.D_Setting_Id, h.part_no_text,'') AS part_no
+    $st = $db->prepare("SELECT h.*, COALESCE(ds.D_Setting_Id, h.part_no_text,'') AS part_no, ds.Spec_No AS spec_no
                          FROM td_dev_eval h LEFT JOIN d_setting ds ON ds.d_id = h.part_d_id
                          WHERE h.id=? AND h.is_deleted=0");
     $st->execute([$id]);
     $doc = $st->fetch(PDO::FETCH_ASSOC);
     if (!$doc) jout(['success'=>false,'message'=>'找不到該筆']);
+    if (trim((string)($doc['spec_no'] ?? '')) !== '') $doc['product_name'] = trim($doc['spec_no']); // 產品名稱優先顯示料號規格
 
     // 列印紀錄：本動作只有列印會呼叫（含批次列印逐筆），清單「列印日期」讀這裡的最後一筆
     td_dev_eval_log_print($db, $id, $uid, $uname);

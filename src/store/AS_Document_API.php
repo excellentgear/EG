@@ -71,6 +71,30 @@ function asCan(string $what): bool {
 // ── 共用工具 ───────────────────────────────────────────────────────
 function jout($arr){ echo json_encode($arr, JSON_UNESCAPED_UNICODE); exit; }
 
+/** 全站管理員（uid 1 或持有 'all' 功能碼的角色；與 Roles_API 的 isAdmin 同一個判定） */
+function asIsSiteAdmin(PDO $db, int $uid): bool {
+    if ($uid <= 0) return false;
+    if ($uid === 1) return true;
+    $st = $db->prepare("SELECT 1 FROM user_roles ur JOIN role_features rf ON rf.role_id=ur.role_id WHERE ur.user_id=? AND rf.feature_code='all' LIMIT 1");
+    $st->execute([$uid]);
+    return (bool)$st->fetchColumn();
+}
+/** 全部在職的全站管理員 id（通知對象） */
+function asSiteAdminIds(PDO $db): array {
+    $ids = $db->query("SELECT DISTINCT ur.user_id FROM user_roles ur JOIN role_features rf ON rf.role_id=ur.role_id
+                       JOIN `user` u ON u.id=ur.user_id WHERE rf.feature_code='all' AND (u.state IS NULL OR u.state<>0)")->fetchAll(PDO::FETCH_COLUMN);
+    $ids = array_map('intval', $ids);
+    $ids[] = 1;
+    return array_values(array_unique($ids));
+}
+function asDelReqEnsure(PDO $db): void {
+    static $done = false; if ($done) return; $done = true;
+    $db->exec("CREATE TABLE IF NOT EXISTS as_doc_delete_req (
+        id INT AUTO_INCREMENT PRIMARY KEY, doc_id INT NOT NULL, requested_by INT NOT NULL, requested_at DATETIME NOT NULL,
+        status VARCHAR(10) NOT NULL DEFAULT 'pending', decided_by INT NULL, decided_at DATETIME NULL,
+        KEY idx_doc (doc_id, status)) DEFAULT CHARSET=utf8mb4");
+}
+
 /** 管理員（as_doc 管理者角色或頁面 A 權）——廢止文件的操作與檔案存取都以這個為界 */
 /* 判定規則收斂進 asdoc_lib.php 的 eg_asdoc_is_admin_with()（唯一實作，2026-09-30）——
    AS 文件排程頁要判同一件事（誰能改更新頻率），兩邊各寫一次會出現
@@ -200,13 +224,71 @@ function asEditorTermEnsure(PDO $db): void { eg_asdoc_editor_ensure($db); }
 function asEditorTerms(PDO $db): array { return eg_asdoc_editor_terms($db); }
 /** 某日期當時的簽章人（沒有任期涵蓋該日＝回 null，由畫面手選遞補） */
 function asEditorOfDate(array $terms, string $date): ?array {
-    foreach ($terms as $t) {
+    foreach (['owner','deputy'] as $role) foreach ($terms as $t) {   // 負責人優先，代理人遞補
+        if (($t['role'] ?? 'owner') !== $role) continue;
         if ($t['start_date'] && $date < $t['start_date']) continue;
         if ($t['end_date']   && $date > $t['end_date'])   continue;
         if ($t['name'] === '') continue;
         return ['id'=>$t['user_id'], 'name'=>$t['name'], 'term_id'=>$t['id']];
     }
     return null;
+}
+/** 任期是唯一依據：今天涵蓋的負責人／代理人任期 → 同步到「儲存與負責人」的指定人員（今天沒有任期涵蓋者維持原設定） */
+function asSyncOwnerFromTerms(PDO $db): void {
+    $terms = asEditorTerms($db);
+    $today = date('Y-m-d');
+    $roleUids = [];
+    foreach ([['owner','as_doc_owner_user_id'],['deputy','as_doc_deputy_user_id']] as [$role,$key]) {
+        foreach ($terms as $t) {
+            if (($t['role'] ?? 'owner') !== $role || $t['name'] === '') continue;
+            if ($t['start_date'] && $today < $t['start_date']) continue;
+            if ($t['end_date']   && $today > $t['end_date'])   continue;
+            if ((string)asGetSetting($db,$key) !== (string)$t['user_id']) asSetSetting($db,$key,(string)$t['user_id']);
+            $roleUids[] = (int)$t['user_id'];
+            break;
+        }
+    }
+    if ($roleUids) asSyncOwnerRole($db, $roleUids);   // 負責人＋代理人都持有「AS負責人」角色
+}
+/** 「AS負責人」角色（as_doc／asdoc_editor，只能一人）自動跟著今天有效的負責人任期：其他人移除、負責人補上，並留稽核紀錄 */
+function asSyncOwnerRole(PDO $db, array $want): void {
+    $want = array_values(array_unique(array_filter(array_map('intval', $want))));
+    try {
+        $s = $db->prepare("SELECT role_id, role_name FROM roles WHERE role_code='asdoc_editor' AND module='as_doc' LIMIT 1");
+        $s->execute();
+        $r = $s->fetch(PDO::FETCH_ASSOC);
+        if (!$r || !$want) return;
+        $rid = (int)$r['role_id'];
+        $cur = array_map('intval', $db->query("SELECT user_id FROM user_roles WHERE role_id=$rid")->fetchAll(PDO::FETCH_COLUMN));
+        $audit = $db->prepare("INSERT INTO audit_log (action_type,target_type,target_id,target_name,changes,user_id,operator) VALUES (?,?,?,?,?,?,?)");
+        $nm = function($uid) use ($db) { $q=$db->prepare("SELECT user_cname FROM `user` WHERE id=?"); $q->execute([$uid]); return (string)$q->fetchColumn(); };
+        foreach ($cur as $uid) {
+            if (in_array($uid, $want, true)) continue;
+            $db->prepare("DELETE FROM user_roles WHERE role_id=? AND user_id=?")->execute([$rid,$uid]);
+            $audit->execute(['assign','rbac_user',(string)$uid,$nm($uid),json_encode([['field'=>'role','old'=>$r['role_name'],'new'=>null]],JSON_UNESCAPED_UNICODE),0,'AS負責人任期自動同步']);
+        }
+        foreach ($want as $ownerUid) if (!in_array($ownerUid, $cur, true)) {
+            $db->prepare("INSERT IGNORE INTO user_roles (user_id, role_id) VALUES (?,?)")->execute([$ownerUid,$rid]);
+            $audit->execute(['assign','rbac_user',(string)$ownerUid,$nm($ownerUid),json_encode([['field'=>'role','old'=>null,'new'=>$r['role_name']]],JSON_UNESCAPED_UNICODE),0,'AS負責人任期自動同步']);
+        }
+    } catch (Throwable $e) { /* 角色同步失敗不擋任期儲存 */ }
+}
+/** 今天有效任期的顯示文字：部門 職稱 姓名（任期 起～迄）；沒有＝空字串 */
+function asTermLabel(PDO $db, string $role): string {
+    $today = date('Y-m-d');
+    foreach (asEditorTerms($db) as $t) {
+        if (($t['role'] ?? 'owner') !== $role || $t['name'] === '') continue;
+        if ($t['start_date'] && $today < $t['start_date']) continue;
+        if ($t['end_date']   && $today > $t['end_date'])   continue;
+        require_once __DIR__ . '/../common/people_lib.php';
+        $who = $t['name'];
+        foreach (eg_people_list($db, ['all_posts'=>true]) as $p) {
+            if ((int)$p['id'] === (int)$t['user_id'] && (!$t['dept_id'] || (int)($p['dept_id'] ?? 0) === (int)$t['dept_id'])) { $who = trim(($p['dept_name'] ?? '').' '.($p['position_name'] ?? '').' '.$p['user_cname']); break; }
+        }
+        $f = fn($d) => $d ? str_replace('-', '.', $d) : '';
+        return $who.'　（任期 '.($f($t['start_date']) ?: '最早').' ～ '.($f($t['end_date']) ?: '至今').'）';
+    }
+    return '';
 }
 function asSetSetting(PDO $db, string $key, string $val): void {
     $db->prepare("INSERT INTO system_settings (setting_key, setting_value) VALUES (?,?)
@@ -574,7 +656,14 @@ case 'meta':
     asFreqEnsure($db);
     $ownerDeptIds = $db->query("SELECT DISTINCT od.department_id FROM as_doc_owner_dept od
                                 JOIN as_document d ON d.id=od.doc_id AND d.is_deleted=0")->fetchAll(PDO::FETCH_COLUMN);
-    jout(['status'=>'success','departments'=>$depts,'dept_codes'=>$deptCodes,'depts_with_docs'=>array_map('intval',$deptsWithDocs),
+    // 負責人／代理人「先選部門再選人員」用（一個職務一列，兼任者各部門都找得到）
+    require_once __DIR__ . '/../common/people_lib.php';
+    $people = [];
+    foreach (eg_people_list($db, ['all_posts'=>true]) as $p) {
+        $people[] = ['id'=>(int)$p['id'], 'user_cname'=>$p['user_cname'], 'dept_id'=>(int)($p['dept_id'] ?? 0),
+                     'dept_name'=>$p['dept_name'] ?? '', 'position_name'=>$p['position_name'] ?? ''];
+    }
+    jout(['status'=>'success','people'=>$people,'departments'=>$depts,'dept_codes'=>$deptCodes,'depts_with_docs'=>array_map('intval',$deptsWithDocs),
           'owner_dept_ids'=>array_map('intval',$ownerDeptIds),
           'company_name'=>asOwnCompanyName($db),   // 列印大標題用（ai-rules/16，禁寫死）
           'positions'=>$poss,'tags'=>$tags,'users'=>$users,'parents'=>$parents,'phrases'=>$phrases]);
@@ -1466,11 +1555,61 @@ case 'save_doc_freq':
     jout(['status'=>'success','updated'=>count($ids),'data'=>$out]);
 
 // ══════════════ 刪除文件（主檔軟刪除；版本與檔案仍留存可查） ══════════════
+/* 刪除需全站管理員同意（2026-11-24 使用者要求，避免接手人員誤刪）：
+   一般人按刪除＝送出申請並通知全站管理員；全站管理員（'all' 功能碼或 uid 1）可直接刪或核准他人申請。 */
 case 'delete_document':
     $id = (int)($_POST['id'] ?? 0);
     if ($id<=0) jout(['status'=>'error','message'=>'無效 ID']);
-    $db->prepare("UPDATE as_document SET is_deleted=1, updated_at=NOW() WHERE id=?")->execute([$id]);
-    jout(['status'=>'success']);
+    asDelReqEnsure($db);
+    $me = (int)$currentUserId;
+    if (asIsSiteAdmin($db, $me)) {
+        $db->prepare("UPDATE as_document SET is_deleted=1, updated_at=NOW() WHERE id=?")->execute([$id]);
+        $db->prepare("UPDATE as_doc_delete_req SET status='approved', decided_by=?, decided_at=NOW() WHERE doc_id=? AND status='pending'")->execute([$me,$id]);
+        jout(['status'=>'success','deleted'=>true]);
+    }
+    $s = $db->prepare("SELECT doc_no, doc_name, is_deleted FROM as_document WHERE id=?"); $s->execute([$id]);
+    $doc = $s->fetch(PDO::FETCH_ASSOC);
+    if (!$doc) jout(['status'=>'error','message'=>'找不到文件']);
+    if ((int)$doc['is_deleted']===1) jout(['status'=>'error','message'=>'此文件已刪除']);
+    $s = $db->prepare("SELECT COUNT(*) FROM as_doc_delete_req WHERE doc_id=? AND status='pending'"); $s->execute([$id]);
+    if ($s->fetchColumn()) jout(['status'=>'error','message'=>'此文件已有待全站管理員同意的刪除申請']);
+    $db->prepare("INSERT INTO as_doc_delete_req (doc_id, requested_by, requested_at, status) VALUES (?,?,NOW(),'pending')")->execute([$id,$me]);
+    $reqId = (int)$db->lastInsertId();
+    $title = 'AS 文件刪除申請待同意';
+    $content = $currentCname.' 申請刪除文件「'.$doc['doc_no'].' '.$doc['doc_name'].'」，需全站管理員同意。請至 AS 文件管理頁按「刪除申請」核准或退回。';
+    $db->prepare("INSERT INTO live_event (eventdate, enddate, title, content, status, created_by, source, show_status_to_others, ref_type, ref_id)
+                  VALUES (CURDATE(), NULL, ?, ?, 0, ?, 'AS文件管理', 1, 'AS_DOC_DELETE_REQ', ?)")->execute([$title,$content,$me,$reqId]);
+    $eid = (int)$db->lastInsertId();
+    foreach (asSiteAdminIds($db) as $aid) {
+        $db->prepare("INSERT INTO live_event_target (live_event_id, target_type, target_id, mode) VALUES (?, 'user', ?, 'read')")->execute([$eid,$aid]);
+    }
+    try {
+        require_once __DIR__ . '/../push/push_send.php';
+        eg_push_send_to_users($db, eg_push_event_recipients($db, $eid), ['title'=>$title, 'body'=>mb_substr($content,0,480)]);
+    } catch (Throwable $e) {}
+    jout(['status'=>'success','deleted'=>false,'message'=>'已送出刪除申請，待全站管理員同意後才會刪除']);
+
+case 'delete_req_list':
+    if (!asIsSiteAdmin($db, (int)$currentUserId)) jout(['status'=>'success','rows'=>[]]);
+    asDelReqEnsure($db);
+    $rows = $db->query("SELECT r.id, r.doc_id, r.requested_at, d.doc_no, d.doc_name, u.user_cname AS requester
+                        FROM as_doc_delete_req r JOIN as_document d ON d.id=r.doc_id
+                        LEFT JOIN `user` u ON u.id=r.requested_by
+                        WHERE r.status='pending' AND d.is_deleted=0 ORDER BY r.id")->fetchAll(PDO::FETCH_ASSOC);
+    jout(['status'=>'success','rows'=>$rows]);
+
+case 'delete_req_decide':
+    if (!asIsSiteAdmin($db, (int)$currentUserId)) jout(['status'=>'error','message'=>'只有全站管理員可以決定']);
+    asDelReqEnsure($db);
+    $rid = (int)($_POST['id'] ?? 0);
+    $ok  = ($_POST['decision'] ?? '')==='approved';
+    $s = $db->prepare("SELECT * FROM as_doc_delete_req WHERE id=? AND status='pending'"); $s->execute([$rid]);
+    $rq = $s->fetch(PDO::FETCH_ASSOC);
+    if (!$rq) jout(['status'=>'error','message'=>'申請不存在或已處理，請重新整理']);
+    $db->prepare("UPDATE as_doc_delete_req SET status=?, decided_by=?, decided_at=NOW() WHERE id=?")->execute([$ok?'approved':'rejected',(int)$currentUserId,$rid]);
+    if ($ok) $db->prepare("UPDATE as_document SET is_deleted=1, updated_at=NOW() WHERE id=?")->execute([(int)$rq['doc_id']]);
+    $db->prepare("UPDATE live_event SET enddate = DATE_SUB(CURDATE(), INTERVAL 1 DAY) WHERE ref_type='AS_DOC_DELETE_REQ' AND ref_id=? AND (enddate IS NULL OR enddate >= CURDATE())")->execute([$rid]);
+    jout(['status'=>'success','message'=>$ok?'已同意並刪除文件':'已退回刪除申請']);
 
 case 'restore_document':
     $id = (int)($_POST['id'] ?? 0);
@@ -2108,8 +2247,8 @@ case 'tree_signers':
 case 'tree_editor_terms':
     require_once __DIR__ . '/../common/people_lib.php';
     $cand = [];
-    foreach (eg_people_list($db) as $p) {
-        $cand[] = ['id'=>(int)$p['id'], 'name'=>$p['user_cname'],
+    foreach (eg_people_list($db, ['all_posts'=>true]) as $p) {   // 一個職務一列：主職與兼任都要能選
+        $cand[] = ['id'=>(int)$p['id'], 'key'=>(int)$p['id'].':'.(int)($p['dept_id'] ?? 0), 'name'=>$p['user_cname'],
                    'label'=>trim(($p['dept_name'] ?? '').' '.($p['position_name'] ?? '').' '.$p['user_cname'])];
     }
     // 已離職者 people_lib 一律不列（鐵則），但任期是歷史紀錄，需另行補上並標示
@@ -2119,7 +2258,7 @@ case 'tree_editor_terms':
                       LEFT JOIN department d ON d.id = m.department_id
                       WHERE u.state = 0 ORDER BY u.user_cname");
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $u) {
-        $cand[] = ['id'=>(int)$u['id'], 'name'=>$u['user_cname'],
+        $cand[] = ['id'=>(int)$u['id'], 'key'=>(int)$u['id'].':0', 'name'=>$u['user_cname'],
                    'label'=>trim(($u['dept_name'] ?? '').' '.$u['user_cname'].'（已離職）')];
     }
     jout(['status'=>'success', 'terms'=>asEditorTerms($db), 'candidates'=>$cand]);
@@ -2140,11 +2279,11 @@ case 'save_tree_editor_terms':
         $s = $db->prepare("SELECT user_cname FROM `user` WHERE id=?"); $s->execute([$uid]);
         $nm = $s->fetchColumn();
         if ($nm === false) jout(['status'=>'error','message'=>"第".($i+1)."列的人員不存在"]);
-        $clean[] = ['user_id'=>$uid, 'name'=>$nm, 'start'=>$sd, 'end'=>$ed, 'note'=>mb_substr(trim((string)($r['note'] ?? '')),0,100)];
+        $clean[] = ['role'=>(($r['role'] ?? '')==='deputy'?'deputy':'owner'), 'dept_id'=>(int)($r['dept_id'] ?? 0), 'user_id'=>$uid, 'name'=>$nm, 'start'=>$sd, 'end'=>$ed, 'note'=>mb_substr(trim((string)($r['note'] ?? '')),0,100)];
     }
     // 任期不可重疊：同一天有兩個負責人時無法判斷該蓋誰的章
     foreach ($clean as $a => $x) foreach ($clean as $b => $y) {
-        if ($b <= $a) continue;
+        if ($b <= $a || $x['role'] !== $y['role']) continue;      // 重疊只在同身分內檢查（代理人本來就可與負責人同期）
         $xs = $x['start'] ?: '0001-01-01'; $xe = $x['end'] ?: '9999-12-31';
         $ys = $y['start'] ?: '0001-01-01'; $ye = $y['end'] ?: '9999-12-31';
         if ($xs <= $ye && $ys <= $xe)
@@ -2153,10 +2292,11 @@ case 'save_tree_editor_terms':
     try {
         $db->beginTransaction();
         $db->exec("DELETE FROM as_doc_editor_term");
-        $ins = $db->prepare("INSERT INTO as_doc_editor_term (user_id, start_date, end_date, note) VALUES (?,?,?,?)");
-        foreach ($clean as $c) $ins->execute([$c['user_id'], $c['start'] ?: null, $c['end'] ?: null, $c['note']]);
+        $ins = $db->prepare("INSERT INTO as_doc_editor_term (user_id, role, dept_id, start_date, end_date, note) VALUES (?,?,?,?,?,?)");
+        foreach ($clean as $c) $ins->execute([$c['user_id'], $c['role'], $c['dept_id'] ?: null, $c['start'] ?: null, $c['end'] ?: null, $c['note']]);
         $db->commit();
     } catch (Exception $e) { if ($db->inTransaction()) $db->rollBack(); jout(['status'=>'error','message'=>$e->getMessage()]); }
+    asSyncOwnerFromTerms($db);
     jout(['status'=>'success','message'=>'已儲存任期設定','terms'=>asEditorTerms($db)]);
 
 case 'save_tree_as_doc':
@@ -2170,7 +2310,8 @@ case 'save_tree_as_doc':
     jout(['status'=>'success','message'=>$docId ? '已綁定' : '已解除綁定','as_doc'=>asTreeBoundDoc($db)]);
 
 case 'get_settings':
-    $ownerId  = asGetSetting($db,'as_doc_owner_user_id');
+    asSyncOwnerFromTerms($db);
+    $ownerId = asGetSetting($db,'as_doc_owner_user_id');
     $deputyId = asGetSetting($db,'as_doc_deputy_user_id');
     $names = [];
     foreach ([$ownerId,$deputyId] as $uid) {
@@ -2183,16 +2324,14 @@ case 'get_settings':
         'nas_dir'=>asGetSetting($db,'as_doc_nas_dir'),
         'owner_user_id'=>$ownerId, 'owner_name'=>$ownerId!==''?($names[$ownerId]??''):'',
         'deputy_user_id'=>$deputyId, 'deputy_name'=>$deputyId!==''?($names[$deputyId]??''):'',
+        'owner_label'=>asTermLabel($db,'owner'), 'deputy_label'=>asTermLabel($db,'deputy'),
         'apply_form_tpl'=>asGetSetting($db,'as_doc_apply_form_tpl'),
     ]]);
 
 case 'save_settings':
     $nas    = trim($_POST['nas_dir'] ?? '');
-    $owner  = trim($_POST['owner_user_id'] ?? '');
-    $deputy = trim($_POST['deputy_user_id'] ?? '');
     if ($nas!=='') asSetSetting($db,'as_doc_nas_dir',$nas);
-    asSetSetting($db,'as_doc_owner_user_id',$owner);
-    asSetSetting($db,'as_doc_deputy_user_id',$deputy);
+    // AS 負責人／代理人不在這裡改：一律由「任期」決定（asSyncOwnerFromTerms）
     jout(['status'=>'success']);
 
 case 'upload_template':

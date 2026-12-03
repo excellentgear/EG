@@ -603,6 +603,11 @@ table.ot tr.lock{color:#a08a6a;}
   <div class="m-head"><i class="fa fa-undo"></i>&nbsp;退回重對<span class="m-close" data-close="mkReopen">✕</span></div>
   <div class="m-body">
     <div class="warn">退回後對帳人員可再修改此對帳單涵蓋的單據。此動作會記錄退回人、時間與原因。</div>
+    <div id="roBatchBox" style="display:none;margin-bottom:8px;">
+      <label style="font-size:13px;color:var(--a-ink);">退回哪一次對帳</label>
+      <select id="roBatch" style="width:100%;height:32px;"></select>
+      <div class="a-hint">只會退回選到的那一次，其他次對帳不動；已開發票或傳票的那一次要先作廢後才能退回。</div>
+    </div>
     <label style="font-size:13px;color:var(--a-ink);">退回原因（必填）</label>
     <input type="text" id="roReason" maxlength="300" style="width:100%;height:32px;
       border:1px solid var(--a-line2);border-radius:4px;padding:0 8px;color:var(--a-ink);">
@@ -1285,7 +1290,7 @@ function loadSheet(o){
   var erpTok=(DEEP.erp && pid===DEEP.party_id) ? {erp:DEEP.erp} : {};
   $.post(API+'?action=sheet_load',$.extend({side:SIDE, party_id:pid, billing_month:bm}, rg, erpTok),function(r){
     if(!r.ok){ toast(esc(r.error||'載入失敗'), true); return; }
-    sheet = r.sheet; canEdit = !!r.can_edit;
+    sheet = r.sheet; canEdit = !!r.can_edit; BATCHES = r.batches||[];
     sheetEdited = false;
     keySeq = 0;
     // 統一成前端用的 key 模型：client_key / split_parent_key
@@ -1544,8 +1549,8 @@ function updateStat(){
 
   var nb='';
   if(locked) nb='<div class="okbox">此對帳單已於 '+esc(sheet.confirmed_at||'')+' 由 <b>'
-    +esc(sheet.confirmed_by_name||'')+'</b> 確認鎖帳，內容不可再修改。'
-    +(P.canAdmin?'需修改請按右下角「退回重對」。':'需修改請洽會計管理員退回。')+'</div>';
+    +esc(sheet.confirmed_by_name||'')+'</b> 確認鎖帳，已鎖的明細不可再修改；同月新的單據可在下方追加成新的一次對帳。'
+    +(P.canAdmin?'需修改已鎖的明細請按右下角「退回重對」並選擇哪一次對帳。':'需修改請洽會計管理員退回。')+'</div>';
   else if(sheet.status==='reopened') nb='<div class="warn">此對帳單曾被 <b>'+esc(sheet.reopen_by_name||'')
     +'</b> 於 '+esc(sheet.reopen_at||'')+' 退回重對，原因：'+esc(sheet.reopen_reason||'')+'</div>';
   else if(!canEdit) nb='<div class="warn">你沒有這一側的對帳修改權限，只能檢視。</div>';
@@ -1926,11 +1931,19 @@ $('#btnToInvoice').on('click',function(){
   if(!sheet) return;
   window.open('invoice_export.php?bm='+encodeURIComponent(sheet.billing_month)+'&customer='+encodeURIComponent(sheet.party_id),'_blank');
 });
-$('#btnReopen').on('click',function(){ $('#roReason').val(''); openMask('mkReopen'); });
+$('#btnReopen').on('click',function(){
+  $('#roReason').val('');
+  var act=(BATCHES||[]).filter(function(b){ return b.status==='active'; });
+  $('#roBatch').html(act.map(function(b){
+    return '<option value="'+b.batch_id+'">第 '+b.seq+' 次對帳｜'+esc(String(b.confirmed_at||'').slice(0,16))+'｜'+b.line_cnt+' 筆｜未稅 '+nf(b.our_total)+'｜'+esc(b.confirmed_by_name||'')+'</option>'; }).join(''));
+  $('#roBatchBox').toggle(act.length>0);
+  openMask('mkReopen');
+});
 $('#roOk').on('click',function(){
   var rs=$.trim($('#roReason').val());
   if(rs.length<2){ toast('請填寫退回原因', true); $('#roReason').focus(); return; }
-  $.post(API+'?action=sheet_reopen',{csrf:CSRF, sheet_id:sheet.sheet_id, reason:rs},function(r){
+  var useB=$('#roBatchBox').is(':visible') && $('#roBatch').val();
+  $.post(API+'?action='+(useB?'batch_reopen':'sheet_reopen'),useB?{csrf:CSRF, batch_id:$('#roBatch').val(), reason:rs}:{csrf:CSRF, sheet_id:sheet.sheet_id, reason:rs},function(r){
     if(!r.ok){ toast(esc(r.error||'退回失敗'), true); return; }
     closeMask('mkReopen'); toast(esc(r.message)); loadSheet(); loadParties();
   },'json').fail(function(){ toast('退回失敗', true); });
@@ -2043,7 +2056,7 @@ $('#swAuto').on('click',function(){
 });
 
 /* ── 底稿與來源不一致的提醒（跨月改過月份、或暫存後又有新單）─────────── */
-var syncMissing=[], autoAdded=[], exclList=[], staleList=[];
+var syncMissing=[], autoAdded=[], exclList=[], staleList=[], BATCHES=[];
 /* 依出貨單號排序（單號相同依明細 id）；onlyNew＝只把新帶入的列插到同單號／較大單號之前，其餘維持原順序 */
 function sortByDocNo(onlyNew){
   var tops=lines.filter(function(l){ return !l.split_parent_key; });
@@ -2088,8 +2101,11 @@ function drawSyncBox(){
   }
   if(syncMissing.length && sheet && sheet.status==='confirmed' && canEdit){
     /* 已鎖帳後又有新的單據（每週／每兩週對帳）：不必退回重對，可直接勾選追加鎖帳；原本已鎖的列不動 */
+    var bl=BATCHES.filter(function(b){ return b.status==='active'; }).map(function(b){
+      return '第'+b.seq+'次對帳（'+esc(String(b.confirmed_at||'').slice(0,16))+'・'+b.line_cnt+' 筆・未稅 '+nf(b.our_total)+'）'; }).join('；');
     h+='<div class="info" id="apBox"><b>此底稿已鎖帳，另有 '+syncMissing.length+' 筆單據尚未對帳。</b>'
-      +'勾選已對好的明細（單價有差可直接改「對帳單價」）後按「追加鎖帳」，會一併鎖帳並標為已對完。'
+      +'勾選已對好的明細（單價有差可直接改「對帳單價」）後按「追加鎖帳」，這一次就是新的一次對帳，只鎖勾選的明細；沒勾的不受影響。'
+      +(bl?'<div class="a-hint">已完成：'+bl+'</div>':'')
       +'<div style="max-height:260px;overflow:auto;margin:6px 0;"><table class="grid" style="width:100%;"><thead><tr>'
       +'<th><input type="checkbox" id="apAll"></th><th>單號</th><th>日期</th><th>品名／規格</th><th>數量</th><th>原單價</th><th>對帳單價</th><th>金額</th></tr></thead><tbody>'
       +syncMissing.map(function(l,i){
@@ -2097,7 +2113,11 @@ function drawSyncBox(){
           +'<td style="text-align:left;">'+esc((l.product_id||'')+' '+(l.spec||''))+'</td><td class="r">'+nf(l.orig_qty)+'</td><td class="r">'+nf(l.orig_price)+'</td>'
           +'<td><input type="number" step="0.0001" class="apprice" style="width:90px;" value="'+esc(l.orig_price===null?'':l.orig_price)+'"></td><td class="r">'+nf(l.orig_amount)+'</td></tr>';
       }).join('')
-      +'</tbody></table></div><button class="btn-mini" id="btnAppend">追加鎖帳（已勾選）</button></div>';
+      +'</tbody></table></div>'
+      +'<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">'
+      +'<span id="apSum" style="font-size:15px;">已勾選 <b>0</b> 筆　未稅 <b>0</b>　稅額 <b>0</b>　含稅 <b>0</b></span>'
+      +'<label style="font-size:13px;">這一次對方紙本合計 <input type="number" step="0.01" id="apTheir" style="width:120px;" placeholder="未稅，選填"></label>'
+      +'<button class="btn-mini" id="btnAppend">追加鎖帳（已勾選）</button></div></div>';
   } else if(syncMissing.length){
     var sum=0; syncMissing.forEach(function(l){ sum+=Number(l.orig_amount)||0; });
     h+='<div class="warn" style="display:flex;align-items:center;gap:10px;">'
@@ -2130,7 +2150,20 @@ function drawSyncBox(){
   staleIds = (stale||[]).map(function(x){ return Number(x.line_id); });
 }
 var staleIds=[];
-$(document).on('change','#apAll',function(){ $('#apBox .apck').prop('checked',this.checked); });
+function apRecalc(){
+  var n=0, net=0;
+  $('#apBox tbody tr').each(function(){
+    if(!$(this).find('.apck').prop('checked')) return;
+    var l=syncMissing[$(this).data('i')]; if(!l) return;
+    var pv=$(this).find('.apprice').val(), q=Number(l.orig_qty)||0;
+    net += (pv===''||isNaN(Number(pv)))? (Number(l.orig_amount)||0) : Math.round(q*Number(pv)*100)/100;
+    n++;
+  });
+  var tax=Math.round(net*(Number(TAX_RATE)||0.05));
+  $('#apSum').html('已勾選 <b>'+n+'</b> 筆　未稅 <b>'+nf(net)+'</b>　稅額 <b>'+nf(tax)+'</b>　含稅 <b>'+nf(net+tax)+'</b>');
+}
+$(document).on('change input','#apBox .apck, #apBox .apprice',apRecalc);
+$(document).on('change','#apAll',function(){ $('#apBox .apck').prop('checked',this.checked); apRecalc(); });
 $(document).on('click','#btnAppend',function(){
   var items=[];
   $('#apBox tbody tr').each(function(){
@@ -2141,7 +2174,7 @@ $(document).on('click','#btnAppend',function(){
   if(!items.length){ toast('請先勾選要追加的明細', true); return; }
   if(!confirm('把勾選的 '+items.length+' 筆追加到已鎖帳的底稿並鎖帳？')) return;
   var $b=$(this).prop('disabled',true);
-  $.post(API+'?action=sheet_append',{csrf:CSRF, sheet_id:sheet.sheet_id, items:JSON.stringify(items)},function(r){
+  $.post(API+'?action=sheet_append',{csrf:CSRF, sheet_id:sheet.sheet_id, items:JSON.stringify(items), their_total:$('#apTheir').val()},function(r){
     if(!r.ok){ $b.prop('disabled',false); toast(esc(r.error||'追加失敗'), true); return; }
     toast(esc(r.message||'已追加鎖帳'));
     loadSheet();
@@ -2961,7 +2994,7 @@ function doPrint(m){
     +'<div class="pt-ti">'+esc(title)+'</div>'
     +'<table class="p-meta"><colgroup><col style="width:11%"><col style="width:28%"><col style="width:11%">'
     +'<col style="width:17%"><col style="width:11%"><col style="width:22%"></colgroup><tbody>'
-    +'<tr><th>'+(isAp?'廠商':'客戶')+'</th><td>'+esc((m.party&&(m.party.full_name||m.party.name))||sheet.party_name)+'</td>'
+    +'<tr><th>'+(isAp?'廠商':'客戶')+'</th><td>'+esc(sheet.party_name)+'</td>'
     +'<th>統一編號</th><td>'+esc((m.party&&m.party.tax_id)||'')+'</td>'
     +'<th>帳款月份</th><td><b>'+esc(sheet.billing_month)+'</b></td></tr>'
     +'<tr><th>地址</th><td>'+esc((m.party&&m.party.address)||'')+'</td>'

@@ -146,6 +146,10 @@ body { background:#F6F1EA; }
 .ci-note.ci-clamp { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
 .ci-more { font-size:12px; color:#C9742A; }
 .badge-need  { background:var(--coral); color:#fff; border-radius:9px; padding:3px 11px; font-size:13px; font-weight:600; line-height:18px; display:inline-block; }
+.badge-need-co { background:#F0A24B; color:#4A2C0A; }
+.ci-chan { font-size:12px; font-weight:600; line-height:1.4; margin-top:3px; border-radius:6px; padding:1px 6px; display:table; margin:3px auto 0; }
+.ci-chan-cu { background:#FBE3DC; color:#A3301C; }
+.ci-chan-co { background:#FBE9CC; color:#7A4A0B; }
 .badge-nneed { background:#E4D3BC; color:#6B4423; border-radius:9px; padding:3px 11px; font-size:13px; font-weight:600; line-height:18px; display:inline-block; }
 table.art-t { width:100%; border-collapse:collapse; font-size:12px; table-layout:fixed; }
 table.art-t th, table.art-t td { border:1px solid var(--line); padding:5px 6px; vertical-align:middle; word-break:break-all; line-height:1.5; }
@@ -1095,7 +1099,12 @@ function renderListTbl(){
         if (!isAr) tds.push('<td class="n">' + (r.cnt||0) + '</td>');
         if (SHOW_AMOUNT) tds.push('<td class="n">' + fmtMoney(r.total_amt) + '</td>');
         if (isAr) {
-            var needBadge = r.need_recon_stmt ? '<span class="badge-need">需要（' + (r.recon_provide_by==='company'?'本公司':'客戶') + '）</span>' : '<span class="badge-nneed">不需要</span>';
+            var isCo = r.recon_provide_by === 'company';
+            var chs = String(r.recon_channels || '').split(',').filter(Boolean);
+            var needBadge = r.need_recon_stmt
+                ? '<span class="badge-need' + (isCo ? ' badge-need-co' : '') + '">需要（' + (isCo ? '本公司' : '客戶') + '）</span>' +
+                  (chs.length ? '<div class="ci-chan ' + (isCo ? 'ci-chan-co' : 'ci-chan-cu') + '">' + chs.map(function(x){ return (x === '私Line' && r.recon_line_contact) ? esc(x) + '：' + esc(r.recon_line_contact) : esc(x); }).join('、') + '</div>' : '')
+                : '<span class="badge-nneed">不需要</span>';
             tds.push('<td class="c">' + needBadge + '</td>');
             tds.push('<td class="c">' + esc(r.owner_name || '—') + '</td>');
         }
@@ -1119,13 +1128,6 @@ function renderListTbl(){
 /* 客戶名稱下方：對帳單提供方式＋帳務備註（過長收合，可點開看全部） */
 function custInfoHtml(r){
     var h = '';
-    if (r.need_recon_stmt) {
-        if (r.recon_provide_by === 'customer') h += '<div class="ci-line">客戶提供對帳單</div>';
-        else if (r.recon_provide_by === 'company') {
-            var ch = String(r.recon_channels || '').split(',').filter(Boolean);
-            if (ch.length) h += '<div class="ci-line">對帳單：' + ch.map(esc).join('、') + '</div>';
-        }
-    }
     var note = String(r.billing_note || '').trim();
     if (note) {
         var long = note.length > 40 || note.split('\n').length > 2;

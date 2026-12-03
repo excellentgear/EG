@@ -18,6 +18,11 @@ $orderId  = trim($_POST['orderId']);
 $noteType = $_POST['noteType'];
 $note     = $_POST['note'];
 
+if ($noteType === 'Order_ps') {   // 已確認的料號提示（✔ 行）鎖定：不可刪改，由後端併回
+    require_once '../../src/common/order_client_reminder_lib.php';
+    $note = ocr_ps_lock_merge($db, (int)$orderId, $note);
+}
+
 // 僅允許更新業務備註 (Order_ps) 或 設計備註 (ateNote)
 if ($noteType !== "Order_ps" && $noteType !== "ateNote") {
     die("不合法的 noteType");

@@ -196,6 +196,14 @@ switch ($action) {
             if ($sk) $_r['card_status'] = 'skipped';
             $le =$lastEdit[(string)($_r['party_id'] ?? '')] ?? null;
             $_r['settle_by'] = $le['by'] ?? null; $_r['settle_at'] = $le['at'] ?? null;
+            // 結帳日修改紀錄只顯示在「修改日期落在的那個帳款月份」一次（該月結帳日的前一個結帳日之後～本月結帳日為止）
+            if ($_r['settle_at']) {
+                $cd = (string)($_r['cutoff_date'] ?? '');
+                $inWin = $cd !== ''
+                    ? ($_r['settle_at'] <= $cd && $_r['settle_at'] > date('Y-m-d', strtotime($cd . ' -1 month')))
+                    : (substr($_r['settle_at'], 0, 7) === $bm);
+                if (!$inWin) { $_r['settle_by'] = null; $_r['settle_at'] = null; }
+            }
             $_r['status_at'] = ((string)$_r['status'] !== '') ? ($stAt[$_r['track_id'] . '|' . $_r['status']] ?? null) : null;
         }
         unset($_r);

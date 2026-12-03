@@ -88,6 +88,15 @@ if (!function_exists('eg_bomchk_csrf')) {
         return $t !== null && $t !== '' && session_id() !== '' && hash_equals(eg_bomchk_csrf(), (string)$t);
     }
 }
+// 回報憑證：只有 BOM 總覽頁判定「本頁有異動權限（非純 R 檢閱）」時才會發給前端，API 回報動作驗它（純 R 者拿不到）
+if (!function_exists('eg_bomchk_report_token')) {
+    function eg_bomchk_report_token(): string {
+        return hash_hmac('sha256', 'bom_chk_report', (string)session_id());
+    }
+    function eg_bomchk_report_token_ok($t): bool {
+        return $t !== null && $t !== '' && session_id() !== '' && hash_equals(eg_bomchk_report_token(), (string)$t);
+    }
+}
 if (!function_exists('eg_bomchk_uname')) {
     function eg_bomchk_uname(PDO $db, int $uid): string {
         $s = $db->prepare("SELECT user_cname FROM user WHERE id = ?");

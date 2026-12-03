@@ -92,7 +92,25 @@ if (!isset($_SESSION['userName'])) {
       <div class="td-wrap">
         <div class="page-title-row">
           <h3><i class="fa fa-inbox"></i> 我的待辦</h3>
-          <button type="button" class="page-help-btn" id="btnPageHelp"><i class="fa fa-question-circle"></i> 使用說明</button>
+<?php
+        // 分類鈴鐺設定的入口只給管理員（判定與 notice_bell_setting.php 相同）
+        $__nbAdmin = false;
+        try {
+            $__nbDb = (new DBConnection())->getPDO();
+            $__nbSt = $__nbDb->prepare("SELECT id, user_status FROM user WHERE user_uname=?");
+            $__nbSt->execute([$_SESSION['userName']]);
+            $__nbMe = $__nbSt->fetch(PDO::FETCH_ASSOC) ?: [];
+            $__nbAdmin = in_array((int)($__nbMe['user_status'] ?? 0), [9, 90], true);
+            if (!$__nbAdmin && !empty($__nbMe['id'])) {
+                $__nbQ = $__nbDb->prepare("SELECT 1 FROM user_roles ur JOIN roles r ON r.role_id=ur.role_id WHERE ur.user_id=? AND r.role_code='admin' AND r.is_system=1 LIMIT 1");
+                $__nbQ->execute([(int)$__nbMe['id']]);
+                $__nbAdmin = (bool)$__nbQ->fetchColumn();
+            }
+        } catch (Throwable $e) { $__nbAdmin = false; }
+        if ($__nbAdmin) { ?>
+          <a href="../admin/notice_bell_setting.php" class="page-help-btn" style="margin-left:auto;text-decoration:none;"><i class="fa fa-bell"></i> 分類鈴鐺設定</a>
+<?php } ?>
+          <button type="button" class="page-help-btn" id="btnPageHelp"<?= $__nbAdmin ? ' style="margin-left:0;"' : '' ?>><i class="fa fa-question-circle"></i> 使用說明</button>
         </div>
 <?php
 // ---- 把鈴鐺的未處理清單分類 ----

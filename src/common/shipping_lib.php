@@ -212,10 +212,23 @@ function sq_bom_avail_map(PDO $db, ?array $boms = null): array
         foreach ($rs->fetchAll(PDO::FETCH_ASSOC) as $f) $scrapRet[$f['bom']] = (int)$f['q'];
     }
 
+    // 退貨單綁到製令的件數（ir_bom_map）：從已出貨量扣掉
+    $irRet = [];
+    if ($rows) {
+        try {
+            sq_ir_map_ensure($db);
+            $bl = array_values(array_unique(array_column($rows, 'bom')));
+            $phR = implode(',', array_fill(0, count($bl), '?'));
+            $rq = $db->prepare("SELECT m.bom, SUM(m.qty) q FROM ir_bom_map m JOIN ir_track t ON t.IR_id = m.IR_id WHERE m.bom IN ($phR) GROUP BY m.bom");
+            $rq->execute($bl);
+            foreach ($rq->fetchAll(PDO::FETCH_ASSOC) as $f) $irRet[$f['bom']] = (int)$f['q'];
+        } catch (Throwable $e) { $irRet = []; }
+    }
+
     $map = [];
     foreach ($rows as $r) {
         $done    = (int)$r['done_qty'];
-        $shipped = (int)$r['shipped_qty'];
+        $shipped = max(0, (int)$r['shipped_qty'] - (int)($irRet[$r['bom']] ?? 0));
         if ($boms === null && $done <= 0) continue;   // 全域查詢時略過未完工，減少記憶體
         $scrap   = qab_bom_scrap_sum_rows($scrapMap[$r['bom']] ?? [], null);
         $done    = max(0, $done - $scrap);
@@ -250,6 +263,25 @@ function sq_scrap_ensure(PDO $db): void
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             UNIQUE KEY uq_is_bom (IS_id, bom), KEY idx_bom (bom)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='報廢品歸還客戶（第一關非170材料的製令）'");
+    }
+    $done = true;
+}
+
+/** 退貨單綁到製令（ir_bom_map）：綁定後從這張製令的已出貨量扣掉退貨數量（與 is_bom_map 分開，既有讀 is_bom_map 的程式不受影響） */
+function sq_ir_map_ensure(PDO $db): void
+{
+    static $done = false;
+    if ($done || $db->inTransaction()) return;
+    $ex = $db->query("SHOW TABLES LIKE 'ir_bom_map'")->fetchColumn();
+    if (!$ex) {
+        $db->exec("CREATE TABLE IF NOT EXISTS ir_bom_map (
+            id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            IR_id INT NOT NULL COMMENT '對應 ir_track.IR_id（退貨單）',
+            bom VARCHAR(30) NOT NULL COMMENT '對應 bom.bom',
+            qty INT NOT NULL DEFAULT 0 COMMENT '這張退貨單算在這張製令的退貨件數（扣除已出貨量）',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY uq_ir_bom (IR_id, bom), KEY idx_bom (bom)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='退貨單綁定製令（扣除製令已出貨量）'");
     }
     $done = true;
 }
@@ -744,6 +776,22 @@ function sq_pending_orders(PDO $db, array $f): array
     }
     foreach ($out as &$r) $r['unbound_ship_cnt'] = $unb[(int)$r['d_setting_id']] ?? 0;
     unset($r);
+
+    // 預收訂金（訂單預收傳票）與客戶溢繳款，快速出貨時一併提醒。
+    // 清單可達數萬列，只對「真的有預收／溢繳」的列寫入欄位（逐列寫入會讓每列陣列各複製一份而爆記憶體）
+    try {
+        require_once __DIR__ . '/acc_voucher_lib.php';
+        $ppm = acc_voucher_prepaid_map($db, array_column($out, 'order_id'));
+        $ovm = [];
+        foreach ($out as $ri => $r0) {
+            $cid = (string)($r0['client_id'] ?? '');
+            if ($cid !== '' && !isset($ovm[$cid])) $ovm[$cid] = acc_customer_overpaid($db, $cid);
+            $pp = $ppm[(int)$r0['order_id']] ?? null;
+            $ov = $cid !== '' ? $ovm[$cid] : 0;
+            if ($pp || $ov > 0) { $out[$ri]['prepaid'] = $pp['amount'] ?? 0; $out[$ri]['prepaid_nos'] = $pp['nos'] ?? ''; $out[$ri]['overpaid'] = $ov; }
+        }
+        unset($ovm, $ppm);
+    } catch (Throwable $e) {}
 
     if (!empty($f['only_ready'])) {
         $out = array_values(array_filter($out, fn($r) => $r['ready_qty'] > 0));
@@ -1405,13 +1453,13 @@ function sq_match_apply(PDO $db, array $pairs, string $userId): array
 /** 綁定舊出貨單視窗可標記的出貨性質（種類代碼 → 出貨性質名稱）；標記只是順便設定出貨性質，這筆仍可照常勾選綁定 */
 function sq_mark_kinds(): array
 {
-    return ['return' => '備註/歸還', 'ng' => '歸還(NG/來料不良)', 'jig' => '治具'];
+    return ['return' => '備註/歸還', 'ng' => '歸還(NG/來料不良)', 'jig' => '治具', 'reship' => '退貨重出'];
 }
 
 /** 標記種類在畫面上的短名稱 */
 function sq_mark_label(string $kind): string
 {
-    return ['return' => '歸還', 'ng' => 'NG歸還', 'jig' => '治具'][$kind] ?? $kind;
+    return ['return' => '歸還', 'ng' => 'NG歸還', 'jig' => '治具', 'reship' => '退貨重出'][$kind] ?? $kind;
 }
 
 /** 出貨性質名稱 → id（依名稱找，管理員改了 id 也不失效；找不到回 0） */
@@ -1516,8 +1564,8 @@ function sq_bom_bind_candidates(PDO $db, string $bom): array
        超過的不再標建議——不可以因為單價相符就把很晚才出的貨排在前面，早於它的出貨紀錄要先看。 */
     $cap = 0;
     try {
-        $cq = $db->prepare("SELECT sqty - COALESCE((SELECT SUM(shipped_qty) FROM is_bom_map WHERE bom = ?),0) FROM bom WHERE bom = ?");
-        $cq->execute([$bom, $bom]);
+        $cq = $db->prepare("SELECT sqty - COALESCE((SELECT SUM(shipped_qty) FROM is_bom_map WHERE bom = ?),0) + COALESCE((SELECT SUM(qty) FROM ir_bom_map WHERE bom = ?),0) FROM bom WHERE bom = ?");
+        $cq->execute([$bom, $bom, $bom]);
         $cap = max(0, (int)$cq->fetchColumn());
     } catch (Throwable $e) { $cap = 0; }
     $chron = array_keys($out);
@@ -1529,9 +1577,35 @@ function sq_bom_bind_candidates(PDO $db, string $bom): array
         $out[$k]['fifo'] = true;
         $cap -= $out[$k]['left'];
     }
-    // 排序：出貨日、出貨單號由新到舊，從上而下（不置頂、不分組）
+    foreach ($out as $k => $_) $out[$k]['kind'] = 'ship';
+    // 退貨單（ir_track）：同客戶；有料號主檔 id 就比 id，沒有就以料號文字完全比對。與出貨單混合排序
+    sq_ir_map_ensure($db);
+    $rp = []; $rpar = [];
+    if ($dids)  $rp[] = "t.d_setting_id IN (" . implode(',', $dids) . ")";
+    if ($specs) { $rp[] = "(t.d_setting_id IS NULL AND TRIM(t.d_id) IN (" . implode(',', array_fill(0, count($specs), '?')) . "))"; $rpar = $specs; }
+    if ($rp) {
+        $rl = [];
+        foreach ($clients as $c) $rl[] = "t.Client_name LIKE ?";
+        $rq = $db->prepare("SELECT t.IR_id, t.IR_no, DATE_FORMAT(t.IR_date,'%Y-%m-%d') d, t.Client_name, t.d_id, t.Specification, t.Processing_items, t.IR_ps, t.Qty, t.Unit_price,
+                                   COALESCE((SELECT SUM(m.qty) FROM ir_bom_map m WHERE m.IR_id = t.IR_id),0) AS alloc,
+                                   COALESCE((SELECT SUM(m.qty) FROM ir_bom_map m WHERE m.IR_id = t.IR_id AND m.bom = ?),0) AS this_bom
+                            FROM ir_track t
+                            WHERE (t.Client_name IN ($cph) OR " . implode(' OR ', $rl) . ") AND (" . implode(' OR ', $rp) . ")
+                            ORDER BY t.IR_date DESC, t.IR_id DESC LIMIT 100");
+        $rq->execute(array_merge([$bom], $clients, array_map(function ($c) { return $c . '%'; }, $clients), $rpar));
+        foreach ($rq->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            if ($bd !== '' && $r['d'] < $bd) continue;
+            $left = (int)$r['Qty'] - (int)$r['alloc'];
+            $out[] = ['kind' => 'ret', 'ir_id' => (int)$r['IR_id'], 'is_id' => 0, 'no' => (string)$r['IR_no'], 'date' => (string)$r['d'],
+                      'part' => (string)$r['d_id'], 'spec' => trim((string)$r['Specification'] . ' ' . (string)$r['Processing_items']), 'note' => (string)$r['IR_ps'],
+                      'qty' => (int)$r['Qty'], 'price' => (float)$r['Unit_price'], 'order_oo' => '', 'has_order' => false, 'price_match' => false, 'order_price' => 0,
+                      'alloc' => (int)$r['alloc'], 'this_bom' => (int)$r['this_bom'], 'left' => max(0, $left), 'sale_kind' => '', 'returned' => false, 'fifo' => false,
+                      'selectable' => $left > 0 && (int)$r['this_bom'] === 0];
+        }
+    }
+    // 排序：出貨／退貨混合，日期、單號由新到舊，從上而下（不置頂、不分組）
     usort($out, function ($a, $b) {
-        return [$b['date'], $b['no'], $b['is_id']] <=> [$a['date'], $a['no'], $a['is_id']];
+        return [$b['date'], $b['no'], $b['is_id'] ?: ($b['ir_id'] ?? 0)] <=> [$a['date'], $a['no'], $a['is_id'] ?: ($a['ir_id'] ?? 0)];
     });
     // 製令綁定的訂單資訊（顯示在跳窗最上方供比對；品名規格與待出貨清單同一套 sq_desc_text）
     $oi = [];
@@ -1682,8 +1756,9 @@ function sq_bom_bind_apply(PDO $db, string $bom, array $pairs, string $userId, b
     $bom = trim($bom);
     $c = sq_bom_bind_candidates($db, $bom);
     if (!empty($c['error'])) return ['success' => false, 'message' => $c['error']];
-    $cand = []; foreach ($c['ships'] as $s) $cand[$s['is_id']] = $s;
-    $applied = 0; $skipped = 0; $ids = [];
+    $cand = []; $candIr = [];
+    foreach ($c['ships'] as $s) { if (($s['kind'] ?? 'ship') === 'ret') $candIr[$s['ir_id']] = $s; else $cand[$s['is_id']] = $s; }
+    $applied = 0; $skipped = 0; $ids = []; $irApplied = 0;
     try {
         $db->beginTransaction();
         $ins = $db->prepare("INSERT INTO is_bom_map (IS_id, bom, shipped_qty) VALUES (?,?,?)");
@@ -1695,7 +1770,15 @@ function sq_bom_bind_apply(PDO $db, string $bom, array $pairs, string $userId, b
                  AND (il.d_setting_id = ot.d_id_ID OR (TRIM(ds.D_Setting_Id) <> '' AND il.Product_id = TRIM(ds.D_Setting_Id)))
             ORDER BY ot.Order_date LIMIT 1");
         $upO = $db->prepare("UPDATE is_list SET Order_id = ? WHERE IS_id = ? AND Order_id IS NULL");
+        $insIr = $db->prepare("INSERT INTO ir_bom_map (IR_id, bom, qty) VALUES (?,?,?)");
         foreach ($pairs as $p) {
+            if (!empty($p['ir_id'])) {   // 退貨單：記在 ir_bom_map，從製令已出貨量扣除
+                $iid = (int)$p['ir_id']; $q = (int)($p['qty'] ?? 0); $rs = $candIr[$iid] ?? null;
+                if (!$rs || $q <= 0 || !$rs['selectable'] || $q > $rs['left']) { $skipped++; continue; }
+                $insIr->execute([$iid, $bom, $q]);
+                $irApplied++;
+                continue;
+            }
             $id = (int)($p['is_id'] ?? 0); $qty = (int)($p['qty'] ?? 0);
             $s = $cand[$id] ?? null;
             /* 強制模式（整批加工價格的出貨被誤打成 1 批、數量永遠對不上時用）：略過「分配量不可超過出貨本身數量」，
@@ -1739,6 +1822,7 @@ function sq_bom_bind_apply(PDO $db, string $bom, array $pairs, string $userId, b
         return ['success' => false, 'message' => '綁定失敗：' . $e->getMessage()];
     }
     if ($ids) { require_once __DIR__ . '/is_bind_lock_lib.php'; isbl_sync($db, $ids, (int)$userId); }
+    $applied += $irApplied;
     // 沒勾「強制綁定並結案」時：綁完之後出貨數已 >= 訂購數的訂單照樣自動認定結案（判定與建立出貨單後的自動結案同一條界線）
     $autoClosedOo = [];
     if (!$force && $ids) {

@@ -234,6 +234,10 @@ switch ($action) {
             $newAttachId = (int)$pdo->lastInsertId();
             $revUp = dwg_sync_part_rev_from_attach($pdo, $newAttachId, $uploadedById, (string)$uploadedByName);
             if ($upProcSel) { try { eg_apc_save($pdo, $newAttachId, $upProcSel); } catch (Throwable $_ap) {} }
+            // 背景轉檔（proc_open）會繼承目前開著的 session 檔把手，轉檔期間（10~20 秒）同一人的
+            // 其他請求（含上傳完緊接著的附件清單）全被 session 鎖擋住＝「上傳完清單沒東西，重新整理才出現」。
+            // 後面用不到 session，先釋放再叫背景程序。
+            if (in_array($ext, ['dwg','ipt','x_t','iam'], true) && session_status() === PHP_SESSION_ACTIVE) session_write_close();
             // DWG 上傳成功就背景觸發一次轉檔（不等它跑完，不拖慢這次上傳的回應）——
             // 之後使用者點開預覽多半已經轉好，直接命中快取；唯一轉檔實作見 dwg_preview_lib
             if ($ext === 'dwg') {
@@ -641,11 +645,17 @@ switch ($action) {
         if (empty($quoteNos)) { echo json_encode(['success'=>true,'data'=>[]]); exit; }
         try {
             $phQ = implode(',', array_fill(0, count($quoteNos), '?'));
+            // 本單備註欄位不存在時先補（只在這裡讀，不能因欄位缺少讓整個報價分頁失敗）
+            try {
+                if (!$pdo->query("SHOW COLUMNS FROM quotation_list LIKE 'internal_note'")->fetch()) {
+                    $pdo->exec("ALTER TABLE quotation_list ADD COLUMN internal_note VARCHAR(500) NULL COMMENT '本單備註(不列印,可搜尋)' AFTER note");
+                }
+            } catch (Throwable $_e) {}
             // 報價單主資料
             $qlStmt = $pdo->prepare("SELECT ql.quote_no, ql.quote_date, ql.client_name,
                     ql.total_amount, ql.valid_until AS valid_date,
                     COALESCE(u.user_cname, ql.updated_by) AS handler_name,
-                    ql.note AS quote_note
+                    ql.note AS quote_note, ql.internal_note AS internal_note
                 FROM quotation_list ql
                 LEFT JOIN user u ON u.id = ql.updated_by
                 WHERE ql.quote_no IN ($phQ) AND ql.pending_review = 0

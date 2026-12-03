@@ -828,7 +828,7 @@ function load(){
                     ? ('<span class="muted-help">' + esc(dispDate(r.deleted_at)) + ' 由 ' + esc(r.deleted_name || '') + ' 刪除</span>'
                        + (CAN_ADMIN ? ' <button class="btn btn-warm btn-xs act-restore" data-id="' + r.id + '" data-no="' + esc(r.abnormal_order_no) + '">還原</button>' : ''))
                     : ('<a href="qa_abnormal_form.php?id=' + r.id + '" class="btn btn-warm-o btn-xs">處理</a> '
-                       + '<a href="qa_abnormal_view.php?id=' + r.id + '" target="_blank" rel="noopener" class="btn btn-warm-o btn-xs" title="檢視（唯讀簡易畫面，附件可點開）"><i class="fa fa-eye"></i> 檢視</a> '
+                       + '<a href="qa_abnormal_form.php?id=' + r.id + '&view=1" target="_blank" rel="noopener" class="btn btn-warm-o btn-xs" title="檢視（異常單格式、只列重點，不能修改）"><i class="fa fa-eye"></i> 檢視</a> '
                        + '<a href="qa_abnormal_print.php?id=' + r.id + '&auto=1" target="_blank" class="btn btn-warm-o btn-xs" title="開啟列印預覽"><i class="fa fa-print"></i></a>'
                        + (CAN_ADMIN ? ' <button class="btn btn-warm-o btn-xs act-del" data-id="' + r.id + '" data-no="' + esc(r.abnormal_order_no) + '" data-auto="' + Number(r.auto_opened) + '"><i class="fa fa-trash-o"></i></button>' : '')))
                 + '</td></tr>'
@@ -1974,7 +1974,10 @@ $(function(){
         function(r){ $('#n_client').val(r.customer || ''); $('#n_client_id').val(r.customer_id || ''); $('#newErr').text(''); });
     nCatRulesHtml();
     nApplyCatBinds();
-    <?php if ($perms['canView']): ?>listStateLoad(); load(); loadPending(); irPrefillFromUrl();<?php endif; ?>
+    <?php if ($perms['canView']): ?>listStateLoad();
+    /* ?kw=異常單號：從「報廢重製追蹤」／訂單追蹤業務備註標籤進來，直接篩選這一筆（不受年度／結案篩選限制） */
+    (function(){ var m = /[?&]kw=([^&]*)/.exec(location.search); if (m && m[1]) { $('#fKw').val(decodeURIComponent(m[1].replace(/\+/g, ' '))); $('#fYear').val(''); $('#fClosed').val(''); } })();
+    load(); loadPending(); irPrefillFromUrl();<?php endif; ?>
 });
 </script>
 <!-- 右下角提醒：還沒決策／處理完忘了結案／等我回填補做（2026-11-05） -->

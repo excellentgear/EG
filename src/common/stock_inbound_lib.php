@@ -70,12 +70,29 @@ function si_list(PDO $pdo, string $status, string $kw, int $page, int $per, bool
     $rows = $s->fetchAll(PDO::FETCH_ASSOC);
     $ids = array_column($rows, 'packing_inspection_id');
     $rec = si_receipts($pdo, $ids);
+    $stk = si_stock_rows($pdo, $ids);
     foreach ($rows as &$r) {
         $r['note'] = si_note($r);
+        $r['stock_rows'] = $stk[$r['packing_inspection_id']] ?? [];
         $r['receipts'] = $rec[$r['packing_inspection_id']] ?? [];
         $r['remain_qty'] = max(0, (int)$r['warehouse_qty'] - (int)$r['received_qty']);
     }
     return ['rows' => $rows, 'total' => $total, 'counts' => $counts];
+}
+
+/** 包裝自主檢查表的「入庫容器與數量」（存在 qc_packing_inspection_data.data_json 的 stock_rows） */
+function si_stock_rows(PDO $pdo, array $ids): array {
+    if (!$ids) return [];
+    $in = implode(',', array_map('intval', $ids));
+    $out = [];
+    try {
+        $q = $pdo->query("SELECT packing_inspection_id, data_json FROM qc_packing_inspection_data WHERE packing_inspection_id IN ($in)");
+        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $d = json_decode((string)$r['data_json'], true);
+            if (is_array($d) && !empty($d['stock_rows']) && is_array($d['stock_rows'])) $out[$r['packing_inspection_id']] = array_values($d['stock_rows']);
+        }
+    } catch (Throwable $e) { /* 沒有資料表就當沒有 */ }
+    return $out;
 }
 
 function si_receipts(PDO $pdo, array $ids): array {

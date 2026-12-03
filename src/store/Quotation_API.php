@@ -42,6 +42,15 @@ catch (PDOException $e) {
 
 $action = $_POST['action'] ?? $_GET['action'] ?? '';
 
+// 本單備註（不列印、可搜尋）：欄位不存在才補（SHOW COLUMNS 先查，MySQL 無 ADD COLUMN IF NOT EXISTS）
+if (in_array($action, ['get_list','get_list_all','get','save'], true)) {
+    try {
+        if (!$pdo->query("SHOW COLUMNS FROM quotation_list LIKE 'internal_note'")->fetch()) {
+            $pdo->exec("ALTER TABLE quotation_list ADD COLUMN internal_note VARCHAR(500) NULL COMMENT '本單備註(不列印,可搜尋)' AFTER note");
+        }
+    } catch (Throwable $e) {}
+}
+
 // ──────────────────────────────────────────────────────────────
 // 共用：取得單一報價單的 items（含 tiers）
 // ──────────────────────────────────────────────────────────────
@@ -1204,6 +1213,11 @@ try {
                 'approved_by_name' => $newApprovedByName,
                 'approved_at'      => $newApprovedAt,
             ];
+            // 本單備註：沒送這個欄位（舊版前端）＝不動；送了（含空字串）才寫入
+            $hasInternalNote = array_key_exists('internal_note', $data);
+            if ($hasInternalNote) {
+                $mf['internal_note'] = mb_substr(trim((string)$data['internal_note']), 0, 500) ?: null;
+            }
             if ($quote_id) {
                 // ── 樂觀鎖：如果資料在讀取後被其他人修改，提示衝突並回傳差異 ──
                 $last_ua = trim($data['last_updated_at'] ?? '');
@@ -1235,6 +1249,7 @@ try {
                     $oldQ->execute([$quote_id]);
                     $oldRow = $oldQ->fetch(PDO::FETCH_ASSOC) ?: [];
                     $trackFields = ['quote_date','valid_until','client_name','client_id','inquiry_no','currency','exchange_rate','total_amount','note','is_negotiation','is_draft','is_temp_save'];
+                    if ($hasInternalNote) $trackFields[] = 'internal_note';
                     $diffArr = []; $summaryParts = [];
                     foreach ($trackFields as $fk) {
                         $ov = (string)($oldRow[$fk] ?? ''); $nv = (string)($mf[$fk] ?? '');
@@ -1250,7 +1265,7 @@ try {
                 } catch(Exception $_cle){}
                 $mf['updated_by'] = $user_id;
                 $mf['quote_id']   = $quote_id;
-                $pdo->prepare("UPDATE quotation_list SET quote_no=:quote_no,quote_date=:quote_date,valid_until=:valid_until,client_name=:client_name,client_id=:client_id,contact_id=:contact_id,inquiry_no=:inquiry_no,currency=:currency,exchange_rate=:exchange_rate,total_amount=:total_amount,note=:note,is_negotiation=:is_negotiation,is_draft=:is_draft,is_temp_save=:is_temp_save,approval_status=:approval_status,approved_by=:approved_by,approved_by_name=:approved_by_name,approved_at=:approved_at,updated_by=:updated_by,updated_at=NOW() WHERE quote_id=:quote_id")->execute($mf);
+                $pdo->prepare("UPDATE quotation_list SET " . ($hasInternalNote ? "internal_note=:internal_note," : "") . "quote_no=:quote_no,quote_date=:quote_date,valid_until=:valid_until,client_name=:client_name,client_id=:client_id,contact_id=:contact_id,inquiry_no=:inquiry_no,currency=:currency,exchange_rate=:exchange_rate,total_amount=:total_amount,note=:note,is_negotiation=:is_negotiation,is_draft=:is_draft,is_temp_save=:is_temp_save,approval_status=:approval_status,approved_by=:approved_by,approved_by_name=:approved_by_name,approved_at=:approved_at,updated_by=:updated_by,updated_at=NOW() WHERE quote_id=:quote_id")->execute($mf);
             } else {
                 // ── INSERT: Advisory Lock 已持有，直接取最新流水號（不需 FOR UPDATE）──
                 if ($pfx9) {
@@ -1262,7 +1277,7 @@ try {
                 }
                 $mf['created_by']      = $user_id;
                 $mf['source_quote_id'] = intval($data['source_quote_id'] ?? 0) ?: null;
-                $pdo->prepare("INSERT INTO quotation_list (quote_no,quote_date,valid_until,client_name,client_id,contact_id,inquiry_no,currency,exchange_rate,total_amount,note,is_negotiation,is_draft,is_temp_save,approval_status,approved_by,approved_by_name,approved_at,created_by,source_quote_id,created_at) VALUES (:quote_no,:quote_date,:valid_until,:client_name,:client_id,:contact_id,:inquiry_no,:currency,:exchange_rate,:total_amount,:note,:is_negotiation,:is_draft,:is_temp_save,:approval_status,:approved_by,:approved_by_name,:approved_at,:created_by,:source_quote_id,NOW())")->execute($mf);
+                $pdo->prepare("INSERT INTO quotation_list (" . ($hasInternalNote ? "internal_note," : "") . "quote_no,quote_date,valid_until,client_name,client_id,contact_id,inquiry_no,currency,exchange_rate,total_amount,note,is_negotiation,is_draft,is_temp_save,approval_status,approved_by,approved_by_name,approved_at,created_by,source_quote_id,created_at) VALUES (" . ($hasInternalNote ? ":internal_note," : "") . ":quote_no,:quote_date,:valid_until,:client_name,:client_id,:contact_id,:inquiry_no,:currency,:exchange_rate,:total_amount,:note,:is_negotiation,:is_draft,:is_temp_save,:approval_status,:approved_by,:approved_by_name,:approved_at,:created_by,:source_quote_id,NOW())")->execute($mf);
                 $quote_id = (int)$pdo->lastInsertId();
             }
 

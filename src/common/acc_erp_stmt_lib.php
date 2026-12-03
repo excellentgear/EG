@@ -594,9 +594,23 @@ function acc_erp_stmt_checked_keys(PDO $db, array $stash): array
 {
     $keys = [];
     $isIds = [];
+    $irCur = $db->prepare("SELECT Qty, Unit_price FROM ir_track WHERE IR_id=?");
+    $irFnd = $db->prepare("SELECT IR_id FROM ir_track WHERE IR_no=? AND Qty=? AND ABS(Unit_price-?)<0.00005
+                           AND ERP_note LIKE '匯入ERP自動新增%' ORDER BY IR_id DESC LIMIT 1");
     foreach ($stash['entries'] as $e) {
         if (($e['kind'] ?? '') === 'return') {
-            if (($e['status'] ?? '') === 'same' && !empty($e['ir_id'])) $keys[] = 'IR-' . (int)$e['ir_id'];
+            if (!empty($e['ir_id']) && in_array($e['status'] ?? '', ['same', 'price', 'qty'], true)) {
+                // 一律以資料庫現值對 ERP 判定：剛依 ERP 更新過單價／數量的退貨單也算已對到
+                $irCur->execute([(int)$e['ir_id']]);
+                $cur = $irCur->fetch(PDO::FETCH_ASSOC);
+                if ($cur && abs(abs((float)$cur['Qty']) - abs((float)$e['erp_qty'])) < 0.0001
+                    && abs(abs((float)$cur['Unit_price']) - abs((float)$e['erp_price'])) < 0.00005) $keys[] = 'IR-' . (int)$e['ir_id'];
+            } elseif (($e['status'] ?? '') === 'erp_only' && abs((float)($e['erp_qty'] ?? 0)) > 0) {
+                // 「網頁查無」而由匯入自動新增的退貨單：ERP 與網頁必然一致，也算已對到
+                $irFnd->execute([mb_substr((string)$e['no'], 0, 20), (int)round(abs((float)$e['erp_qty'])), abs((float)$e['erp_price'])]);
+                $nid = $irFnd->fetchColumn();
+                if ($nid) $keys[] = 'IR-' . (int)$nid;
+            }
             continue;
         }
         if (($e['kind'] ?? 'ship') === 'ship' && !empty($e['is_id']) && in_array($e['status'], ['same', 'price'], true)) $isIds[(int)$e['is_id']] = $e;
@@ -728,6 +742,51 @@ function acc_erp_stmt_create_missing(PDO $db, array $stash, string $userName, ?a
                            (int)round($e['erp_qty']), (float)$e['erp_price'], '總倉庫', '匯入ERP自動新增', mb_substr($userName, 0, 11)]);
             $newId = (int)$db->lastInsertId();
             $log->execute([$stash['token'], $stash['file_name'], $newId, $e['no'], $pid, $e['erp_qty'], $e['erp_price'], $userName]);
+            $created++;
+        } catch (Throwable $ex) { $skip[] = $label . '：新增失敗（' . $ex->getMessage() . '）'; }
+    }
+    return ['created' => $created, 'skipped' => $skip];
+}
+
+/** ERP 有、網頁查無的退貨明細（IR）→ 新增進 ir_track（數量、單價存正數，註記匯入ERP自動新增）。 */
+function acc_erp_stmt_create_missing_returns(PDO $db, array $stash, string $userName, array $onlyIdx): array
+{
+    $created = 0; $skip = [];
+    $hdrClient = '';
+    $hdrCid = (string)($stash['customer_id'] ?? '');
+    if ($hdrCid !== '') {
+        $q = $db->prepare("SELECT customer FROM customer_list WHERE customer_id=? LIMIT 1");
+        $q->execute([$hdrCid]);
+        $hdrClient = (string)$q->fetchColumn();
+    }
+    $clientOf = [];
+    foreach ($stash['entries'] as $e) if (!empty($e['site_client'])) $clientOf[$e['no']] = $e['site_client'];
+    $pick = $db->prepare("SELECT d_id, D_Setting_Id FROM d_setting
+                          WHERE ? LIKE CONCAT(D_Setting_Id, '%') AND D_Setting_Id <> '' AND (? = '' OR Customer_Id = ?)
+                          ORDER BY (Customer_Id = ?) DESC, CHAR_LENGTH(D_Setting_Id) DESC, d_id DESC LIMIT 1");
+    $dup = $db->prepare("SELECT 1 FROM ir_track WHERE IR_no=? AND d_id=? AND Qty=? AND ABS(Unit_price-?)<0.00005 LIMIT 1");
+    $ins = $db->prepare("INSERT INTO ir_track (IR_date, IR_no, Client_name, Warehouse, d_id, d_setting_id, Specification, Qty, Unit_price, ERP_note, has_ncr, IR_status, Created_By, Created_At)
+                         VALUES (?,?,?,?,?,?,?,?,?,?,0,0,?,NOW())");
+    $log = $db->prepare("INSERT INTO acc_erp_stmt_log (batch_token,file_name,is_id,is_number,part_no,old_qty,new_qty,old_price,new_price,applied_by) VALUES (?,?,?,?,?,NULL,?,NULL,?,?)");
+    foreach ($stash['entries'] as $i => $e) {
+        if (!in_array($i, $onlyIdx, true)) continue;
+        if (($e['kind'] ?? '') !== 'return' || ($e['status'] ?? '') !== 'erp_only') continue;
+        $label = $e['no'] . ' ' . $e['erp_spec'];
+        $qty = abs((float)$e['erp_qty']); $price = abs((float)$e['erp_price']);
+        if ($qty <= 0) { $skip[] = $label . '：沒有數量，不新增'; continue; }
+        $client = $clientOf[$e['no']] ?? $hdrClient;
+        if ($client === '') { $skip[] = $label . '：查不到客戶，未新增'; continue; }
+        $pick->execute([$e['erp_spec'], $hdrCid, $hdrCid, $hdrCid]);
+        $d = $pick->fetch(PDO::FETCH_ASSOC);
+        $pid = $d ? (string)$d['D_Setting_Id'] : mb_substr(trim((string)$e['erp_spec']), 0, 30);
+        if ($pid === '') { $skip[] = $label . '：品名為空，未新增'; continue; }
+        $dup->execute([$e['no'], $pid, (int)round($qty), $price]);
+        if ($dup->fetchColumn()) continue;
+        $rest = trim(mb_substr((string)$e['erp_spec'], mb_strlen($pid)));
+        try {
+            $ins->execute([$e['erp_date'], mb_substr((string)$e['no'], 0, 20), $client, '總倉庫', $pid, $d ? (int)$d['d_id'] : null,
+                           mb_substr($rest, 0, 80), (int)round($qty), $price, '匯入ERP自動新增', mb_substr($userName, 0, 11)]);
+            $log->execute([$stash['token'], $stash['file_name'], (int)$db->lastInsertId(), $e['no'], $pid, $qty, $price, $userName]);
             $created++;
         } catch (Throwable $ex) { $skip[] = $label . '：新增失敗（' . $ex->getMessage() . '）'; }
     }

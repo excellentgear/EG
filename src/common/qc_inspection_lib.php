@@ -8,6 +8,7 @@
 // 抽成獨立檔以便單元測試與重用；以 function_exists 防重複定義。
 // =============================================================================
 
+require_once __DIR__ . '/qc_face_lib.php'; // 多面分段檢驗（首件，2026-10-30）
 require_once __DIR__ . '/qc_tool_display_lib.php'; // 量具顯示名稱統一格式（ai-rules/25，qc_form_tools_rows() 要用）
 
 if (!function_exists('qc_suggest_sample_qty')) {
@@ -186,6 +187,12 @@ if (!function_exists('qc_persist_readings')) {
              (qc_form_id, item_id, sample_no, measured_value, result, item_verdict, measure_method, reading_seq, tool_id, remark, created_by, created_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())");
 
+        // NG加驗讀值（獨立表；表不存在時只記 log，不讓整張檢驗單存不了）
+        try { $pdo->prepare("DELETE FROM qc_measurement_recheck WHERE qc_form_id=?")->execute([$qc_form_id]); } catch (Exception $e) {}
+        $insRecheck = $pdo->prepare(
+            "INSERT INTO qc_measurement_recheck (qc_form_id, item_id, recheck_seq, cell_no, measured_value, result, created_by, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, NOW())");
+
         $itemNGBySample = []; // sample_no => 該 PCS 是否有任一項 NG（後端彙總）
         $aod_qty = 0;
         $formToolIds = [];    // 讀值上帶到的量具（舊頁面用）→ 收斂成整張單的量具
@@ -236,6 +243,32 @@ if (!function_exists('qc_persist_readings')) {
             }
             $itemVerdict = ($manualVerdict === 'AOD') ? 'AOD' : ($itemAnyNG ? 'NG' : 'OK');
             if ($itemVerdict === 'AOD') $aod_qty++;
+
+            // NG加驗：另存 qc_measurement_recheck，不參與任何判定／不良數／統計。
+            // 只有該項目判定 NG 才收（前端也只在 NG 時給加驗鈕），沒填任何值的列不存。
+            if ($itemVerdict !== 'OK' || $itemAnyNG) {
+                if (isset($it['recheck']) && is_array($it['recheck'])) {
+                    $rseq = 0;
+                    foreach ($it['recheck'] as $rc) {
+                        $cells = (is_array($rc) && is_array($rc['samples'] ?? null)) ? $rc['samples'] : [];
+                        $has = false; $buf = [];
+                        foreach (array_slice($cells, 0, 10) as $cIdx => $cv) {
+                            $val = is_array($cv) ? ($cv['v'] ?? '') : $cv;
+                            if ($val === '' || $val === null) continue;
+                            $res = qc_recompute_result($spec, $val);
+                            if ($res === null) $res = ((is_array($cv) ? ($cv['r'] ?? 'OK') : (string)$cv) === 'NG') ? 'NG' : 'OK';
+                            $buf[] = [(int)$cIdx + 1, mb_substr((string)$val, 0, 50), $res]; $has = true;
+                        }
+                        if (!$has) continue;
+                        $rseq++;
+                        try {
+                            foreach ($buf as $b) {
+                                $insRecheck->execute([$qc_form_id, $iid, $rseq, $b[0], $b[1], $b[2], $user_id]);
+                            }
+                        } catch (Exception $e) { error_log('qc recheck save: ' . $e->getMessage()); }
+                    }
+                }
+            }
 
             if (!$rows) { // 無任何讀值 → 留一筆判定列(相容)
                 $insMeas->execute([$qc_form_id, $iid, 0, '', $manualVerdict === 'NG' ? 'NG' : 'OK', $itemVerdict, null, 1, null, $remark, $user_id]);

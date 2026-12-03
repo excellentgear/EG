@@ -110,7 +110,17 @@ tr.eg-bv-flow-row > td{background:#FFFDF8 !important;border-top:2px solid #E0B77
 .eg-bv-menu input{margin-right:5px;}
 .eg-bv-menu hr{margin:7px 0;border-top:1px solid #eee;}
 .eg-bv-menu .eg-bv-hint{font-size:10.5px;color:#A8814A;line-height:1.5;}
-@media print{.eg-bv-legend,#eg-bv-toggle{display:none !important;}}
+/* BOM篩選標示下拉（批次檢視右側） */
+/* 外觀與篩選列的「全部狀態」下拉完全相同（同 class: form-control input-sm，不另外調尺寸） */
+#eg-bv-tagwrap{display:inline-block;vertical-align:middle;}
+#eg-bv-tagwrap select{max-width:220px;}
+/* 篩選中提示：固定在畫面右下角、半透明（不擋內容，滑過變清楚，點一下取消篩選） */
+#eg-bv-tagbadge{display:none;position:fixed;right:18px;bottom:18px;z-index:11000;padding:8px 16px;border-radius:20px;
+    background:rgba(240,162,75,.72);color:#5B3A12;border:1px solid rgba(221,81,56,.6);
+    font-size:16px;font-weight:700;line-height:1.3;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.18);}
+#eg-bv-tagbadge:hover{background:rgba(240,162,75,.95);}
+#eg-bv-tagbadge.on{display:block;}
+@media print{.eg-bv-legend,#eg-bv-toggle,#eg-bv-tagwrap,#eg-bv-tagbadge{display:none !important;}}
 </style>
 <script>
 /* 批次檢視：全部程式碼在這個 IIFE 內，對外只暴露 window.EGBatchView */
@@ -695,6 +705,61 @@ tr.eg-bv-flow-row > td{background:#FFFDF8 !important;border-top:2px solid #E0B77
         }, 0);
     }
 
+    // ── BOM篩選標示下拉（標示由訂單帶入，BOM總覽唯讀；與批次檢視的開關無關，獨立運作）──
+    // 選項＝「套用其他所有篩選之後」目前看得到的標示（由頁面 processAndRenderData 傳進來）。
+    // 完全沒有標示、也沒選任何標示時整個隱藏，沒用到這功能的人畫面不會多任何東西。
+    var _tagList = [], _tagSig = '';
+    function renderTag() {
+        var w = document.getElementById('eg-bv-tagwrap');
+        if (!w) return;
+        var cur = String(window.bomTagFilter || '');
+        var list = _tagList.slice();
+        if (cur && !list.some(function (x) { return x.t === cur; })) list.push({ t: cur, n: 0 });
+        w.style.display = (list.length || cur) ? '' : 'none';
+        var sig = cur + '|' + list.map(function (x) { return x.t + ':' + x.n; }).join(',');
+        if (sig === _tagSig) return;      // 沒變就不重建，避免自動更新時把使用者正在開著的下拉收掉
+        _tagSig = sig;
+        var sel = w.querySelector('select'), bd = document.getElementById('eg-bv-tagbadge');
+        sel.innerHTML = '<option value="">--全部篩選標示--</option>' + list.map(function (x) {
+            return '<option value="' + esc(x.t) + '">' + esc(x.t) + '（' + x.n + '）</option>';
+        }).join('');
+        sel.value = cur;
+        if (bd) {
+            bd.textContent = 'BOM篩選標示「' + cur + '」篩選中 ✕';
+            bd.className = cur ? 'on' : '';
+        }
+    }
+    function setTagOptions(rows) {
+        var cnt = {};
+        (rows || []).forEach(function (r) {
+            var t = r && r.bom_filter_tag ? String(r.bom_filter_tag) : '';
+            if (t) cnt[t] = (cnt[t] || 0) + 1;
+        });
+        _tagList = Object.keys(cnt).sort(function (a, b) { return a.localeCompare(b, 'zh-Hant'); })
+            .map(function (t) { return { t: t, n: cnt[t] }; });
+        renderTag();
+    }
+    function injectTag(btn) {
+        if (document.getElementById('eg-bv-tagwrap')) return;
+        var w = document.createElement('span');
+        w.id = 'eg-bv-tagwrap';
+        w.style.display = 'none';
+        w.innerHTML = '<select class="form-control input-sm" style="display:inline-block; width:auto;" title="依訂單上填的「BOM篩選標示」篩選（選項只列目前篩選結果內有的標示）"></select>';
+        // 放在篩選列「全部狀態」下拉的右側（與它同一排、同一種下拉）；找不到才退回批次檢視鈕旁
+        var stSel = document.getElementById('qc-date-filter') || document.getElementById('status-filter');
+        (stSel || btn).insertAdjacentElement('afterend', w);
+        w.querySelector('select').onchange = function () {
+            if (window.bomTagFilterApply) window.bomTagFilterApply(this.value);
+        };
+        var bd = document.createElement('div');
+        bd.id = 'eg-bv-tagbadge';
+        bd.title = '點一下取消 BOM篩選標示 篩選';
+        bd.onclick = function () { if (window.bomTagFilterApply) window.bomTagFilterApply(''); };
+        document.body.appendChild(bd);
+        _tagSig = '';
+        renderTag();
+    }
+
     function inject() {
         if (document.getElementById('eg-bv-toggle')) return;
         // 掛在「通知廠商圖」右側（使用者指定）。刻意不掛在「顯示製程／設定業務」
@@ -709,6 +774,20 @@ tr.eg-bv-flow-row > td{background:#FFFDF8 !important;border-top:2px solid #E0B77
         btn.title = '拆批的 BOM 用新版面顯示（泳道表格／流程圖），設定只存在你自己的瀏覽器';
         btn.onclick = function (e) { e.stopPropagation(); buildMenu(btn); };
         anchor.insertAdjacentElement('afterend', btn);
+        // 「未設定齒輪規格」篩選鈕（批次檢視右側）：只看工件種類G且沒有齒輪規格的料號
+        try {
+            var gb = document.createElement('button');
+            gb.type = 'button';
+            gb.id = 'eg-gear-missing-btn';
+            gb.className = 'btn btn-xs btn-default';
+            gb.style.marginLeft = '4px';
+            gb.title = '只顯示「可能沒設定過」的料號：①工件種類為齒輪(G)但沒有齒輪規格 ②非齒輪但沒有設定任何料號標籤；再按一次取消';
+            var gbPaint = function () { gb.className = 'btn btn-xs ' + (window.gearMissingFilter ? 'btn-warning' : 'btn-default'); gb.innerHTML = '<i class="fa fa-cog"></i> 未設定規格/標籤'; };   // 不加「（篩選中）」字樣：按鈕變寬會把篩選列撐出頁面邊界，整頁多出一條橫向捲軸；篩選中改由橘色底表示
+            gb.onclick = function (e) { e.stopPropagation(); if (window.gearMissingToggle) window.gearMissingToggle(); gbPaint(); };
+            gbPaint();
+            btn.insertAdjacentElement('afterend', gb);
+        } catch (e) { console.error('[未設定齒輪規格] 建立按鈕失敗，已略過：', e); }
+        try { injectTag(btn); } catch (e) { console.error('[BOM篩選標示] 建立下拉失敗，已略過：', e); }
 
         // 圖例（只有開泳道時才顯示）
         var lg = document.createElement('div');
@@ -737,6 +816,7 @@ tr.eg-bv-flow-row > td{background:#FFFDF8 !important;border-top:2px solid #E0B77
         decorateRow: decorateRow,
         markHeaders: markHeaders,
         isOn: anyOn,
+        setTagOptions: setTagOptions,
         // 設定被本頁以外的地方改掉時（其他分頁、或手動改 localStorage）用來讓快取失效
         reload: function () { _pref = null; syncLegend(); scheduleSync(); }
     };

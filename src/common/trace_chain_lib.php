@@ -100,6 +100,20 @@ function tc_parts(PDO $db, string $client): array
     return $out;
 }
 
+/** 不先選客戶，直接用料號關鍵字找料號主檔（同料號文字常分屬不同客戶，所以每筆都帶客戶名稱）。 */
+function tc_part_search(PDO $db, string $q): array
+{
+    $q = trim($q);
+    if ($q === '') return [];
+    $st = $db->prepare("SELECT ds.d_id, ds.D_Setting_Id part, COALESCE(cl.customer,'') cli
+                          FROM d_setting ds LEFT JOIN customer_list cl ON cl.customer_id = ds.Customer_Id
+                         WHERE ds.D_Setting_Id LIKE :q ORDER BY ds.D_Setting_Id, ds.d_id LIMIT 60");
+    $st->execute([':q' => '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $q) . '%']);
+    return array_map(function ($r) {
+        return ['d_id' => (int)$r['d_id'], 'part_no' => (string)$r['part'], 'client' => (string)$r['cli']];
+    }, $st->fetchAll(PDO::FETCH_ASSOC));
+}
+
 /* ============================================================
  * 載入一支料號的完整追溯鏈
  * $f: d_id(必填,d_setting_id) / client / date_from / date_to

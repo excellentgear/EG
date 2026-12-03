@@ -243,7 +243,7 @@ function qab_remake_auto_skip(PDO $db, array $o): bool
         if ($bom === '' || qab_remake_first_proc($db, $bom) !== 138) return false;
         $uid = qab_remake_pick_sales_on_duty($db);
         if ($uid <= 0) return false;
-        qab_remake_respond($db, (int)$o['id'], $uid, 'skip', ['note' => '客供料NG品交回客戶，不用補'], true);
+        qab_remake_respond($db, (int)$o['id'], $uid, 'skip', ['note' => '客供料NG品交回客戶，不用補', '_no_notify' => true], true);
         return true;
     } catch (Throwable $e) { error_log('qab_remake_auto_skip: ' . $e->getMessage()); return false; }
 }
@@ -288,6 +288,8 @@ function qab_remake_view(PDO $db, array $o, int $uid = 0, bool $isAdmin = false)
         'cancel_who' => qab_remake_uname($db, (int)$row['cancel_by']),
         'notify_names' => $names,
         'can_respond' => $row['status'] === 'pending' && ($isAdmin || in_array($uid, $uids, true)),
+        'can_edit' => in_array($row['status'], ['remake', 'skip'], true) && ($isAdmin || $uid === (int)$row['answered_by'] || in_array($uid, $uids, true)),
+        'order_locked' => false,
         'src_oo' => '', 'new_oo' => '', 'prefill' => null,
     ];
     foreach (['src_order_id' => 'src_oo', 'new_order_id' => 'new_oo'] as $k => $kk) {
@@ -325,7 +327,8 @@ function qab_remake_respond(PDO $db, int $orderId, int $uid, string $mode, array
     $o = qab_order($db, $orderId);
     $row = $o ? qab_remake_row($db, $orderId) : null;
     if (!$row) throw new Exception('這張異常單沒有待回覆的補做事項');
-    if ($row['status'] !== 'pending') throw new Exception('這筆已經回覆過了（' . qab_remake_label($row) . '），請重新整理頁面');
+    $from = (string)($in['_from'] ?? 'pending');   // 'skip'＝回覆後改成補做（qab_remake_update 用）
+    if ($row['status'] !== $from) throw new Exception('這筆已經回覆過了（' . qab_remake_label($row) . '），請重新整理頁面');
     $uids = json_decode((string)$row['notify_uids'], true);
     if (!$isAdmin && !(is_array($uids) && in_array($uid, array_map('intval', $uids), true))) throw new Exception('您不在被通知的業務人員名單內');
     if (!in_array($mode, ['remake', 'skip'], true)) throw new Exception('請選擇「補做」或「不補」');
@@ -334,32 +337,143 @@ function qab_remake_respond(PDO $db, int $orderId, int $uid, string $mode, array
     $uname = qab_remake_uname($db, $uid);
 
     $qty = 0; $newFields = null;
+    // 原訂單已轉生管 → 不建新訂單、不通知設計，改成把原訂單標成需補件（報廢重製追蹤，2026-12-02）
+    require_once __DIR__ . '/qab_remake_track_lib.php';
+    qrt_schema($db);   // 含 ALTER（DDL 會隱式 commit），一定要在 beginTransaction 之前
+    $trackSrc = ($mode === 'remake') ? qrt_src_order_if_trackable($db, $row) : null;
     if ($mode === 'remake') {
         $qs = trim((string)($in['qty'] ?? ''));
         if ($qs === '' || !ctype_digit($qs) || (int)$qs <= 0) throw new Exception('補做數量請填大於 0 的整數 (PCS)');
         $qty = (int)$qs;
-        $newFields = qab_remake_build_order_fields($db, $o, $row, $in, $qty, $uid, $uname, $note);   // 驗證不過會丟例外，先於任何寫入
+        if (!$trackSrc) $newFields = qab_remake_build_order_fields($db, $o, $row, $in, $qty, $uid, $uname, $note);   // 驗證不過會丟例外，先於任何寫入
     }
     $db->beginTransaction();
     try {
-        $claim = $db->prepare("UPDATE qab_remake SET status=?, remake_qty=?, note=?, answered_by=?, answered_at=NOW(), updated_at=NOW()
-                               WHERE id=? AND status='pending'");
-        $claim->execute([$mode, $mode === 'remake' ? $qty : null, $note !== '' ? $note : null, $uid, $row['id']]);
+        $claim = $db->prepare("UPDATE qab_remake SET status=?, remake_qty=?, note=?, answered_by=?, answered_at=NOW(), updated_at=NOW(),
+                                   cancel_reason=NULL, cancel_by=NULL, cancel_at=NULL
+                               WHERE id=? AND status=?");
+        $claim->execute([$mode, $mode === 'remake' ? $qty : null, $note !== '' ? $note : null, $uid, $row['id'], $from]);
         if ($claim->rowCount() < 1) throw new Exception('別人剛剛已經回覆了，請重新整理頁面');
         $newId = null;
-        if ($mode === 'remake') {
+        if ($mode === 'remake' && $trackSrc) {
+            $db->prepare("UPDATE qab_remake SET track=1, track_order_id=?, design_notified_at=NOW(), drawn_at=NULL, drawn_by=NULL, new_bom=NULL, new_bom_at=NULL, remind_at=NULL,
+                              cancel_bom=NULL, baseline_boms=?, new_order_id=NULL WHERE id=?")
+               ->execute([(int)$trackSrc['Order_id'], json_encode(qrt_order_boms($db, (int)$trackSrc['Order_id']), JSON_UNESCAPED_UNICODE), $row['id']]);
+        } elseif ($mode === 'remake') {
+            // 原訂單還在設計手上／判定不出原訂單：照舊另建補做訂單，同樣進「報廢重製追蹤」（track=2，追蹤新訂單）
+            $db->prepare("UPDATE qab_remake SET track=2, design_notified_at=NOW(), drawn_at=NULL, drawn_by=NULL, new_bom=NULL, new_bom_at=NULL, remind_at=NULL,
+                              cancel_bom=NULL, baseline_boms=NULL WHERE id=?")->execute([$row['id']]);
             $cols = array_keys($newFields);
             $sql = "INSERT INTO order_track SET " . implode(', ', array_map(function ($c) { return "`$c` = :$c"; }, $cols))
                  . ", Created_At = NOW()";
             $db->prepare($sql)->execute(array_combine(array_map(function ($c) { return ':' . $c; }, $cols), array_values($newFields)));
             $newId = (int)$db->lastInsertId();
-            $db->prepare("UPDATE qab_remake SET new_order_id=? WHERE id=?")->execute([$newId, $row['id']]);
+            $db->prepare("UPDATE qab_remake SET new_order_id=?, track_order_id=? WHERE id=?")->execute([$newId, $newId, $row['id']]);
         }
         $db->commit();
     } catch (Throwable $e) { if ($db->inTransaction()) $db->rollBack(); throw $e; }
     qab_remake_retire_notices($db, $orderId, $uid);   // 多人被通知：一人回覆，其他人的通知收掉
     if (!empty($newId) && function_exists('ot_auto_pmget_apply')) { try { ot_auto_pmget_apply($db, $newId); } catch (Throwable $e) {} }
+    if (empty($in['_no_notify'])) qab_remake_notify_designer($db, $o, qab_remake_row($db, $orderId), $uid, $uname);
     return ['row' => qab_remake_row($db, $orderId), 'new_order_id' => $newId ?? null];
+}
+
+/** 業務回覆（或修改回覆）後，通知原本負責這張訂單的設計出圖（order_track.ate）；找不到原訂單就用補做出來的新訂單的設計 */
+function qab_remake_notify_designer(PDO $db, array $o, ?array $row, int $actorUid, string $uname, bool $isEdit = false): void
+{
+    try {
+        if (!$row || defined('QAB_SILENT')) return;
+        if ((int)($row['track'] ?? 0) === 1) return;   // 報廢重製追蹤：改標記原訂單（補發圖鈕），不再發通知給設計
+        $ids = [];
+        foreach ([(int)$row['src_order_id'], (int)$row['new_order_id']] as $oid) {
+            if ($oid <= 0) continue;
+            $st = $db->prepare("SELECT ate, Order_oo FROM order_track WHERE Order_id=?");
+            $st->execute([$oid]);
+            $t = $st->fetch(PDO::FETCH_ASSOC);
+            if ($t && (int)$t['ate'] > 0) { $ids[] = (int)$t['ate']; $oo = (string)$t['Order_oo']; break; }
+        }
+        if (!$ids) return;
+        $no = (string)$o['abnormal_order_no'];
+        $src = (!empty($o['bom_no']) ? '製令 ' . $o['bom_no'] : '') . (!empty($o['ir_no']) ? ' 退貨單 ' . $o['ir_no'] : '');
+        $res = $row['status'] === 'remake'
+            ? '補做 ' . (int)$row['remake_qty'] . ' PCS' . (!empty($row['new_order_id']) ? '（已在訂單追蹤建立補做訂單，單價 0）' : '')
+            : '不補';
+        qab_quick_notify($db, (int)$o['id'], $ids, '報廢補做業務已' . ($isEdit ? '修改回覆' : '回覆') . '：' . $no,
+            '異常單 ' . $no . ($src !== '' ? '（' . trim($src) . '）' : '') . ' 報廢 ' . (int)$row['scrap_qty'] . ' PCS，'
+            . ($uname !== '' ? $uname : '業務') . ' 已' . ($isEdit ? '修改' : '') . '回覆：' . $res
+            . (trim((string)$row['note']) !== '' ? '｜備註：' . $row['note'] : '')
+            . '。您是原訂單' . (!empty($oo) && $oo !== 'NA' ? ' ' . $oo : '') . ' 的設計出圖，請留意是否需配合補圖。', $actorUid);
+    } catch (Throwable $e) { error_log('qab_remake_notify_designer: ' . $e->getMessage()); }
+}
+
+/**
+ * 業務回覆後修改結果（補做數量、補做↔不補、備註）。
+ *  · 補做→補做：改數量／備註，同步更新已建立的補做訂單（訂單已轉生管就擋下，請到訂單追蹤處理）。
+ *  · 不補→補做：比照首次回覆建立補做訂單。
+ *  · 補做→不補：補做訂單還在就擋下，請先到訂單追蹤刪除該訂單（刪除會自動改成「報廢不補」）。
+ * 補做數量可大於報廢數（前端會提示業務），後端不擋。
+ */
+function qab_remake_update(PDO $db, int $orderId, int $uid, string $mode, array $in, bool $isAdmin = false): array
+{
+    qab_remake_schema($db);
+    $o = qab_order($db, $orderId);
+    $row = $o ? qab_remake_row($db, $orderId) : null;
+    if (!$row || !in_array($row['status'], ['remake', 'skip'], true)) throw new Exception('這筆尚未回覆或已作廢，無法修改');
+    $uids = json_decode((string)$row['notify_uids'], true);
+    $uids = is_array($uids) ? array_map('intval', $uids) : [];
+    if (!$isAdmin && $uid !== (int)$row['answered_by'] && !in_array($uid, $uids, true)) throw new Exception('只有被通知的業務人員、原回覆者或管理員可以修改');
+    if (!in_array($mode, ['remake', 'skip'], true)) throw new Exception('請選擇「補做」或「不補」');
+    $note = trim((string)($in['note'] ?? ''));
+    if (mb_strlen($note) > 1000) throw new Exception('備註最多 1000 字');
+
+    if ($row['status'] === 'skip' && $mode === 'remake') {
+        $in['_from'] = 'skip'; $in['_no_notify'] = true;
+        $res = qab_remake_respond($db, $orderId, $uid, 'remake', $in, true);
+        qab_remake_notify_designer($db, $o, $res['row'], $uid, qab_remake_uname($db, $uid), true);
+        return $res;
+    }
+    $uname = qab_remake_uname($db, $uid);
+    if ($row['status'] === 'skip') {   // 不補→不補：只改備註
+        $db->prepare("UPDATE qab_remake SET note=?, answered_by=?, answered_at=NOW(), updated_at=NOW() WHERE id=? AND status='skip'")
+           ->execute([$note !== '' ? $note : null, $uid, $row['id']]);
+    } else {
+        $newId = (int)$row['new_order_id'];
+        if ($mode === 'skip') {
+            if ($newId > 0) throw new Exception('補做訂單已建立（訂單追蹤），請先到訂單追蹤刪除該訂單（需填原因），系統會自動改成「報廢不補」');
+            $db->prepare("UPDATE qab_remake SET status='skip', remake_qty=NULL, note=?, answered_by=?, answered_at=NOW(), updated_at=NOW() WHERE id=? AND status='remake'")
+               ->execute([$note !== '' ? $note : null, $uid, $row['id']]);
+            // 報廢已改不補：追蹤紀錄取消；已開重補 BOM 的通知生管取消，BOM總覽紅字註記
+            if ((int)($row['track'] ?? 0) === 1) qrt_cancel($db, $row, $o, $uid);
+        } else {
+            $qs = trim((string)($in['qty'] ?? ''));
+            if ($qs === '' || !ctype_digit($qs) || (int)$qs <= 0) throw new Exception('補做數量請填大於 0 的整數 (PCS)');
+            $qty = (int)$qs;
+            if (!empty($row['track']) && !empty($row['new_bom'])) throw new Exception('重補 BOM 已開立，無法再修改補做數量');
+            $db->beginTransaction();
+            try {
+                if ($newId > 0) {
+                    $st = $db->prepare("SELECT Order_ps, pmGet FROM order_track WHERE Order_id=? FOR UPDATE");
+                    $st->execute([$newId]);
+                    $t = $st->fetch(PDO::FETCH_ASSOC);
+                    if (!$t) throw new Exception('補做訂單已不存在，請重新整理頁面');
+                    if (!empty($t['pmGet'])) throw new Exception('補做訂單已轉生管，無法由這裡改數量，請到訂單追蹤處理');
+                    $ps = preg_replace('/報廢補做 \d+ PCS/u', '報廢補做 ' . $qty . ' PCS', (string)$t['Order_ps']);
+                    $ps = preg_replace('/
+?
+PS：.*$/us', '', (string)$ps);
+                    if ($note !== '') $ps .= "
+PS：" . $note;
+                    $db->prepare("UPDATE order_track SET Qty=?, Order_ps=?, Modified_At=NOW(), Modified_By=? WHERE Order_id=?")->execute([$qty, $ps, $uid, $newId]);
+                }
+                $db->prepare("UPDATE qab_remake SET remake_qty=?, note=?, answered_by=?, answered_at=NOW(), updated_at=NOW() WHERE id=? AND status='remake'")
+                   ->execute([$qty, $note !== '' ? $note : null, $uid, $row['id']]);
+                $db->commit();
+            } catch (Throwable $e) { if ($db->inTransaction()) $db->rollBack(); throw $e; }
+        }
+    }
+    $new = qab_remake_row($db, $orderId);
+    qab_remake_notify_designer($db, $o, $new, $uid, $uname, true);
+    return ['row' => $new, 'new_order_id' => $new['new_order_id'] ? (int)$new['new_order_id'] : null];
 }
 
 /** 組出要寫進 order_track 的欄位；原訂單判定得出來就沿用，否則（NA）要求業務補齊料號／製程／交貨日 */
@@ -399,6 +513,11 @@ function qab_remake_build_order_fields(PDO $db, array $o, array $row, array $in,
             'Client_name' => (string)$p['customer'], 'Client_name_ID' => $p['Customer_Id'],
             'Processing_items' => mb_substr($proc, 0, 255), 'Delivery_date' => $delivery,
         ];
+        // 判定不出原訂單：設計自動帶入原製令那張訂單的設計（沒有就留空）
+        require_once __DIR__ . '/qab_remake_track_lib.php';
+        $__bom = trim((string)($o['bom_no'] ?? '')) ?: trim((string)(((array)($o['bom_list'] ?? []))[0] ?? ''));
+        $__ate = qrt_design_from_bom($db, $__bom);
+        if ($__ate > 0) $f['ate'] = $__ate;
     }
     // 時間一律取資料庫的（PHP 的 date() 是 UTC，混用會差 8 小時甚至差一天）
     $nowRow = $db->query("SELECT CURDATE() AS d, DATE_FORMAT(NOW(), '%Y.%m.%d') AS dot")->fetch(PDO::FETCH_ASSOC);
@@ -485,6 +604,32 @@ function qab_remake_tags_for_boms(PDO $db, array $bomNos): array
     return $out;
 }
 
+/** BOM總覽：補做改成不補後，已為此補做開出的重補 BOM 上要用紅字註記「報廢已改不補，此BOM應取消」 */
+function qab_remake_cancel_tags_for_boms(PDO $db, array $bomNos): array
+{
+    $bomNos = array_values(array_unique(array_filter(array_map('trim', array_map('strval', $bomNos)))));
+    if (!$bomNos) return [];
+    qab_remake_schema($db);
+    require_once __DIR__ . '/qab_remake_track_lib.php';
+    qrt_schema($db);
+    $in = implode(',', array_map(function ($b) use ($db) { return $db->quote($b); }, $bomNos));
+    $rows = $db->query("SELECT r.*, o.abnormal_order_no, u.user_cname FROM qab_remake r
+                        JOIN qa_abnormal_order o ON o.id=r.order_id AND o.deleted_at IS NULL
+                        LEFT JOIN `user` u ON u.id=r.answered_by
+                        WHERE r.status='skip' AND r.cancel_bom IN ($in)")->fetchAll(PDO::FETCH_ASSOC);
+    $out = [];
+    foreach ($rows as $r) {
+        $no = (string)$r['abnormal_order_no'];
+        $t = qab_remake_tag($r, $no, (string)$r['user_cname']);
+        $t['name'] = '報廢已改不補，此BOM應取消'; $t['main_name'] = '報廢已改不補';
+        $t['sub'] = '此BOM應取消 ' . $no; $t['sub_text'] = '此BOM應取消 '; $t['sub_no'] = $no;
+        $t['bg'] = '#DD5138'; $t['fg'] = '#ffffff'; $t['red'] = 1;
+        $t['main_qty'] = 0; $t['qty'] = 0; $t['proc_no'] = ''; $t['from_batch'] = 1; $t['proc_name'] = '';
+        $out[(string)$r['cancel_bom']][] = $t;
+    }
+    return $out;
+}
+
 /** 退貨追蹤：[IR_id => [tag,…]] */
 function qab_remake_tags_for_irs(PDO $db, array $irIds): array
 {
@@ -507,11 +652,13 @@ function qab_remake_tags_for_orders(PDO $db, array $orderIds): array
     $orderIds = array_values(array_unique(array_filter(array_map('intval', $orderIds))));
     if (!$orderIds) return [];
     qab_remake_schema($db);
+    require_once __DIR__ . '/qab_remake_track_lib.php';
+    qrt_schema($db);
     $in = implode(',', $orderIds);
     $rows = $db->query("SELECT r.*, o.abnormal_order_no, u.user_cname FROM qab_remake r
                         JOIN qa_abnormal_order o ON o.id=r.order_id AND o.deleted_at IS NULL
                         LEFT JOIN `user` u ON u.id=r.answered_by
-                        WHERE r.status IN ('pending','remake','skip') AND (r.src_order_id IN ($in) OR r.new_order_id IN ($in))")->fetchAll(PDO::FETCH_ASSOC);
+                        WHERE r.status IN ('pending','remake','skip') AND NOT (r.status='remake' AND r.track=1) AND (r.src_order_id IN ($in) OR r.new_order_id IN ($in))")->fetchAll(PDO::FETCH_ASSOC);
     $out = [];
     foreach ($rows as $r) {
         $t = qab_remake_tag($r, (string)$r['abnormal_order_no'], (string)$r['user_cname']);

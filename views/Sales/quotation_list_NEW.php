@@ -846,7 +846,7 @@ body { background:var(--bg); }
                             </div>
                         </div>
 
-                        <!-- Row 2：詢價單號 / 客戶 / 備註 / 議價 -->
+                                <!-- Row 2：詢價單號 / 客戶 / 備註 / 議價 -->
                         <div class="row">
                             <div class="col-sm-2 form-group">
                                 <label>客戶詢價編號</label>
@@ -901,6 +901,14 @@ body { background:var(--bg); }
                                     <input type="checkbox" id="is_negotiation" style="width:18px;height:18px;cursor:pointer;flex-shrink:0;">
                                     <span style="color:#1e8449;font-weight:600;font-size:13px;">議價單</span>
                                 </label>
+                            </div>
+                        </div>
+
+                        <!-- 本單備註：不列印、可被搜尋；圖面查閱(bom_viewer)的報價單備註下方也會顯示 -->
+                        <div class="row">
+                            <div class="col-sm-12 form-group">
+                                <label>本單備註 <small class="text-muted" style="font-weight:normal;">（不會列印在報價單上，但可被搜尋）</small></label>
+                                <input type="text" class="form-control" id="internal_note" maxlength="500" autocomplete="off" placeholder="內部備註，選填">
                             </div>
                         </div>
 
@@ -4798,7 +4806,7 @@ function renderQuoteList(quotes, filter) {
     refreshPendingDocBadge();
     refreshTempSaveDocBadge();
     if (f) filtered = filtered.filter(q =>
-        ((q.quote_no || '') + (q.note || '') + (q.search_keywords || '')).toLowerCase().includes(f)
+        ((q.quote_no || '') + (q.note || '') + (q.internal_note || '') + (q.search_keywords || '')).toLowerCase().includes(f)
     );
 
     let total = 0;
@@ -4854,6 +4862,10 @@ function buildQuoteCard(q) {
     const attachBadge = attachCount > 0
         ? `<span title="${attachCount} 個附件" style="display:inline-flex;align-items:center;gap:2px;font-size:10px;color:#888;margin-left:5px;vertical-align:middle;"><i class="fa fa-paperclip"></i>${attachCount}</span>`
         : '';
+    const inNoteTxt = String(q.internal_note || '').trim();
+    const noteStar = inNoteTxt
+        ? `<span title="本單備註：${escapeHtml(inNoteTxt).replace(/"/g,'&quot;')}" style="display:inline-block;margin-left:10px;color:#E08A1E;font-size:11px;vertical-align:middle;cursor:help;"><i class="fa fa-star"></i></span>`
+        : '';
     const clientF = $('#clientFilterSel').val();
     // 有客戶篩選時不重複顯示客戶名稱
     const clientRow = clientF ? '' : `<div class="qli-client">${escapeHtml(q.client_name || '（無客戶）')}</div>`;
@@ -4861,7 +4873,7 @@ function buildQuoteCard(q) {
         ? `<input type="checkbox" class="batch-chk" value="${q.quote_id}" title="勾選後可批次核准" onclick="event.stopPropagation();batchUpdateCount()" style="margin:0 6px 0 0;vertical-align:middle;"${_batchSel.has(Number(q.quote_id)) ? ' checked' : ''}>`
         : '';
     return `<div class="qli-card ${isActive ? 'active' : ''}" onclick="openEditor(${q.quote_id})">
-        <div class="qli-no">${batchChk}${escapeHtml(q.quote_no)}${negoBadge}${draftBadge}${tempBadge}${approvalBadgeHtml(q)}${srcBadge}${attachBadge}</div>
+        <div class="qli-no">${batchChk}${escapeHtml(q.quote_no)}${negoBadge}${draftBadge}${tempBadge}${approvalBadgeHtml(q)}${srcBadge}${attachBadge}${noteStar}</div>
         ${clientRow}
         <div class="qli-foot">
             <span class="qli-date">${escapeHtml(String(q.quote_date||'').replace(/-/g,'.'))}</span>
@@ -5134,7 +5146,13 @@ function renderViewPanel(q, contact, detail) {
         </button>
         <span style="font-size:11px;color:#999;margin-left:6px;">ERP 匯入補建的歷史報價單，補上的附件直接成為正式附件（不送審，會留稽核紀錄）</span>
     </div>` : ''}`;
-    $('#viewBody').html(html);
+    // 本單備註（不列印）：顯示在檢視畫面最上方（待主管核准列下方、客戶名稱上方）
+    const _inNote = String((detail && detail.internal_note) || q.internal_note || '').trim();
+    let _noteHtml = '';
+    if (_inNote) {
+        _noteHtml = `<div class="no-print" style="margin:0 0 10px;padding:7px 12px;background:#FFF3D9;border:1px solid #F0D7A0;border-left:4px solid #F0A24B;border-radius:4px;font-size:13px;color:#5a3b00;white-space:pre-wrap;word-break:break-word;"><i class="fa fa-star" style="color:#E08A1E;margin-right:6px;"></i><b>本單備註：</b>${esc(_inNote)}</div>`;
+    }
+    $('#viewBody').html(_noteHtml + html);
     // 記住目前檢視單的料號清單（product_id，與 linked_parts 儲存格式一致；供補件 modal 下拉使用）
     _viewQuoteParts = [...new Set((q.items || []).map(it => it.product_id).filter(Boolean))];
     loadFileList(q.quote_no, true);
@@ -5372,6 +5390,7 @@ function _doLoadEditor(quote_id, token, forcedFromUser) {
         $('#currency').val(d.currency || 'TWD');
         $('#exchange_rate').val(d.exchange_rate || 1);
         $('#note').val(d.note || '').trigger('input');
+        $('#internal_note').val(d.internal_note || '');
         $('#is_negotiation').prop('checked', d.is_negotiation == 1);
         (d.items || []).forEach(item => addItemRow(item));
         calculateTotal();
@@ -5756,6 +5775,7 @@ function _doSaveQuote(onSuccess) {
         currency:      $('#currency').val(),
         exchange_rate: $('#exchange_rate').val(),
         note:          $('#note').val(),
+        internal_note: $('#internal_note').val().trim(),
         is_negotiation:  $('#is_negotiation').is(':checked') ? 1 : 0,
         total_amount:    parseFloat($('#totalAmountDisplay').text().replace(/,/g, '')) || 0,
         source_quote_id: $('#source_quote_id').val() || null,
@@ -5994,6 +6014,7 @@ function tempSaveQuote() {
         currency:      $('#currency').val(),
         exchange_rate: $('#exchange_rate').val(),
         note:          $('#note').val(),
+        internal_note: $('#internal_note').val().trim(),
         is_negotiation:  $('#is_negotiation').is(':checked') ? 1 : 0,
         total_amount:    parseFloat($('#totalAmountDisplay').text().replace(/,/g, '')) || 0,
         source_quote_id: $('#source_quote_id').val() || null,
@@ -6992,6 +7013,7 @@ function cloneQuote() {
             $('#currency').val(d.currency || 'TWD');
             $('#exchange_rate').val(d.exchange_rate || 1);
             $('#note').val(d.note || '').trigger('input');
+            $('#internal_note').val(d.internal_note || '');
             $('#is_negotiation').prop('checked', d.is_negotiation == 1);
             $('#source_quote_id').val(sourceId);
             const items = d.items || [];
@@ -8672,6 +8694,7 @@ function restoreDeletedQuote(logId) {
             $('#currency').val(snap.currency || 'TWD');
             $('#exchange_rate').val(snap.exchange_rate || 1);
             $('#note').val(snap.note || '').trigger('input');
+            $('#internal_note').val(snap.internal_note || '');
             $('#is_negotiation').prop('checked', snap.is_negotiation == 1);
             const items = snap.items || [];
             items.forEach(item => addItemRow({ ...item, item_id: null }));

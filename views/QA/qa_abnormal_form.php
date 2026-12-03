@@ -80,6 +80,21 @@ $roleLabel = $perms['isAdmin'] ? '系統管理者' : ($perms['canAdmin'] ? '異�
         .fld input[type=text], .fld input[type=number], .fld input[type=date], .fld select, .fld textarea {
             width:100%; border:1px solid var(--line); border-radius:4px; padding:3px 6px; font-size:13px; background:#fff; }
         .fld textarea { resize:vertical; }
+        #secHead > .hl-hide { display:none !important; }
+        #viewPanel .vw-sec { margin-bottom:10px; }
+        #viewPanel .vw-body { padding:10px 18px 14px; color:#3b2a18; }
+        #viewPanel .hl-grid, #headLockedBox .hl-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:6px 24px; }
+        #viewPanel .hl-kv { font-size:14px; line-height:1.7; color:#3b2a18; }
+        #viewPanel .hl-kv b { color:#7a6650; font-weight:600; margin-right:8px; white-space:nowrap; }
+        #viewPanel .hl-lbl { font-size:12.5px; color:#7a6650; font-weight:600; margin:10px 0 3px; }
+        #viewPanel .hl-text { background:#fff; border:1px solid #E3D3B8; border-radius:6px; padding:8px 12px; white-space:pre-line; word-break:break-word; font-size:14px; color:#3b2a18; }
+        #headLockedBox { padding:10px 18px 14px; color:#3b2a18; opacity:1; }
+        #headLockedBox .hl-note { font-size:12px; color:#8a5a2b; background:#FFF3E3; border-radius:6px; padding:4px 10px; margin-bottom:10px; }
+        #headLockedBox .hl-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:6px 24px; }
+        #headLockedBox .hl-kv { font-size:14px; line-height:1.7; color:#3b2a18; }
+        #headLockedBox .hl-kv b { color:#7a6650; font-weight:600; margin-right:8px; white-space:nowrap; }
+        #headLockedBox .hl-lbl { font-size:12.5px; color:#7a6650; font-weight:600; margin:10px 0 3px; }
+        #headLockedBox .hl-text { background:#fff; border:1px solid #E3D3B8; border-radius:6px; padding:8px 12px; white-space:pre-line; word-break:break-word; font-size:14px; color:#3b2a18; }
         .fld input[readonly], .fld textarea[readonly] { background:#F5F0E8; color:#5b4a36; }
         /* 鎖定欄位一律靠這條規則變灰，不要靠整區 opacity——那樣連「這個人這格其實能填」的欄位也會一起變淡看不出來 */
         .fld input:disabled, .fld select:disabled, .fld textarea:disabled { background:#EFE9DC; color:#a89a86; cursor:not-allowed; }
@@ -489,6 +504,10 @@ $roleLabel = $perms['isAdmin'] ? '系統管理者' : ($perms['canAdmin'] ? '異�
                         <div class="fld" style="margin-top:8px;"><label>處置說明</label><textarea id="f_disp_note" rows="2"></textarea></div>
                     </div>
                     <div class="ro-note" id="dispWho"></div>
+                    <div id="dispWithdrawBox" style="display:none;margin-top:8px;">
+                        <button class="btn btn-warm-o btn-sm" id="btnDispWithdraw"><i class="fa fa-undo"></i> 撤回決策</button>
+                        <span class="muted-help">決策做錯或情況改變時使用：單子回到「待決策」，還沒人處理的後續通知會自動收回；已經回覆的人會收到「退回重新決策」通知。</span>
+                    </div>
                 </div>
             </div>
 
@@ -791,8 +810,17 @@ function post(action, data, cb, quiet){
     data.action = action; data.csrf = CSRF;
     $.post(API, data, function(res){
         if (!res || !res.success) { alert((res && res.message) || '操作失敗'); return; }
-        if (res.order) { D.order = res.order; if (!quiet) render(); }
+        if (res.order) { D.order = res.order; if (!quiet) { render(); renderViewOnly(); } }
         if (cb) cb(res);
+        // 決策／撤回之後，「能不能撤回／能不能再改」這些權限旗標要跟著更新（post 只回單據，旗標在 get 才有）
+        if (action === 'save_disposition' || action === 'decision_withdraw' || action === 'save_gm') {
+            $.get(API, { action:'get', id:OID }, function(r){
+                if (!r || !r.success) return;
+                var chg = (D.can_withdraw !== r.can_withdraw) || (D.can_ask !== r.can_ask) || (D.can_change_decision !== r.can_change_decision) || (JSON.stringify(D.perms) !== JSON.stringify(r.perms));
+                D.can_withdraw = r.can_withdraw; D.can_ask = r.can_ask; D.can_change_decision = r.can_change_decision; D.perms = r.perms; D.head_locked = r.head_locked;
+                if (chg && !quiet) { render(); renderViewOnly(); }
+            }, 'json');
+        }
     }, 'json').fail(function(){ alert('連線失敗，請稍後再試'); });
 }
 
@@ -805,6 +833,7 @@ function load(){
         buildStaticOpts();
         render();
         qattLoad();
+        renderViewOnly();
     }, 'json').fail(function(){ $('#loadBox').text('連線失敗'); });
 }
 
@@ -1271,7 +1300,7 @@ function renderQuickBox(){
     var state;
     if (done) {
         state = (o.disp_names || []).length
-            ? ('裁決：' + o.disp_names.join('、') + (o.decided_name ? '（' + o.decided_name + (Number(o.disp_by_deputy) ? ' 代' : '') + '）' : ''))
+            ? ('裁決：' + o.disp_names.join('、') + (o.decided_name ? '（' + o.decided_name + (Number(o.disp_by_deputy) ? ' 代' : '') + '）' + (o.disp_decided_at ? ' ' + dispDate(o.disp_decided_at) + ' ' + String(o.disp_decided_at).substring(11, 16) : '') : ''))
             : (Number(o.escalate_gm) ? '已轉呈技術課主管裁示' : '已裁決');
     } else {
         state = (q.wait === 'l1' ? '目前由第一層裁決' : '目前由第二層決策');
@@ -1300,7 +1329,7 @@ function renderQuickBox(){
     $('#quickQc').toggle(!!q.qc_url); if (q.qc_url) $('#quickQcLink').attr('href', q.qc_url);
     // 第二層（有決策權者）可以勾選是否送相關單位填寫意見；已經有徵詢紀錄就固定勾起（區塊一定看得到）
     var hasRounds = (o.rounds || []).length > 0;
-    var canAsk = !o.is_closed && (D.perms.canDecide || D.perms.canAdmin);
+    var canAsk = !o.is_closed && Number(D.can_ask) === 1;
     var askKey = 'qkAsk_' + OID, saved = false;
     try { saved = sessionStorage.getItem(askKey) === '1'; } catch (e) {}
     $('#quickAsk').toggle(canAsk || hasRounds);
@@ -1327,12 +1356,99 @@ function applyConcise(){
     if (!(o.rounds || []).length && !$('#qkAskChk').is(':checked')) $('#secRound').addClass('qk-hide');   // 勾了「送相關單位填寫意見」才出現
     if (Number(o.gm_deduct) !== 1 && !(o.final && o.final.is_scrap)) $('#secDeduct').addClass('qk-hide');
 }
+/* 決策送出後基本資料鎖定（沒有權限改決策的人）：不要灰掉的輸入框，改成像「檢視」頁那樣只列重點文字。
+   原本的欄位只是藏起來（值仍在），有權限的人或決策被取消後會自動還原成可編輯。 */
+/* 基本資料重點（鎖定畫面與「檢視」模式共用）：只列有值的欄位；製令與料號可點開（BOM總覽只有這一筆／料號圖面） */
+function hlKv(k, v){ v = (v === null || v === undefined || String(v).trim() === '') ? '' : String(v); return v === '' ? '' : '<div class="hl-kv"><b>' + esc(k) + '</b>' + esc(v) + '</div>'; }
+function hlKvHtml(k, html){ return html ? '<div class="hl-kv"><b>' + esc(k) + '</b>' + html + '</div>' : ''; }
+function headSummaryHtml(){
+    var o = D.order || {};
+    var cat = (catRowOf(o.cat_id) || {}).name || '';
+    var dt = function(v){ return v ? dispDate(v) : ''; };
+    var resp = [o.resp_process_name, o.resp_vendor_name].filter(function(x){ return x; }).join('／') || o.responsible_unit || '';
+    var qty = [o.batch_qty != null ? '批量 ' + o.batch_qty : '', o.insp_qty != null ? '檢驗 ' + o.insp_qty : '', o.ng_qty != null ? '不良 ' + o.ng_qty : ''].filter(function(x){ return x; }).join('　');
+    var bomHtml = '';
+    if (o.bom_no) {
+        bomHtml = /^[A-Za-z0-9\-]{3,40}$/.test(o.bom_no)
+            ? '<a href="../pm/OreadyReply_ForPm_BaseOfTime.php?bom_only=' + encodeURIComponent(o.bom_no) + '" target="_blank" rel="noopener" title="開新視窗：只有這一筆 BOM 的 BOM 總覽">' + esc(o.bom_no) + '</a>'
+            : esc(o.bom_no);
+    }
+    var partHtml = '';
+    if (o.part_no) {
+        partHtml = '<a href="' + partViewerUrl(o.part_d_id, o.part_no, o.bom_no) + '" target="_blank" rel="noopener" title="開新視窗：料號圖面">' + esc(o.part_no) + '</a>';
+    }
+    return '<div class="hl-grid">'
+        + hlKv('類別', cat) + hlKv('客戶', o.client_name) + hlKvHtml('料號', partHtml)
+        + hlKvHtml('來源製令', bomHtml) + hlKv('客退單號', o.ir_no)
+        + hlKv('填寫日期', dt(o.fill_date)) + hlKv('異常發生日期', dt(o.occurrence_date))
+        + hlKv('數量', qty) + hlKv('責任單位', resp) + hlKv('開單人', o.created_name)
+        + '</div>'
+        + (o.abnormal_phenomenon ? '<div class="hl-lbl">異常現象</div><div class="hl-text">' + esc(o.abnormal_phenomenon) + '</div>' : '')
+        + (o.defect_detail ? '<div class="hl-lbl">原因分析</div><div class="hl-text">' + esc(o.defect_detail) + '</div>' : '')
+        + (o.qa_ps ? '<div class="hl-lbl">品管備註</div><div class="hl-text">' + esc(o.qa_ps) + '</div>' : '');
+}
+/* 「檢視」模式（?view=1）：沿用異常單自己的版面與分區，但只列重點文字、不能修改 */
+var VIEW_ONLY = /[?&]view=1(&|$)/.test(location.search);
+function renderViewOnly(){
+    if (!D) return;
+    var o = D.order || {};
+    /* 已結案的單也用同一套簡易畫面（不要一堆反灰的輸入框）；扣款確認與報廢補做因為結案後還要填，
+       維持原本的區塊（結案後才填扣款是正常流程）。 */
+    var closedMode = !VIEW_ONLY && Number(o.is_closed) === 1;
+    if (!VIEW_ONLY && !closedMode) { $('#viewPanel').remove(); return; }
+    var fmt = function(v){ return v ? dispDate(v) + ' ' + String(v).substring(11, 16) : ''; };
+    var sec = function(icon, title, body){ return body ? '<div class="sec vw-sec"><h4><i class="fa ' + icon + '"></i> ' + title + '</h4><div class="vw-body">' + body + '</div></div>' : ''; };
+    var h = '';
+    h += sec('fa-file-text-o', '基本資料', headSummaryHtml());
+    var causes = (o.cause_ids || []).map(function(id){ return '<div class="hl-text" style="margin-bottom:4px;">' + esc(causePath(id)) + '</div>'; }).join('');
+    h += sec('fa-sitemap', '異常原因分類', causes + (o.cause_note ? '<div class="hl-lbl">簡易說明</div><div class="hl-text">' + esc(o.cause_note) + '</div>' : ''));
+    var rows = (o.rounds || []).map(function(r){
+        var done = r.status === 'Returned';
+        return '<div class="hl-kv"><b>' + esc(askDeptName(Number(r.dept_id))) + '</b>' + (done ? '已回覆　' + esc(r.replied_name || '') + '　' + esc(dispDate(r.return_date)) + (r.reply_content ? '：' + esc(r.reply_content) : '') : '等待回覆') + '</div>';
+    }).join('');
+    h += sec('fa-comments-o', '相關單位意見', rows);
+    var dec = '';
+    var disp = (o.disp_names || []).join('、') || (Number(o.escalate_gm) ? '轉呈' + GM_LABEL + '裁示' : '');
+    dec += '<div class="hl-grid">' + hlKv('處置方式', disp || '待決策')
+        + hlKv('決策者', o.decided_name ? o.decided_name + (Number(o.disp_by_deputy) ? '（代）' : '') + '　' + fmt(o.disp_decided_at) : '')
+        + hlKv(GM_LABEL + '裁示', (o.gm_names || []).join('、')) + hlKv('裁示人', o.gm_decided_name ? o.gm_decided_name + '　' + fmt(o.gm_decided_at) : '')
+        + hlKv('報廢單號', o.scrap_no) + '</div>';
+    if (o.disposition_note) dec += '<div class="hl-lbl">處置說明</div><div class="hl-text">' + esc(o.disposition_note) + '</div>';
+    if (o.gm_note) dec += '<div class="hl-lbl">裁示說明</div><div class="hl-text">' + esc(o.gm_note) + '</div>';
+    h += sec('fa-gavel', '決策', dec);
+    if (!closedMode && String(o.deduct_notify_no || '').trim() !== '') {
+        var t = o.deduct_totals || {};
+        h += sec('fa-calculator', '扣款確認', '<div class="hl-grid">' + hlKv('扣款合計(未稅)', t.total != null ? Number(t.total).toLocaleString() : '')
+            + hlKv('通知扣款單號', o.deduct_notify_no) + hlKv('數量', o.deduct_qty) + '</div>');
+    }
+    $('#formBox > .sec').not(closedMode ? '#secDeduct, #secRemake' : '').hide();
+    $('#formBox > #bfBox').hide();
+    $('#viewPanel').remove();
+    $('#attPanel').after('<div id="viewPanel">' + h + '</div>');
+    if (VIEW_ONLY) {
+        $('#btnClose2, #btnReopen, #btnAttPick').hide();
+        $('#attHint').text('');
+        $('#attThumbs').find('button, .att-del').hide();
+    }
+}
+function renderHeadLocked(){
+    var $sec = $('#secHead');
+    $sec.find('#headLockedBox').remove();
+    $sec.children().not('h4').removeClass('hl-hide');
+    $sec.find('h4 .saved, h4 #btnSaveHead').show();
+    if (!Number(D.head_locked)) return;
+    var h = '<div id="headLockedBox"><div class="hl-note"><i class="fa fa-lock"></i> 已送出決策，基本資料已鎖定（僅供檢視）</div>' + headSummaryHtml() + '</div>';
+    $sec.children().not('h4').addClass('hl-hide');
+    $sec.find('h4 .saved, h4 #btnSaveHead').hide();
+    $sec.find('h4').after(h);
+}
 /* 雙層快速決策的單：不可更改的欄位直接顯示文字，不要灰掉的輸入框（畫面精簡）。
    只加一個純顯示元素＋把原控制項藏起來（值仍在，存檔照舊讀得到）；每次 render 後重做。 */
 function textifyLocked(){
     $('.qk-ro').remove();
     $('[data-qk-hid]').show().removeAttr('data-qk-hid');
-    if (!(D.order && Number(D.order.quick_mode))) return;
+    // 快速決策的單一律文字化；其他單只對「沒有填寫權限的人」文字化（不要讓他們看一堆反灰的輸入框）
+    if (!(D.order && Number(D.order.quick_mode)) && (Number(D.can_edit) === 1 || (D.perms && D.perms.canAdmin))) return;
     $('#formBox .fld').each(function(){
         $(this).find('input, select, textarea').each(function(){
             var $c = $(this), t = ($c.attr('type') || '').toLowerCase();
@@ -1412,7 +1528,7 @@ $(document).on('click', '#quickBtns [data-qact]', function(){
 });
 
 function render(){
-    var o = D.order, p = D.perms, canEdit = D.can_edit && !o.is_closed;
+    var o = D.order, p = D.perms, canEdit = D.can_edit && !o.is_closed && !Number(D.head_locked);
     // 自動開立（報工NG累積）的單，責任單位只有異常單管理員可以改——RESP_LOCKED 要在 renderRespChips()
     // 之前就設好，drawResp() 才會照這個值決定要不要出現「×」移除鈕。
     var isAuto = !!Number(o.auto_opened);
@@ -1602,6 +1718,7 @@ function render(){
     /* 類別決定的綁定規則一定要在上面那些鎖定邏輯**之後**才套用——
        客戶那一格在「要綁客戶」的類別下必須可以輸入，寫在前面會被 readonly 蓋回去。 */
     applyCatBinds();
+    renderHeadLocked();
 
     // ② 原因分類
     CAUSE_SEL = (o.cause_ids || []).slice();
@@ -1645,14 +1762,17 @@ function render(){
     (o.disp_ids || []).forEach(function(id){ $('.dchk[value="' + id + '"]').prop('checked', true); });
     syncOptStyle();
     $('#f_disp_note').val(o.disposition_note || '');
-    var canDisp = p.canDecide && !o.is_closed;
+    var canDisp = p.canDecide && !o.is_closed && Number(D.can_change_decision) !== 0;
     $('#f_escalate_gm,#dispOpts input,.dec-qty,.dec-ded,#f_disp_note').prop('disabled', !canDisp);
     var escalating = Number(o.escalate_gm) === 1;
     $('#dispOptsWrap').toggle(!escalating);
     renderQuickBox();
     setTimeout(function(){ applyConcise(); textifyLocked(); }, 0);
-    $('#dispNoPerm').toggle(!p.canDecide && !(D.quick && D.quick.on)).text('您不在可決策的名單內（由管理員在清單頁「設定 → 決策者」指定部門與職稱）。');
+    $('#dispNoPerm').toggle((!p.canDecide && !(D.quick && D.quick.on)) || (p.canDecide && !o.is_closed && Number(D.can_change_decision) === 0)).text(Number(D.can_change_decision) === 0 ? '這張單已經有人做過決策，只有當初決策的人、指定決策者或他們的單位主管可以修改。' : '您不在可決策的名單內（由管理員在清單頁「設定 → 決策者」指定部門與職稱）。');
     $('#dispWho').text(o.decided_name ? ('決策：' + o.decided_name + '　' + dispDate(o.disp_decided_at)) : '');
+    $('#dispWithdrawBox').toggle(Number(D.can_withdraw) === 1);
+    // 不能決策的人：沒勾的選項不必看到，只留已選的結果（直接看文字，不要一排反灰的選項）
+    $('#dispOpts label').each(function(){ var on = $(this).find('input').prop('checked'); $(this).toggle(canDisp || on); });
     refreshDecQty('disp');
 
     // ⑤ 最終裁示：主管勾了「整批轉呈○○裁示」，或已經有裁示紀錄的舊單，才出現——
@@ -1704,6 +1824,9 @@ function render(){
     $('#f_dnotify').val(o.deduct_notify_no || '');
     renderDeduct();
     renderRemake();
+    // 扣款確認：只有「決策＝報廢」或裁示勾了扣款才出現，而且只給能填／能核准扣款的人看（其他人不需要看到）
+    var needDeduct = Number(o.gm_deduct) === 1 || !!(o.final && o.final.is_scrap);
+    $('#secDeduct').toggle(needDeduct && !!(p.canDeductFill || p.canDeductApprove || p.canAdmin));
 }
 
 /* ───────── 報廢後業務回填：補做／不補（2026-11-05）───────── */
@@ -1715,16 +1838,25 @@ function renderRemake(){
     $('#rmSub').text(r.status === 'pending' ? '尚待業務回覆' : r.label);
     if (r.status === 'pending') $('#rmSub').css({background:'#DD5138', color:'#fff', padding:'2px 8px', borderRadius:'10px', fontWeight:'600', marginLeft:'8px'});
     else $('#rmSub').removeAttr('style');
-    if (r.status === 'pending') {
-        h += '<div class="note-box">本單已判定報廢 <b>' + r.scrap_qty + ' PCS</b>。請被通知的業務人員回填<b>需要補做幾 PCS，或不補</b>。'
-           + '被通知：' + esc((r.notify_names || []).join('、') || '—') + '（其中一人回覆即可，其他人的通知會自動取消）。</div>';
-        if (!r.can_respond) { h += '<div class="muted-help">您不在被通知的業務人員名單內，這一段由業務人員回填。</div>'; $('#rmBody').html(h); return; }
+    var edit = RM_EDIT && r.can_edit;
+    if (r.status === 'pending' || edit) {
+        if (edit) {
+            h += '<div class="note-box">修改業務回覆（報廢 <b>' + r.scrap_qty + ' PCS</b>）。'
+               + (r.status === 'remake' ? '已建立的補做訂單尚未轉生管時，數量與備註會一併更新；改成「不補」請先到訂單追蹤刪除該補做訂單。' : '改成「補做」會自動建立補做訂單。')
+               + '修改後會再通知原訂單的設計出圖。</div>';
+        } else {
+            h += '<div class="note-box">本單已判定報廢 <b>' + r.scrap_qty + ' PCS</b>。請被通知的業務人員回填<b>需要補做幾 PCS，或不補</b>。'
+               + '被通知：' + esc((r.notify_names || []).join('、') || '—') + '（其中一人回覆即可，其他人的通知會自動取消）。</div>';
+            if (!r.can_respond) { h += '<div class="muted-help">您不在被通知的業務人員名單內，這一段由業務人員回填。</div>'; $('#rmBody').html(h); return; }
+        }
         h += '<div class="fgrid">'
            + '<div class="fld"><label>回填</label><div><label style="margin-right:14px;"><input type="radio" name="rmMode" value="remake"> 補做</label>'
            + '<label><input type="radio" name="rmMode" value="skip"> 不補</label></div></div>'
-           + '<div class="fld rm-q"><label>補做數量 (PCS)</label><input type="number" min="1" step="1" id="rmQty" value="' + r.scrap_qty + '"></div>'
-           + '<div class="fld" style="grid-column:1/-1;"><label>備註（選填）</label><textarea id="rmNote" rows="2" maxlength="1000" placeholder="例如：客戶同意不補／數量改由下一批一併補足"></textarea></div>';
-        if (r.src_order_id) {
+           + '<div class="fld rm-q"><label>補做數量 (PCS)</label><input type="number" min="1" step="1" id="rmQty" value="' + (edit && r.remake_qty ? r.remake_qty : r.scrap_qty) + '"></div>'
+           + '<div class="fld" style="grid-column:1/-1;"><label>備註（選填）</label><textarea id="rmNote" rows="2" maxlength="1000" placeholder="例如：客戶同意不補／數量改由下一批一併補足">' + esc(edit ? (r.note || '') : '') + '</textarea></div>';
+        if (edit && r.status === 'remake') {
+            // 補做訂單已建立：只改數量與備註，不需要料號／製程／交貨日
+        } else if (r.src_order_id) {
             h += '<div class="fld rm-q" style="grid-column:1/-1;"><div class="muted-help">會沿用原訂單 <b>' + esc(r.src_oo) + '</b> 的訂單編號與所有資料（製程、客戶單號…），<b>單價自動 0</b>。交貨日期預設同原訂單，需要改再填：</div>'
                + '<input type="date" id="rmDelivery" style="max-width:170px;"></div>';
         } else {
@@ -1738,9 +1870,11 @@ function renderRemake(){
                + '<div class="fld"><label>交貨日期 <span style="color:var(--coral);">*</span></label><input type="date" id="rmDelivery"></div></div></div>';
         }
         h += '</div><div id="rmErr" style="color:var(--coral);font-size:12px;min-height:16px;"></div>'
-           + '<button class="btn btn-warm btn-sm" id="btnRemakeGo"><i class="fa fa-check"></i> 送出回覆</button>';
+           + '<button class="btn btn-warm btn-sm" id="btnRemakeGo"><i class="fa fa-check"></i> ' + (edit ? '儲存修改' : '送出回覆') + '</button>'
+           + (edit ? ' <button class="btn btn-sm" id="btnRemakeCancel">取消</button>' : '');
         $('#rmBody').html(h);
-        $('#rmBody .rm-q').hide();   // 尚未選擇「補做／不補」前不預選、不顯示補做欄位
+        if (edit) $('input[name=rmMode][value=' + r.status + ']').prop('checked', true);
+        $('#rmBody .rm-q').toggle(edit && r.status === 'remake');   // 新回覆：尚未選擇「補做／不補」前不預選、不顯示補做欄位
         return;
     }
     // 已回覆
@@ -1749,8 +1883,12 @@ function renderRemake(){
     if (r.note) h += '<div style="margin-top:4px;">備註：' + esc(r.note) + '</div>';
     if (r.status === 'remake') h += '<div class="muted-help" style="margin-top:4px;">已在訂單追蹤建立補做訂單（訂單編號 <b>' + esc(r.new_oo || 'NA') + '</b>，單價 0）。</div>';
     if (r.cancel_reason) h += '<div style="margin-top:4px;color:var(--coral);">補做訂單已被刪除（' + esc(r.cancel_who || '') + '　' + esc(r.cancel_at || '') + '）：' + esc(r.cancel_reason) + ' → 改為「報廢不補」</div>';
+    if (r.can_edit) h += '<div style="margin-top:8px;"><button class="btn btn-sm" id="btnRemakeEdit"><i class="fa fa-pencil"></i> 修改回覆</button></div>';
     $('#rmBody').html(h);
 }
+var RM_EDIT = false;
+$(document).on('click', '#btnRemakeEdit', function(){ RM_EDIT = true; renderRemake(); });
+$(document).on('click', '#btnRemakeCancel', function(){ RM_EDIT = false; renderRemake(); });
 $(document).on('change', 'input[name=rmMode]', function(){ $('#rmBody .rm-q').toggle($('input[name=rmMode]:checked').val() === 'remake'); });
 (function(){
     var tmr = null;
@@ -1772,14 +1910,15 @@ $(document).on('change', 'input[name=rmMode]', function(){ $('#rmBody .rm-q').to
 })();
 $(document).on('click', '#btnRemakeGo', function(){
     var mode = $('input[name=rmMode]:checked').val(), r = D.remake || {};
-    var data = { action:'remake_respond', csrf:CSRF, id:OID, mode:mode, note:$('#rmNote').val() };
+    var isEdit = RM_EDIT && r.can_edit;
+    var data = { action:isEdit ? 'remake_update' : 'remake_respond', csrf:CSRF, id:OID, mode:mode, note:$('#rmNote').val() };
     var msg = '';
     if (!mode) msg = '請先選擇「補做」或「不補」';
     if (mode === 'remake') {
         data.qty = $.trim($('#rmQty').val());
         if (!/^[1-9]\d*$/.test(data.qty)) msg = '補做數量請填大於 0 的整數';
         data.delivery = $('#rmDelivery').val() || '';
-        if (!r.src_order_id) {
+        if (!r.src_order_id && !(isEdit && r.status === 'remake')) {
             data.part_d_id = $('#rmPartId').val(); data.process = $.trim($('#rmProc').val());
             if (!msg && !data.part_d_id) msg = '請從清單點選料號（無法判定原訂單，必填）';
             if (!msg && !data.process) msg = '請填寫製程（無法判定原訂單，必填）';
@@ -1788,12 +1927,18 @@ $(document).on('click', '#btnRemakeGo', function(){
     }
     $('#rmErr').text(msg);
     if (msg) return;
-    if (!confirm(mode === 'remake' ? ('確定要補做 ' + data.qty + ' PCS？按下後會自動在訂單追蹤建立一張訂單（單價 0），且無法修改。') : '確定不補？')) return;
+    var over = mode === 'remake' && (+data.qty) > (+r.scrap_qty);
+    var ask = mode === 'remake'
+        ? (over ? ('⚠ 補做數量 ' + data.qty + ' PCS 超過本單報廢數量 ' + r.scrap_qty + ' PCS（多 ' + (data.qty - r.scrap_qty) + ' PCS）。\n\n') : '')
+          + (isEdit ? ('確定將補做數量改為 ' + data.qty + ' PCS？') : ('確定要補做 ' + data.qty + ' PCS？按下後會自動在訂單追蹤建立一張訂單（單價 0）。'))
+        : (isEdit ? '確定改為「不補」？' : '確定不補？');
+    if (!confirm(ask)) return;
     var $b = $(this).prop('disabled', true);
     $.post(API, data, function(res){
         $b.prop('disabled', false);
         if (!res || !res.success) { $('#rmErr').text((res && res.message) || '送出失敗'); return; }
-        toast(mode === 'remake' ? '已回覆並建立補做訂單' : '已回覆：不補');
+        toast(isEdit ? '已修改回覆' : (mode === 'remake' ? '已回覆並建立補做訂單' : '已回覆：不補'));
+        RM_EDIT = false;
         load();
     }, 'json').fail(function(){ $b.prop('disabled', false); $('#rmErr').text('連線失敗，請稍後再試'); });
 });
@@ -2110,7 +2255,7 @@ function saveSignRow($tr){
                                    sign_date:date, sign_by:who || '' },
             function(res){
                 savedAt('#savedSign');
-                if (items.length > 1) render();   // 拆分後這張單已結案，補登區要整個重畫成拆分結果
+                if (items.length > 1) { render(); renderViewOnly(); }   // 拆分後這張單已結案，補登區要整個重畫成拆分結果
             }, items.length > 1 ? false : true);
         return;
     }
@@ -2122,7 +2267,7 @@ function saveSignRow($tr){
                           sign_date:date, sign_by:who || '' },
             function(res){
                 savedAt('#savedSign');
-                if (gitems.length > 1) render();
+                if (gitems.length > 1) { render(); renderViewOnly(); }
             }, gitems.length > 1 ? false : true);
         return;
     }
@@ -2356,6 +2501,8 @@ function applyCatBinds(){
     $('#catBindHint').text(bd.row ? (bd.row.bind_label || '') : '');
     $('#bomReq').toggle(bd.bom);
     $('#irReq').toggle(bd.ir);
+    /* 類別不是「客退」類（不要求綁客退單）時，不列客退單號欄；已經綁了客退單的單（或舊類別）仍保留顯示 */
+    $('#f_ir').closest('.fld').toggle(bd.ir || bd.legacy || !bd.row || !!($('#f_ir_id').val() || $('#f_ir').val().trim()));
     $('#clientReq').toggle(bd.client);
     /* 客戶欄位：類別要求綁客戶、而且沒有製令／客退單可以回推客戶時（＝「客訴」）才給挑，
        其餘一律維持「由來源自動綁定的唯讀欄」。這一格永遠不給自由打字——打出來的名稱
@@ -2487,7 +2634,7 @@ function askSlotNote(deptId){
 function renderRounds(){
     var o = D.order, rows = o.rounds || [];
     var bf = Number(o.is_backfill) === 1 && !!D.perms.canBackfill;
-    var canAsk = !o.is_closed && (D.can_edit || D.perms.canDecide);
+    var canAsk = !o.is_closed && Number(D.can_ask) === 1;   // 只有這張單指定的決策者（或本人請假時的代理人）可以勾選／送出徵詢
 
     /* 要列出來的部門＝管理員設定過的 ∪ 這張單已經問過的（設定後來被拿掉也不能讓舊資料消失） */
     var cfg = D.ask_cfg || {};
@@ -2650,6 +2797,18 @@ function saveGm(){
             }
         });
 }
+$(document).on('click', '#btnDispWithdraw', function(){
+    var o = D.order || {};
+    var scrap = o.final && o.final.is_scrap;
+    var NL = String.fromCharCode(10);
+    if (!confirm('確定撤回這次決策？' + NL + '單子會回到「待決策」重新判定。' + (scrap ? NL + '・已通知業務填寫「補做／不補」的通知，尚未填寫的會直接收回；已填寫的會通知對方此件退回重新決策。' + NL + '・暫時保留的報廢單號與尚未確認的扣款資料會一併撤回。' : '') + NL + '再次通知決策者重新決策。')) return;
+    var $b = $(this).prop('disabled', true);
+    post('decision_withdraw', { id:OID }, function(res){
+        $b.prop('disabled', false);
+        toast('已撤回決策' + (res.recalled ? '，收回 ' + res.recalled + ' 則通知' : '') + (res.informed ? '，已通知 ' + res.informed + ' 人退回重新決策' : ''));
+    });
+    setTimeout(function(){ $b.prop('disabled', false); }, 4000);
+});
 $('#btnDispSplitSave').on('click', saveDisp);
 $('#btnGmSplitSave').on('click', saveGm);
 $(document).on('change', '#f_escalate_gm', function(){
@@ -2674,12 +2833,21 @@ $(document).on('input', '.dec-qty,.dec-ded', function(){ recalcDecSum($(this).da
 /* ⑥ 扣款 */
 function renderDeduct(){
     var o = D.order, p = D.perms;
-    var canFill = p.canDeductFill && !o.is_closed;
     var need = Number(o.gm_deduct) === 1 || (o.final && o.final.is_scrap);
+    // 報廢單常是先結案、再填扣款：已結案但需要扣款且會計還沒核准，扣款區塊仍可操作
+    var dOpen = !o.is_closed || (!!need && !o.deduct_appr_at);
+    var canFill = p.canDeductFill && dOpen;
     $('#deductHint').html(need
         ? '這張單<b>需要填扣款確認</b>（' + (o.final && o.final.is_scrap ? '最終決策含報廢' : '') + (Number(o.gm_deduct) === 1 ? (o.final && o.final.is_scrap ? '，且' : '') + GM_LABEL + '裁示勾了扣款' : '') + '）。'
           + (o.bom_no ? '' : '<br><span style="color:var(--coral);">這張單沒有綁製令，製程金額無法自動帶入，請在上方基本資料補上製令編號。</span>')
         : ('目前不需要扣款確認（' + GM_LABEL + '裁示沒有勾「扣款」，最終決策也不是報廢）。仍可先填，結案不會被擋。'));
+    // 這張單的識別資訊：製令／料號／不良數（唯讀顯示，方便對照扣款金額）
+    $('#deductHint').append('<div style="margin-top:6px;padding-top:6px;border-top:1px dashed var(--line);">'
+        + '<b>製令(BOM)</b>：' + esc(o.bom_no || '（未綁定）')
+        + '　<b>料號</b>：' + esc(o.part_no || '—')
+        + '　<b>NG數量</b>：' + (o.ng_qty == null || o.ng_qty === '' ? '—' : esc(Number(o.ng_qty).toLocaleString()) + ' pcs')
+        + '<br><b>開立異常單的製程</b>：' + (o.resp_process_name ? ('<span style="color:var(--coral);font-weight:700;">' + esc(o.resp_process_name) + '</span>（下表以「⚠ 異常製程」標出，該站已付款的加工費請確認有計入扣回）') : '（未指定）')
+        + '</div>');
 
     // 兩欄並列：一列放兩筆，先左後右，標上順序（製程列在前、「其他」列在後）
     var order = [];
@@ -2691,6 +2859,11 @@ function renderDeduct(){
             || ((parseInt(ra.bom_sn, 10) || 0) - (parseInt(rb.bom_sn, 10) || 0)) || (a - b);
     });
     DEDUCT_ROWS.forEach(function(r, i){ if ((r.kind || 'process') === 'other') order.push(i); });
+    var originIdx = -1;
+    if (o.resp_process_name) DEDUCT_ROWS.forEach(function(r, i){
+        if ((r.kind || 'process') === 'other' || String(r.process_name || '') !== String(o.resp_process_name)) return;
+        if (originIdx < 0 || (parseInt(r.bom_sn, 10) || 0) < (parseInt(DEDUCT_ROWS[originIdx].bom_sn, 10) || 0)) originIdx = i;
+    });
     var cell = function(i, seq){
         var r = DEDUCT_ROWS[i], isProc = (r.kind || 'process') !== 'other';
         var qtyTxt = (isProc && r.qty != null && r.qty !== '') ? ('　數量 ' + Number(r.qty).toLocaleString()) : '';
@@ -2706,7 +2879,7 @@ function renderDeduct(){
         return '<td class="c"><input type="checkbox" class="d-inc" data-i="' + i + '" ' + (Number(r.included) ? 'checked' : '') + '></td>'
              + '<td class="c" title="' + (isProc ? '製程順序 BOM_SN（相同代表同一關）' : '其他') + '"><b>' + (isProc ? (r.bom_sn == null ? '' : r.bom_sn) : '其他') + '</b></td>'
              + '<td>' + (isProc
-                  ? (esc(r.process_name || '') + (r.vendor_name ? ('<br><span class="muted-help">' + esc(r.vendor_name) + '</span>') : '')
+                  ? (esc(r.process_name || '') + (i === originIdx ? ' <span class="tag-origin" style="background:var(--coral);color:#fff;border-radius:3px;padding:0 5px;font-size:11px;line-height:16px;display:inline-block;">⚠ 異常製程</span>' : '') + (r.vendor_name ? ('<br><span class="muted-help">' + esc(r.vendor_name) + '</span>') : '')
                      )
                   : ('<input type="text" class="d-nm" data-i="' + i + '" value="' + esc(r.process_name || '') + '" placeholder="其他項目名稱">'
                      + '<span class="x" style="color:var(--coral);cursor:pointer;" data-drm="' + i + '">× 移除這列</span>')) + '</td>'
@@ -2737,15 +2910,15 @@ function renderDeduct(){
     });
     $('#dtb input, #f_rate, #f_dqty, #f_dexec, #f_dnotify').prop('disabled', !canFill);
     $('#btnRateDefault').toggle(canFill);
-    var unitEditable = !!(p.canDeductApprove && !o.is_closed);
+    var unitEditable = !!(p.canDeductApprove && dOpen);
     $('#f_dunit').prop('disabled', !unitEditable);
     // 不能改單價的人（例如生管）：改用文字顯示（文字節點一定會即時重繪，也不會被瀏覽器的自動填入蓋掉）
     $('#f_dunit').toggle(unitEditable); $('#f_dunit_view').toggle(!unitEditable);
     $('#secDeduct input').attr('autocomplete', 'off');
     $('#btnAddOther,#btnSaveDeduct,#btnAutoFill').toggle(canFill);
-    $('#btnDnotifyConfirm').toggle(!!(p.canDeductFill && !o.is_closed && !o.deduct_pm_at));
-    $('#btnSignQc').toggle(p.canQcSign && !o.is_closed);
-    $('#btnApprove').toggle(p.canDeductApprove && !o.is_closed);
+    $('#btnDnotifyConfirm').toggle(!!(p.canDeductFill && dOpen && !o.deduct_pm_at));
+    $('#btnSignQc').toggle(p.canQcSign && dOpen);
+    $('#btnApprove').toggle(p.canDeductApprove && (dOpen || (!!need && !!o.is_closed)));
     $('#pmWho').text(o.deduct_pm_name ? (o.deduct_pm_name + '　' + dispDate(o.deduct_pm_at)) : '（未簽）');
     $('#qcWho').text(o.deduct_qc_name ? (o.deduct_qc_name + '　' + dispDate(o.deduct_qc_at)) : '（未簽）');
     $('#apprWho').text(o.deduct_appr_name ? (o.deduct_appr_name + '　' + dispDate(o.deduct_appr_at)) : '（未核准）');
@@ -3055,9 +3228,15 @@ $('#btnCloseGo').on('click', function(){
     });
     setTimeout(function(){ $b.prop('disabled', false); }, 4000);
 });
+/* 料號圖面網址：有製令就帶 bom（才看得到該製令的 BOM 圖，與圖面查閱同一個畫面）；沒有製令才用料號主檔 pk */
+function partViewerUrl(pk, partNo, bomNo){
+    bomNo = String(bomNo || '').split(/[,，、\s]+/)[0] || '';
+    if (partNo && /^[A-Za-z0-9\-]{3,40}$/.test(bomNo)) return '../pm/part_viewer.php?d_id=' + encodeURIComponent(partNo) + '&bom=' + encodeURIComponent(bomNo);
+    return '../pm/part_viewer.php?' + (pk ? 'pk=' + encodeURIComponent(pk) : 'd_id=' + encodeURIComponent(partNo));
+}
 /* 可移動圖面檢視 */
 function openPartViewer(pk, partNo){
-    var url = '../pm/part_viewer.php?' + (pk ? 'pk=' + encodeURIComponent(pk) : 'd_id=' + encodeURIComponent(partNo));
+    var url = partViewerUrl(pk, partNo, (D && D.order && D.order.bom_no) || '');
     $('#pvTitle').text(partNo || ''); $('#pvFrame').attr('src', url); $('#pvWin').show();
 }
 $('#partLink').on('click', function(e){ e.preventDefault(); openPartViewer($(this).data('pk'), $(this).data('no')); });

@@ -40,6 +40,87 @@ function gear_tool_can_use($pdo, int $userId): bool {
 function gear_tool_handle_action($pdo): void {
     if (!isset($_POST['action'])) return;
 
+    // ── 料號齒輪規格帶入（2026-11-11）：唯讀，資料取自主檔管理的 d_setting_gear ──────────
+    if ($_POST['action'] === 'gear_part_search' || $_POST['action'] === 'gear_part_specs') {
+        header('Content-Type: application/json');
+        try {
+            require_once __DIR__ . '/gear_spec_lib.php';
+            if ($_POST['action'] === 'gear_part_search') {
+                $q = trim((string)($_POST['q'] ?? ''));
+                if ($q === '') { echo json_encode(['success' => true, 'rows' => []]); exit; }
+                $like = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $q) . '%';
+                $st = $pdo->prepare("SELECT d.d_id, d.D_Setting_Id, d.Spec_No, d.Customer_Id,
+                        (SELECT COUNT(*) FROM d_setting_gear g WHERE g.d_setting_id=d.d_id) AS gear_cnt
+                    FROM d_setting d
+                    WHERE d.Type='G' AND (d.D_Setting_Id LIKE ? OR d.Spec_No LIKE ?)
+                      AND EXISTS (SELECT 1 FROM d_setting_gear g WHERE g.d_setting_id=d.d_id)
+                    ORDER BY d.d_id DESC LIMIT 15");
+                $st->execute([$like, $like]);
+                echo json_encode(['success' => true, 'rows' => $st->fetchAll(PDO::FETCH_ASSOC)]);
+                exit;
+            }
+            $dId = intval($_POST['d_id'] ?? 0);
+            $pi = $pdo->prepare("SELECT d_id, D_Setting_Id, Spec_No, Customer_Id FROM d_setting WHERE d_id=?");
+            $pi->execute([$dId]);
+            $part = $pi->fetch(PDO::FETCH_ASSOC);
+            if (!$part) { echo json_encode(['success' => false, 'message' => '找不到料號主檔']); exit; }
+            $gs = $pdo->prepare("SELECT g.*, dt.type_name, dt.spec_category FROM d_setting_gear g
+                    LEFT JOIN dict_gear_type dt ON dt.gear_type_id=g.Gear_Type
+                    WHERE g.d_setting_id=? ORDER BY g.gear_id");
+            $gs->execute([$dId]);
+            $num = function ($v) {
+                if ($v === null || $v === '' || !is_numeric($v) || floatval($v) == 0) return '';
+                return rtrim(rtrim(number_format(floatval($v), 8, '.', ''), '0'), '.');
+            };
+            $rows = [];
+            foreach ($gs->fetchAll(PDO::FETCH_ASSOC) as $g) {
+                $modTxt = eg_gear_module_text($g);
+                $unit = strtoupper(trim((string)($g['module_input_type'] ?? '')));
+                if (!in_array($unit, ['M', 'CP', 'DP'], true)) $unit = 'M';
+                $modVal = $num(preg_replace('/[^0-9.]/', '', $modTxt));
+                $pa = trim((string)($g['Pressure_Angle'] ?? ''));
+                $pa = $pa === '' ? '' : $num(preg_replace('/[^0-9.]/', '', $pa));
+                $teeth = intval($g['Teeth'] ?? 0);
+                $hx = $num($g['Helix_Angle'] ?? '');
+                $x = ($g['Profile_Shift_X'] !== null && floatval($g['Profile_Shift_X']) != 0) ? $num($g['Profile_Shift_X']) : '';
+                $ok = ($modVal !== '' && $teeth > 0);
+                // 齒型種類：花鍵（內／外）要帶進花鍵分頁，不是基本齒輪計算
+                $tn = (string)($g['type_name'] ?? '');
+                $kind = 'basic'; $std = ''; $dnom = ''; $fit = ''; $q = '';
+                if ((string)($g['spec_category'] ?? '') === 'spline') {
+                    $kind = (mb_strpos($tn, '內') !== false) ? 'int' : ((mb_strpos($tn, '外') !== false) ? 'ext' : 'any');
+                    $rawStd = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', (string)($g['spec_spline_std'] ?? '')));
+                    if (strpos($rawStd, 'ANSI') === 0) $std = 'ANSIB922';
+                    elseif (strpos($rawStd, 'ISO4156') === 0) $std = 'ISO4156';
+                    elseif (strpos($rawStd, 'DIN5480') === 0) $std = 'DIN5480';
+                    $dnom = $num($g['spec_spline_nominal_dia'] ?? '');
+                    $fit = trim((string)($g['spline_fit'] ?? ''));
+                    $q = trim((string)($g['spline_quality'] ?? '')); if ($q === '') $q = '7';   // 主檔沒填精度等級時帶工具預設 7（與主檔欄位提示一致）
+                    if ((string)($g['spec_spline_type'] ?? '') === '矩形') $ok = false;   // 矩形花鍵本工具不計算
+                    // ANSI 用 Pd（牙/英吋）：主檔若是 DP 直接取值，否則由模數換算
+                    $pd = ($unit === 'DP') ? $modVal : ($modVal !== '' ? $num(25.4 / floatval($modVal)) : '');
+                }
+                $sum = $modTxt . ($teeth > 0 ? ' ×' . $teeth . 'T' : '')
+                     . ($pa !== '' ? ' PA' . $pa . '°' : '')
+                     . ($hx !== '' ? ' ' . trim((string)($g['Helix_Direction'] ?? '')) . 'β' . $hx . '°' : '')
+                     . ($x !== '' ? ' X' . $x : '');
+                $rows[] = [
+                    'gear_id' => (int)$g['gear_id'],
+                    'label'   => strtoupper(trim((string)($g['gear_label'] ?? ''))),
+                    'type'    => (string)($g['type_name'] ?? ''),
+                    'kind' => $kind, 'std' => $std, 'dnom' => $dnom, 'fit' => $fit, 'q' => $q, 'pd' => $pd ?? '',
+                    'unit'    => $unit, 'mod' => $modVal, 'teeth' => $teeth, 'pa' => $pa, 'helix' => $hx, 'x' => $x,
+                    'summary' => trim($sum), 'fillable' => $ok,
+                ];
+            }
+            if (count($rows) > 1) foreach ($rows as $i => &$r0) { if ($r0['label'] === '') $r0['label'] = chr(65 + $i % 26); } unset($r0);   // 沒設名稱的多齒型依序 A、B、C 顯示
+            echo json_encode(['success' => true, 'part' => $part, 'gears' => $rows]);
+        } catch (Throwable $e) {
+            echo json_encode(['success' => false, 'message' => '讀取失敗']);
+        }
+        exit;
+    }
+
     // ── 齒輪計算工具：初始化（建表 + 載入資料 + 設定）─────────────────────
     if ($_POST['action'] === 'gear_init') {
         header('Content-Type: application/json');

@@ -306,7 +306,27 @@ function apa_list(PDO $db, array $f): array
                           (SELECT v.voucher_id FROM acc_voucher_item vi JOIN acc_voucher v ON v.voucher_id=vi.voucher_id AND v.status<>'void' WHERE vi.src_type='APA' AND vi.src_id=a.allow_id LIMIT 1) voucher_id
                         FROM acc_ap_allowance a WHERE $where ORDER BY a.allow_date DESC, a.allow_id DESC LIMIT $per OFFSET " . (($page - 1) * $per));
     $st->execute($p);
-    return ['rows' => $st->fetchAll(PDO::FETCH_ASSOC), 'total' => (int)$total, 'sum_total' => (float)$sum, 'page' => $page, 'per_page' => $per];
+    $rows = $st->fetchAll(PDO::FETCH_ASSOC);
+    // 折讓開立時還沒有廠商發票：之後對帳單登錄了發票，就依來源單據所在對帳單自動帶出（單一發票→寫回；多張→先顯示第一張供參考）
+    foreach ($rows as &$r) {
+        if ($r['status'] !== 'active' || trim((string)$r['vendor_inv_no']) !== '') continue;
+        $iq = $db->prepare("SELECT src_type, src_id, src_date FROM acc_ap_allowance_item WHERE allow_id=?");
+        $iq->execute([$r['allow_id']]);
+        $its = [];
+        foreach ($iq->fetchAll(PDO::FETCH_ASSOC) as $x) $its[] = ['type' => $x['src_type'], 'id' => (int)$x['src_id'], 'date' => $x['src_date']];
+        if (!$its) continue;
+        $bound = array_values(array_filter(apa_invoice_options($db, (string)$r['maker_id_no'], $its)['list'], fn($o) => !empty($o['bound'])));
+        if (!$bound) continue;
+        $r['vendor_inv_no'] = $bound[0]['inv_no'];
+        if (count($bound) === 1) {
+            $db->prepare("UPDATE acc_ap_allowance SET vendor_inv_no=?, vendor_inv_date=COALESCE(vendor_inv_date,?) WHERE allow_id=? AND (vendor_inv_no IS NULL OR vendor_inv_no='')")
+               ->execute([$bound[0]['inv_no'], $bound[0]['inv_date'] ?: null, $r['allow_id']]);
+        } else {
+            $r['vendor_inv_auto'] = 1;
+        }
+    }
+    unset($r);
+    return ['rows' => $rows, 'total' => (int)$total, 'sum_total' => (float)$sum, 'page' => $page, 'per_page' => $per];
 }
 
 function apa_get(PDO $db, int $id): ?array

@@ -344,6 +344,10 @@ $('#btnRoleHelp').on('click',function(){ openMask('mkRole'); });
   var d=new Date(); d.setDate(1); d.setMonth(d.getMonth()-1);
   var m=d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2);
   $('#bmFrom').val(m); $('#bmTo').val(m);
+  /* 深連結：?kw=客戶編號&bm=YYYY-MM（對帳單總覽的「應收對帳單」快速連結） */
+  var up=new URLSearchParams(location.search);
+  if(/^\d{4}-\d{2}$/.test(up.get('bm')||'')){ $('#bmFrom').val(up.get('bm')); $('#bmTo').val(up.get('bm')); }
+  if(up.get('kw')) $('#kw').val(up.get('kw'));
 })();
 $('#btnThis').on('click',function(){
   var d=new Date(), m=d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2);

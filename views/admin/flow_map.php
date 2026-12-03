@@ -218,6 +218,16 @@ function render(){
     var W = M.map.canvas_w, H = M.map.canvas_h;
     M.nodes.forEach(function(n){ W = Math.max(W, n.x + n.w + 60); H = Math.max(H, n.y + n.h + 60); });
     $c.css({ width: W, height: H });
+    // 檢視模式：整張圖縮放到剛好塞進頁寬，不出現頁內捲軸；編輯模式維持原尺寸（拖曳座標才準）
+    var $w = $('#fmWrap');
+    if (!editing) {
+        var sc = Math.min(1, ($w.parent().width() - 2) / W);
+        $c.css({ transform: 'scale(' + sc + ')', 'transform-origin': '0 0' });
+        $w.css({ overflow: 'hidden', 'max-height': 'none', 'min-height': 0, height: Math.ceil(H * sc) + 2 });
+    } else {
+        $c.css({ transform: 'none' });
+        $w.css({ overflow: 'auto', 'max-height': '', 'min-height': '', height: '' });
+    }
     var svg = document.createElementNS(NS, 'svg');
     svg.setAttribute('width', W); svg.setAttribute('height', H);
     svg.innerHTML = '<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8A5A2B"/></marker>' +
@@ -284,6 +294,7 @@ $('#selMap').on('change', function(){
     loadMap($(this).val());
 });
 $('#chkHide').on('change', render);
+$(window).on('resize', function(){ if (M && !editing) render(); });
 $('#btnPageHelp').on('click', function(){ $('#helpUseMask').addClass('on'); });
 
 if (!IS_ADMIN) { loadList(); return; }

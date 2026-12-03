@@ -61,9 +61,10 @@ if ($action === 'meta') {
     $doc = eg_asdoc_get($db, 'od_slip');
     jout([
         'csrf' => $_SESSION['od_csrf'], 'perms' => ['canIssue' => $P['canIssue'], 'canAdmin' => $P['canAdmin'], 'name' => $P['name']],
-        'formats' => odFormats($db), 'columns' => od_format_columns(), 'process_types' => $types,
+        'formats' => odFormats($db), 'columns' => od_format_columns(), 'fonts' => od_format_fonts(), 'process_types' => $types,
         'today' => date('Y-m-d'), 'due_days' => 5, 'asdoc' => $doc,
         'company' => (string)($db->query("SELECT customer_full FROM customer_list WHERE is_own_company=1 LIMIT 1")->fetchColumn() ?: ''),
+        'company_info' => ($db->query("SELECT customer_address AS addr, customer_tel AS tel, customer_fax AS fax FROM customer_list WHERE is_own_company=1 LIMIT 1")->fetch(PDO::FETCH_ASSOC) ?: []),
         'asdoc_list' => $P['canAdmin'] ? eg_asdoc_list($db) : [],
     ]);
 }

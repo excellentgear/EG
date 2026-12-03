@@ -402,6 +402,9 @@ function ti_clean_spec(array $s): array {
         [$e, $v] = ti_num($s[$k] ?? null, $mn, $mx, $lb, $ex); if ($e) return [$e, null]; $o[$k] = $v;
     }
     [$e, $v] = ti_int($s['teeth'] ?? null, 1, 99999, '齒數'); if ($e) return [$e, null]; $o['teeth'] = $v;
+    // 短齒 20/40 的第二個數字（齒深），選填，僅 DP 使用
+    [$e, $v] = ti_num($s['module_val2'] ?? null, 0.0, 1000.0, '齒深', true); if ($e) return [$e, null];
+    $o['module_val2'] = ($o['module_type'] === 'DP' && $o['module_val'] !== null) ? $v : null;
     $o['helix_mode'] = (($s['helix_mode'] ?? 'dec') === 'dms') ? 'dms' : 'dec';
     $o['helix_dir']  = in_array($s['helix_dir'] ?? '', ['RH', 'LH'], true) ? $s['helix_dir'] : '';
     $o['meas'] = in_array($s['meas'] ?? '', ['wk', 'pin'], true) ? $s['meas'] : '';   // 跨齒厚／跨銷擇一

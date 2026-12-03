@@ -2667,6 +2667,101 @@ function qab_can_change_decision(PDO $db, array $o, int $uid, bool $isAdmin): bo
     return false;
 }
 
+/**
+ * 這張單「現在誰可以做處置決策」（2026-11-18 使用者回報：不是決策者的人卻能勾決策與相關單位意見）。
+ * 全站 canDecide 只代表「他在某個決策者範圍內／有決策角色」，不代表輪得到這一張。規則：
+ *   ‧全站超級管理員一律可以（模組管理員不算）；雙層快速決策的單另有 qab_quick_view 判定，這裡沿用全站 canDecide 不另外收斂
+ *   ‧這張單沒指定決策者（人員與範圍都空）→ 沿用全站 canDecide
+ *   ‧有指定：指定的人本人、指定範圍內的人、其他在決策者設定內的人可以；
+ *     指定人員的「代理人」只有在指定人員當天請假時才算（本人在就由本人決策，代理人不能搶）
+ */
+function qab_can_decide_order(PDO $db, array $perms, array $o): bool
+{
+    // 全站超級管理員才例外；模組管理員（qab_admin）不因為管理身分就能替指定的決策者決策
+    // （2026-11-18 使用者回報：不是決策者、決策者在上班，卻仍能決策）。補資料模式另走 canBackfill，不受這裡影響
+    if (!empty($perms['isAdmin'])) return true;
+    $uid = (int)($perms['uid'] ?? 0);
+    if ($uid <= 0) return false;
+    $des = (int)($o['decider_user_id'] ?? 0);
+    $cfg = (int)($o['decider_cfg_id'] ?? 0);
+    if (!empty($o['quick_mode']) || ($des <= 0 && $cfg <= 0)) return !empty($perms['canDecide']);
+    if ($des === $uid) return true;
+    if ($des > 0) {
+        try {
+            require_once __DIR__ . '/delegate_lib.php';
+            $r = eg_resolve_signer($db, $des, ['flow_key' => 'qa_abnormal_decide', 'log' => false]);
+            if ((int)($r['signer_id'] ?? 0) === $uid) return true;
+        } catch (Throwable $e) { /* 代理模組不在就只認本人 */ }
+    }
+    // 雙層快速決策設定裡的第一層／第二層，本來就是被指定的決策者（一般單也算）
+    try {
+        $qc = qab_quick_cfg($db);
+        if (in_array($uid, $qc['l1_users'], true) || $uid === (int)$qc['l2_user']) return true;
+    } catch (Throwable $e) {}
+    return qab_user_in_decider($db, $uid, 'decider');
+}
+
+/** 這個人能不能對這張單送出／取消「相關單位意見」徵詢：能決策的人；沒指定決策者的單，維持原本「能改填寫區的人」 */
+function qab_can_ask_order(PDO $db, array $perms, array $o): bool
+{
+    if (qab_can_decide_order($db, $perms, $o)) return true;
+    $designated = (int)($o['decider_user_id'] ?? 0) > 0 || (int)($o['decider_cfg_id'] ?? 0) > 0;
+    return !$designated && qab_can_edit_form($db, $perms, $o);
+}
+
+/**
+ * 撤回處置決策（2026-11-18 使用者要求）：決策做錯或情況改變時，由當初決策的人（或指定決策者、其單位主管、管理員）
+ * 撤回，單子回到「待決策」重新判定。已結案、已拆分、已有最終裁示（gm）的不可撤回。
+ * 後續連動：
+ *   ‧報廢單號暫時保留者釋回、尚未確認的扣款自動帶入資料撤回
+ *   ‧因這次決策發出、還沒有人處理的通知（報廢裁決結果／請填扣款／報廢補做待回覆／轉呈裁示）直接收回
+ *   ‧業務已回覆過補做／不補的，不動他的回覆，另發通知告知「此件已退回重新決策」
+ *   ‧重新通知決策者
+ * @return array ['order'=>更新後單據, 'recalled'=>收回通知數, 'informed'=>已通知人數]
+ */
+function qab_withdraw_decision(PDO $db, int $id, int $uid): array
+{
+    $o = qab_order($db, $id);
+    if (!$o) throw new Exception('找不到這張異常單');
+    if (!empty($o['is_closed'])) throw new Exception('已結案，不可撤回決策（請先取消結案）');
+    if (!empty($o['split_children'])) throw new Exception('這張單已拆分成子單，不可撤回');
+    if (!empty($o['gm_ids'])) throw new Exception('已有最終裁示，不可撤回處置決策（請由裁示者處理）');
+    if (empty($o['disp_ids']) && empty($o['escalate_gm'])) throw new Exception('這張單目前沒有決策可以撤回，請重新整理頁面');
+    $wasScrap = !empty($o['final']['is_scrap']);
+
+    $db->beginTransaction();
+    try {
+        $db->prepare("DELETE FROM qa_abnormal_opt WHERE order_id=? AND kind='disp'")->execute([$id]);
+        $db->prepare("UPDATE qa_abnormal_order SET escalate_gm=0, disp_decided_by=NULL, disp_decided_at=NULL, disp_by_deputy=0,
+                        quick_l1_by=NULL, quick_l1_at=NULL, updated_by=?, updated_at=NOW() WHERE id=?")->execute([$uid, $id]);
+        $db->commit();
+    } catch (Throwable $e) { if ($db->inTransaction()) $db->rollBack(); throw $e; }
+
+    qab_scrap_no_sync($db, $id);          // 不再是報廢：暫時保留的報廢單號釋回
+    qab_deduct_withdraw($db, $id);        // 報廢時自動帶入、尚未確認的扣款資料撤回
+    $recalled = count(qab_recall_scrap_notices($db, $id));
+    qab_retire_pending_notices($db, $id, 'gm', 0);     // 轉呈總經理裁示那則待裁示通知
+    $informed = 0;
+    if ($wasScrap) {
+        // 報廢補做待回覆：還沒回覆→作廢並收回通知（ensure 內處理）；已經回覆的→不動他的回覆，另發通知告知退回
+        $remakeRow = null;
+        try { qab_remake_schema($db); $remakeRow = qab_remake_row($db, $id); } catch (Throwable $e) {}
+        qab_remake_ensure($db, $id, $uid);
+        if ($remakeRow && in_array($remakeRow['status'], ['remake', 'skip'], true)) {
+            $uids = json_decode((string)($remakeRow['notify_uids'] ?? ''), true);
+            $uids = is_array($uids) ? array_map('intval', $uids) : [];
+            if (!empty($remakeRow['answered_by'])) $uids[] = (int)$remakeRow['answered_by'];
+            $no = (string)$o['abnormal_order_no'];
+            qab_quick_notify($db, $id, $uids, '品質異常單退回重新決策：' . $no,
+                '異常單 ' . $no . ' 先前判定報廢的決策已被撤回，將重新決策；您先前回覆的「補做／不補」請待新決策出來後再確認是否需要更正。', $uid);
+            $informed = count(array_unique(array_filter($uids)));
+        }
+    }
+    // 再次通知決策者重新決策
+    try { qab_notify_decider($db, $id, qab_order($db, $id)); } catch (Throwable $e) {}
+    return ['order' => qab_order($db, $id), 'recalled' => $recalled, 'informed' => $informed];
+}
+
 /** 決策送出後，基本資料（表頭）鎖定：沒有權限改決策的人一律不可再改（未決策前維持原本的開單人／有權責人員可改）。 */
 function qab_head_locked(PDO $db, array $o, int $uid, bool $isAdmin): bool
 {
@@ -4240,6 +4335,8 @@ function qab_bom_decision_tags(PDO $db, array $bomNos): array
             }
             foreach ($list as $t) $out[(string)$k][] = $t;
         }
+        // 補做改成不補後，已開出的重補 BOM 用紅字註記「報廢已改不補，此BOM應取消」
+        foreach (qab_remake_cancel_tags_for_boms($db, $bomNos) as $k => $list) foreach ($list as $t) $out[(string)$k][] = $t;
     } catch (Throwable $e) {}
     try {
         $in = implode(',', array_fill(0, count($bomNos), '?'));
@@ -4298,7 +4395,7 @@ function qab_qc_row_tags(PDO $db, array $fids): array
             $rw = qab_rework_open_for_fid($db, (int)$fid);
             if (!$rw) continue;
             array_unshift($out[(string)$fid], [
-                'kind' => 'rework_back', 'name' => '第' . $rw['round'] . '次重工回廠(待檢驗)', 'md' => $rw['md'], 'process' => $rw['process'], 'qty' => $rw['qty'],
+                'kind' => 'rework_back', 'name' => '第' . $rw['round'] . '次重工' . ($rw['stage'] === 'issue' ? '待發單' : ($rw['stage'] === 'out' ? '中(廠商加工中)' : '回廠(待檢驗)')), 'md' => $rw['md'], 'process' => $rw['process'], 'qty' => $rw['qty'],
                 'who' => '', 'bg' => '#DD5138', 'fg' => '#ffffff', 'no' => $rw['no'], 'id' => $rw['id'], 'sn' => 9999, 'ts' => $rw['ts'],
             ]);
         }
@@ -5061,8 +5158,36 @@ function qab_rework_schema(PDO $db): void
     if (qab_setting_get($db, 'rework_flow_since', null) === null) qab_setting_set($db, 'rework_flow_since', date('Y-m-d'));   // 只認上線日之後做的重工決策，舊單不受影響
 }
 
-/** 這個製程站(bom_ing_fid)目前有沒有「決策重工、尚未做重工檢驗」的異常單；沒有回 null */
-function qab_rework_open_for_fid(PDO $db, int $fid): ?array
+/** 重工進度（唯一實作）：某張異常單在某製程站的重工批次已發／已回／已檢驗各多少。
+ *  重工批次＝bom_ing_outsource_batch.rework_order_id 指向這張異常單；那幾件本來就算在原發單量內，所以其他「已發量／良品量」加總都排除它們。 */
+function qab_rework_progress(PDO $db, int $orderId, int $fid, int $qty): array
+{
+    $issued = $returned = $scrap = $outside = 0.0;
+    try {
+        $st = $db->prepare("SELECT COALESCE(SUM(send_qty - withdrawn_qty),0) iss, COALESCE(SUM(return_qty),0) ret, COALESCE(SUM(scrap_qty),0) scr,
+                                   COALESCE(SUM(GREATEST(0, send_qty - return_qty - scrap_qty - withdrawn_qty)),0) outs
+                              FROM bom_ing_outsource_batch WHERE bom_ing_fid=? AND rework_order_id=?");
+        $st->execute([$fid, $orderId]);
+        $r = $st->fetch(PDO::FETCH_ASSOC);
+        if ($r) { $issued = (float)$r['iss']; $returned = (float)$r['ret']; $scrap = (float)$r['scr']; $outside = (float)$r['outs']; }
+    } catch (Throwable $e) {}
+    $inspected = 0;
+    try {
+        $iq = $db->prepare("SELECT COALESCE(SUM(incoming_qty),0) FROM qc_check_form WHERE rework_of_order_id=? AND status<>'DRAFT'");
+        $iq->execute([$orderId]);
+        $inspected = (int)$iq->fetchColumn();
+    } catch (Throwable $e) {}
+    $leftIssue = max(0, $qty - (int)round($issued));
+    $target = max(0, $qty - (int)round($scrap));            // 重工過程又報廢的不用再驗
+    $ready = max(0, (int)round($returned) - $inspected);    // 已回廠、還沒做重工檢驗的量（重工檢驗送驗數上限）
+    $stage = $issued <= 0 && $leftIssue > 0 ? 'issue' : ($ready > 0 ? 'back' : ($outside > 1e-9 ? 'out' : ($leftIssue > 0 ? 'issue' : 'done')));   // 已有部分回廠就可先驗（back）；全在廠商＝out；還有沒發的＝issue
+    return ['issued' => (int)round($issued), 'returned' => (int)round($returned), 'scrap' => (int)round($scrap), 'outside' => (int)round($outside),
+            'inspected' => $inspected, 'left_issue' => $leftIssue, 'target' => $target, 'ready' => $ready, 'stage' => $stage];
+}
+
+/** 這個製程站(bom_ing_fid)目前有沒有「決策重工、重工檢驗尚未做完」的異常單；沒有回 null。
+ *  重工檢驗做完＝已檢驗數量 ≥ 重工數量（扣掉重工中報廢的）。階段：issue＝待生管重工發單／out＝重工中（在廠商）／back＝已回廠待檢驗 */
+function qab_rework_open_for_fid(PDO $db, int $fid, int $prefer = 0): ?array
 {
     if ($fid <= 0) return null;
     try { if (!$db->query("SHOW COLUMNS FROM qa_option LIKE 'is_rework'")->fetch()) return null; } catch (Throwable $e) { return null; }
@@ -5075,21 +5200,20 @@ function qab_rework_open_for_fid(PDO $db, int $fid): ?array
           AND ( EXISTS (SELECT 1 FROM qa_abnormal_opt p JOIN qa_option q ON q.opt_id=p.opt_id WHERE p.order_id=o.id AND p.kind='gm' AND q.is_rework=1)
                 OR (NOT EXISTS (SELECT 1 FROM qa_abnormal_opt p WHERE p.order_id=o.id AND p.kind='gm')
                     AND EXISTS (SELECT 1 FROM qa_abnormal_opt p JOIN qa_option q ON q.opt_id=p.opt_id WHERE p.order_id=o.id AND p.kind='disp' AND q.is_rework=1)) )
-          AND NOT EXISTS (SELECT 1 FROM qc_check_form f WHERE f.rework_of_order_id=o.id)
-        ORDER BY o.id DESC LIMIT 1");
+        ORDER BY o.id DESC");
     $st->execute([$fid, $since]);
-    $r = $st->fetch(PDO::FETCH_ASSOC);
-    if (!$r) return null;
-    $ts = (string)$r['ts'];
-    // 第幾次重工：沿著「重工後異常」的來源鏈往回數（第一次重工＝1，重工後又異常再重工＝2…）
-    $round = 1; $cur = (int)$r['id'];
-    for ($i = 0; $i < 20; $i++) {
-        $prev = (int)$db->query("SELECT COALESCE(rework_of_id,0) FROM qa_abnormal_order WHERE id=" . $cur)->fetchColumn();
-        if ($prev <= 0) break;
-        $round++; $cur = $prev;
+    $cands = $st->fetchAll(PDO::FETCH_ASSOC);
+    if ($prefer > 0) usort($cands, function ($x, $y) use ($prefer) { return ((int)$y['id'] === $prefer) <=> ((int)$x['id'] === $prefer); });   // 指定的異常單（從BOM總覽重工紀錄點進來）排最前
+    foreach ($cands as $r) {
+        $qty = (int)$r['ng_qty'];
+        $pg = qab_rework_progress($db, (int)$r['id'], $fid, $qty);
+        if ($pg['inspected'] >= $pg['target']) continue;   // 這張的重工檢驗已做完
+        $ts = (string)$r['ts'];
+        $round = qab_rework_round_of($db, (int)$r['id']);
+        return array_merge(['id' => (int)$r['id'], 'round' => $round, 'no' => (string)$r['abnormal_order_no'], 'qty' => $qty, 'ts' => $ts,
+                'md' => $ts !== '' ? date('n/j', strtotime($ts)) : '', 'process' => (string)($r['ProcessName'] ?? '')], $pg);
     }
-    return ['id' => (int)$r['id'], 'round' => $round, 'no' => (string)$r['abnormal_order_no'], 'qty' => (int)$r['ng_qty'], 'ts' => $ts,
-            'md' => $ts !== '' ? date('n/j', strtotime($ts)) : '', 'process' => (string)($r['ProcessName'] ?? '')];
+    return null;
 }
 
 /** 這張異常單造成的是第幾次重工（沿 rework_of_id 往回數，第一次＝1） */
@@ -5334,7 +5458,9 @@ function qab_notify_info(PDO $db, array $orderIds): array
             $acted = false; $state = 'notified'; $dt = $e['created_at'];
             if ($r) {
                 if ($isReply && !empty($r['replied_at'])) { $acted = true; $state = 'acted'; $dt = $r['replied_at']; }
-                elseif ($isDecide && !empty($r['signed_at'])) { $acted = true; $state = 'acted'; $dt = $r['signed_at']; }
+                // 通知上按了「回簽／已處理」不等於做了決策（2026-11-18 使用者回報：還沒決策卻顯示已決策）——
+                // 待決策類通知要單據上真的有決策紀錄才算「已決策」，否則只算已讀
+                elseif ($isDecide && !empty($r['signed_at']) && ($e['ref_type'] === 'QA_QC_REVIEW' || !empty($decTxt[$oid]))) { $acted = true; $state = 'acted'; $dt = $r['signed_at']; }
                 elseif (!empty($r['read_at']) || (!$isReply && !$isDecide && !empty($r['signed_at']))) { $state = 'read'; $dt = $r['read_at'] ?: $r['signed_at']; }
             }
             $status = $state === 'acted' ? ($isReply ? '已回覆' : '已決策') : ($state === 'read' ? '已讀' : '已通知');
@@ -5353,7 +5479,9 @@ function qab_notify_info(PDO $db, array $orderIds): array
     }
     foreach ($best as $oid => $list) {
         $res = [];
-        foreach ($list as $x) $res[] = ['label' => $x['label'], 'name' => $x['name'], 'date' => $x['date'], 'status' => $x['status'], 'state' => $x['state']];
+        // 標籤是由通知標題推導的，標題若含非法 UTF-8 殘字或變體選擇符（U+FE0F），整包 JSON 編碼會失敗、API 回空內容
+        $clean = function ($s) { $s = (string)$s; $t = @iconv('UTF-8', 'UTF-8//IGNORE', $s); $s = $t === false ? '' : $t; $s = preg_replace('/[\x{FE0F}\x{200D}]/u', '', $s) ?? $s; return trim($s); };
+        foreach ($list as $x) $res[] = ['label' => $clean($x['label']) ?: '通知', 'name' => $clean($x['name']), 'date' => $x['date'], 'status' => $clean($x['status']), 'state' => $x['state']];
         $out[$oid] = array_slice($res, 0, 40);
     }
     return qab_notify_info_legacy($db, $orderIds, $out);

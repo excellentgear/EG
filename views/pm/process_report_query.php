@@ -124,6 +124,8 @@ function prq_build_filter($p, $exclude = []) {
         $params[] = $like; $params[] = $like;
     }
     if (!in_array('remark', $exclude, true) && !empty($p['remark'])) { $where[] = 'pdr.remark LIKE ?'; $params[] = '%' . $p['remark'] . '%'; }
+    // 報工類型：補加工(PARTIAL)／臨時加工(TEMP)；白名單，其他值一律忽略（＝不篩選，維持原行為）
+    if (!in_array('source', $exclude, true) && !empty($p['source']) && in_array($p['source'], ['PARTIAL', 'TEMP'], true)) { $where[] = 'pdr.report_source = ?'; $params[] = $p['source']; }
     return [$where ? ('WHERE ' . implode(' AND ', $where)) : '', $params];
 }
 function prq_append_where($whereSql, $extra) {
@@ -496,6 +498,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         .prq-partial-stat .ps-bar i { display: block; height: 100%; background: #7CB342; }
         /* 補加工小標籤（淺草綠）；自己指定 line-height，否則會吃到 td span 的 28px 行高把列撐高 */
         .prq-partial-tag { display:inline-block; line-height:16px; padding:0 6px; font-size:11px; border-radius:3px; background:#DCEDC8; color:#33691E; border:1px solid #AED581; white-space:nowrap; }
+        /* 臨時加工小標籤（淺橘，與補加工的淺草綠區分）；同樣自己指定 line-height */
+        .prq-temp-tag { display:inline-block; line-height:16px; padding:0 6px; font-size:11px; border-radius:3px; background:#FDE3BF; color:#8A4B0F; border:1px solid #F0A24B; white-space:nowrap; }
         .prq-stat { display: flex; align-items: center; gap: 14px; margin-bottom: 8px; font-size: 13px; color: #5b3a1e; }
         .prq-stat b { color: #8A5A2B; font-size: 16px; }
         .prq-table-wrap { overflow-x: auto; border: 1px solid #E8D5B5; border-radius: 6px; background: #fff; }
@@ -566,6 +570,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 </select>
                 <label>備註</label>
                 <input type="text" id="fRemark" placeholder="關鍵字" style="width:90px;">
+                <label>類型</label>
+                <select id="fSource" style="width:100px;">
+                    <option value="">（全部）</option>
+                    <option value="PARTIAL">補加工</option>
+                    <option value="TEMP">臨時加工</option>
+                </select>
                 <button id="btnClear"><i class="fa fa-eraser"></i> 清除篩選(查全部)</button>
                 <?php if ($prq_can_qab_open): ?>
                 <button id="btnQabBatch" class="btn-warm" style="margin-left:auto;" disabled><i class="fa fa-file-text-o"></i> 批次補開異常單(<span id="qabSelCount">0</span>)</button>
@@ -794,7 +804,8 @@ function curFilters(){
         bom: $.trim($('#fBomNo').val()),
         d_id: $.trim($('#fPartNo').val()),
         person: $.trim($('#fPerson').val()),
-        remark: $.trim($('#fRemark').val())
+        remark: $.trim($('#fRemark').val()),
+        source: $('#fSource').val()
     };
 }
 
@@ -833,7 +844,7 @@ function rowToTr(r){
         + '<td><a href="#" class="prq-detail" data-rid="' + rid + '" title="點開查看這筆報工的詳細內容">' + esc(egFmtDate(r.report_date)) + '</a></td>'
         + '<td>' + esc(r.ProcessName) + '</td>'
         + '<td class="t-left">' + esc(r.machine_label || r.machine) + '</td>'
-        + '<td class="t-left bom-cell"' + (isTemp ? '' : ' data-bom="' + esc(r.bom || '') + '"') + '>' + bomTxt + '</td>'
+        + '<td class="t-left bom-cell"' + (isTemp ? '' : ' data-bom="' + esc(r.bom || '') + '"') + '>' + (isTemp ? '<span class="prq-temp-tag"><i class="fa fa-bolt"></i> 臨時加工</span>' : bomTxt) + '</td>'
         + '<td class="t-left part-cell"' + (isTemp ? '' : ' data-did="' + esc(r.d_id || '') + '"') + '>' + didTxt + '</td>'
         + '<td>' + custTxt + '</td>'
         + '<td>' + esc(r.setup_user) + '</td>'
@@ -989,7 +1000,7 @@ function applyFiltersDebounced(){
     clearTimeout(applyFiltersTimer);
     applyFiltersTimer = setTimeout(applyFilters, 350);
 }
-['#fDateFrom','#fDateTo','#fMachine'].forEach(function(sel){
+['#fDateFrom','#fDateTo','#fMachine','#fSource'].forEach(function(sel){
     $(sel).on('change', applyFilters);
 });
 ['#fBomNo','#fPartNo','#fPerson','#fRemark'].forEach(function(sel){
@@ -1054,7 +1065,7 @@ $('#prqTbody').on('click', 'a.prq-detail', function(e){
 });
 
 $('#btnClear').on('click', function(){
-    $('#fDateFrom, #fDateTo, #fBomNo, #fPartNo, #fPerson, #fRemark').val('');
+    $('#fDateFrom, #fDateTo, #fBomNo, #fPartNo, #fPerson, #fRemark, #fSource').val('');
     curProcess = '';
     var sel = document.getElementById('fMachine');
     var box = sel.previousElementSibling;

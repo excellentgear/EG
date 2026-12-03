@@ -164,6 +164,27 @@ function ot_astag_ensure_schema(PDO $db): bool
             } catch (Throwable $e) {}
         }
 
+        // 2026-10-16：稽核製程新增「對外宣稱有外包」旗標（原本放在風險與機會管理的模組設定，改統一在這裡設定）。
+        // 加欄位時把舊設定 rm_outsource_tags 的勾選一次搬過來。
+        try {
+            $hasOut = $db->query("SHOW COLUMNS FROM ot_as_proc_tag LIKE 'outsourced'")->fetch();
+            if (!$hasOut) {
+                $db->exec("ALTER TABLE ot_as_proc_tag ADD COLUMN outsourced TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1＝對外宣稱此稽核製程有外包（風險與機會管理的委外分析依此判定）' AFTER own_company_only");
+                $old = $db->query("SELECT param_value FROM system_parameters WHERE param_group='RISK_MGMT' AND param_key='rm_outsource_tags' LIMIT 1")->fetchColumn();
+                $ids = array_filter(array_map('intval', (array)json_decode((string)$old, true)));
+                if ($ids) $db->exec("UPDATE ot_as_proc_tag SET outsourced=1 WHERE kind='process' AND tag_id IN (" . implode(',', $ids) . ")");
+            }
+        } catch (Throwable $e) {}
+
+        // 2026-10-16：稽核製程新增「新增／編輯訂單時可選」旗標（預設 1＝照舊）。
+        // 0＝仍是稽核製程（委外分析、KPI 照算），只是訂單畫面不再給人選，避免非稽核製程的訂單被勾到。
+        try {
+            $hasPick = $db->query("SHOW COLUMNS FROM ot_as_proc_tag LIKE 'order_pick'")->fetch();
+            if (!$hasPick) {
+                $db->exec("ALTER TABLE ot_as_proc_tag ADD COLUMN order_pick TINYINT(1) NOT NULL DEFAULT 1 COMMENT '0＝訂單畫面不提供此選項（已設定的舊訂單照樣顯示）' AFTER outsourced");
+            }
+        } catch (Throwable $e) {}
+
         // 固定三選項種子（ON DUPLICATE 為 no-op，不會把管理員停用的那筆復活）
         $ins = $db->prepare("INSERT INTO ot_as_proc_tag
                 (kind, fixed_code, proc_name, scope, own_company_only, sort_order, is_active, created_at, created_by_name)
@@ -385,7 +406,9 @@ function ot_astag_defs(PDO $db, bool $onlyActive = true): array
             'sub_names'        => $subNames,
             'scope'            => (string)$r['scope'],
             'own_company_only' => (int)$r['own_company_only'],
-            'sort_order'       => (int)$r['sort_order'],
+            'outsourced'       => (int)($r['outsourced'] ?? 0),
+            'order_pick'       => (int)($r['order_pick'] ?? 1),
+            'sort_order'      => (int)$r['sort_order'],
             'is_active'        => (int)$r['is_active'],
             'updated_by_name'  => (string)($r['updated_by_name'] ?? ($r['created_by_name'] ?? '')),
             'updated_at'       => (string)($r['updated_at'] ?? ($r['created_at'] ?? '')),
@@ -455,12 +478,16 @@ function ot_astag_option_hint(array $d, string $scope): string
  * $isOwnCompany=false 時 own_company_only 的選項（廠內治具）不出現——後端 validate 會再擋一次。
  */
 if (!function_exists('ot_astag_options')) {
-function ot_astag_options(PDO $db, bool $isOwnCompany): array
+function ot_astag_options(PDO $db, bool $isOwnCompany, bool $forPick = false, string $keepKey = ''): array
 {
+    // $forPick＝給新增／編輯訂單的選擇用：order_pick=0 的不列（$keepKey＝該訂單目前已設的標籤，仍要留著）。
+    // 篩選、設定、統計一律不帶 $forPick，才看得到全部。
     $out = [];
     foreach (ot_astag_defs($db, true) as $d) {
         if ($d['own_company_only'] && !$isOwnCompany) continue;
+        $hidden = ($forPick && empty($d['order_pick']));
         foreach (ot_astag_variants($d) as $sc) {
+            if ($hidden && $keepKey !== ($d['tag_id'] . ':' . $sc)) continue;
             $out[] = [
                 'key'        => $d['tag_id'] . ':' . $sc,
                 'tag_id'     => $d['tag_id'],
@@ -578,7 +605,7 @@ function ot_astag_for_order(PDO $db, int $orderId): ?array
  * @return array ['ok'=>bool,'msg'=>string,'tag_id'=>int,'scope'=>string]
  */
 if (!function_exists('ot_astag_validate')) {
-function ot_astag_validate(PDO $db, $tagId, $scope, $clientId, bool $allowEmpty): array
+function ot_astag_validate(PDO $db, $tagId, $scope, $clientId, bool $allowEmpty, int $orderId = 0): array
 {
     $tagId = (int)$tagId;
     $scope = trim((string)$scope);
@@ -587,9 +614,25 @@ function ot_astag_validate(PDO $db, $tagId, $scope, $clientId, bool $allowEmpty)
         return ['ok' => false, 'msg' => '請先選擇製程標籤（管理員已開啟「存檔必選」）。', 'tag_id' => 0, 'scope' => ''];
     }
     $own = ot_astag_is_own_company($db, $clientId);
-    foreach (ot_astag_options($db, $own) as $o) {
+    // 編輯既有訂單：它目前已經是這個標籤就放行（即使這個標籤已設成「訂單不提供選擇」）
+    $keepKey = '';
+    if ($orderId > 0) {
+        try {
+            $cs = $db->prepare("SELECT as_tag_id, as_tag_scope FROM order_track WHERE Order_id=?");
+            $cs->execute([$orderId]);
+            $cr = $cs->fetch(PDO::FETCH_ASSOC);
+            if ($cr && (int)$cr['as_tag_id'] > 0) $keepKey = (int)$cr['as_tag_id'] . ':' . (string)$cr['as_tag_scope'];
+        } catch (Throwable $e) {}
+    }
+    foreach (ot_astag_options($db, $own, true, $keepKey) as $o) {
         if ((int)$o['tag_id'] === $tagId && (string)$o['scope'] === $scope) {
             return ['ok' => true, 'msg' => '', 'tag_id' => $tagId, 'scope' => $scope];
+        }
+    }
+    foreach (ot_astag_defs($db, true) as $d) {
+        if ((int)$d['tag_id'] === $tagId && empty($d['order_pick']) && (!$d['own_company_only'] || $own)) {
+            return ['ok' => false, 'tag_id' => 0, 'scope' => '',
+                    'msg' => '「' . ot_astag_make_label($d, $scope) . '」已設定為新增／編輯訂單時不提供選擇，請改選別的製程標籤。'];
         }
     }
     // 不在可選清單內：分辨「只是客戶不對」還是「這個標籤根本不存在／已停用」
@@ -860,6 +903,9 @@ function ot_astag_save_defs(PDO $db, array $rows, int $uid, string $uname = ''):
         $pt   = (int)($r['process_type_id'] ?? 0);
         $sc   = (string)($r['scope'] ?? ($kind === 'other' ? 'none' : 'both'));
         $act  = !empty($r['is_active']) ? 1 : 0;
+        $outs = ($kind === 'process' && !empty($r['outsourced'])) ? 1 : 0;
+        // 沒送這個欄位＝照舊（預設可選）；只有稽核製程有這個旗標
+        $pick = ($kind === 'process' && array_key_exists('order_pick', $r) && empty($r['order_pick'])) ? 0 : 1;
         $nm   = trim((string)($r['proc_name'] ?? ''));
         $own  = 0;
         $subs = [];
@@ -931,7 +977,7 @@ function ot_astag_save_defs(PDO $db, array $rows, int $uid, string $uname = ''):
         }
         $clean[] = ['kind' => $kind, 'tag_id' => $tid, 'process_type_id' => ($pt > 0 ? $pt : null),
                     'proc_name' => $nm, 'sub_nos' => $subs, 'scope' => $sc,
-                    'own_company_only' => $own, 'is_active' => $act,
+                    'own_company_only' => $own, 'outsourced' => $outs, 'order_pick' => $pick, 'is_active' => $act,
                     'sort_order' => max(0, min(9999, (int)($r['sort_order'] ?? 0)))];
     }
 
@@ -975,20 +1021,20 @@ function ot_astag_save_defs(PDO $db, array $rows, int $uid, string $uname = ''):
             $label   = ot_astag_make_label($c, ot_astag_variants($c)[0]);
             if ($c['tag_id'] > 0 && isset($existing[$c['tag_id']])) {
                 $db->prepare("UPDATE ot_as_proc_tag SET kind=?, process_type_id=?, proc_name=?, sub_no_json=?, scope=?,
-                                     own_company_only=?, is_active=?, sort_order=?, updated_by=?, updated_by_name=?, updated_at=NOW()
+                                     own_company_only=?, outsourced=?, order_pick=?, is_active=?, sort_order=?, updated_by=?, updated_by_name=?, updated_at=NOW()
                               WHERE tag_id=? AND kind IN ('process','other')")
                    ->execute([$c['kind'], $c['process_type_id'], $c['proc_name'], $subJson, $c['scope'],
-                              $c['own_company_only'], $c['is_active'], $sort, ($uid > 0 ? $uid : null), $uname, $c['tag_id']]);
+                              $c['own_company_only'], $c['outsourced'], $c['order_pick'], $c['is_active'], $sort, ($uid > 0 ? $uid : null), $uname, $c['tag_id']]);
                 $updated++;
                 $logSt->execute([$batch, 'update', $c['tag_id'], $label,
                                  json_encode(['old' => $existing[$c['tag_id']], 'new' => $c], JSON_UNESCAPED_UNICODE),
                                  ($uid > 0 ? $uid : null), $uname]);
             } else {
                 $db->prepare("INSERT INTO ot_as_proc_tag (kind, process_type_id, proc_name, sub_no_json, scope,
-                                     own_company_only, sort_order, is_active, created_by, created_by_name, created_at)
-                              VALUES (?,?,?,?,?,?,?,?,?,?,NOW())")
+                                     own_company_only, outsourced, order_pick, sort_order, is_active, created_by, created_by_name, created_at)
+                              VALUES (?,?,?,?,?,?,?,?,?,?,?,?,NOW())")
                    ->execute([$c['kind'], $c['process_type_id'], $c['proc_name'], $subJson, $c['scope'],
-                              $c['own_company_only'], $sort, $c['is_active'], ($uid > 0 ? $uid : null), $uname]);
+                              $c['own_company_only'], $c['outsourced'], $c['order_pick'], $sort, $c['is_active'], ($uid > 0 ? $uid : null), $uname]);
                 $newId = (int)$db->lastInsertId();
                 $added++;
                 $logSt->execute([$batch, 'add', $newId, $label, json_encode($c, JSON_UNESCAPED_UNICODE),
@@ -1461,14 +1507,16 @@ function ot_astag_backfill_apply(PDO $db, $tagId, $scope, array $f = [], array $
 /** 稽核製程涵蓋的 process_no => ['tags'=>[tag_id=>稽核製程名稱]]。
  *  每個啟用中的 kind='process' 定義：有指定小類就用指定的，沒指定＝該製程大類底下全部小類。 */
 if (!function_exists('ot_astag_audit_process_nos')) {
-function ot_astag_audit_process_nos(PDO $db, bool $refresh = false): array
+function ot_astag_audit_process_nos(PDO $db, bool $refresh = false, bool $excludeFull = false): array
 {
-    static $cache = null;
-    if ($refresh) $cache = null;
-    if ($cache !== null) return $cache;
+    // $excludeFull＝風險與機會／SWOT／溝通管理用：適用範圍「只有全製」的稽核製程會包含非稽核製程資料，不列入
+    static $cache = [null, null];
+    $ci = $excludeFull ? 1 : 0;
+    if ($refresh) $cache = [null, null];
+    if ($cache[$ci] !== null) return $cache[$ci];
     $out = [];
     foreach (ot_astag_defs($db, true) as $d) {
-        if (($d['kind'] ?? '') !== 'process') continue;
+        if (($d['kind'] ?? '') !== 'process' || ($excludeFull && ($d['scope'] ?? '') === 'full')) continue;
         $nos = $d['sub_nos'];
         if (!$nos && $d['process_type_id']) {
             $st = $db->prepare("SELECT ProcessNo FROM process_no WHERE process_type_id=?");
@@ -1477,7 +1525,7 @@ function ot_astag_audit_process_nos(PDO $db, bool $refresh = false): array
         }
         foreach ($nos as $n) { $out[(int)$n]['tags'][(int)$d['tag_id']] = (string)$d['proc_name']; }
     }
-    return $cache = $out;
+    return $cache[$ci] = $out;
 }
 }
 
@@ -1485,17 +1533,18 @@ function ot_astag_audit_process_nos(PDO $db, bool $refresh = false): array
  *  訂單 as_tag_id 指向 kind='process' 的定義。pk＝料號主檔 id；txt＝「客戶編號或客戶名稱|料號文字」
  *  （order_track.d_id_ID 有六成是空的，只靠主鍵會漏掉大半訂單，所以文字退路一定要有且一定要比客戶）。 */
 if (!function_exists('ot_astag_audit_part_set')) {
-function ot_astag_audit_part_set(PDO $db): array
+function ot_astag_audit_part_set(PDO $db, bool $excludeFull = false): array
 {
-    static $cache = null;
-    if ($cache !== null) return $cache;
+    static $cache = [null, null];
+    $cx = $excludeFull ? 1 : 0;
+    if ($cache[$cx] !== null) return $cache[$cx];
     $set = ['pk' => [], 'txt' => []];
     try {
         $rows = $db->query("SELECT DISTINCT ot.d_id_ID AS pk, ot.d_id AS part_txt, ot.Client_name AS cname, ot.Client_name_ID AS cid
                               FROM order_track ot
-                              JOIN ot_as_proc_tag t ON t.tag_id = ot.as_tag_id AND t.kind = 'process'
+                              JOIN ot_as_proc_tag t ON t.tag_id = ot.as_tag_id AND t.kind = 'process'" . ($excludeFull ? " AND t.scope <> 'full'" : '') . "
                              WHERE (ot.Order_status IS NULL OR ot.Order_status <> 6)")->fetchAll(PDO::FETCH_ASSOC);
-    } catch (Throwable $e) { return $cache = $set; }
+    } catch (Throwable $e) { return $cache[$cx] = $set; }
     foreach ($rows as $r) {
         $pk = (int)($r['pk'] ?? 0);
         if ($pk) $set['pk'][$pk] = true;
@@ -1505,7 +1554,7 @@ function ot_astag_audit_part_set(PDO $db): array
         if ($ci !== '') $set['txt'][$ci . '|' . $pt] = true;
         if ($cn !== '') $set['txt'][$cn . '|' . $pt] = true;
     }
-    return $cache = $set;
+    return $cache[$cx] = $set;
 }
 }
 
@@ -1536,6 +1585,37 @@ function ot_astag_part_is_audit(PDO $db, array $set, $partDId, $partText = '', $
     if ($ci !== '' && isset($set['txt'][$ci . '|' . $txt])) return true;
     if ($cn !== '' && isset($set['txt'][$cn . '|' . $txt])) return true;
     return false;
+}
+}
+
+/** 某料號（主檔 id 優先，退路＝客戶＋料號文字）底下訂單上設定的稽核製程標籤文字，多個以「、」串接。 */
+if (!function_exists('ot_astag_part_labels')) {
+function ot_astag_part_labels(PDO $db, $partDId, $partText = '', $custName = '', $custId = ''): string
+{
+    static $cache = [];
+    $pk = (int)$partDId; $txt = trim((string)$partText);
+    $cn = trim((string)$custName); $ci = trim((string)$custId);
+    $ck = "$pk|$txt|$cn|$ci";
+    if (isset($cache[$ck])) return $cache[$ck];
+    $conds = []; $args = [];
+    if ($pk) { $conds[] = 'ot.d_id_ID = ?'; $args[] = $pk; }
+    if ($txt !== '' && ($cn !== '' || $ci !== '')) {
+        $conds[] = "(ot.d_id = ? AND (ot.Client_name = ? OR ot.Client_name_ID = ?))";
+        array_push($args, $txt, $cn, $ci);
+    }
+    if (!$conds) return $cache[$ck] = '';
+    try {
+        $st = $db->prepare("SELECT DISTINCT ot.as_tag_id, ot.as_tag_scope FROM order_track ot
+                             WHERE ot.as_tag_id IS NOT NULL AND (ot.Order_status IS NULL OR ot.Order_status <> 6)
+                               AND (" . implode(' OR ', $conds) . ")");
+        $st->execute($args);
+        $labels = [];
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $l = ot_astag_label($db, $r['as_tag_id'], $r['as_tag_scope']);
+            if ($l !== '') $labels[$l] = true;
+        }
+        return $cache[$ck] = implode('、', array_keys($labels));
+    } catch (Throwable $e) { return $cache[$ck] = ''; }
 }
 }
 

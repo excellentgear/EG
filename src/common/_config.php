@@ -172,6 +172,14 @@ try {
     error_log('[asched] tick hook failed: ' . $e->getMessage());
 }
 
+// === 報廢重製追蹤：逾期未開BOM提醒 順路觸發（2026-12-02；每30分鐘最多一次，單一小查詢，直接在本程序內跑）===
+try {
+    require_once __DIR__ . '/qab_remake_track_lib.php';
+    eg_qrt_tick();
+} catch (Throwable $e) {
+    error_log('[qrt] tick hook failed: ' . $e->getMessage());
+}
+
 // === AS 文件部門負責人缺口提醒 順路觸發（2026-10-15 新增；做法同上，免工作排程器）===
 // 負責人離職或調離該負責課室時，AS 文件就沒有人能簽核了。離職/調職是在別的頁面發生的，
 // 那些頁面不會知道 AS 文件這邊還掛著這個人，所以改成定期盤點「現在的設定對不對」。

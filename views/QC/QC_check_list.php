@@ -724,7 +724,7 @@ if ($reply_id != "") {
     <!-- <link href="../../resource/css/dataTables.bootstrap.css" rel="stylesheet"> -->
     <!-- <link href="../../resource/css/responsive.bootstrap.css" rel="stylesheet"> -->
     <!-- 日期選單用 -->
-    <link rel="stylesheet" href="http://code.jquery.com/ui/1.11.4/themes/smoothness/jquery-ui.css">
+    <link rel="stylesheet" href="https://code.jquery.com/ui/1.11.4/themes/smoothness/jquery-ui.css">
 
 </head>
 
@@ -1092,7 +1092,7 @@ if ($reply_id != "") {
     <!-- jQuery -->
     <script src="../../resource/js/jquery.min.js"></script>
     <!-- jQuery UI (for Datepicker and other UI widgets) - Moved BEFORE Bootstrap -->
-    <script src="http://code.jquery.com/ui/1.11.4/jquery-ui.js"></script>
+    <script src="../../resource/js/jquery-ui.min.js?v=<?= @filemtime(__DIR__."/../../resource/js/jquery-ui.min.js") ?>"></script>
     <!-- Bootstrap -->
     <script src="../../resource/js/bootstrap.min.js"></script>
     <!-- FastClick -->
@@ -1216,12 +1216,13 @@ if ($reply_id != "") {
             // sqty 本身（BOM發包量）不動，只在算進度時扣，兩個數字分開顯示不要混在一起。
             var rawTotal = parseFloat(item && item.sqty) || 0;
             var scrapQty = parseFloat(item && item.outsource_scrap_qty) || 0;
-            var total = Math.max(0, rawTotal - scrapQty);
+            var withdrawnQty = parseFloat(item && item.outsource_withdrawn_qty) || 0;   // 取回不加工（含發單短少）
+            var total = Math.max(0, rawTotal - scrapQty - withdrawnQty);
             var done  = window.qcInspectedQty(item);
             return {
                 total: total,
                 rawTotal: rawTotal,
-                scrapQty: scrapQty,
+                scrapQty: scrapQty, withdrawnQty: withdrawnQty,
                 done:  done,
                 short: Math.max(0, total - done),
                 full:  (total > 0 && done >= total),   // 已驗滿，只差按完成
@@ -2063,7 +2064,7 @@ if ($reply_id != "") {
                 const processNameEsc = he(item.ProcessName);
                 const makerIdEsc = he(item.maker_id);
                 const _pq = window.qcPartialQty(item);   // 部分回廠：自動帶入的數量一律以「本次回廠可驗量」為準
-                const sqtyEsc = he(_pq !== null ? _pq : item.sqty);
+                const sqtyEsc = he(_pq !== null ? _pq : window.qcProgress(item).total);   // 允收／異常預設量＝發單量扣掉報廢、取回、發單短少
                 const itemPsEsc = he(item.ps); // bom_ing.ps (general remark)
 
                 // Modal for QR Code
@@ -2393,6 +2394,9 @@ if ($reply_id != "") {
                     }
                     if (_prog.scrapQty > 0) {
                         _badges += `<span class="qc-prog-badge" style="background:#FFF3E2;border:1px solid #E4D3BC;color:#6B4423;" title="${_scrapNote}"><i class="fa fa-truck"></i> 已扣外包報廢 ${he(String(_prog.scrapQty))}</span>`;
+                    }
+                    if (_prog.withdrawnQty > 0) {
+                        _badges += `<span class="qc-prog-badge" style="background:#FFF3E2;border:1px solid #E4D3BC;color:#6B4423;" title="發包量 ${he(String(_prog.rawTotal))}，取回不加工／發單短少 ${he(String(_prog.withdrawnQty))} 件（不會回廠，已從可驗量扣除）"><i class="fa fa-truck"></i> 已扣取回／短少 ${he(String(_prog.withdrawnQty))}</span>`;
                     }
                     if (+item.next_started) {
                         var _ni = String(item.next_started_info || '').split('|');

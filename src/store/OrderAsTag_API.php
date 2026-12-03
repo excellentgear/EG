@@ -63,7 +63,8 @@ switch ($action) {
         $own = ot_astag_is_own_company($pdo, $cid);
         oatReply([
             'success'      => true,
-            'options'      => ot_astag_options($pdo, $own),
+            // 新增／編輯訂單用：設成「訂單不提供選擇」的不列，但這張訂單目前已設的（keep_key）仍保留
+            'options'      => ot_astag_options($pdo, $own, true, trim((string)($_POST['keep_key'] ?? $_GET['keep_key'] ?? ''))),
             'is_own'       => $own ? 1 : 0,
             'own_company'  => ot_astag_own_company_id($pdo),
             'require_save' => ot_astag_require_save($pdo) ? 1 : 0,
@@ -218,6 +219,25 @@ switch ($action) {
         $r = ot_astag_clear_tag($pdo, (int)($_POST['tag_id'] ?? 0), (string)($_POST['scope'] ?? ''), $uid, $uname);
         oatReply(['success' => (bool)$r['ok'], 'cleared' => $r['cleared'], 'message' => $r['msg'],
                   'usage' => ot_astag_usage($pdo), 'summary' => ot_astag_backfill_summary($pdo)]);
+    }
+
+    // ── 單張訂單只改標籤（已結案／暫停取消的訂單表單鎖定，仍可修正標籤；2026-11-27 使用者要求）──
+    // 寫入仍走 ot_astag_apply_to_order() 唯一寫入點（留設定人與歷程），驗證與編輯存檔同規則。
+    case 'order_set': {
+        if (!ot_has_feature($pdo, $uid, 'ot_edit')) oatDeny();
+        $oid = (int)($_POST['order_id'] ?? 0);
+        if ($oid <= 0) oatReply(['success' => false, 'message' => '缺少訂單編號']);
+        $q = $pdo->prepare("SELECT Client_name_ID FROM order_track WHERE Order_id = ?");
+        $q->execute([$oid]);
+        $o = $q->fetch(PDO::FETCH_ASSOC);
+        if (!$o) oatReply(['success' => false, 'message' => '找不到這張訂單']);
+        $req = false;
+        try { $req = ot_astag_require_save($pdo); } catch (Throwable $e) { $req = false; }
+        $chk = ot_astag_validate($pdo, (int)($_POST['as_tag_id'] ?? 0), trim((string)($_POST['as_tag_scope'] ?? '')),
+                                 $o['Client_name_ID'] ?? '', !$req, $oid);
+        if (empty($chk['ok'])) oatReply(['success' => false, 'message' => $chk['msg'] ?? '標籤不合法']);
+        ot_astag_apply_to_order($pdo, $oid, (int)$chk['tag_id'], (string)$chk['scope'], $uid, 'form', $uname);
+        oatReply(['success' => true, 'message' => '標籤已儲存']);
     }
 
     default:

@@ -765,7 +765,7 @@ if (!empty($current_page_boms)) {
         if ($_fk) {
             try {
                 // 實際發單批次可能全掛在其中一筆 bom_ing 底下，所以以「群組＋廠商」加總，再分給同廠商的那一筆
-                foreach ($db->query("SELECT bom_ing_fid, maker_id_no, SUM(send_qty) s FROM bom_ing_outsource_batch WHERE bom_ing_fid IN (" . implode(',', array_keys($_fk)) . ") GROUP BY bom_ing_fid, maker_id_no")->fetchAll(PDO::FETCH_ASSOC) as $_s) {
+                foreach ($db->query("SELECT bom_ing_fid, maker_id_no, SUM(send_qty) s FROM bom_ing_outsource_batch WHERE bom_ing_fid IN (" . implode(',', array_keys($_fk)) . ") AND rework_order_id IS NULL GROUP BY bom_ing_fid, maker_id_no")->fetchAll(PDO::FETCH_ASSOC) as $_s) {
                     $_kk = $_fk[(int)$_s['bom_ing_fid']] . '|' . $_s['maker_id_no'];
                     $_mergedSendQty[$_kk] = ($_mergedSendQty[$_kk] ?? 0) + ($_s['s'] + 0);
                 }
@@ -834,13 +834,13 @@ if (!empty($current_page_boms)) {
         // 欄位需與頁面初載查詢一致（含日期/廠商/數量/備註），否則 AJAX 更新後「加工單價歷史」彈窗的本 BOM 列只剩單價
         $stmt_tp = $db->prepare("
             SELECT tl.bom, tl.bom_sn, tl.maker_from, tl.sqty, tl.transfer_date,
-                   tl.price, tl.modified_unit_price, tl.note,
+                   tl.price, tl.modified_unit_price, tl.process_amount, tl.note,
                    ml.maker_id AS maker_name
             FROM bom_ing_transfer_log tl
             INNER JOIN (
                 SELECT bom, bom_sn, MAX(transfer_id) AS max_id
                 FROM bom_ing_transfer_log
-                WHERE (price > 0 OR modified_unit_price > 0) AND bom IN ($ph_tp)
+                WHERE (price > 0 OR modified_unit_price > 0) AND (process_amount IS NULL OR process_amount >= 0) AND bom IN ($ph_tp)
                 GROUP BY bom, bom_sn
             ) latest ON tl.bom = latest.bom AND tl.bom_sn = latest.bom_sn AND tl.transfer_id = latest.max_id
             LEFT JOIN maker_list ml ON ml.maker_id_no = tl.maker_from
@@ -906,6 +906,8 @@ try {
     foreach ($ing_active_map as $_ob_procs) foreach ($_ob_procs as $_ob_p) { if (!empty($_ob_p['bom_ing_fid'])) $_ob_fids[] = (int)$_ob_p['bom_ing_fid']; }
     $ob_batch_map = eg_bom_outsource_batch_map($db, $_ob_fids);
 } catch (Throwable $e) { error_log('ob_batch_map error: ' . $e->getMessage()); $ob_batch_map = []; }
+$inhouse_report_map = [];
+try { $inhouse_report_map = eg_bom_inhouse_report_map($db, $_ob_fids ?? []); } catch (Throwable $e) { $inhouse_report_map = []; }
 
 echo json_encode([
     'success' => true,
@@ -917,6 +919,7 @@ echo json_encode([
     'transfer_price_map' => $transfer_price_map,
     'ing_active_map' => $ing_active_map ?: (object)[],
     'ob_batch_map' => $ob_batch_map ?: (object)[],
+    'inhouse_report_map' => $inhouse_report_map ?: (object)[],
 ]);
 
 ?>

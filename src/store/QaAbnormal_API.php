@@ -23,7 +23,7 @@ require_once __DIR__ . '/../common/org_role_lib.php';
 require_once __DIR__ . '/../common/qc_inspection_lib.php';   // 抽樣規則（檢驗數的建議值）唯一實作
 require_once __DIR__ . '/../common/confirm_password_lib.php'; // 管理員代填品管確認（自動開立單、非真正補資料）要驗操作確認密碼
 
-function jout($ok, $data = []) { echo json_encode(array_merge(['success' => $ok], is_array($data) ? $data : ['message' => $data]), JSON_UNESCAPED_UNICODE); exit; }
+function jout($ok, $data = []) { echo json_encode(array_merge(['success' => $ok], is_array($data) ? $data : ['message' => $data]), JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE); exit; }
 function jerr($msg, $code = '') { jout(false, ['message' => $msg, 'code' => $code]); }
 
 $uid = (int)($_SESSION['id'] ?? 0);
@@ -41,7 +41,7 @@ $action = $_POST['action'] ?? $_GET['action'] ?? '';
 $ORDER_SCOPED = ['get', 'save_head', 'save_cause', 'round_add', 'round_reply', 'round_cancel',
                  'save_disposition', 'save_gm', 'deduct_preview', 'deduct_autofill', 'deduct_save',
                  'deduct_sign', 'deduct_approve', 'owner_sign', 'close', 'reopen', 'sign_set',
-                 'bom_bind', 'bom_processes', 'bom_candidates', 'sign_candidates', 'remake_respond'];
+                 'bom_bind', 'bom_processes', 'bom_candidates', 'sign_candidates', 'remake_respond', 'remake_update', 'decision_withdraw'];
 if (!$perms['canView']) {
     $oidGuard = (int)($_POST['id'] ?? $_GET['id'] ?? 0);
     $ok = in_array($action, $ORDER_SCOPED, true) && $oidGuard > 0 && qab_can_view_order($db, $perms, $oidGuard);
@@ -68,14 +68,28 @@ $mustOrder = function (int $id, bool $needOpen = true) use ($db, $perms) {
     return $o;
 };
 
+/**
+ * 扣款確認專用：報廢單通常「先結案、再填扣款」，所以已結案的單只要需要扣款（最終決策含報廢或裁示勾扣款）
+ * 且會計尚未核准，就仍可填寫／確認／簽章／核准；已核准後才鎖定（取消核准 $allowApproved=true 例外）。
+ */
+$mustDeductOrder = function (int $id, bool $allowApproved = false) use ($db, $mustOrder) {
+    $o = $mustOrder($id, false);
+    if ((int)$o['is_closed'] === 1) {
+        $need = !empty($o['gm_deduct']) || !empty($o['final']['is_scrap']);
+        if (!$need || (!$allowApproved && !empty($o['deduct_appr_at'])))
+            jerr('這張單已結案' . ($need ? '且扣款已核准' : '，且不需要扣款確認') . '，不可再修改；要修改請先由管理員取消結案', 'CLOSED');
+    }
+    return $o;
+};
+
 /** 寫一筆編輯記錄（沿用舊表，讓兩套介面的歷程看得到同一份） */
 $log = function (int $orderId, string $field, $old, $new, string $reason = '') use ($db, $uid) {
     try {
-        $db->prepare("INSERT INTO qa_abnormal_edit_log (abnormal_order_id, edited_by, field_name, old_value, new_value, edit_reason, edited_at)
+        $db->prepare("INSERT INTO qa_abnormal_edit_log (abnormal_order_id, action, reason, before_json, after_json, changed_by, changed_at)
                       VALUES (?,?,?,?,?,?,NOW())")
-           ->execute([$orderId, $uid, $field, is_array($old) ? json_encode($old, JSON_UNESCAPED_UNICODE) : (string)$old,
-                      is_array($new) ? json_encode($new, JSON_UNESCAPED_UNICODE) : (string)$new, $reason]);
-    } catch (Throwable $e) { /* 記錄失敗不影響主要動作 */ }
+           ->execute([$orderId, mb_substr($field, 0, 20), $reason, is_array($old) ? json_encode($old, JSON_UNESCAPED_UNICODE) : (string)$old,
+                      is_array($new) ? json_encode($new, JSON_UNESCAPED_UNICODE) : (string)$new, $uid]);
+    } catch (Throwable $e) { error_log('[qab] edit_log failed: ' . $e->getMessage()); }
 };
 
 try {
@@ -288,11 +302,21 @@ case 'get': {
     $o['as_name'] = $o['is_as'] ? $asMapG[(int)$o['resp_process_no']] : '';
     $permsOut = $perms;
     if ($quickV['on'] && !$quickV['done'] && $quickV['layer'] === 'l2' && !empty($quickV['can']['decide'])) $permsOut['canDecide'] = true;
+    // 2026-11-18：全站 canDecide 只代表「在某個決策者範圍內」，這一張輪不輪得到要看指定的決策者（代理人只有本人請假時才算）
+    elseif (empty($o['is_closed'])) $permsOut['canDecide'] = qab_can_decide_order($db, $perms, $o);
+    $canAskG = !empty($permsOut['canDecide']) || ((int)($o['decider_user_id'] ?? 0) <= 0 && (int)($o['decider_cfg_id'] ?? 0) <= 0 && qab_can_edit_form($db, $perms, $o));
+    $canWithdrawG = empty($o['is_closed']) && empty($o['split_children']) && empty($o['gm_ids'])
+                    && (!empty($o['disp_ids']) || !empty($o['escalate_gm']))
+                    && qab_can_change_decision($db, $o, $uid, !empty($perms['canAdmin']));
     jout(true, [
         'order'     => $o,
         'remake'    => (function() use ($db, $o, $uid, $perms) { try { return qab_remake_view($db, $o, $uid, (bool)$perms['canAdmin']); } catch (Throwable $e) { return null; } })(),
         'perms'     => $permsOut,
+        'can_ask'   => $canAskG ? 1 : 0,
+        'can_withdraw' => $canWithdrawG ? 1 : 0,
         'can_edit'  => qab_can_edit_form($db, $perms, $o),
+        'head_locked' => qab_head_locked($db, $o, (int)$uid, !empty($perms['canAdmin'])) ? 1 : 0,
+        'can_change_decision' => qab_can_change_decision($db, $o, $uid, !empty($perms['canAdmin'])) ? 1 : 0,
         'causes'    => qab_cause_tree($db, true),
         'cats'      => qab_cats($db, false),        // 含停用：舊單指到停用分類時下拉要選得出來
         'gm_label'  => qab_gm_label($db),
@@ -326,6 +350,7 @@ case 'save_head': {
     // 範圍內，對「未結案的自動開立單」也可以進來補充異常現象說明（其餘鎖定欄位仍受上面 $respLocked 等規則保護）。
     $qcNoteEdit = $isAutoOpened && empty($o['is_closed']) && !empty($perms['canQcNotify']);
     if (!qab_can_edit_form($db, $perms, $o) && !$qcNoteEdit) jerr('沒有修改這張異常單的權限');
+    if (qab_head_locked($db, $o, (int)$uid, $isAdmin)) jerr('這張單已經送出決策，基本資料已鎖定；只有異常單管理員、當初決策者或其單位主管可以修改');
     $id = (int)$o['id'];
 
     $fill = trim((string)($_POST['fill_date'] ?? ''));
@@ -614,7 +639,7 @@ case 'round_add': {
     // 雙層快速決策：第二層（含第二層不在時的代理）可以勾選送相關單位意見
     $qvR = qab_quick_view($db, $o, $uid);
     $quickL2R = ($qvR['on'] && !$qvR['done'] && $qvR['layer'] === 'l2' && !empty($qvR['can']['decide']));
-    if (!qab_can_edit_form($db, $perms, $o) && !$perms['canDecide'] && !$quickL2R) jerr('沒有送出徵詢的權限');
+    if (!qab_can_ask_order($db, $perms, $o) && !$quickL2R) jerr('只有這張單指定的決策者（或本人請假時的代理人）可以送出徵詢');
     $id = (int)$o['id'];
 
     /* 使用者定調：可以一次勾好幾個部門同時送出（原本是一次一個、回覆後才能送下一個）。
@@ -760,7 +785,7 @@ case 'round_reply': {
 
 case 'round_cancel': {
     $o = $mustOrder((int)($_POST['id'] ?? 0));
-    if (!qab_can_edit_form($db, $perms, $o) && !$perms['canDecide']) jerr('沒有取消徵詢的權限');
+    if (!qab_can_ask_order($db, $perms, $o)) jerr('只有這張單指定的決策者（或本人請假時的代理人）可以取消徵詢');
     $flowId = (int)($_POST['flow_id'] ?? 0);
     $row = null;
     foreach ($o['rounds'] as $r) if ((int)$r['flow_id'] === $flowId) $row = $r;
@@ -789,20 +814,26 @@ case 'save_disposition': {
     // 雙層快速決策的第二層（含第二層不在時的代理）用這個入口做決策，權限看 qab_quick_view（唯一判定）
     $qv = qab_quick_view($db, $o, $uid);
     $quickL2 = ($qv['on'] && !$qv['done'] && $qv['layer'] === 'l2' && !empty($qv['can']['decide']));
-    if (!$perms['canDecide'] && !$quickL2 && !$bfMode) jerr('您不在可決策的名單內（由管理員在「決策者設定」指定部門與職稱）');
+    if (!$bfMode && !$quickL2 && !qab_can_decide_order($db, $perms, $o)) jerr('這張單指定的決策者是其他人；只有指定的決策者（或本人請假時的代理人）可以決策');
     // 廠內報工開立的快速決策單：決策者要先填異常原因分類才能決策（補資料模式不受限）
     if (!$bfMode && !empty($o['quick_mode']) && (int)($o['pm_report_id'] ?? 0) > 0 && empty($o['cause_ids'])) {
         jerr('報工開立的單，請先在下方「異常原因分類」選擇分類，再做決策', 'CAUSE_REQUIRED');
     }
     $id = (int)$o['id'];
+    if (!$bfMode && !qab_can_change_decision($db, $o, $uid, !empty($perms['canAdmin']))) {
+        jerr('這張單已經有人做過決策，只有當初決策的人、指定決策者或他們的單位主管可以修改');
+    }
     [$signBy, $signAt] = qab_backfill_sign_args($db, $o, $perms, $_POST, $uid);
     $dispNote = $strOrNull($_POST['disposition_note'] ?? '', 2000);
     $escalate = ($bfMode ? false : !empty($_POST['escalate_gm']));   // 補資料不支援轉呈（舊紙本早就決定完了）
 
     if ($escalate) {
         $db->prepare("DELETE FROM qa_abnormal_opt WHERE order_id=? AND kind='disp'")->execute([$id]);
+        $recalled = qab_recall_scrap_notices($db, $id);
+        $wasScrap = !empty($o['final']['is_scrap']);   // 先前報廢決策發出的通知已不成立，一併收回
+        if ($recalled) $log($id, 'notice_recall', '', $recalled, '決策改為轉呈，收回先前（' . implode('、', $o['disp_names']) . '）決策的通知');
         $db->prepare("UPDATE qa_abnormal_order SET escalate_gm=1, disposition_note=?, disp_decided_by=?, disp_decided_at=?, updated_by=?, updated_at=NOW() WHERE id=?")
-           ->execute([$dispNote, $signBy ?: $uid, $signAt ?: date('Y-m-d H:i:s'), $uid, $id]);
+           ->execute([$dispNote, $signBy ?: $uid, $signAt ?: (string)$db->query('SELECT NOW()')->fetchColumn(), $uid, $id]);
         try {
             /* 收件人＝最終裁示者。管理員指定了裁示部門時**該部門範圍內的主管全部都要收到**
                （任何一位都可以裁示，只通知代表人的話其他人根本不知道有單在等）；沒指定部門時
@@ -816,12 +847,16 @@ case 'save_disposition': {
             $targets = [];
             foreach (array_values(array_unique(array_filter($tids))) as $tid) $targets[] = ['type' => 'user', 'id' => $tid, 'mode' => 'read'];
             if ($targets) {
+                // 同一張單重複轉呈（取消再轉、連按）時，先收回上一則還沒處理的待裁示／待決策通知，收件人只會看到最新一則
+                qab_retire_pending_notices($db, $id, 'gm', 0);
                 eg_qa_insert_event($db, $id, '【品質異常單 ' . $o['abnormal_order_no'] . '】待' . $gmL . '裁示',
                     "異常單號：{$o['abnormal_order_no']}\n主管：整批轉呈{$gmL}裁示\n請進入異常單做最終裁示。",
                     $targets, null, $uid, ['url' => '/EGsystem/views/QA/qa_abnormal_form.php?id=' . $id]);
             }
         } catch (Throwable $e) {}
         if (!empty($o['quick_mode']) && !$bfMode) $db->prepare("UPDATE qa_abnormal_order SET disp_by_deputy=? WHERE id=?")->execute([qab_user_in_decider($db, $uid, 'decider') ? 0 : 1, $id]);
+        qab_deduct_withdraw($db, $id);   // 撤回報廢時自動帶入、尚未確認的扣款資料
+        if ($wasScrap) qab_remake_ensure($db, $id, $uid);   // 不再是報廢：還沒回覆的「補做／不補」作廢並收回通知
         $log($id, 'disposition', implode('、', $o['disp_names']), '（轉' . qab_gm_label($db) . '裁示）');
         jout(true, ['order' => qab_order($db, $id)]);
     }
@@ -844,6 +879,16 @@ case 'save_disposition': {
     $itemNames = array_map(function ($it) use ($optMap) { return $optMap[(int)$it['opt_id']]['name'] ?? ''; }, $itemsIn);
     $log($id, 'disposition', implode('、', $o['disp_names']), implode('、', $itemNames) . ($res['children'] ? '（拆分為 ' . count($res['children']) . ' 張子單）' : ''));
     jout(true, ['order' => $res['order']]);
+}
+
+/* 撤回處置決策：回到待決策重新判定，並連動收回／補發通知（細節見 qab_withdraw_decision） */
+case 'decision_withdraw': {
+    $o = $mustOrder((int)($_POST['id'] ?? 0));
+    if (!qab_can_change_decision($db, $o, $uid, !empty($perms['canAdmin']))) jerr('只有當初決策的人、指定決策者或他們的單位主管可以撤回決策');
+    try { $res = qab_withdraw_decision($db, (int)$o['id'], $uid); }
+    catch (Throwable $e) { jerr($e->getMessage()); }
+    $log((int)$o['id'], 'disposition_withdraw', implode('、', $o['disp_names']) . (!empty($o['escalate_gm']) ? '（轉呈）' : ''), '撤回決策，收回 ' . $res['recalled'] . ' 則通知' . ($res['informed'] ? '、通知 ' . $res['informed'] . ' 人退回重新決策' : ''));
+    jout(true, ['order' => $res['order'], 'recalled' => $res['recalled'], 'informed' => $res['informed']]);
 }
 
 /* ═══════════ 總經理裁示 ═══════════ */
@@ -893,7 +938,7 @@ case 'deduct_preview': {   // 點開看到「會自動帶入哪些金額」，�
 }
 
 case 'deduct_autofill': {  // 套用自動帶入（只重建 process 列，手動加的「其他」列不動）
-    $o = $mustOrder((int)($_POST['id'] ?? 0));
+    $o = $mustDeductOrder((int)($_POST['id'] ?? 0));
     if (!$perms['canDeductFill']) jerr('沒有填寫扣款金額的權限（紙本：扣款確認表金額由生管填寫）');
     $id = (int)$o['id'];
     $boms = $o['bom_list'];
@@ -905,7 +950,7 @@ case 'deduct_autofill': {  // 套用自動帶入（只重建 process 列，手�
 }
 
 case 'deduct_save': {
-    $o = $mustOrder((int)($_POST['id'] ?? 0));
+    $o = $mustDeductOrder((int)($_POST['id'] ?? 0));
     if (!$perms['canDeductFill']) jerr('沒有填寫扣款金額的權限（紙本：扣款確認表金額由生管填寫）');
     $id = (int)$o['id'];
     $rows = json_decode((string)($_POST['rows'] ?? '[]'), true) ?: [];
@@ -959,9 +1004,8 @@ case 'deduct_save': {
 }
 
 case 'deduct_confirm': {   // 生管按「確認」：檢查後自動簽章（生管），並通知核准人員（管理課 會計／主管）
-    $o = $mustOrder((int)($_POST['id'] ?? 0));
+    $o = $mustDeductOrder((int)($_POST['id'] ?? 0));
     if (!$perms['canDeductFill']) jerr('沒有生管確認扣款的權限');
-    if (!empty($o['is_closed'])) jerr('這張單已結案');
     $id = (int)$o['id'];
     if (!empty($o['deduct_pm_at'])) jout(true, ['order' => qab_order($db, $id)]);   // 已確認過：不重複簽章、不重複通知
     $dn = trim((string)($o['deduct_notify_no'] ?? ''));
@@ -978,7 +1022,7 @@ case 'deduct_confirm': {   // 生管按「確認」：檢查後自動簽章（�
         try {
             $rate = (float)($o['surcharge_rate'] ?: 1);
             $total = round($cu * $cq * ($rate > 0 ? $rate : 1), 2);
-            $targets = array_map(function ($u) { return ['type' => 'user', 'id' => (int)$u, 'mode' => 'read']; }, qab_deduct_approver_ids($db));
+            $targets = array_map(function ($u) { return ['type' => 'user', 'id' => (int)$u, 'mode' => 'sign']; }, qab_deduct_approver_ids($db));   // sign：點開看過不算處理，要等異常單按「核准扣款金額」才完成
             if ($targets) {
                 require_once __DIR__ . '/../common/qa_notify.php';
                 $no = (string)($o['abnormal_order_no'] ?? '');
@@ -993,7 +1037,7 @@ case 'deduct_confirm': {   // 生管按「確認」：檢查後自動簽章（�
 }
 
 case 'deduct_sign': {      // 生管／品管簽章
-    $o = $mustOrder((int)($_POST['id'] ?? 0));
+    $o = $mustDeductOrder((int)($_POST['id'] ?? 0));
     $who = ($_POST['who'] ?? '') === 'qc' ? 'qc' : 'pm';
     if ($who === 'pm' && !$perms['canDeductFill']) jerr('沒有生管簽章的權限');
     if ($who === 'qc' && !$perms['canQcSign'])   jerr('沒有品管簽章的權限');
@@ -1032,12 +1076,26 @@ case 'rate_default_save': {   // 生管（可填扣款者）設定「預設加�
 }
 
 case 'deduct_approve': {   // 核准（管理課 會計／主管）
-    $o = $mustOrder((int)($_POST['id'] ?? 0));
+    $o = $mustDeductOrder((int)($_POST['id'] ?? 0), !empty($_POST['clear']));
     if (!$perms['canDeductApprove']) jerr('沒有核准扣款金額的權限（紙本：核准扣款金額由管理課 會計／主管填寫）');
     $clear = !empty($_POST['clear']);
     $db->prepare("UPDATE qa_abnormal_order SET deduct_appr_by=?, deduct_appr_at=" . ($clear ? 'NULL' : 'NOW()') . ", deduct_unit_amt=COALESCE(?,deduct_unit_amt), deduct_qty=COALESCE(?,deduct_qty) WHERE id=?")
        ->execute([$clear ? null : $uid, $numOrNull($_POST['deduct_unit_amt'] ?? ''), $numOrNull($_POST['deduct_qty'] ?? ''), (int)$o['id']]);
     $log((int)$o['id'], 'deduct_approve', '', $clear ? '取消核准' : '核准');
+    if (!$clear) {   // 核准完成：把「請核准扣款金額」待辦通知收掉，並幫核准者補上已閱回簽
+        try {
+            $st = $db->prepare("SELECT id FROM live_event WHERE ref_type='QAB_L1' AND ref_id=? AND title LIKE '請核准扣款金額：%' AND (enddate IS NULL OR enddate >= CURDATE())");
+            $st->execute([(int)$o['id']]);
+            foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $eid) {
+                $eid = (int)$eid;
+                $db->prepare("UPDATE live_event SET enddate = DATE_SUB(CURDATE(), INTERVAL 1 DAY) WHERE id=?")->execute([$eid]);
+                $rs = $db->prepare("SELECT id FROM live_event_response WHERE live_event_id=? AND user_id=?");
+                $rs->execute([$eid, $uid]);
+                if ($rid = $rs->fetchColumn()) $db->prepare("UPDATE live_event_response SET read_at=COALESCE(read_at,NOW()), signed_at=COALESCE(signed_at,NOW()) WHERE id=?")->execute([$rid]);
+                else $db->prepare("INSERT INTO live_event_response (live_event_id, user_id, read_at, signed_at) VALUES (?,?,NOW(),NOW())")->execute([$eid, $uid]);
+            }
+        } catch (Throwable $e) { error_log('deduct_approve retire notice: ' . $e->getMessage()); }
+    }
     jout(true, ['order' => qab_order($db, (int)$o['id'])]);
 }
 
@@ -1133,6 +1191,19 @@ case 'remake_respond': {
     $log((int)$o['id'], 'remake', '', qab_remake_label($r) . ($res['new_order_id'] ? '（建立訂單 #' . $res['new_order_id'] . '）' : '') . (trim((string)$r['note']) !== '' ? '｜備註：' . $r['note'] : ''));
     $n = qab_order($db, (int)$o['id']);
     jout(true, ['order' => $n, 'new_order_id' => $res['new_order_id']]);
+}
+
+case 'remake_update': {
+    $o = $mustOrder((int)($_POST['id'] ?? 0), false);
+    try {
+        $res = qab_remake_update($db, (int)$o['id'], $uid, (string)($_POST['mode'] ?? ''), [
+            'qty' => $_POST['qty'] ?? '', 'note' => $_POST['note'] ?? '', 'part_d_id' => $_POST['part_d_id'] ?? 0,
+            'process' => $_POST['process'] ?? '', 'delivery' => $_POST['delivery'] ?? '',
+        ], (bool)$perms['canAdmin']);
+    } catch (Throwable $e) { jerr($e->getMessage()); }
+    $r = $res['row'];
+    $log((int)$o['id'], 'remake', '', '修改回覆：' . qab_remake_label($r) . ($res['new_order_id'] ? '（訂單 #' . $res['new_order_id'] . '）' : '') . (trim((string)$r['note']) !== '' ? '｜備註：' . $r['note'] : ''));
+    jout(true, ['order' => qab_order($db, (int)$o['id']), 'new_order_id' => $res['new_order_id']]);
 }
 
 /* 無法判定原訂單時，業務自己挑料號（含客戶，同名料號分屬不同客戶很常見，所以一定要把客戶列出來） */
@@ -1772,7 +1843,7 @@ case 'order_delete': {
            ->execute([$id, $o['abnormal_order_no'], mb_substr($reason, 0, 255), $snap, $uid, $perms['name']]);
         $db->commit();
     } catch (Throwable $e) { $db->rollBack(); throw $e; }
-    qab_retire_pending_notices($db, $id, 'gm', $uid);   // 單已刪除：別人鈴鐺上的待處理通知一併收回
+    qab_retire_all_notices($db, $id);   // 單已刪除：這張單所有仍有效的通知（鈴鐺／我的待辦）一併收回
     qab_sync_ir_flag($db, (int)($o['ir_id'] ?? 0));
     $log($id, 'delete', $o['abnormal_order_no'], '已刪除（附件保留 7 天，期滿自動刪除）', $reason);
     jout(true, ['deleted' => 1]);

@@ -59,6 +59,12 @@ if (isset($_POST['action']) && $_POST['action'] === 'save_file_tags_setting') {
     $user = $_SESSION['id'] ?? 'system';
     try {
         $pdo_t = (new DBConnection())->getPDO();
+        // 已被「是否檢附報告」項目綁定的後綴不可修改／刪除
+        require_once '../../src/common/order_report_lib.php';
+        $__sfx = []; foreach ((array)json_decode((string)$tags_config, true) as $__t) { if (is_array($__t)) $__sfx[] = (string)($__t['suffix'] ?? ''); }
+        foreach (orp_locked_suffixes($pdo_t) as $__ls) {
+            if (!in_array($__ls, $__sfx, true)) { echo json_encode(['success' => false, 'message' => '檔名後綴「' . $__ls . '」已被「訂單追蹤－是否檢附報告」項目綁定，不可修改或刪除']); exit; }
+        }
         $sql = "INSERT INTO system_parameters (param_group, param_key, param_value, description, updated_by, updated_at)
                 VALUES ('BOM_FILE_TAGS', 'tags_config', :val, 'BOM檔案標籤設定', :user, NOW())
                 ON DUPLICATE KEY UPDATE param_value = :val_upd, updated_by = :user_upd, updated_at = NOW()";
@@ -426,6 +432,15 @@ if (isset($_POST['action']) && $_POST['action'] === 'get_attachments_by_did') {
                 }));
             }
         } catch (Throwable $_e) {}
+        // 併入的報價／訂單附件是接在料號附件後面，整體再依上傳時間由新到舊排一次（同時間維持原順序）
+        foreach ($result as $_i => &$_r) { $_r['_ord'] = $_i; }
+        unset($_r);
+        usort($result, function ($a, $b) {
+            $c = strcmp((string)($b['uploaded_at'] ?? ''), (string)($a['uploaded_at'] ?? ''));
+            return $c !== 0 ? $c : ($a['_ord'] <=> $b['_ord']);
+        });
+        foreach ($result as &$_r) { unset($_r['_ord']); }
+        unset($_r);
         echo json_encode(['success' => true, 'attachments' => $result, 'albums' => $albums], JSON_UNESCAPED_UNICODE);
     } catch (Exception $e) {
         echo json_encode(['success' => false, 'message' => $e->getMessage()]);
@@ -686,10 +701,12 @@ if (isset($_POST['action']) && $_POST['action'] === 'get_order_attachments_by_di
             }
             // 拿掉已另列的標籤；但若拿完整份檔案就沒有任何標籤（畫面上變成「沒標籤的附件」），就保留原標籤
             $left = array_values(array_filter($catNames, fn($n) => !in_array($n, $stripNames, true)));
+            // 標籤全都已拆成「指定頁」另列時，整份檔案那一筆就不再顯示（否則同一個標籤會重複出現：整份＋指定頁）
+            $hideBase = false;
             if ($left) $catNames = $left;
-            $baseIdx = count($result);
+            elseif ($tagEntries || $originPages !== '') $hideBase = true;
             $bindFrom = isset($bindLabelByDid[(int)$r['d_id_ID']]) ? $bindLabelByDid[(int)$r['d_id_ID']] : null;
-            $result[] = [
+            $baseEntry = [
                 'id'             => (int)$r['id'],
                 'filename'       => $r['filename'],
                 'display_name'   => $r['original_name'] ?: $r['filename'],
@@ -711,8 +728,9 @@ if (isset($_POST['action']) && $_POST['action'] === 'get_order_attachments_by_di
                 'client_name'    => $r['Client_name'] ?: null,
                 'quote_no'       => $r['quote_no'] ?: null,
             ];
+            if (!$hideBase) $result[] = $baseEntry;
             if ($originPages !== '') {
-                $one = $result[count($result) - 1];
+                $one = $baseEntry;
                 $one['display_name']   = $one['display_name'] . '（原圖 第' . $originPages . '頁）';
                 $one['url']            = $one['url'] . '&pages=' . rawurlencode($originPages);   // 後端只輸出這幾頁
                 $one['open_page']      = 0;
@@ -721,7 +739,7 @@ if (isset($_POST['action']) && $_POST['action'] === 'get_order_attachments_by_di
                 $result[] = $one;
             }
             foreach ($tagEntries as $tcid => $tpages) {
-                $one = $result[$baseIdx];
+                $one = $baseEntry;
                 $one['display_name']   = $one['display_name'] . '（' . $cats[$tcid] . ' 第' . $tpages . '頁）';
                 $one['url']            = $one['url'] . '&pages=' . rawurlencode($tpages);
                 $one['open_page']      = 0;
@@ -2579,6 +2597,7 @@ function showQuoteDetail(qno) {
         var rows = [['報價日期', dispDate(qs.quote_date)], ['客戶名稱', qs.client_name], ['有效日期', dispDate(qs.valid_date)], ['負責人員', qs.handler_name], ['總金額', qs.total_amount ? '$' + Number(qs.total_amount).toLocaleString() : '']];
         rows.forEach(function(r) { if (!r[1]) return; html += '<tr><td style="color:#888;padding:3px 8px 3px 0;white-space:nowrap;">' + escapeHtml(r[0]) + '</td><td style="padding:3px 0;font-weight:600;color:#2c3e50;">' + escapeHtml(String(r[1])) + '</td></tr>'; });
         if (qs.quote_note) html += '<tr><td style="color:#888;padding:3px 8px 3px 0;white-space:nowrap;">報價單備註</td><td style="padding:3px 0;color:#7d3c98;">' + escapeHtml(qs.quote_note) + '</td></tr>';
+        if (qs.internal_note) html += '<tr><td style="color:#888;padding:3px 8px 3px 0;white-space:nowrap;">本單備註</td><td style="padding:3px 0;color:#b5722a;">' + escapeHtml(qs.internal_note) + '</td></tr>';
         html += '</table>';
         if (qs.items && qs.items.length) {
             html += '<div style="font-size:12px;font-weight:700;color:#2c3e50;margin-bottom:6px;">報價品項</div>';

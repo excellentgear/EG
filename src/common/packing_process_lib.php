@@ -83,3 +83,86 @@ if (!function_exists('pk_packing_rows_for_fid')) {
         }
     }
 }
+
+if (!function_exists('pk_sync_return_from_packing')) {
+    /**
+     * 包裝報工（已結案的包裝檢驗紀錄）自動同步成 BOM總覽「已回廠」數量（2026-11-30 使用者交辦）。
+     * 冪等：每次依「目前所有已結案紀錄」重算，新增／修改／解鎖改數量都呼叫一次即可。
+     * 每筆結案紀錄在 bom_ing_outsource_return 記一列（note='PKG:紀錄id'，回廠日＝該筆檢驗日），
+     * 批次累計回廠數量只加減「包裝自動帶入」的那一部分，不動人工按的回廠。
+     * 全部回廠且已發完才鏡射 bom_ing.return_date（與 eg_bom_outsource_record_return 同一規則）。
+     */
+    function pk_sync_return_from_packing(PDO $pdo, int $bomIngFid): void {
+        if ($bomIngFid <= 0) return;
+        require_once __DIR__ . '/bom_outsource_lib.php';
+        eg_bom_outsource_ensure_schema($pdo);
+        $own = !$pdo->inTransaction();
+        if ($own) $pdo->beginTransaction();
+        try {
+            $bi = $pdo->prepare("SELECT sqty, maker_id_no, maker_id, outsource_date FROM bom_ing WHERE bom_ing_fid=? FOR UPDATE");
+            $bi->execute([$bomIngFid]);
+            $row = $bi->fetch(PDO::FETCH_ASSOC);
+            if (!$row) { if ($own) $pdo->commit(); return; }
+
+            $bt = $pdo->prepare("SELECT * FROM bom_ing_outsource_batch WHERE bom_ing_fid=? AND rework_order_id IS NULL ORDER BY batch_id LIMIT 1 FOR UPDATE");
+            $bt->execute([$bomIngFid]);
+            $batch = $bt->fetch(PDO::FETCH_ASSOC);
+
+            $cl = $pdo->prepare("SELECT packing_inspection_id, inspection_date, ok_qty FROM qc_packing_inspection WHERE bom_ing_fid=? AND status='closed'");
+            $cl->execute([$bomIngFid]);
+            $closed = $cl->fetchAll(PDO::FETCH_ASSOC);
+            if (!$batch && !$closed) { if ($own) $pdo->commit(); return; }   // 沒有任何資料可同步，也不憑空開批次
+
+            if (!$batch) {
+                $sd = !empty($row['outsource_date']) ? substr($row['outsource_date'], 0, 10) : null;
+                $bid = eg_bom_outsource_open_batch($pdo, $bomIngFid, $row['maker_id_no'] ?? null, $row['maker_id'] ?? null,
+                    (float)$row['sqty'], $sd, null, '（包裝報工自動建立）', null);
+                $bt->execute([$bomIngFid]);
+                $batch = $pdo->query("SELECT * FROM bom_ing_outsource_batch WHERE batch_id=" . (int)$bid)->fetch(PDO::FETCH_ASSOC);
+            }
+            $bid = (int)$batch['batch_id'];
+
+            // 舊的「包裝自動帶入」回廠列總量
+            $oldSt = $pdo->prepare("SELECT COALESCE(SUM(return_qty),0) FROM bom_ing_outsource_return WHERE batch_id=? AND note LIKE 'PKG:%'");
+            $oldSt->execute([$bid]);
+            $oldSum = (float)$oldSt->fetchColumn();
+            $pdo->prepare("DELETE FROM bom_ing_outsource_return WHERE batch_id=? AND note LIKE 'PKG:%'")->execute([$bid]);
+
+            $newSum = 0.0;
+            $ins = $pdo->prepare("INSERT INTO bom_ing_outsource_return (batch_id, bom_ing_fid, return_qty, scrap_qty, return_date, note, created_at) VALUES (?,?,?,0,?,?,NOW())");
+            $lastDate = null;
+            foreach ($closed as $c) {
+                $q = (float)$c['ok_qty'];
+                if ($q <= 0) continue;
+                $ins->execute([$bid, $bomIngFid, $q, $c['inspection_date'], 'PKG:' . (int)$c['packing_inspection_id']]);
+                $newSum += $q;
+                if ($lastDate === null || $c['inspection_date'] > $lastDate) $lastDate = $c['inspection_date'];
+            }
+
+            $send = (float)$batch['send_qty'];
+            $other = (float)$batch['scrap_qty'] + (float)($batch['withdrawn_qty'] ?? 0);
+            $ret = max(0, (float)$batch['return_qty'] - $oldSum) + $newSum;
+            $isClosed = ($ret + $other) >= $send - 1e-9;
+            $pdo->prepare("UPDATE bom_ing_outsource_batch SET return_qty=?, status=?, updated_at=NOW() WHERE batch_id=?")
+                ->execute([$ret, $isClosed ? 'closed' : 'open', $bid]);
+
+            if ($isClosed && $lastDate && eg_bom_outsource_all_closed($pdo, $bomIngFid) && eg_bom_outsource_fully_sent($pdo, $bomIngFid)) {
+                $pdo->prepare("UPDATE bom_ing SET return_date=IFNULL(return_date, CONCAT(?, ' ', CURTIME())) WHERE bom_ing_fid=?")->execute([$lastDate, $bomIngFid]);
+                // 全部包完＝這一關回廠完成：比照回廠結清，把「加工中(ing)」轉成 QC待驗(Q)／免驗製程直接 P（已是其他狀態不動）
+                $stS = $pdo->prepare("SELECT bi.processing_state, bi.sqty, bi.maker_id_no, pn.is_exclude_qc FROM bom_ing bi LEFT JOIN process_no pn ON pn.ProcessNo = bi.process_no WHERE bi.bom_ing_fid=?");
+                $stS->execute([$bomIngFid]);
+                $sRow = $stS->fetch(PDO::FETCH_ASSOC);
+                if ($sRow && $sRow['processing_state'] === 'ing') {
+                    $newSt = !empty($sRow['is_exclude_qc']) ? 'P' : 'Q';
+                    $pdo->prepare("UPDATE bom_ing SET processing_state=?, Modified_At=NOW() WHERE bom_ing_fid=? AND processing_state='ing'")->execute([$newSt, $bomIngFid]);
+                    $pdo->prepare("INSERT INTO bom_ing_event (bom_ing_fid, related_bom_ing_fid, event_type, affected_qty, target_maker_id, event_note, Created_By) VALUES (?, NULL, 'return', ?, ?, ?, ?)")
+                        ->execute([$bomIngFid, $sRow['sqty'], $sRow['maker_id_no'], '包裝全部完成，狀態 → ' . $newSt, 'system']);
+                }
+            }
+            if ($own) $pdo->commit();
+        } catch (Throwable $e) {
+            if ($own && $pdo->inTransaction()) $pdo->rollBack();
+            error_log('pk_sync_return_from_packing: ' . $e->getMessage());
+        }
+    }
+}

@@ -69,9 +69,9 @@ if (empty($perms['isAdmin'])) { http_response_code(403); echo '<meta charset="ut
         .ua-err { color:#C0563A; font-size:12px; min-height:18px; }
     </style>
 </head>
-<body class="nav-md">
+<body class="nav-sm">
 <div class="container body"><div class="main_container">
-<?php include '../../src/common/sideAndTopBarMenu.html'; ?>
+<?php include '../partPage/sideAndTopBarMenu.html'; ?>
 <div class="right_col" role="main">
     <div class="page-title" style="display:flex;align-items:center;">
         <h3 style="margin:0;color:#8A5A2B;">人員指派總覽</h3>
@@ -80,14 +80,18 @@ if (empty($perms['isAdmin'])) { http_response_code(403); echo '<meta charset="ut
     <div class="ua-banner" id="uaBanner"></div>
     <div class="ua-tools">
         <input type="text" id="kw" placeholder="搜尋人員／模組／設定項目" data-eg-hint="多個關鍵字用空白分隔" style="width:230px">
+        <select id="deptSel" data-eg-filter="輸入部門名稱篩選…" title="依部門篩選（含兼任、含下轄部門）"><option value="">全部部門</option></select>
+        <select id="modSel" data-eg-filter="輸入模組名稱篩選…" title="依模組篩選"><option value="">全部模組</option></select>
+        <select id="titleSel" data-eg-filter="輸入設定項目篩選…" title="依設定項目篩選"><option value="">全部設定項目</option></select>
+        <select id="roleSel" title="依設定性質篩選：設定項目或指派內容含「負責人」／「代理人」"><option value="">負責人＋代理人＋其他</option><option value="owner">只看負責人</option><option value="deputy">只看代理人</option><option value="either">負責人或代理人</option></select>
         <label><input type="checkbox" id="onlyInactive"> 只看已離職／停用者</label>
         <button type="button" id="btnReload">重新整理</button>
         <button type="button" class="pri" id="btnNotify" title="立即盤點離職者並通知管理員與主管">通知管理員與主管</button>
         <span id="summary" style="margin-left:auto;font-size:13px;"></span>
     </div>
     <table class="ua">
-        <thead><tr><th>人員</th><th>狀態</th><th>模組</th><th>設定項目</th><th>指派內容</th><th style="width:150px">操作</th></tr></thead>
-        <tbody id="tb"><tr><td colspan="6">載入中…</td></tr></tbody>
+        <thead><tr><th>人員</th><th>部門／職稱</th><th>狀態</th><th>模組</th><th>設定項目</th><th>指派內容</th><th style="width:150px">操作</th></tr></thead>
+        <tbody id="tb"><tr><td colspan="7">載入中…</td></tr></tbody>
     </table>
 </div>
 </div></div>
@@ -142,24 +146,55 @@ $(function () {
         if (r.leave_date) return '<span class="ua-tag warn">預定離職 ' + esc(window.egFmtDate ? egFmtDate(r.leave_date) : r.leave_date) + '</span>';
         return '<span class="ua-tag" style="background:#7a9a4b">在職</span>';
     }
+    var ALLT = [];
+    function fillMT(titles) {
+        ALLT = titles;
+        var mods = []; titles.forEach(function (t) { if (mods.indexOf(t.module) < 0) mods.push(t.module); });
+        $('#modSel').append(mods.map(function (m) { return '<option>' + esc(m) + '</option>'; }).join(''));
+        fillTitles();
+    }
+    function fillTitles() {
+        var m = $('#modSel').val();
+        $('#titleSel').html('<option value="">全部設定項目</option>' + ALLT.filter(function (t) { return !m || t.module === m; })
+            .map(function (t) { return '<option>' + esc(t.title) + '</option>'; }).join(''));
+    }
     function load() {
         var uid = $('#kw').data('uid') || 0;
         $.getJSON(API, {action: 'list', only_inactive: $('#onlyInactive').is(':checked') ? 1 : 0,
-                        kw: $('#kw').val(), user_id: uid}, function (res) {
-            if (!res.ok) { $('#tb').html('<tr><td colspan="6">' + esc(res.error) + '</td></tr>'); return; }
+                        kw: $('#kw').val(), user_id: uid, dept_id: $('#deptSel').val() || 0}, function (res) {
+            if (!res.ok) { $('#tb').html('<tr><td colspan="7">' + esc(res.error) + '</td></tr>'); return; }
             CSRF = res.csrf; ROWS = res.rows;
+            if (res.titles && $('#modSel option').length <= 1) fillMT(res.titles);
+            var fm = $('#modSel').val(), ft = $('#titleSel').val(), fr = $('#roleSel').val();
+            ROWS = ROWS.filter(function (r) {
+                if (fm && r.module !== fm) return false;
+                if (ft && r.title !== ft) return false;
+                var h = r.title + ' ' + r.label, o = h.indexOf('負責人') >= 0, d = h.indexOf('代理人') >= 0;
+                if (fr === 'owner') return o;
+                if (fr === 'deputy') return d;
+                if (fr === 'either') return o || d;
+                return true;
+            });
+            if (res.depts && $('#deptSel option').length <= 1) {
+                $('#deptSel').append(res.depts.map(function (d) { return '<option value="' + d.id + '">' + esc(d.name) + '</option>'; }).join(''));
+                if (qs.get('dept_id')) $('#deptSel').val(qs.get('dept_id'));
+            }
             var bad = ROWS.filter(function (r) { return r.inactive; });
             var who = {}; bad.forEach(function (r) { who[r.user_id] = 1; });
             if (bad.length) $('#uaBanner').show().html('<b>' + Object.keys(who).length + ' 位已離職／停用的人員仍被指派於 ' + bad.length + ' 項設定</b>，請更換替代人員（紅底列）。');
             else $('#uaBanner').hide();
             $('#summary').text('共 ' + ROWS.length + ' 項指派');
-            if (!ROWS.length) { $('#tb').html('<tr><td colspan="6" style="text-align:center;color:#8a6d45">沒有符合的指派</td></tr>'); return; }
+            if (!ROWS.length) { $('#tb').html('<tr><td colspan="7" style="text-align:center;color:#8a6d45">沒有符合的指派</td></tr>'); return; }
             $('#tb').html(ROWS.map(function (r, i) {
                 var act = r.replace
                     ? '<button type="button" class="ua-btn" data-rp="' + i + '">更換</button> '
                     : '<span class="ua-tag" style="background:#a8814f">到原頁處理</span> ';
                 act += '<a class="ua-btn o" style="text-decoration:none;display:inline-block;line-height:24px" target="_blank" href="' + esc(r.url) + '">前往設定</a>';
-                return '<tr class="' + (r.inactive ? 'gone' : '') + '"><td>' + esc(r.user_name) + '</td><td>' + stateTag(r) + '</td><td>'
+                var posts = (r.posts || []).map(function (po) {
+                    return '<div>' + (po.main ? '' : '<span class="ua-tag warn">兼任</span> ') + esc((po.dept + ' ' + po.pos).trim())
+                        + (po.main ? ' <span class="ua-tag" style="background:#7a9a4b">主要</span>' : '') + '</div>';
+                }).join('') || '<span style="color:#a8814f">（無部門職務）</span>';
+                return '<tr class="' + (r.inactive ? 'gone' : '') + '"><td>' + esc(r.user_name) + '</td><td>' + posts + '</td><td>' + stateTag(r) + '</td><td>'
                     + esc(r.module) + '</td><td>' + esc(r.title) + '</td><td>' + esc(r.label) + '</td><td>' + act + '</td></tr>';
             }).join(''));
         });
@@ -191,7 +226,8 @@ $(function () {
             if (x.responseJSON && x.responseJSON.code === 'CSRF') load();
         });
     });
-    $('#btnReload, #onlyInactive').on('click change', load);
+    $('#modSel').on('change', fillTitles);
+    $('#btnReload, #onlyInactive, #deptSel, #modSel, #titleSel, #roleSel').on('click change', load);
     $('#kw').on('input', function () { $(this).data('uid', 0); clearTimeout(window._t); window._t = setTimeout(load, 300); });
     $('#btnNotify').on('click', function () {
         $.post(API, {action: 'notify', csrf: CSRF}, function (res) {

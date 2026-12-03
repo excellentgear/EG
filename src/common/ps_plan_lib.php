@@ -161,7 +161,7 @@ if (!function_exists('ps_plan_add')) {
         $chk = $db->prepare("SELECT COUNT(*) FROM bom_ing bi JOIN process_no pn ON pn.ProcessNo = bi.process_no AND pn.process_type_id = ?
                               WHERE bi.bom_ing_fid = ? AND bi.pre_plan = 0 AND (bi.processing_state IS NULL OR bi.processing_state IN ('N','','ing'))");
         $max = (int)$db->query("SELECT COALESCE(MAX(bi.plan_seq),0) FROM bom_ing bi JOIN process_no pn ON pn.ProcessNo = bi.process_no
-                                 WHERE pn.process_type_id = " . (int)$typeId . " AND bi.machine_id IS NULL AND bi.plan_seq IS NOT NULL")->fetchColumn();
+                                 WHERE pn.process_type_id = " . (int)$typeId . " AND bi.plan_seq IS NOT NULL")->fetchColumn();   // 含機台上的工單（它們現在也有 plan_seq），新預排才不會與之撞號
         $up = $db->prepare("UPDATE bom_ing SET pre_plan = 1, machine_id = NULL, plan_seq = ?, processing_sequence = ? WHERE bom_ing_fid = ?");
         foreach ($fids as $fid) {
             $chk->execute([$typeId, $fid]);
@@ -195,8 +195,11 @@ if (!function_exists('ps_plan_save')) {
      * @param bool  $changed 前端判定使用者這次有沒有動過（沒動過就不記）
      * @return array ['logged'=>bool,'log_id'=>int|null]
      */
-    function ps_plan_save(PDO $db, int $typeId, array $order, array $urgent, bool $changed): array {
+    function ps_plan_save(PDO $db, int $typeId, array $order, array $urgent, bool $changed, array $noLog = []): array {
         $order = array_values(array_unique(array_filter(array_map('intval', $order))));
+        // $noLog：已在機台上的工單（2026-11-09 起也能在「調整順序-未指派」一起排）。只寫 plan_seq，
+        // 不放進排序紀錄快照——紀錄與依序加工分析仍只看未指派清單，行為與改版前相同。
+        $noLog = array_flip(array_map('intval', $noLog));
         if (!$order) return ['logged' => false, 'log_id' => null];
 
         $in = implode(',', $order);
@@ -217,6 +220,7 @@ if (!function_exists('ps_plan_save')) {
                 $seq++;
                 $u = !empty($urgent[$fid]) ? 1 : 0;
                 $upd->execute([$seq, $u, $fid]);
+                if (isset($noLog[$fid])) continue;
                 $items[] = [$fid, $info[$fid]['bom'], $info[$fid]['process_no'], $u, (int)$info[$fid]['pre_plan'] ? 1 : 0];
             }
             $logged = false; $logId = null;

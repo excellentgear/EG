@@ -48,7 +48,7 @@ if (!function_exists('eg_gear_spec_section')) {
         $hint  = $opt['hint']  ?? '一個料號可記錄多組齒型（如雙聯齒輪）';
         $style = $opt['style'] ?? 'display:none;';
         echo '<div id="' . htmlspecialchars($sid) . '" style="' . htmlspecialchars($style) . '">' . "\n";
-        echo '    <div class="form-section-title" style="color:#e67e22;"><i class="fa fa-cog fa-spin"></i> ' . htmlspecialchars($title) . '</div>' . "\n";
+        echo '    <div class="form-section-title" style="color:#e67e22;"><i class="fa fa-cog fa-spin"></i> ' . htmlspecialchars($title) . (!empty($opt['can_proc_allow']) ? ' <button type="button" class="btn btn-xs btn-default" style="float:right;font-weight:normal;" onclick="openGearProcAllow()" title="設定齒型可對應的製程大類／小類"><i class="fa fa-sliders"></i> 對應製程設定</button>' : '') . '</div>' . "\n";
         echo '    <div id="' . htmlspecialchars($wid) . '"><!-- 動態渲染 --></div>' . "\n";
         if ($can) {
             echo '    <button type="button" class="btn btn-xs btn-default" onclick="addGearRow()" style="margin-top:4px;"><i class="fa fa-plus"></i> 新增齒型</button>' . "\n";
@@ -74,6 +74,9 @@ if ($__gs_droot !== '' && strpos($__gs_here, $__gs_droot) === 0) {
 .gear-row .row { margin-left:-5px; margin-right:-5px; }
 .gear-row .row > [class*="col-"] { padding-left:5px; padding-right:5px; }
 .gear-row .form-group { margin-bottom:5px; }
+.gs-proc-box { margin:2px 0 8px; padding:6px 8px; background:#fff; border:1px dashed #f0cf9a; border-radius:4px; }
+.gs-proc-chip { display:inline-block; margin:2px 4px 2px 0; padding:1px 8px; font-size:11px; border:1px solid #e3c79b; border-radius:10px; color:#7a5a2b; background:#fffaf0; cursor:pointer; user-select:none; }
+.gs-proc-chip.on { background:#e67e22; border-color:#e67e22; color:#fff; }
 .gear-row-title { font-size:11px; font-weight:700; color:#e67e22; margin-bottom:8px; text-transform:uppercase; letter-spacing:.5px; }
 .btn-remove-row { position:absolute; top:8px; right:8px; background:none; border:none; color:#c0392b; font-size:16px; cursor:pointer; padding:0 4px; line-height:1; }
 .btn-remove-row:hover { color:#e74c3c; }
@@ -155,6 +158,102 @@ function _gsApplyDicts() {
     _gearQualityRef = _gsDicts.quality || [];
     _chainSizeCache = _gsDicts.chains  || [];
     _beltProfileCache = _gsDicts.belts || [];
+    _gsProcTypes = _gsDicts.proc_types || [];
+    _gsProcNos   = _gsDicts.proc_nos   || [];
+    _gsProcAllow = _gsDicts.proc_allow || {types:[], nos:[]};
+}
+var _gsProcTypes = [], _gsProcNos = [];
+// 齒型對應製程（選填）：proc_type_ids／proc_nos 皆為逗號分隔的 id 字串；小類比大類優先
+function _gsProcSet(s) { var o = {}; String(s || '').split(',').forEach(function(x){ x = parseInt(x, 10); if (x > 0) o[x] = 1; }); return o; }
+// 大類下拉（齒型標題列右側）：最多可選兩個大類；換大類時清掉不屬於已選大類的小類
+function _gsProcSelect(i, g, ro) {
+    var cur = Object.keys(_gsProcSet(g.proc_type_ids));
+    var h = ' <span style="font-weight:normal;text-transform:none;margin-left:10px;color:#888;">對應製程';
+    for (var k = 0; k < 2; k++) {
+        var o = '<option value="">—</option>';
+        _gsProcTypes.forEach(function(t){ var id = String(t.process_type_id); if (!_gsTypeAllowed(id) && cur.indexOf(id) < 0) return; o += '<option value="'+id+'"'+(id===(cur[k]||'')?' selected':'')+'>'+_gsEsc(t.process_type)+'</option>'; });
+        h += ' <select class="input-sm" style="width:120px;height:24px;padding:0 4px;" title="此齒型對應的製程大類（選填，最多兩個）；加工排程依此顯示" onchange="onGearProcTypeChange('+i+','+k+',this.value)" '+(ro?'disabled':'')+'>'+o+'</select>';
+    }
+    return h + '</span>';
+}
+var _gsProcAllow = {types:[], nos:[]};
+function _gsTypeAllowed(id) { var t = _gsProcAllow.types || []; return !t.length || t.indexOf(parseInt(id, 10)) >= 0; }
+// 某大類底下可選的小類：管理員在該大類勾了小類就只列那些，沒勾＝全部
+function _gsNosOf(tid) {
+    var all = _gsProcNos.filter(function(n){ return String(n.process_type_id) === String(tid); });
+    var sel = all.filter(function(n){ return (_gsProcAllow.nos || []).indexOf(parseInt(n.ProcessNo, 10)) >= 0; });
+    return sel.length ? sel : all;
+}
+function openGearProcAllow() {
+    var old = document.getElementById('gs-allow-mask'); if (old) old.remove();
+    var A = _gsProcAllow, on = {}, onNo = {};
+    (A.types || []).forEach(function(x){ on[x] = 1; }); (A.nos || []).forEach(function(x){ onNo[x] = 1; });
+    var h = '<div id="gs-allow-mask" style="position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:20000;display:flex;align-items:center;justify-content:center;">'
+        + '<div style="background:#fff;width:640px;max-width:96vw;max-height:88vh;border-radius:6px;display:flex;flex-direction:column;">'
+        + '<div style="padding:12px 16px;border-bottom:1px solid #eee;font-weight:bold;color:#e67e22;">齒型可對應的製程設定</div>'
+        + '<div style="padding:10px 16px;overflow:auto;">'
+        + '<div style="font-size:12px;color:#888;margin-bottom:8px;">勾選的大類才會出現在齒型的「對應製程」下拉；大類下若勾了小類，齒型只能選那幾個小類，一個都沒勾＝該大類底下全部可選。全部大類都不勾＝不限制。此設定全站共用。</div>';
+    _gsProcTypes.forEach(function(t){
+        var id = t.process_type_id;
+        h += '<div style="border:1px solid #f0cf9a;border-radius:4px;padding:6px 8px;margin-bottom:6px;"><label style="margin:0;font-weight:bold;cursor:pointer;"><input type="checkbox" class="gs-al-t" value="'+id+'" '+(on[id]?'checked':'')+'> '+_gsEsc(t.process_type)+'</label><div style="margin-top:4px;">';
+        _gsProcNos.filter(function(n){ return String(n.process_type_id) === String(id); }).forEach(function(n){
+            h += '<span class="gs-proc-chip gs-al-n'+(onNo[n.ProcessNo]?' on':'')+'" data-no="'+n.ProcessNo+'" onclick="this.classList.toggle(&quot;on&quot;)">'+_gsEsc(n.ProcessName)+'</span>';
+        });
+        h += '</div></div>';
+    });
+    h += '</div><div style="padding:10px 16px;border-top:1px solid #eee;text-align:right;"><span id="gs-al-msg" style="color:#c0392b;font-size:12px;margin-right:10px;"></span>'
+        + '<button type="button" class="btn btn-default btn-sm" onclick="document.getElementById(&quot;gs-allow-mask&quot;).remove()">取消</button> '
+        + '<button type="button" class="btn btn-warning btn-sm" onclick="saveGearProcAllow()">儲存</button></div></div></div>';
+    document.body.insertAdjacentHTML('beforeend', h);
+}
+function saveGearProcAllow() {
+    var m = document.getElementById('gs-allow-mask'); if (!m) return;
+    var ty = [], no = [];
+    m.querySelectorAll('.gs-al-t:checked').forEach(function(c){ ty.push(c.value); });
+    m.querySelectorAll('.gs-al-n.on').forEach(function(c){ no.push(c.getAttribute('data-no')); });
+    if (typeof api !== 'function') { document.getElementById('gs-al-msg').textContent = '此頁面不支援儲存'; return; }
+    api({ action:'gear_proc_allow_save', types:ty.join(','), nos:no.join(',') }).done(function(r){
+        if (r && r.success) { _gsProcAllow = r.data || {types:[],nos:[]}; _gsDicts.proc_allow = _gsProcAllow; m.remove(); renderGearRows(); }
+        else document.getElementById('gs-al-msg').textContent = (r && r.message) || '儲存失敗';
+    }).fail(function(){ document.getElementById('gs-al-msg').textContent = '儲存失敗'; });
+}
+function onGearProcTypeChange(idx, slot, val) {
+    collectGearRows();
+    var cur = Object.keys(_gsProcSet(gearRows[idx].proc_type_ids));
+    var arr = [cur[0] || '', cur[1] || ''];
+    arr[slot] = val || '';
+    if (arr[0] && arr[0] === arr[1]) arr[1] = '';
+    var ids = arr.filter(function(x){ return x; });
+    gearRows[idx].proc_type_ids = ids.join(',');
+    var keep = {};
+    _gsProcNos.forEach(function(n){ if (ids.indexOf(String(n.process_type_id)) >= 0) keep[n.ProcessNo] = 1; });
+    var no = _gsProcSet(gearRows[idx].proc_nos), out = [];
+    Object.keys(no).forEach(function(k){ if (keep[k]) out.push(k); });
+    gearRows[idx].proc_nos = out.join(',');
+    renderGearRows();
+}
+function toggleGearProc(idx, id) {
+    collectGearRows();
+    var o = _gsProcSet(gearRows[idx].proc_nos);
+    if (o[id]) delete o[id]; else o[id] = 1;
+    gearRows[idx].proc_nos = Object.keys(o).join(',');
+    renderGearRows();
+}
+// 選了大類才出現：該大類底下的小類按鈕，可多選或不選（不選＝整個大類）
+function _gsProcBtns(i, g, ro) {
+    var tys = Object.keys(_gsProcSet(g.proc_type_ids)); if (!tys.length) return '';
+    var no = _gsProcSet(g.proc_nos), h = '';
+    tys.forEach(function(ty){
+        var arr = _gsNosOf(ty);
+        if (!arr.length) return;
+        var tn = ''; _gsProcTypes.forEach(function(t){ if (String(t.process_type_id) === ty) tn = t.process_type; });
+        h += '<div class="gs-proc-box"><span style="font-size:11px;color:#888;">'+_gsEsc(tn)+' 小類（可多選；不選＝整個大類）：</span>';
+        arr.forEach(function(n){
+            h += '<span class="gs-proc-chip'+(no[n.ProcessNo]?' on':'')+'"'+(ro?'':' onclick="toggleGearProc('+i+','+n.ProcessNo+')"')+'>'+_gsEsc(n.ProcessName)+'</span>';
+        });
+        h += '</div>';
+    });
+    return h;
 }
 // 字典被管理員改過之後要重抓（主檔管理的齒輪類型維護畫面會呼叫）
 function reloadGearTypeOptions(callback) { _gsLoadDicts(true, function(){ if (callback) callback(); }); }
@@ -175,6 +274,8 @@ function addGearRow(data) {
     gearRows.push({
         gear_id:              data.gear_id              || 0,
         gear_label:           data.gear_label            || '',
+        proc_type_ids:        data.proc_type_ids         || '',
+        proc_nos:             data.proc_nos              || '',
         Gear_Type:            data.Gear_Type             || '',
         Module:               data.Module                || '',
         Teeth:                data.Teeth                 || '',
@@ -201,7 +302,9 @@ function addGearRow(data) {
         spec_spline_minor_dia:   data.spec_spline_minor_dia    || '',
         spec_spline_width:       data.spec_spline_width        || '',
         spec_spline_std:         data.spec_spline_std          || '',
-        spec_spline_nominal_dia: data.spec_spline_nominal_dia  || ''
+        spec_spline_nominal_dia: data.spec_spline_nominal_dia  || '',
+        spline_quality:          data.spline_quality           || '',
+        spline_fit:              data.spline_fit               || ''
     });
     renderGearRows();
 }
@@ -273,7 +376,7 @@ function renderGearRows() {
 
         html += '<div class="gear-row" id="gear-row-'+i+'"'+(isExisting&&!_gsCan('modify')?' style="opacity:.72;background:#f8f8f8;"':'')+' >';
         html += '<div class="gear-row-title"><i class="fa fa-cog"></i> 齒型 ' + (i+1) + (isExisting&&!_gsCan('modify')?' <span style="font-size:10px;color:#aaa;font-weight:normal;">(唯讀)</span>':'')
-              + ' <span style="font-weight:normal;text-transform:none;margin-left:10px;color:#888;">名稱 <select class="input-sm gear-field" data-idx="'+i+'" data-field="gear_label" style="width:70px;height:24px;padding:0 4px;" title="齒型名稱（選填，僅供辨識；同一料號不可重複）" onchange="onGearLabelChange('+i+',this.value)" '+ro+'>'+_gsLabelOpts(i)+'</select></span></div>';
+              + ' <span style="font-weight:normal;text-transform:none;margin-left:10px;color:#888;">名稱 <select class="input-sm gear-field" data-idx="'+i+'" data-field="gear_label" style="width:70px;height:24px;padding:0 4px;" title="齒型名稱（選填，僅供辨識；同一料號不可重複）" onchange="onGearLabelChange('+i+',this.value)" '+ro+'>'+_gsLabelOpts(i)+'</select></span>' + (gearRows.length > 1 ? _gsProcSelect(i, g, !rowEditable) : '') + '</div>';
         if (rowEditable && !isExisting) {
             // new row: client-side remove
             html += '<button type="button" class="btn-remove-row" onclick="removeGearRow('+i+')" title="移除"><i class="fa fa-times"></i></button>';
@@ -415,9 +518,21 @@ function renderGearRows() {
         var spInvDisplay = (!g.spec_spline_type || g.spec_spline_type==='漸開線' || g.spec_spline_type==='三角') ? '' : 'display:none;';
         var spRectDisplay = g.spec_spline_type==='矩形' ? '' : 'display:none;';
         html += '<div class="gear-spline-fields-'+i+'"'+(isSpline?'':' style="display:none;"')+'>';
-        html += '<div class="col-md-2 spline-inv-'+i+'" style="'+spInvDisplay+'"><div class="form-group" style="margin-bottom:6px;">';
-        html += '<label style="font-size:11px;">模數</label>';
-        html += '<input type="text" class="form-control input-sm gear-field" data-idx="'+i+'" data-field="Module" value="'+_gsEsc(g.Module ? String(g.Module).replace(/^[Mm]/,'') : '')+'" placeholder="2" '+ro+'>';
+        // 花鍵模數：M／CP／DP 三種輸入（ANSI B92.1 的 DP 20/40 這類「徑節/短齒徑節」直接填 20/40）
+        var spMit = (g.module_display && g.module_display !== '')
+            ? (String(g.module_display).match(/^(M|CP|DP)/i) || ['','M'])[1].toUpperCase() : 'M';
+        var spModVal = (g.module_display && g.module_display !== '')
+            ? String(g.module_display).replace(/^(?:M|CP|DP)/i,'')
+            : (g.Module ? String(g.Module).replace(/^[Mm]/,'') : '');
+        html += '<div class="col-md-3 spline-inv-'+i+'" style="'+spInvDisplay+'"><div class="form-group" style="margin-bottom:6px;">';
+        html += '<label style="font-size:11px;">模數 / 徑節</label>';
+        html += '<div style="display:flex;gap:3px;">';
+        html += '<select class="form-control input-sm" id="spmodule-type-'+i+'" style="width:60px;flex-shrink:0;" onchange="onSplineModuleChange('+i+')" '+ro+'>';
+        ['M','CP','DP'].forEach(function(t){ html += '<option value="'+t+'"'+(spMit===t?' selected':'')+'>'+t+'</option>'; });
+        html += '</select>';
+        html += '<input type="text" class="form-control input-sm" id="spmodule-val-'+i+'" value="'+_gsEsc(spModVal)+'" placeholder="2　或 DP 填 20/40" data-eg-hint="DP 可填 20/40（徑節／短齒徑節）" onblur="onSplineModuleChange('+i+')" '+ro+'>';
+        html += '</div>';
+        html += '<div id="spmodule-m-display-'+i+'" style="font-size:10px;color:#888;margin-top:2px;display:none;"></div>';
         html += '</div></div>';
         html += '<div class="col-md-2 spline-inv-'+i+'" style="'+spInvDisplay+'"><div class="form-group" style="margin-bottom:6px;">';
         html += '<label style="font-size:11px;">鍵數</label>';
@@ -430,6 +545,17 @@ function renderGearRows() {
         html += '<div class="col-md-2 spline-inv-'+i+'" style="'+spInvDisplay+'"><div class="form-group" style="margin-bottom:6px;">';
         html += '<label style="font-size:11px;">公稱直徑 D<sub>B</sub></label>';
         html += '<input type="text" class="form-control input-sm gear-field" data-idx="'+i+'" data-field="spec_spline_nominal_dia" value="'+_gsEsc(_gsTF(g.spec_spline_nominal_dia))+'" placeholder="20" '+ro+'>';
+        html += '</div></div>';
+        // 精度等級／配合代號（DIN 5480 的「7H」＝等級 7＋配合 H；內花鍵大寫、外花鍵小寫）
+        html += '<div class="col-md-2 spline-inv-'+i+'" style="'+spInvDisplay+'"><div class="form-group" style="margin-bottom:6px;">';
+        html += '<label style="font-size:11px;">精度等級</label>';
+        html += '<input type="text" class="form-control input-sm gear-field" data-idx="'+i+'" data-field="spline_quality" value="'+_gsEsc(g.spline_quality||'')+'" placeholder="7" maxlength="10" '+ro+'>';
+        html += '</div></div>';
+        html += '<div class="col-md-2 spline-inv-'+i+'" style="'+spInvDisplay+'"><div class="form-group" style="margin-bottom:6px;">';
+        html += '<label style="font-size:11px;">配合代號</label>';
+        html += '<select class="form-control input-sm gear-field" data-idx="'+i+'" data-field="spline_fit" '+ro+'>';
+        html += _gsFitOptsHtml(g.Gear_Type, g.spline_fit);
+        html += '</select>';
         html += '</div></div>';
         html += '<div class="col-md-2 spline-rect-'+i+'" style="'+spRectDisplay+'"><div class="form-group" style="margin-bottom:6px;">';
         html += '<label style="font-size:11px;">鍵數</label>';
@@ -495,7 +621,7 @@ function renderGearRows() {
         html += '<input type="text" class="form-control input-sm gear-field" data-idx="'+i+'" data-field="Remark_Gear" value="'+_gsEsc(g.Remark_Gear)+'" placeholder="備用說明" '+ro+'>';
         html += '</div></div>';
         // Gear Quality
-        html += '<div class="col-md-3 gear-quality-block-'+i+'"'+(isSprocket?' style="display:none;"':'')+'>';
+        html += '<div class="col-md-3 gear-quality-block-'+i+'"'+((isSprocket||isSpline)?' style="display:none;"':'')+'>';
         html += '<div class="form-group" style="margin-bottom:6px;">';
         html += '<label style="font-size:11px;">齒輪等級</label>';
         html += '<div style="display:flex;gap:4px;">';
@@ -509,6 +635,7 @@ function renderGearRows() {
         html += '</div></div></div>';
         html += '</div>'; // end row2
 
+        if (gearRows.length > 1) html += _gsProcBtns(i, g, !rowEditable);
 
         html += '</div>'; // end gear-row
     });
@@ -555,10 +682,15 @@ function onGearTypeChange(idx, val) {
     if (spkEl)  spkEl.style.display  = isSprocket ? '' : 'none';
     if (puEl)   puEl.style.display   = isPulley ? '' : 'none';
     if (splEl)  splEl.style.display  = isSpline ? '' : 'none';
-    if (gqEl)   gqEl.style.display   = isSprocket ? 'none' : '';
+    if (gqEl)   gqEl.style.display   = (isSprocket || isSpline) ? 'none' : '';
     if (gsEl)   gsEl.style.display   = isStd ? '' : 'none';
     if (gwEl)   gwEl.style.display   = isWorm ? '' : 'none';
     if (gstEl)  gstEl.style.display  = isSpline ? '' : 'none';
+    var fitEl = document.querySelector('[data-idx="'+idx+'"][data-field="spline_fit"]');
+    if (fitEl) {
+        fitEl.innerHTML = _gsFitOptsHtml(val, fitEl.value);
+        gearRows[idx].spline_fit = fitEl.value;
+    }
     if (isSprocket) _initChainSizeSelect(idx, gearRows[idx].spec_chain_size||'');
     if (isPulley)   _initBeltProfileSelect(idx, gearRows[idx].spec_pulley_profile||'');
 }
@@ -586,6 +718,31 @@ function onModuleTypeChange(idx, mit) {
                 gearRows[idx].Module = 'M'+(inp.value||'');
             }
         }
+    }
+}
+
+// 花鍵模數：M／CP／DP，DP 可填「20/40」（取斜線前的 20 換算成 M，顯示值保留 DP20/40）
+function onSplineModuleChange(idx) {
+    var mitSel = document.getElementById('spmodule-type-'+idx);
+    var inp    = document.getElementById('spmodule-val-'+idx);
+    var disp   = document.getElementById('spmodule-m-display-'+idx);
+    if (!inp || !gearRows[idx]) return;
+    var mit = mitSel ? mitSel.value : 'M';
+    var txt = String(inp.value || '').replace(/\s+/g,'');
+    var v = parseFloat(txt.split('/')[0]);
+    gearRows[idx].module_input_type = mit;
+    if (isNaN(v) || v <= 0) {
+        gearRows[idx].Module = ''; gearRows[idx].module_display = '';
+        if (disp) disp.style.display = 'none';
+        return;
+    }
+    var mVal = mit==='CP' ? v / Math.PI : (mit==='DP' ? 25.4 / v : v);
+    var mStr = _gsTF(mVal.toPrecision(8));
+    gearRows[idx].Module = 'M'+mStr;
+    gearRows[idx].module_display = mit + (mit==='DP' ? txt : _gsTF(String(v)));
+    if (disp) {
+        if (mit!=='M') { disp.textContent = '= M'+mStr; disp.style.display = ''; }
+        else disp.style.display = 'none';
     }
 }
 
@@ -865,6 +1022,27 @@ function onGearQualityStdChange(idx, std) {
         gradeSelect.innerHTML = _buildGradeOpts(std, '');
         gradeSelect.value = '';
     }
+}
+
+// 花鍵配合代號：內花鍵一律大寫（H/JS/K）、外花鍵一律小寫（h/js/k/g/f/e/d）；齒型名稱沒有「內／外」時兩種都列
+function _gsSplineSide(typeVal) {
+    var sv = String(typeVal || '');
+    var f = gearTypeOptions.filter(function(o){ return o.value === sv; });
+    var lbl = f.length ? String(f[0].label || '') : '';
+    if (lbl.indexOf('內') >= 0) return 'int';
+    if (lbl.indexOf('外') >= 0) return 'ext';
+    return '';
+}
+function _gsFitOptsHtml(typeVal, cur) {
+    var side = _gsSplineSide(typeVal);
+    var up = ['H','JS','K','A','B','C','D','E','F','G'], lo = ['h','js','k','g','f','e','d','c','b','a'];
+    var list = side === 'int' ? up : (side === 'ext' ? lo : up.concat(lo));
+    cur = String(cur || '');
+    if (cur && side) cur = (side === 'int') ? cur.toUpperCase() : cur.toLowerCase();
+    if (cur && list.indexOf(cur) < 0) list = list.concat([cur]);
+    var h = '<option value="">—</option>';
+    list.forEach(function(f){ h += '<option value="'+_gsEsc(f)+'"'+(cur===f?' selected':'')+'>'+_gsEsc(f)+'</option>'; });
+    return h;
 }
 
 function getGearSpecCategory(typeVal) {

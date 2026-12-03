@@ -739,6 +739,7 @@ function act_ar_rows(PDO $db, string $billingMonth): array
             'need_recon_stmt' => $c['need_recon_stmt'] ?? null,
             'recon_provide_by'=> $c['recon_provide_by'] ?? null,
             'recon_channels'  => $c['recon_channels'] ?? null,
+            'recon_line_contact' => $c['recon_line_contact'] ?? null,
             'billing_note'    => $c['billing_note'] ?? null,
             'settlement_mode' => $c['settlement_mode'] ?? null,
             'settlement_day'  => $c['settlement_day'] ?? null,
@@ -773,7 +774,7 @@ function act_ar_rows(PDO $db, string $billingMonth): array
             'owner_id' => $owner['owner_id'], 'owner_name' => $owner['owner_name'],
             'ship_amt' => 0, 'ret_amt' => 0, 'net_amt' => 0, 'tax_amt' => 0, 'total_amt' => 0,
             'need_recon_stmt' => $c['need_recon_stmt'] ?? null, 'recon_provide_by' => $c['recon_provide_by'] ?? null,
-            'recon_channels' => $c['recon_channels'] ?? null, 'billing_note' => $c['billing_note'] ?? null,
+            'recon_channels' => $c['recon_channels'] ?? null, 'recon_line_contact' => $c['recon_line_contact'] ?? null, 'billing_note' => $c['billing_note'] ?? null,
             'settlement_mode' => $c['settlement_mode'] ?? null, 'settlement_day' => $c['settlement_day'] ?? null,
             'payment_method' => $c['payment_method'] ?? null, 'net_days' => $c['net_days'] ?? null,
         ];

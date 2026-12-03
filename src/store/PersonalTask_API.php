@@ -11,6 +11,7 @@ header('Content-Type: application/json; charset=utf-8');
 
 require_once __DIR__ . '/../common/DBConnection.php';
 require_once __DIR__ . '/../common/role_features_helper.php';
+require_once __DIR__ . '/../common/eng_log_lib.php';          // 製程中紀錄連動（process_task_link_lib 由它載入）
 require_once __DIR__ . '/../common/personal_task_notify.php';  // 分享通知沿用 personal_task_remind_user（Push＋Telegram，不寫 live_event）
 
 if (!isset($_SESSION['id'])) {
@@ -26,6 +27,7 @@ $db = $conn->getPDO();
 try { $db->exec("ALTER TABLE personal_task_image ADD COLUMN user_id INT NULL COMMENT '上傳者/擁有者 FK→user.id（temp列以此判定擁有者）' AFTER task_id"); } catch (Exception $e) {}
 try { $db->exec("ALTER TABLE personal_task_image ADD COLUMN status VARCHAR(16) NOT NULL DEFAULT 'active' COMMENT 'temp=未存檔暫存 active=正式' AFTER file_size"); } catch (Exception $e) {}
 try { $db->exec("ALTER TABLE personal_task_image ADD COLUMN expire_at DATETIME NULL COMMENT 'temp 自動清除到期時間，NULL=不清' AFTER status"); } catch (Exception $e) {}
+personal_task_ensure_repeat_cols($db);   // 間隔重複提醒欄位
 try { $db->exec("ALTER TABLE personal_task ADD COLUMN proposer VARCHAR(50) NULL COMMENT '提案人（自由輸入）' AFTER title"); } catch (Exception $e) {}
 
 // ── 資料表升級（分享 + 多重綁定 2026-07-24）：沿用本模組慣例（sql.php 拒絕 DDL，改在 API 內建）─
@@ -215,7 +217,7 @@ function pt_is_admin(PDO $db, int $userId): bool {
 // 附件路徑設定：DB 只存目錄設定值與檔名，完整路徑一律讀取當下組出（鐵律5）
 // 回傳 [NAS實體路徑(寫檔用), URL前綴(前端顯示用)]，皆保證以 / 結尾
 function pt_attach_dirs(PDO $db): array {
-    $nas = 'Z:/BOM/ERP/個人工作/';
+    $nas = '//excellentnas/AS9100維護/ERP AS9100文件(勿刪)/個人工作/';
     // 附圖改走讀檔 API（不再用 Apache /nas 別名讓瀏覽器直連）：
     // 位置只由 ptask_nas_dir 決定，換 NAS 免改 httpd.conf、也不綁磁碟機代號；
     // 而且個人工作紀錄「僅本人可見」，走 API 才擋得住別人直接用網址看別人的附圖。
@@ -465,11 +467,29 @@ try {
         $remindMin = pt_norm_int($_POST['remind_before_minutes'] ?? '');
         if ($remindMin !== null && $deadline === null) throw new Exception('要設定提醒須先設定期限');
         $urgentDays = pt_norm_int($_POST['urgent_days'] ?? '');
+        $repeatMin = pt_norm_int($_POST['remind_repeat_minutes'] ?? '');
+        if ($repeatMin !== null && $repeatMin < 1) $repeatMin = null;
+        if ($repeatMin !== null && $remindMin === null) throw new Exception('要設定間隔提醒須先設定「期限提醒」');
         $note = trim((string)($_POST['note'] ?? ''));
         $proposer = trim((string)($_POST['proposer'] ?? ''));
 
         $stepsIn = json_decode($_POST['steps'] ?? '[]', true);
         if (!is_array($stepsIn)) $stepsIn = [];
+        // 來自製程中紀錄的任務：進度由回覆歷程自動產生，編輯存檔時一律沿用現有進度，不接受前端改動
+        if ($id > 0) {
+            ptl_ensure($db);
+            $lkE = $db->prepare("SELECT src_item_id FROM personal_task WHERE id=? AND user_id=?");
+            $lkE->execute([$id, $user_id]);
+            if ($lkE->fetchColumn()) {
+                $cur = $db->prepare("SELECT id, step_name, planned_at, remind_before_minutes FROM personal_task_step WHERE task_id=? ORDER BY sort_order, id");
+                $cur->execute([$id]);
+                $stepsIn = [];
+                foreach ($cur->fetchAll(PDO::FETCH_ASSOC) as $cs) {
+                    $stepsIn[] = ['id' => (int)$cs['id'], 'name' => $cs['step_name'], 'planned_at' => $cs['planned_at'],
+                                  'remind_before_minutes' => $cs['remind_before_minutes'], 'items' => null];
+                }
+            }
+        }
 
         $db->beginTransaction();
         try {
@@ -480,17 +500,17 @@ try {
                 $remindReset = ($old['deadline'] !== $deadline
                     || (string)$old['remind_before_minutes'] !== (string)$remindMin);
                 $st = $db->prepare("UPDATE personal_task SET title=?, proposer=?, bind_type=?, bind_id=?, bind_label=?,
-                        received_at=?, deadline=?, remind_before_minutes=?, urgent_days=?, note=?" .
-                        ($remindReset ? ", remind_sent=0" : "") . " WHERE id=? AND user_id=?");
+                        received_at=?, deadline=?, remind_before_minutes=?, urgent_days=?, note=?, remind_repeat_minutes=?" .
+                        ($remindReset ? ", remind_sent=0, remind_last_at=NULL" : "") . " WHERE id=? AND user_id=?");
                 $st->execute([$title, $proposer, $bindType, $bindId, $bindLabel, $receivedAt, $deadline,
-                    $remindMin, $urgentDays, $note, $id, $user_id]);
+                    $remindMin, $urgentDays, $note, $repeatMin, $id, $user_id]);
             } else {
                 $st = $db->prepare("INSERT INTO personal_task
                         (user_id, title, proposer, bind_type, bind_id, bind_label, received_at, deadline,
-                         remind_before_minutes, urgent_days, note)
-                        VALUES (?,?,?,?,?,?,?,?,?,?,?)");
+                         remind_before_minutes, urgent_days, note, remind_repeat_minutes)
+                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)");
                 $st->execute([$user_id, $title, $proposer, $bindType, $bindId, $bindLabel, $receivedAt,
-                    $deadline, $remindMin, $urgentDays, $note]);
+                    $deadline, $remindMin, $urgentDays, $note, $repeatMin]);
                 $id = (int)$db->lastInsertId();
             }
 
@@ -692,6 +712,24 @@ try {
         $status = (int)($_POST['status'] ?? -1);
         if (!in_array($status, [0, 1, 2], true)) throw new Exception('狀態值不正確');
         pt_require_progress_access($db, $user_id, $id);   // owner 或共同進度協作者可改狀態
+        ptl_ensure($db);
+        $lk = $db->prepare("SELECT src_item_id, src_log_id FROM personal_task WHERE id=?");
+        $lk->execute([$id]);
+        $lkr = $lk->fetch(PDO::FETCH_ASSOC);
+        if ($lkr && !empty($lkr['src_item_id'])) {
+            if ($status === 1) {
+                // 由製程中紀錄建立的：完成一定要填回覆（complete_linked），不能直接勾完成
+                echo json_encode(['success' => false, 'need_reply' => true, 'message' => '這筆來自製程中紀錄，完成時需填寫回覆內容']);
+                exit;
+            }
+            if ($status === 0) {
+                if (!ptl_can($db, $user_id, 'resolve')) throw new Exception('恢復未完成會把製程中紀錄退回待回覆，您沒有這個權限');
+                // 恢復未完成＝來源那一條退回待回覆（同步內含把任務也設回未完成）
+                $nowL = (string)$db->query("SELECT NOW()")->fetchColumn();
+                el_item_set_status($db, (int)$lkr['src_log_id'], (int)$lkr['src_item_id'], 'waiting', '', $nowL);
+                el_order_case_sync_status($db, (int)$lkr['src_log_id'], $nowL);
+            }
+        }
         if ($status === 1) {
             $st = $db->prepare("UPDATE personal_task SET status = 1, completed_at = NOW() WHERE id = ? AND user_id = ?");
         } elseif ($status === 0) {
@@ -704,6 +742,67 @@ try {
         exit;
     }
 
+    // ══ 延期：未完成的任務改期限並重新設定提醒（提醒、間隔預設沿用原設定）═══════
+    if ($action === 'postpone_task') {
+        $id = (int)($_POST['id'] ?? 0);
+        $old = pt_get_own_task($db, $user_id, $id);
+        if (!$old) throw new Exception('找不到紀錄或無權限');
+        if ((int)$old['status'] !== 0) throw new Exception('只有「未完成」的紀錄可以延期');
+        $newDl = pt_norm_dt($_POST['deadline'] ?? '');
+        if ($newDl === null || !preg_match('/^\d{4}-\d{2}-\d{2}/', $newDl)) throw new Exception('請選擇新的期限日期');
+        $remindMin = array_key_exists('remind_before_minutes', $_POST)
+            ? pt_norm_int($_POST['remind_before_minutes']) : ($old['remind_before_minutes'] === null ? null : (int)$old['remind_before_minutes']);
+        $repeatMin = array_key_exists('remind_repeat_minutes', $_POST)
+            ? pt_norm_int($_POST['remind_repeat_minutes']) : ($old['remind_repeat_minutes'] === null ? null : (int)$old['remind_repeat_minutes']);
+        if ($repeatMin !== null && $repeatMin < 1) $repeatMin = null;
+        if ($repeatMin !== null && $remindMin === null) throw new Exception('要設定間隔提醒須先設定「期限提醒」');
+        $st = $db->prepare("UPDATE personal_task SET deadline=?, remind_before_minutes=?, remind_repeat_minutes=?,
+                remind_sent=0, remind_last_at=NULL WHERE id=? AND user_id=? AND status=0");
+        $st->execute([$newDl, $remindMin, $repeatMin, $id, $user_id]);
+        echo json_encode(['success' => true]);
+        exit;
+    }
+
+    // ══ 來源是製程中紀錄的任務：取得回覆跳窗需要的資料／完成並回覆 ═══════════════
+    if ($action === 'link_info') {
+        ptl_ensure($db);
+        $tid = (int)($_POST['id'] ?? 0);
+        $st = $db->prepare("SELECT t.src_item_id, t.src_log_id, i.question, i.status AS item_status, i.voided_at FROM personal_task t
+                            LEFT JOIN eng_log_item i ON i.id = t.src_item_id WHERE t.id=? AND t.user_id=?");
+        $st->execute([$tid, $user_id]);
+        $r = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$r || empty($r['src_item_id'])) throw new Exception('這筆不是由製程中紀錄建立的');
+        $cname = (string)$db->query("SELECT user_cname FROM `user` WHERE id=" . $user_id)->fetchColumn();
+        echo json_encode(['success' => true, 'question' => (string)$r['question'], 'item_status' => $r['item_status'],
+            'voided' => $r['voided_at'] !== null, 'today' => substr((string)$db->query("SELECT NOW()")->fetchColumn(), 0, 10),
+            'channels' => el_channels($db), 'user_name' => $cname,
+            'can_reply' => ptl_can($db, $user_id, 'reply'),
+            'can_resolve' => ptl_can($db, $user_id, 'resolve') && !ptl_resolve_denied($db, (int)$r['src_log_id'], (int)$r['src_item_id'], $user_id),
+            'resolve_msg' => (string)ptl_resolve_denied($db, (int)$r['src_log_id'], (int)$r['src_item_id'], $user_id)], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    if ($action === 'reply_linked') {
+        try {
+            ptl_reply($db, $user_id, (int)($_POST['id'] ?? 0), [
+                'content' => $_POST['content'] ?? '', 'replied_on' => $_POST['replied_on'] ?? '',
+                'reply_by' => $_POST['reply_by'] ?? '', 'channel' => $_POST['channel'] ?? '',
+            ]);
+        } catch (InvalidArgumentException $e) { throw new Exception($e->getMessage()); }
+        echo json_encode(['success' => true]);
+        exit;
+    }
+    if ($action === 'complete_linked') {
+        $tid = (int)($_POST['id'] ?? 0);
+        try {
+            ptl_complete($db, $user_id, $tid, [
+                'content' => $_POST['content'] ?? '', 'replied_on' => $_POST['replied_on'] ?? '',
+                'reply_by' => $_POST['reply_by'] ?? '', 'channel' => $_POST['channel'] ?? '',
+            ]);
+        } catch (InvalidArgumentException $e) { throw new Exception($e->getMessage()); }
+        echo json_encode(['success' => true]);
+        exit;
+    }
+
     // ══ 進度回報：點選到達（必須依序，不可跳過）════════════════════════
     if ($action === 'reach_step') {
         $stepId = (int)($_POST['step_id'] ?? 0);
@@ -712,6 +811,10 @@ try {
         $step = $st->fetch(PDO::FETCH_ASSOC);
         if (!$step) throw new Exception('找不到進度');
         pt_require_progress_access($db, $user_id, (int)$step['task_id']);  // owner 或共同進度協作者
+        ptl_ensure($db);
+        $lkS = $db->prepare("SELECT src_item_id FROM personal_task WHERE id=?");
+        $lkS->execute([(int)$step['task_id']]);
+        if ($lkS->fetchColumn()) { echo json_encode(['success' => false, 'need_reply' => true, 'message' => '這筆來自製程中紀錄，進度由製程中紀錄的回覆自動同步，請用「回覆」推進']); exit; }
 
         // 依排序找出第一個尚未到達的步驟，只有它可以被回報（防跳關）
         $st = $db->prepare("SELECT id FROM personal_task_step
@@ -754,6 +857,10 @@ try {
         $step = $st->fetch(PDO::FETCH_ASSOC);
         if (!$step) throw new Exception('找不到進度');
         pt_require_progress_access($db, $user_id, (int)$step['task_id']);  // owner 或共同進度協作者
+        ptl_ensure($db);
+        $lkS = $db->prepare("SELECT src_item_id FROM personal_task WHERE id=?");
+        $lkS->execute([(int)$step['task_id']]);
+        if ($lkS->fetchColumn()) { echo json_encode(['success' => false, 'need_reply' => true, 'message' => '這筆來自製程中紀錄，進度由製程中紀錄的回覆自動同步，請用「回覆」推進']); exit; }
 
         $st = $db->prepare("SELECT id FROM personal_task_step
                             WHERE task_id = ? AND reached_at IS NOT NULL ORDER BY sort_order DESC, id DESC LIMIT 1");

@@ -10701,8 +10701,10 @@ echo "</script>\n";
                     }
                     tdC.appendChild(chk); tr.appendChild(tdC);
                     // 基本欄位
-                    [o.Order_oo,o.Qty,o.Open_Qty,o.Delivery_date||'-'].forEach(function(v){
-                        var td=document.createElement('td'); td.textContent=v||''; tr.appendChild(td);
+                    [o.Order_oo,o.Qty,o.Open_Qty,o.Delivery_date||'-'].forEach(function(v,ci){
+                        var td=document.createElement('td'); td.textContent=v||'';
+                        if(ci===0&&o.remake_label){var rb=document.createElement('div'); rb.style.cssText='margin-top:2px;padding:1px 5px;background:#FFF3E2;border:1px solid #F0A24B;border-radius:3px;color:#7A3E00;font-size:11px;line-height:1.4;white-space:nowrap;'; rb.title='異常單 '+(o.remake_no||'')+'：報廢重補，原訂單數量綁完時仍可綁這個數量'; rb.textContent=o.remake_label; td.appendChild(rb);}
+                        tr.appendChild(td);
                     });
                     // 規格
                     var tdSpec=document.createElement('td'); tdSpec.style.cssText='font-size:11px;color:#555;max-width:120px;word-break:break-all;'; tdSpec.textContent=o.Specification||'-'; tr.appendChild(tdSpec);
@@ -12167,6 +12169,7 @@ echo "</script>\n";
                     </td>
                     <td style="white-space:nowrap;">
                         ${escapeHtml(o.Order_oo || '')}
+                        ${o.remake_label ? `<br><span style="padding:1px 5px;background:#FFF3E2;border:1px solid #F0A24B;border-radius:3px;color:#7A3E00;font-size:11px;" title="異常單 ${escapeHtml(o.remake_no||'')}">${escapeHtml(o.remake_label)}</span>` : ''}
                         ${o.Processing_items ? `<br><span style="color:#888;font-size:10px;line-height:1.3;display:block;">製程：${escapeHtml(o.Processing_items)}</span>` : ''}
                         ${o.Order_ps ? `<span style="color:#888;font-size:10px;line-height:1.3;display:block;">備註：${escapeHtml(o.Order_ps)}</span>` : ''}
                     </td>

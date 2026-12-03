@@ -204,7 +204,7 @@ if (!function_exists('baf_check')) {
         }
         if (!$fidSn || $ref <= 0) return ['bom_sqty' => $ref, 'items' => []];
         $in = implode(',', array_keys($fidSn));
-        foreach ($db->query("SELECT bom_ing_fid, SUM(send_qty - COALESCE(withdrawn_qty,0)) s FROM bom_ing_outsource_batch WHERE bom_ing_fid IN ($in) GROUP BY bom_ing_fid")->fetchAll(PDO::FETCH_ASSOC) as $r) $sn[$fidSn[(int)$r['bom_ing_fid']]]['send'] += (float)$r['s'];
+        foreach ($db->query("SELECT bom_ing_fid, SUM(send_qty - COALESCE(withdrawn_qty,0)) s FROM bom_ing_outsource_batch WHERE bom_ing_fid IN ($in) AND rework_order_id IS NULL GROUP BY bom_ing_fid")->fetchAll(PDO::FETCH_ASSOC) as $r) $sn[$fidSn[(int)$r['bom_ing_fid']]]['send'] += (float)$r['s'];
         foreach ($db->query("SELECT bom_ing_fid_ref f, SUM(COALESCE(QC_ok_sqty,0)+COALESCE(QC_aod_sqty,0)+COALESCE(QC_QQ_sqty,0)+COALESCE(QC_ng_sqty,0)) s FROM qc_check WHERE bom_ing_fid_ref IN ($in) GROUP BY bom_ing_fid_ref")->fetchAll(PDO::FETCH_ASSOC) as $r) $sn[$fidSn[(int)$r['f']]]['qc'] += (float)$r['s'];
         $tq = $db->prepare("SELECT bom_sn, SUM(transfer_qty) s FROM bom_ing_transfer_log WHERE bom=? GROUP BY bom_sn");
         $tq->execute([$bom]);

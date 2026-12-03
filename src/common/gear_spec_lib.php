@@ -48,12 +48,66 @@ function eg_gear_spec_for_part(PDO $db, int $dsPk, string $mode = 'line'): ?stri
 }
 
 /**
+ * 清單頁「齒輪規格顯示＋模數／壓力角／螺旋角篩選」用的批次資料（2026-11-09，BOM總覽）。
+ * 顯示字串走 eg_gear_spec_map(...,'lines')（與訂單追蹤同一份），篩選值另查 d_setting_gear：
+ *   m＝模數顯示字串（eg_gear_module_sql，DP/CP 也正確）、pa＝壓力角（去 °、空值視為 20）、h＝1 有螺旋角／0 無。
+ * 查無齒輪規格的料號不會出現在回傳陣列；任何錯誤回空陣列（頁面照常顯示）。
+ * @return array d_setting.d_id => ['s'=>規格字串,'m'=>[模數…],'pa'=>[壓力角…],'h'=>0|1]
+ */
+function eg_gear_list_map(PDO $db, array $dsPks): array {
+    $dsPks = array_values(array_unique(array_filter(array_map('intval', $dsPks))));
+    if (!$dsPks) return [];
+    try {
+        $out = [];
+        foreach (eg_gear_spec_map($db, $dsPks, 'lines', ['with_proc' => true]) as $id => $s) $out[(int)$id] = ['s' => $s, 'm' => [], 'pa' => [], 'h' => 0];
+        $ph  = implode(',', array_fill(0, count($dsPks), '?'));
+        $st = $db->prepare("SELECT g.d_setting_id, " . eg_gear_module_sql('g') . " AS mod_txt,
+                   COALESCE(NULLIF(TRIM(TRAILING '°' FROM TRIM(COALESCE(g.Pressure_Angle,''))),''),'20') AS pa_txt,
+                   IF((g.Helix_Angle IS NOT NULL AND g.Helix_Angle>0) OR (g.Helix_Direction IS NOT NULL AND g.Helix_Direction<>''),1,0) AS has_helix
+                FROM d_setting_gear g WHERE g.d_setting_id IN ($ph)");
+        $st->execute($dsPks);
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $id = (int)$r['d_setting_id'];
+            if (!isset($out[$id])) $out[$id] = ['s' => '', 'm' => [], 'pa' => [], 'h' => 0];
+            $m = trim((string)$r['mod_txt']);
+            if ($m !== '' && !in_array($m, $out[$id]['m'], true)) $out[$id]['m'][] = $m;
+            if ($m !== '') {   // 壓力角只對有模數的齒型有意義（花鍵／鏈輪等沒有）
+                $p = trim((string)$r['pa_txt']);
+                if ($p !== '' && !in_array($p, $out[$id]['pa'], true)) $out[$id]['pa'][] = $p;
+            }
+            if ((int)$r['has_helix']) $out[$id]['h'] = 1;
+        }
+        return $out;
+    } catch (Throwable $e) { return []; }
+}
+
+/**
+ * 「未設定齒輪規格」的料號（2026-11-09，BOM總覽批次檢視右側篩選鈕用）：
+ * 兩種都算「可能沒設定過」：①工件種類＝G（齒輪）且 d_setting_gear 一列都沒有
+ * ②工件種類≠G 且 item_label_map（料號標籤）一個都沒有。
+ * @return int[] d_setting.d_id 清單
+ */
+function eg_gear_missing_ids(PDO $db, array $dsPks): array {
+    $dsPks = array_values(array_unique(array_filter(array_map('intval', $dsPks))));
+    if (!$dsPks) return [];
+    try {
+        $ph = implode(',', array_fill(0, count($dsPks), '?'));
+        $st = $db->prepare("SELECT d.d_id FROM d_setting d
+                            WHERE d.d_id IN ($ph) AND (
+                                (d.Type='G' AND NOT EXISTS (SELECT 1 FROM d_setting_gear g WHERE g.d_setting_id=d.d_id))
+                             OR (COALESCE(d.Type,'')<>'G' AND NOT EXISTS (SELECT 1 FROM item_label_map m WHERE m.d_id=d.d_id)))");
+        $st->execute($dsPks);
+        return array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN));
+    } catch (Throwable $e) { return []; }
+}
+
+/**
  * 批次版（2026-09-17 新增，供清單頁一次取多支料號的齒輪規格用）。
  * 單筆版 eg_gear_spec_for_part() 已改為呼叫本函式——**規則只有這一份**，
  * 不要再另外複製一段同樣的樣板替換 SQL（鐵律4）。
  * @return array d_setting.d_id => 齒輪規格字串（查無規格的料號不會出現在回傳陣列裡）
  */
-function eg_gear_spec_map(PDO $db, array $dsPks, string $mode = 'line'): array {
+function eg_gear_spec_map(PDO $db, array $dsPks, string $mode = 'line', array $opt = []): array {
     $dsPks = array_values(array_unique(array_filter(array_map('intval', $dsPks))));
     if (!$dsPks) return [];
     try {
@@ -67,7 +121,7 @@ function eg_gear_spec_map(PDO $db, array $dsPks, string $mode = 'line'): array {
             '{spec_starts}'          => "COALESCE(CAST(NULLIF(g.spec_starts,0) AS CHAR),'')",
             '{X_PART}'               => "IF(g.Profile_Shift_X IS NOT NULL AND g.Profile_Shift_X<>0, CONCAT('X',TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM CAST(g.Profile_Shift_X AS CHAR)))), '')",
             '{GRADE}'                => "IF(g.gear_quality_std IS NOT NULL AND g.gear_quality_std<>'', CONCAT(g.gear_quality_std,COALESCE(CAST(g.gear_quality_grade AS CHAR),'')), '')",
-            '{spec_chain_size}'      => "COALESCE(g.spec_chain_size,'')",
+            '{spec_chain_size}'      => "COALESCE(NULLIF(g.spec_chain_size,'custom'),'')",
             '{spec_pitch}'           => "IF(g.spec_pitch IS NOT NULL AND g.spec_pitch>0, TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM CAST(g.spec_pitch AS CHAR))), '')",
             '{spec_roller_dia}'      => "IF(g.spec_roller_dia IS NOT NULL AND g.spec_roller_dia>0, TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM CAST(g.spec_roller_dia AS CHAR))), '')",
             '{spec_spline_type}'     => "COALESCE(g.spec_spline_type,'')",
@@ -83,7 +137,8 @@ function eg_gear_spec_map(PDO $db, array $dsPks, string $mode = 'line'): array {
         $modExpr = eg_gear_module_sql('g');   // 樣板與無樣板兩條路都要用同一份（否則 DP/CP 只修好一半）
         $ph  = implode(',', array_fill(0, count($dsPks), '?'));
         $lblSel = eg_gear_label_has_col($db) ? 'g.gear_label' : 'NULL';
-        $sql = "SELECT g.d_setting_id, g.gear_id, $lblSel AS gear_label, (
+        $procSel = eg_gear_proc_has_cols($db) ? 'g.proc_type_ids, g.proc_nos' : "NULL AS proc_type_ids, NULL AS proc_nos";
+        $sql = "SELECT g.d_setting_id, g.gear_id, $lblSel AS gear_label, $procSel, (
                     CASE
                       WHEN dt.display_template IS NOT NULL AND dt.display_template<>'' THEN
                         $tmplExpr
@@ -128,14 +183,111 @@ function eg_gear_spec_map(PDO $db, array $dsPks, string $mode = 'line'): array {
                 if ($segs) $out[$id] = implode(' / ', $segs);
                 continue;
             }
-            $v = eg_gear_spec_lines($rows, $lens[$id] ?? '');
+            // 多齒型且指定了製程（加工排程）：只留對應這一站的齒型；對不到任何一型就全部顯示（與舊行為相同）
+            $multiAll = count($rows) > 1;
+            if ($multiAll && (isset($opt['proc_no']) || isset($opt['proc_type_id']))) {
+                $rows = eg_gear_rows_pick_proc($rows, (int)($opt['proc_no'] ?? 0), (int)($opt['proc_type_id'] ?? 0));
+            }
+            $v = eg_gear_spec_lines($rows, $lens[$id] ?? '', $multiAll, !empty($opt['with_proc']) ? eg_gear_proc_names($db) : null);
             if ($v !== '') $out[$id] = $v;
         }
         return $out;
     } catch (Throwable $e) { return []; }
 }
 
+/** d_setting_gear.proc_type_ids／proc_nos（齒型對應製程）兩欄在不在（欄位由 migrations/2026-11-09_gear_proc_map.php 建立） */
+function eg_gear_proc_has_cols(PDO $db): bool {
+    static $has = null;
+    if ($has === null) {
+        try { $has = (bool)$db->query("SHOW COLUMNS FROM d_setting_gear LIKE 'proc_nos'")->fetch()
+                  && (bool)$db->query("SHOW COLUMNS FROM d_setting_gear LIKE 'proc_type_ids'")->fetch(); }
+        catch (Throwable $e) { $has = false; }
+    }
+    return $has;
+}
+
+/** 逗號分隔的 id 字串 → 整數陣列（去空去重） */
+function eg_gear_proc_ids($s): array {
+    $o = [];
+    foreach (explode(',', (string)$s) as $x) { $x = (int)trim($x); if ($x > 0) $o[$x] = $x; }
+    return array_values($o);
+}
+
+/** 製程名稱對照：['type'=>[大類id=>名稱], 'no'=>[小類ProcessNo=>名稱]]（同一請求只查一次） */
+function eg_gear_proc_names(PDO $db): array {
+    static $m = null;
+    if ($m === null) {
+        $m = ['type' => [], 'no' => []];
+        try {
+            foreach ($db->query("SELECT process_type_id, process_type FROM process_type")->fetchAll(PDO::FETCH_ASSOC) as $r) $m['type'][(int)$r['process_type_id']] = (string)$r['process_type'];
+            foreach ($db->query("SELECT ProcessNo, ProcessName FROM process_no")->fetchAll(PDO::FETCH_ASSOC) as $r) $m['no'][(int)$r['ProcessNo']] = (string)$r['ProcessName'];
+        } catch (Throwable $e) {}
+    }
+    return $m;
+}
+
+/** 這一型對應的製程文字（小類名稱＋大類名稱，以「、」串接）；沒設定回空字串 */
+function eg_gear_row_proc_text(array $row, array $names): string {
+    $t = [];
+    foreach (eg_gear_proc_ids($row['proc_nos'] ?? '') as $id) if (!empty($names['no'][$id])) $t[] = $names['no'][$id];
+    foreach (eg_gear_proc_ids($row['proc_type_ids'] ?? '') as $id) if (!empty($names['type'][$id])) $t[] = $names['type'][$id];
+    return implode('、', array_unique($t));
+}
+
+/**
+ * 加工排程用：多齒型時挑出「對應這一站製程」的那幾型。
+ * 小類符合（2）優先於大類符合（1）；一型若設了小類就只看小類（不因同大類而誤中別的小類）。
+ * 完全沒有任何一型對得上 → 回傳原本全部（不影響沒設定對應製程的料號）。
+ */
+function eg_gear_rows_pick_proc(array $rows, int $procNo, int $typeId): array {
+    $lv = []; $best = 0;
+    foreach ($rows as $i => $r) {
+        $nos = eg_gear_proc_ids($r['proc_nos'] ?? ''); $tys = eg_gear_proc_ids($r['proc_type_ids'] ?? '');
+        $l = 0;
+        if ($nos) { if ($procNo && in_array($procNo, $nos, true)) $l = 2; }
+        elseif ($tys && $typeId && in_array($typeId, $tys, true)) $l = 1;
+        $lv[$i] = $l; if ($l > $best) $best = $l;
+    }
+    if ($best === 0) return $rows;
+    $o = [];
+    foreach ($rows as $i => $r) if ($lv[$i] === $best) $o[] = $r;
+    return $o;
+}
+
+/**
+ * 加工排程用：多齒型且有齒型對應到這一站製程時，回傳「對應齒型的模數文字」（供模數篩選鈕 data-module 與顯示一致）；
+ * 單一齒型、沒設定對應、對不到都回 null（呼叫端沿用原本的模數）。
+ */
+function eg_gear_module_for_process(PDO $db, int $dsPk, int $procNo, int $typeId): ?string {
+    if ($dsPk <= 0 || !eg_gear_proc_has_cols($db)) return null;
+    static $cache = [];
+    $k = "$dsPk|$procNo|$typeId";
+    if (array_key_exists($k, $cache)) return $cache[$k];
+    $cache[$k] = null;
+    try {
+        $st = $db->prepare("SELECT g.proc_type_ids, g.proc_nos, " . eg_gear_module_sql('g') . " AS mod_txt FROM d_setting_gear g WHERE g.d_setting_id=? ORDER BY g.gear_id");
+        $st->execute([$dsPk]);
+        $rows = $st->fetchAll(PDO::FETCH_ASSOC);
+        if (count($rows) > 1) {
+            $pick = eg_gear_rows_pick_proc($rows, $procNo, $typeId);
+            if (count($pick) < count($rows) && $pick) { $m = trim((string)$pick[0]['mod_txt']); if ($m !== '') $cache[$k] = $m; }
+        }
+    } catch (Throwable $e) {}
+    return $cache[$k];
+}
+
 /** d_setting_gear.gear_label（齒型名稱 A/B/C…）欄位在不在 */
+/** 花鍵精度等級／配合代號兩欄是否已建（2026-11-11；沒建就照舊不存，不影響存檔） */
+function eg_gear_spline_tol_has_cols(PDO $db): bool {
+    static $has = null;
+    if ($has === null) {
+        try { $has = (bool)$db->query("SHOW COLUMNS FROM d_setting_gear LIKE 'spline_quality'")->fetch()
+                  && (bool)$db->query("SHOW COLUMNS FROM d_setting_gear LIKE 'spline_fit'")->fetch(); }
+        catch (Throwable $e) { $has = false; }
+    }
+    return $has;
+}
+
 function eg_gear_label_has_col(PDO $db): bool {
     static $has = null;
     if ($has === null) {
@@ -171,8 +323,8 @@ function eg_gear_workpiece_len_map(PDO $db, array $ids): array {
  * ・沒填工件總長就不顯示
  * @param array $rows 同一料號、依 gear_id 排序的列（含 gear_label、gear_str）
  */
-function eg_gear_spec_lines(array $rows, string $len): string {
-    $multi = count($rows) > 1;
+function eg_gear_spec_lines(array $rows, string $len, ?bool $forceMulti = null, ?array $procNames = null): string {
+    $multi = $forceMulti ?? (count($rows) > 1);
     $lead = 0;
     foreach ($rows as $i => $r) { if (strtoupper(trim((string)($r['gear_label'] ?? ''))) === 'A') { $lead = $i; break; } }
     $lines = [];
@@ -181,7 +333,8 @@ function eg_gear_spec_lines(array $rows, string $len): string {
         if ($i === $lead && $len !== '') $v = trim($v . ' L' . $len);
         if ($v === '') continue;
         $lb = trim((string)($r['gear_label'] ?? ''));
-        if ($multi && $lb !== '') $v = $lb . '：' . $v;
+        $pn = ($multi && $procNames !== null) ? eg_gear_row_proc_text($r, $procNames) : '';   // 多齒型才標對應製程（BOM總覽）
+        if ($multi && ($lb !== '' || $pn !== '')) $v = $lb . ($pn !== '' ? '（' . $pn . '）' : '') . '：' . $v;
         $lines[] = $v;
     }
     return implode("\n", $lines);
@@ -317,6 +470,9 @@ function eg_gear_spec_dicts(PDO $db): array {
         'chains'  => $q("SELECT chain_size, pitch_mm, roller_dia_mm, chain_std FROM dict_chain_size ORDER BY sort_order, chain_size"),
         'belts'   => $q("SELECT profile_code, pitch_mm, pld_mm, belt_standard FROM dict_timing_belt_profile ORDER BY sort_order, profile_code"),
         'quality' => $q("SELECT * FROM dict_gear_quality_ref ORDER BY sort_order, quality_ref_id"),
+        'proc_types' => $q("SELECT process_type_id, process_type FROM process_type WHERE is_active=1 ORDER BY sort_order, process_type_id"),
+        'proc_nos'   => $q("SELECT ProcessNo, ProcessName, process_type_id FROM process_no ORDER BY process_type_id, ProcessNo"),
+        'proc_allow' => eg_gear_proc_allow_get($db),
     ];
 }
 
@@ -360,6 +516,12 @@ function eg_gear_rows_save(PDO $db, int $dId, array $gears, string $uid): int {
     $hasLbl = eg_gear_label_has_col($db);
     $lblCol = $hasLbl ? ',gear_label' : '';
     $lblPh  = $hasLbl ? ',?' : '';
+    $hasProc = eg_gear_proc_has_cols($db);   // 對應製程兩欄（2026-11-09）
+    $procCol = $hasProc ? ',proc_type_ids,proc_nos' : '';
+    $procPh  = $hasProc ? ',?,?' : '';
+    $hasTol  = eg_gear_spline_tol_has_cols($db);   // 花鍵精度等級／配合代號（2026-11-11）
+    $tolCol  = $hasTol ? ',spline_quality,spline_fit' : '';
+    $tolPh   = $hasTol ? ',?,?' : '';
 
     // 齒型名稱：同一料號不可重複（大小寫視為相同），沒填不補
     $seenLbl = [];
@@ -378,8 +540,8 @@ function eg_gear_rows_save(PDO $db, int $dId, array $gears, string $uid): int {
         spec_pulley_profile,spec_pld,
         spec_spline_type,spec_spline_major_dia,spec_spline_minor_dia,spec_spline_width,
         spec_spline_std,spec_spline_nominal_dia,
-        Created_By{$lblCol}
-    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?{$lblPh})");
+        Created_By{$lblCol}{$procCol}{$tolCol}
+    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?{$lblPh}{$procPh}{$tolPh})");
 
     $n = 0; $idx = 0;
     foreach ($gears as $g) {
@@ -421,8 +583,36 @@ function eg_gear_rows_save(PDO $db, int $dId, array $gears, string $uid): int {
             $v('spec_spline_type'),$vf('spec_spline_major_dia'),$vf('spec_spline_minor_dia'),$vf('spec_spline_width'),
             $v('spec_spline_std'),$vf('spec_spline_nominal_dia'),
             $uid]
-            + ($hasLbl ? [30 => (strtoupper(trim((string)($g['gear_label'] ?? ''))) ?: null)] : []));
+            + ($hasLbl ? [30 => (strtoupper(trim((string)($g['gear_label'] ?? ''))) ?: null)] : [])
+            + ($hasProc ? [($hasLbl ? 31 : 30) => (implode(',', eg_gear_proc_ids($g['proc_type_ids'] ?? '')) ?: null),
+                           ($hasLbl ? 32 : 31) => (implode(',', eg_gear_proc_ids($g['proc_nos'] ?? '')) ?: null)] : [])
+            + ($hasTol ? [30 + ($hasLbl ? 1 : 0) + ($hasProc ? 2 : 0)     => ($v('spline_quality') !== null ? mb_substr(trim((string)$v('spline_quality')), 0, 10) : null),
+                          31 + ($hasLbl ? 1 : 0) + ($hasProc ? 2 : 0)     => ($v('spline_fit') !== null ? mb_substr(trim((string)$v('spline_fit')), 0, 10) : null)] : []));
         $n++;
     }
     return $n;
+}
+
+/**
+ * 齒型「可對應的製程」全站設定（管理員在齒輪規格設定標題右側的按鈕設定）。
+ * types＝可選的大類 id；nos＝其下可選的小類 ProcessNo（某大類沒勾任何小類＝該大類底下全部可選）；
+ * types 為空＝不限制（與設定前完全相同）。存在 system_parameters(GEAR_SPEC/proc_allow)。
+ */
+function eg_gear_proc_allow_get(PDO $db): array {
+    $r = ['types' => [], 'nos' => []];
+    try {
+        $st = $db->prepare("SELECT param_value FROM system_parameters WHERE param_group='GEAR_SPEC' AND param_key='proc_allow' LIMIT 1");
+        $st->execute();
+        $d = json_decode((string)$st->fetchColumn(), true);
+        if (is_array($d)) { $r['types'] = eg_gear_proc_ids(implode(',', (array)($d['types'] ?? []))); $r['nos'] = eg_gear_proc_ids(implode(',', (array)($d['nos'] ?? []))); }
+    } catch (Throwable $e) {}
+    return $r;
+}
+function eg_gear_proc_allow_save(PDO $db, array $types, array $nos, string $by): void {
+    $json = json_encode(['types' => array_values(eg_gear_proc_ids(implode(',', $types))), 'nos' => array_values(eg_gear_proc_ids(implode(',', $nos)))]);
+    $st = $db->prepare("SELECT id FROM system_parameters WHERE param_group='GEAR_SPEC' AND param_key='proc_allow' LIMIT 1");
+    $st->execute();
+    $rid = $st->fetchColumn();
+    if ($rid) $db->prepare("UPDATE system_parameters SET param_value=?, updated_by=?, updated_at=NOW() WHERE id=?")->execute([$json, $by, $rid]);
+    else $db->prepare("INSERT INTO system_parameters (param_group,param_key,param_value,description,updated_by,updated_at) VALUES ('GEAR_SPEC','proc_allow',?,?,?,NOW())")->execute([$json, '齒型可對應的製程大類／小類', $by]);
 }

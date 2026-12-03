@@ -57,6 +57,23 @@ if (!function_exists('personal_task_fmt_dt')) {
     }
 }
 
+if (!function_exists('personal_task_ensure_repeat_cols')) {
+    /** 補「間隔重複提醒」欄位（MySQL 無 ADD COLUMN IF NOT EXISTS，先查再加）。 */
+    function personal_task_ensure_repeat_cols(PDO $db): void
+    {
+        static $done = false;
+        if ($done) return;
+        $done = true;
+        try {
+            $have = $db->query("SHOW COLUMNS FROM personal_task")->fetchAll(PDO::FETCH_COLUMN);
+            if (!in_array('remind_repeat_minutes', $have, true))
+                $db->exec("ALTER TABLE personal_task ADD COLUMN remind_repeat_minutes INT NULL COMMENT '第一次提醒後，未完成每隔N分鐘再提醒；NULL=不重複'");
+            if (!in_array('remind_last_at', $have, true))
+                $db->exec("ALTER TABLE personal_task ADD COLUMN remind_last_at DATETIME NULL COMMENT '最近一次期限提醒發送時間'");
+        } catch (Exception $e) {}
+    }
+}
+
 if (!function_exists('personal_task_process_due_reminders')) {
     /**
      * 掃描「提醒時間已到、尚未發送」的任務期限與進度步驟並發送。
@@ -67,6 +84,7 @@ if (!function_exists('personal_task_process_due_reminders')) {
     function personal_task_process_due_reminders(PDO $db): int
     {
         $sent = 0;
+        personal_task_ensure_repeat_cols($db);
 
         // ── 任務期限提醒 ──
         $rows = $db->query("
@@ -76,13 +94,35 @@ if (!function_exists('personal_task_process_due_reminders')) {
               AND t.deadline IS NOT NULL AND t.remind_before_minutes IS NOT NULL
               AND NOW() >= DATE_SUB(t.deadline, INTERVAL t.remind_before_minutes MINUTE)
         ")->fetchAll(PDO::FETCH_ASSOC);
-        $claim = $db->prepare("UPDATE personal_task SET remind_sent = 1 WHERE id = ? AND remind_sent = 0");
+        $claim = $db->prepare("UPDATE personal_task SET remind_sent = 1, remind_last_at = NOW() WHERE id = ? AND remind_sent = 0");
         foreach ($rows as $r) {
             $claim->execute([$r['id']]);
             if ($claim->rowCount() < 1) continue; // 已被其他程序搶到
             $body = '「' . $r['title'] . '」期限 ' . personal_task_fmt_dt($r['deadline'])
                   . ($r['bind_label'] !== null && $r['bind_label'] !== '' ? '（' . $r['bind_label'] . '）' : '');
             personal_task_remind_user($db, (int)$r['user_id'], '⏰ 個人工作期限提醒', $body);
+            $sent++;
+        }
+
+        // ── 任務期限「間隔重複提醒」：第一次提醒已發送、仍未完成，每隔 N 分鐘再提醒（未設定間隔者不受影響）──
+        $rows = $db->query("
+            SELECT t.id, t.user_id, t.title, t.deadline, t.bind_label
+            FROM personal_task t
+            WHERE t.status = 0 AND t.remind_sent = 1
+              AND t.remind_repeat_minutes IS NOT NULL AND t.remind_repeat_minutes > 0
+              AND t.remind_last_at IS NOT NULL
+              AND NOW() >= DATE_ADD(t.remind_last_at, INTERVAL t.remind_repeat_minutes MINUTE)
+        ")->fetchAll(PDO::FETCH_ASSOC);
+        $claim = $db->prepare("UPDATE personal_task SET remind_last_at = NOW()
+            WHERE id = ? AND status = 0 AND remind_last_at IS NOT NULL
+              AND NOW() >= DATE_ADD(remind_last_at, INTERVAL remind_repeat_minutes MINUTE)");
+        foreach ($rows as $r) {
+            $claim->execute([$r['id']]);
+            if ($claim->rowCount() < 1) continue;
+            $over = $r['deadline'] && substr($r['deadline'], 0, 10) < date('Y-m-d');
+            $body = '「' . $r['title'] . '」期限 ' . personal_task_fmt_dt($r['deadline']) . ($over ? '（已逾期，尚未完成）' : '（尚未完成）')
+                  . ($r['bind_label'] !== null && $r['bind_label'] !== '' ? '（' . $r['bind_label'] . '）' : '');
+            personal_task_remind_user($db, (int)$r['user_id'], '⏰ 個人工作期限再次提醒', $body);
             $sent++;
         }
 

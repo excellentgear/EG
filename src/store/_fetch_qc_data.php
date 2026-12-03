@@ -154,7 +154,7 @@ const QC_DONE_SUM = "(COALESCE(qc.QC_ok_sqty,0)+COALESCE(qc.QC_QQ_sqty,0)+COALES
 // 2026-10-07 使用者交辦：外包廠商回廠回報的報廢量要反映在「已驗滿」判定上——這一站真正要驗的量
 // 等於發包量扣掉已回報報廢（不用等異常單結案配發報廐單號），否則報廢掉的量永遠驗不滿、「已驗滿」
 // 永遠不會出現。唯一資料來源 bom_ing_outsource_batch（下方 LEFT JOIN ob），不在這裡另算一次。
-const QC_EFFECTIVE_SQTY = "(bi.sqty - COALESCE(ob.scrap_qty,0))";
+const QC_EFFECTIVE_SQTY = "(bi.sqty - COALESCE(ob.scrap_qty,0) - COALESCE(ob.withdrawn_qty,0))";
 // 2026-10-30 分批回廠：製程還在加工中(ing)，但已經有一部分回廠且回廠量還沒驗完 → 這一部分可以先驗，
 // 不必等整站回齊。回廠量以流水帳 return_qty 為準（唯一來源 bom_ing_outsource_batch，下方 LEFT JOIN ob）；
 // 整站全部回齊時狀態會自動轉成 Q，走原本的待驗路徑，這裡只補「還沒回齊」的那段空窗。
@@ -211,6 +211,7 @@ SELECT SQL_CALC_FOUND_ROWS
     bi.ps,
     bi.sqty,
     COALESCE(ob.scrap_qty,0) AS outsource_scrap_qty,
+    COALESCE(ob.withdrawn_qty,0) AS outsource_withdrawn_qty,   -- 取回不加工（含發單短少）：不會回廠，要從可驗量扣掉
     ob.scrap_vendors AS outsource_scrap_vendors,
     COALESCE(ob.ret_sum,0)  AS ob_ret_sum,
     COALESCE(ob.send_sum,0) AS ob_send_sum,
@@ -265,12 +266,13 @@ JOIN bom b ON bi.bom = b.bom
 " . eg_bom_client_join('b') . "
 LEFT JOIN process_no pn ON pn.ProcessNo = bi.process_no
 LEFT JOIN (
-    SELECT bom_ing_fid, SUM(scrap_qty) AS scrap_qty,
+    SELECT bom_ing_fid, SUM(scrap_qty) AS scrap_qty, SUM(withdrawn_qty) AS withdrawn_qty,
            GROUP_CONCAT(DISTINCT CASE WHEN scrap_qty > 0 THEN NULLIF(maker_id,'') END SEPARATOR '、') AS scrap_vendors,
            SUM(return_qty) AS ret_sum, SUM(send_qty) AS send_sum, SUM(status = 'open') AS open_n,
            COALESCE((SELECT DATE_FORMAT(MAX(r.return_date),'%m/%d') FROM bom_ing_outsource_return r WHERE r.bom_ing_fid = bom_ing_outsource_batch.bom_ing_fid),
                     CASE WHEN SUM(return_qty) > 0 THEN DATE_FORMAT(MAX(updated_at),'%m/%d') END) AS last_ret   -- 逐次回廠紀錄上線前記的回廠沒有日期，退回批次最後更新日
     FROM bom_ing_outsource_batch
+    WHERE rework_order_id IS NULL
     GROUP BY bom_ing_fid
 ) ob ON ob.bom_ing_fid = bi.bom_ing_fid
 LEFT JOIN (

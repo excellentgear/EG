@@ -12,6 +12,7 @@ include_once $document_root . '/EGsystem/src/common/_config.php';
 include_once $document_root . '/EGsystem/src/common/DBConnection.php';
 include_once $document_root . '/EGsystem/src/common/td_dev_eval_lib.php';
 include_once $document_root . '/EGsystem/src/common/td_dev_eval_suggest_lib.php';
+include_once $document_root . '/EGsystem/src/common/order_as_tag_lib.php';
 
 if (!isset($_SESSION['userName'])) {
     http_response_code(403);
@@ -78,6 +79,7 @@ case 'list':
             $k = $r['customer_id'] . '|' . $r['part_key'];
             if (isset($seen[$k])) continue;   // 兩個來源都命中時只留一筆
             $seen[$k] = true;
+            $r['as_tag_label'] = ot_astag_part_labels($db, $r['part_d_id'] ?? 0, $r['part_no_text'] ?? '', $r['customer_name'] ?? '', $r['customer_id'] ?? '');
             $rows[] = $r;
         }
     }

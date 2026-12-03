@@ -908,6 +908,8 @@ switch ($action) {
             $st = $db->prepare("
                 SELECT bi.bom_sn, pn.ProcessName, bi.outsource_date, bi.qc_completed,
                        bi.processing_state, bi.return_date, bi.QC_check_date, bi.qc_completed_at,
+                       (SELECT MAX(pdr.report_date) FROM pm_process_daily_report pdr
+                         WHERE pdr.bom_ing_fid = bi.bom_ing_fid AND pdr.is_finished = 1) AS finish_report_date,
                        (bi.bom_sn = (
                            SELECT bi2.bom_sn FROM bom_ing bi2 WHERE bi2.bom = bi.bom AND bi2.processing_state != 'skip'
                              AND (bi2.outsource_date IS NOT NULL OR bi2.QC_check_date IS NOT NULL)
@@ -931,7 +933,8 @@ switch ($action) {
                 $stLabel = ['N' => '待發包', 'ing' => '加工中', 'Q' => 'QC待驗', 'P' => '待移轉', 'E' => '已移轉'][$eff] ?? '';
                 $stDate = '';
                 if ($eff === 'P') $stDate = $r['QC_check_date'] ?: $r['qc_completed_at'];
-                elseif ($eff === 'Q' || $eff === 'E') $stDate = $r['return_date'];
+                // 外包＝回廠日；廠內製程報工勾「本站完工」即轉QC待驗(不寫return_date)，以該完工報工日為轉狀態日，最後才退回發包日
+                elseif ($eff === 'Q' || $eff === 'E') $stDate = $r['return_date'] ?: ($r['finish_report_date'] ?: $r['outsource_date']);
                 elseif ($eff === 'ing') $stDate = $r['outsource_date'];
                 $r['state_label'] = $stLabel;
                 $r['state_date'] = $stDate ? date('n/j', strtotime(str_replace('/', '-', (string)$stDate))) : '';

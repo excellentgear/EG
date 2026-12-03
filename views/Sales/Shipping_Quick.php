@@ -1088,7 +1088,14 @@ $(document).on('click','#sbBody .sb-add-btn',function(){
 $(document).on('click','#mkShipBind [data-close]',function(){ if(SB.dirty){ SB.dirty=false; load(); } });
 
 var OB = {oid:0, boms:[], free:0};
-var BB_LABEL = {'return':'歸還','ng':'NG歸還','jig':'治具'};
+var BB_LABEL = {'return':'歸還','ng':'NG歸還','jig':'治具','reship':'退貨重出'};
+var BB_BTN_RS = 'margin-top:2px;padding:0 6px;font-size:11px;line-height:18px;border:1px solid #8A3B12;background:#8A3B12;color:#fff;border-radius:3px;cursor:pointer;';
+function bbMarkBtns(){
+  return '<button type="button" class="bb-ret" data-on="1" data-kind="return" title="設為歸還＝出貨性質改為「備註/歸還」，不計入出貨量與這張製令的數量" style="'+BB_BTN+'">設為歸還</button> '
+    + '<button type="button" class="bb-ret" data-on="1" data-kind="ng" title="設為NG歸還＝出貨性質改為「歸還(NG/來料不良)」，不計入出貨量與這張製令的數量" style="'+BB_BTN+'">設為NG歸還</button> '
+    + '<button type="button" class="bb-ret" data-on="1" data-kind="jig" title="設為治具＝出貨性質改為「治具」，不當成這張製令的成品出貨" style="'+BB_BTN+'">設為治具</button> '
+    + '<button type="button" class="bb-ret" data-on="1" data-kind="reship" title="退貨重出＝出貨性質改為「退貨重出」（這筆是退貨後重新補出的貨）" style="'+BB_BTN_RS+'">退貨重出</button>';
+}
 var BB_BTN = 'margin-top:2px;padding:0 6px;font-size:11px;line-height:18px;border:1px solid #c9792a;background:#FFF1DA;color:#8A5A2B;border-radius:3px;cursor:pointer;';
 $(document).on('click','.btn-ob',function(e){ e.stopPropagation(); if(!CAN_BIND_BOM) return; openOrdBom(+$(this).data('oid')||0); });
 function openOrdBom(oid){
@@ -1222,7 +1229,7 @@ $(document).on('click','.bb-ret',function(e){
     var $td=$b.closest('td');
     $td.find('.bb-rtag,.bb-ret,br').remove();
     if(on) $td.append(' <span class="bb-rtag" style="background:#F0A24B;color:#5a2d0c;font-weight:bold;border-radius:3px;padding:0 5px;font-size:11px;">'+(BB_LABEL[kind]||'標記')+'</span> <button type="button" class="bb-ret" data-on="0" data-kind="'+kind+'" style="'+BB_BTN+'">取消標記</button>');
-    else    $td.append('<br>'+'<button type="button" class="bb-ret" data-on="1" data-kind="return" title="設為歸還＝出貨性質改為「備註/歸還」，不計入出貨量與這張製令的數量" style="'+BB_BTN+'">設為歸還</button> <button type="button" class="bb-ret" data-on="1" data-kind="ng" title="設為NG歸還＝出貨性質改為「歸還(NG/來料不良)」，不計入出貨量與這張製令的數量" style="'+BB_BTN+'">設為NG歸還</button> <button type="button" class="bb-ret" data-on="1" data-kind="jig" title="設為治具＝出貨性質改為「治具」，不當成這張製令的成品出貨" style="'+BB_BTN+'">設為治具</button>');
+    else    $td.append('<br>'+bbMarkBtns());
     bbCount(); toast(esc(r.message||'已設定'));
   },'json').fail(function(){ $tr.find('.bb-ret').prop('disabled',false); toast('設定失敗（網路或伺服器錯誤）', true); });
 });
@@ -1245,10 +1252,19 @@ function openBomBind(bom, alts){
     if(!BB.ships.length){ $('#bbList').html('<div style="padding:16px;color:#8a6d45;">沒有可綁定的舊出貨明細（同客戶、已綁這些訂單或同料號尚未綁訂單者）。</div>'); bbCount(); return; }
     var h='<table class="sq-t"><thead><tr><th style="width:32px;"></th><th>出貨單號</th><th>出貨日</th><th>料號</th><th>規格</th><th>備註</th><th>訂單</th><th>出貨量</th><th>出貨單價</th><th>已分配</th><th style="width:110px;">分給本製令</th></tr></thead><tbody>';
     BB.ships.forEach(function(s,i){
+      if (s.kind==='ret') {   // 退貨單：淺紅底、分配量＝要從製令出貨量扣掉的件數
+        var dr = !s.selectable, nr2 = s.this_bom>0 ? '已綁本製令 ×'+s.this_bom : (s.left<=0 ? '已全數分配' : '');
+        h += '<tr data-i="'+i+'" data-kind="ret" style="background:#FBE0DA;'+(dr?'color:#a2916f;':'')+'"><td><input type="checkbox" class="bb-ck"'+(dr?' disabled':'')+'></td>'
+          + '<td><b>'+esc(s.no)+'</b><br><span style="background:#DD5138;color:#fff;border-radius:3px;padding:0 5px;font-size:11px;line-height:16px;">退貨單</span></td><td>'+esc(String(s.date).replace(/-/g,'.'))+'</td><td>'+esc(s.part)+'</td>'
+          + '<td style="max-width:240px;white-space:normal;">'+esc(s.spec||'')+'</td><td style="max-width:200px;white-space:normal;">'+esc(s.note||'')+'</td>'
+          + '<td><span style="color:#8a6d45;">—</span></td><td style="color:#B8431F;font-weight:bold;">-'+nf(s.qty)+'</td><td style="white-space:nowrap;">'+np(s.price)+'</td><td>'+nf(s.alloc)+(nr2?'<br><small>'+esc(nr2)+'</small>':'')+'</td>'
+          + '<td><input type="number" class="bb-q" min="1" max="'+s.left+'" value="'+s.left+'" style="width:90px;"'+(dr?' disabled':'')+' title="退貨數量（會從製令已出貨量扣除）"></td></tr>';
+        return;
+      }
       var dis = !s.selectable, retd = !!s.returned, rec = s.selectable && (s.fifo===undefined ? s.price_match : s.fifo), note = retd ? ('已設為'+(BB_LABEL[s.sale_kind]||'標記')) : (s.this_bom>0 ? '已綁本製令 ×'+s.this_bom : (s.left<=0 ? '已全數分配' : ''));
       h += '<tr data-i="'+i+'" style="'+(dis?'color:#a2916f;background:#f6f1e7;':(rec?'background:#E3F2E6;':''))+'"><td><input type="checkbox" class="bb-ck"'+(dis?' disabled':'')+'></td>'
         + '<td><b>'+esc(s.no)+'</b></td><td>'+esc(String(s.date).replace(/-/g,'.'))+'</td><td>'+esc(s.part)+'</td>'
-        + '<td style="max-width:240px;white-space:normal;">'+esc(s.spec||'')+'</td><td style="max-width:200px;white-space:normal;">'+esc(s.note||'')+(retd?' <span class="bb-rtag" style="background:#F0A24B;color:#5a2d0c;font-weight:bold;border-radius:3px;padding:0 5px;font-size:11px;">'+(BB_LABEL[s.sale_kind]||'標記')+'</span>':'')+(CAN_BIND_OLD&&s.this_bom<=0&&s.alloc<=0?(retd?' ':'<br>')+(retd?'<button type="button" class="bb-ret" data-on="0" data-kind="'+esc(s.sale_kind||'return')+'" style="'+BB_BTN+'">取消標記</button>':'<button type="button" class="bb-ret" data-on="1" data-kind="return" title="設為歸還＝出貨性質改為「備註/歸還」，不計入出貨量與這張製令的數量" style="'+BB_BTN+'">設為歸還</button> <button type="button" class="bb-ret" data-on="1" data-kind="ng" title="設為NG歸還＝出貨性質改為「歸還(NG/來料不良)」，不計入出貨量與這張製令的數量" style="'+BB_BTN+'">設為NG歸還</button> <button type="button" class="bb-ret" data-on="1" data-kind="jig" title="設為治具＝出貨性質改為「治具」，不當成這張製令的成品出貨" style="'+BB_BTN+'">設為治具</button>'):'')+'</td>'
+        + '<td style="max-width:240px;white-space:normal;">'+esc(s.spec||'')+'</td><td style="max-width:200px;white-space:normal;">'+esc(s.note||'')+(retd?' <span class="bb-rtag" style="background:#F0A24B;color:#5a2d0c;font-weight:bold;border-radius:3px;padding:0 5px;font-size:11px;">'+(BB_LABEL[s.sale_kind]||'標記')+'</span>':'')+(CAN_BIND_OLD&&s.this_bom<=0&&s.alloc<=0?(retd?' ':'<br>')+(retd?'<button type="button" class="bb-ret" data-on="0" data-kind="'+esc(s.sale_kind||'return')+'" style="'+BB_BTN+'">取消標記</button>':bbMarkBtns()):'')+'</td>'
         + '<td>'+(s.order_oo?ooLink(s.order_oo):'<span style="color:#c9792a;">未綁訂單</span>')+'</td><td>'+nf(s.qty)+'</td><td style="white-space:nowrap;">'+np(s.price)+(rec?'<br><span style="background:#2E8B57;color:#fff;border-radius:3px;padding:0 5px;font-size:11px;line-height:16px;">✔ 單價相符・建議</span>':(s.price_match&&s.selectable?'<br><span style="color:#2E8B57;font-size:11px;">單價相符</span>':''))+'</td><td>'+nf(s.alloc)+(note?'<br><small>'+esc(note)+'</small>':'')+'</td>'
         + '<td><input type="number" class="bb-q" min="1" max="'+s.left+'" value="'+s.left+'" style="width:90px;"'+(dis?' disabled':'')+'></td></tr>';
     });
@@ -1260,7 +1276,7 @@ function bbCount(){
   var n=0, nr=0, ship=0, alloc=0;
   $('#bbList tbody tr').each(function(){
     if(!$(this).find('.bb-ck').is(':checked')) return;
-    n++; var s=BB.ships[$(this).data('i')]; if(s&&s.sale_kind==='return'){ nr++; return; } ship+=Number(s&&s.qty)||0; alloc+=parseInt($(this).find('.bb-q').val(),10)||0;
+    n++; var s=BB.ships[$(this).data('i')]; if(s&&s.kind==='ret'){ ship-=Number(s.qty)||0; alloc-=parseInt($(this).find('.bb-q').val(),10)||0; return; } if(s&&s.sale_kind==='return'){ nr++; return; } ship+=Number(s&&s.qty)||0; alloc+=parseInt($(this).find('.bb-q').val(),10)||0;
   });
   $('#bbSel').html('已勾選 '+n+' 筆' + (n?'　出貨量合計 <b>'+nf(ship)+'</b>　分給本製令合計 <b>'+nf(alloc)+'</b>'+(nr?'　<small style="color:#8a6d45;">（另有「歸還」'+nr+' 筆不列入合計）</small>':''):''));
 }
@@ -1269,7 +1285,8 @@ $(document).on('input change','#bbList .bb-q',bbCount);
 $(document).on('click','#btnBbApply',function(){
   var pairs=[]; $('#bbList tbody tr').each(function(){
     if(!$(this).find('.bb-ck').is(':checked')) return;
-    pairs.push({is_id:BB.ships[$(this).data('i')].is_id, qty:parseInt($(this).find('.bb-q').val(),10)||0});
+    var sx=BB.ships[$(this).data('i')], q=parseInt($(this).find('.bb-q').val(),10)||0;
+    pairs.push(sx.kind==='ret' ? {ir_id:sx.ir_id, qty:q} : {is_id:sx.is_id, qty:q});
   });
   if(!pairs.length){ toast('請先勾選要綁定的出貨明細', true); return; }
   var force=$('#bbForce').is(':checked');
@@ -1437,8 +1454,8 @@ function render(){
     var descTxt   = r.desc_full || r.specification || '';
     h+='<tr data-i="'+i+'" data-oid="'+r.order_id+'" class="'+(s?'on ':'')+(r.ready_qty>0?'':'noready')+'">'
       +'<td><input type="checkbox" class="ck"'+(s?' checked':'')+'></td>'
-      +'<td class="l">'+ooLink(r.order_oo)+pausedTag+'</td>'
-      +'<td class="l">'+esc(r.client_display)+'</td>'
+      +'<td class="l">'+ooLink(r.order_oo)+pausedTag+(+r.prepaid>0?' <span class="pill" style="background:#EAF1DA;color:#3f5a1c;border:1px solid #B7CC8C;" title="預收貨款傳票 '+esc(r.prepaid_nos||'')+'">已預收 '+nf(r.prepaid)+'</span>':'')+'</td>'
+      +'<td class="l">'+esc(r.client_display)+(+r.overpaid>0?' <span class="pill" style="background:#FFF3D1;color:#7a4a12;border:1px solid #E4C98A;" title="該客戶有收款單尚未沖帳的溢繳款">溢繳 '+nf(r.overpaid)+'</span>':'')+'</td>'
       +'<td class="l">'+esc(r.d_id)+(r.unbound_ship_cnt>0?' <i class="fa fa-file-text-o ub-ship" data-bom="'+esc(((r.boms||[])[0]||{}).bom||'')+'" title="此料號有 '+r.unbound_ship_cnt+' 筆舊出貨單尚未綁訂單'+(CAN_BIND_OLD?'（點一下可綁定）':'')+'" style="color:#c9792a;cursor:pointer;"></i>':'')+'</td>'
       +'<td class="l" title="'+esc(descTxt)+'" style="max-width:340px;overflow:hidden;text-overflow:ellipsis;">'
         + esc(descTxt.length>46 ? descTxt.substr(0,46)+'…' : descTxt)+'</td>'

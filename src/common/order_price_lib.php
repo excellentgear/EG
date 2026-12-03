@@ -121,3 +121,59 @@ if (!function_exists('eg_order_price_resolve')) {
         return ['price' => '', 'source' => 'none'];
     }
 }
+
+if (!function_exists('eg_order_price_ship_fix')) {
+    /**
+     * 多製程分批出貨的單價修正（僅供清單「顯示」，不寫回 order_track；2026-11-26 使用者要求）。
+     * 情境：一張訂單綁定 2 張以上「數量相同」的出貨單、單價不同（例：齒研 35＋雷刻 5，
+     * 代表同一批貨走了兩個製程出貨），但訂單單價只記到其中一個製程（5）。
+     * 規則：取出貨單品名內容(Content)含「訂單製程(Processing_items)」者的單價當正確單價；
+     * 對不到就不動（寧可不改也不亂猜）。與訂單單價相同則不標示。
+     * 結果寫入 $orders[i]['ship_fix_price']／['ship_fix_old']。
+     */
+    function eg_order_price_ship_fix(PDO $db, array &$orders): void
+    {
+        $ids = [];
+        foreach ($orders as $o) {
+            if (floatval($o['unit_price'] ?? 0) > 0 && (int)($o['Order_id'] ?? 0) > 0) $ids[] = (int)$o['Order_id'];
+        }
+        $ids = array_values(array_unique($ids));
+        if (!$ids) return;
+        $ph = implode(',', array_fill(0, count($ids), '?'));
+        try {
+            $st = $db->prepare("SELECT x.Order_id, il.IS_id, il.Qty, il.Unit_price, il.Content FROM (
+                    SELECT Order_id, IS_id FROM is_list WHERE Order_id IN ($ph)
+                    UNION
+                    SELECT Order_id, IS_id FROM shipment_order_map WHERE Order_id IN ($ph)
+                ) x JOIN is_list il ON il.IS_id = x.IS_id");
+            $st->execute(array_merge($ids, $ids));
+            $by = [];
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $by[(int)$r['Order_id']][] = $r;
+        } catch (Exception $e) { return; }
+
+        foreach ($orders as &$o) {
+            $oid = (int)($o['Order_id'] ?? 0);
+            $rows = $by[$oid] ?? [];
+            if (count($rows) < 2) continue;
+            $proc = trim((string)($o['Processing_items'] ?? ''));
+            if ($proc === '') continue;
+            // 只處理「數量相同、單價不同」的多製程出貨
+            $qtys = array_unique(array_map(function ($r) { return (int)$r['Qty']; }, $rows));
+            $prices = array_unique(array_map(function ($r) { return round(floatval($r['Unit_price']), 4); }, $rows));
+            if (count($qtys) !== 1 || count($prices) < 2) continue;
+            $hit = [];
+            foreach ($rows as $r) {
+                if (floatval($r['Unit_price']) > 0 && mb_strpos((string)$r['Content'], $proc, 0, 'UTF-8') !== false) {
+                    $hit[round(floatval($r['Unit_price']), 4)] = true;
+                }
+            }
+            if (count($hit) !== 1) continue; // 對不到或對到多種價格＝不猜
+            $new = array_key_first($hit);
+            $old = round(floatval($o['unit_price']), 4);
+            if (abs($new - $old) < 0.00005) continue;
+            $o['ship_fix_price'] = $new;
+            $o['ship_fix_old']   = $old;
+        }
+        unset($o);
+    }
+}

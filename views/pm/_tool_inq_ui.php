@@ -136,7 +136,7 @@ if ($TI_PART === 'modals') { ?>
                 <label class="ti-ck"><input type="radio" name="tiIo" value="ext" checked> <span class="ti-tagpill ti-tag-ext">外齒</span></label><label class="ti-ck"><input type="radio" name="tiIo" value="int"> <span class="ti-tagpill ti-tag-int">內齒</span></label></div></div>
             <div class="ti-row"><label>模數<small>Module</small></label><div class="ti-cell">
                 <select id="tiModT" class="w80" style="width:80px"><option value="M">M</option><option value="CP">CP</option><option value="DP">DP</option></select>
-                <input type="number" id="tiModV" class="w110" step="any" min="0"><span class="ti-unit" id="tiModHint"></span><div class="ti-err" id="tiErrMod"></div></div></div>
+                <input type="number" id="tiModV" class="w110" step="any" min="0"><span id="tiModStub" style="display:none;"> ／ <input type="number" id="tiModV2" class="w110" step="any" min="0" data-eg-hint="短齒的齒深，如 20/40 填 40（選填）" style="width:90px"></span><span class="ti-unit" id="tiModHint"></span><div class="ti-err" id="tiErrMod"></div></div></div>
             <div class="ti-row"><label>壓力角<small>Pressure angle</small></label><div class="ti-cell"><input type="number" id="tiPa" class="w110" step="any" value="20"><span class="ti-unit">度</span><div class="ti-err" id="tiErrPa"></div></div></div>
             <div class="ti-row"><label>齒數<small>No. of teeth</small></label><div class="ti-cell"><input type="number" id="tiZ" class="w110" step="1" min="1"><div class="ti-err" id="tiErrZ"></div></div></div>
             <div class="ti-row"><label>螺旋角<small>Helix angle（未填＝0）</small></label><div class="ti-cell">
@@ -378,7 +378,7 @@ function renderPager(){
 }
 function specSum(r){
   var s = r.spec||{}, a=[];
-  if (s.module_val) a.push(s.module_type+s.module_val);
+  if (s.module_val) a.push(s.module_type+s.module_val+(s.module_val2?'/'+s.module_val2:''));
   if (s.teeth) a.push('z'+s.teeth);
   if (s.pa) a.push('α'+s.pa+'°');
   if (s.helix_deg) a.push('β'+s.helix_deg+'°'+(s.helix_dir||''));
@@ -400,7 +400,7 @@ function calcTxt(c, two){
 }
 function specHtml(r){   // 工件規格：模數、壓力角、齒數、螺旋角、齒頂徑、齒底徑、全齒深、跨量測、齒面寬（沒算出來的顯示「—」，一眼看得出缺哪一項）
   var s = r.spec||{}, h = '';
-  h += kv('模數', s.module_val ? s.module_type+' '+s.module_val : '—');
+  h += kv('模數', s.module_val ? s.module_type+' '+s.module_val+(s.module_val2?'/'+s.module_val2:'') : '—');
   h += kv('壓力角', s.pa ? s.pa+'°' : '—'); h += kv('齒數', s.teeth ? s.teeth : '—');
   h += kv('螺旋角', (s.helix_deg ? s.helix_deg : 0)+'°'+(s.helix_deg && s.helix_dir ? ' '+s.helix_dir : ''));
   h += kv('齒頂徑', calcTxt(s.da)) + kv('齒底徑', calcTxt(s.df)) + kv('全齒深', calcTxt(s.depth));
@@ -620,9 +620,13 @@ $('#tiHxD,#tiHxDd,#tiHxMm,#tiHxSs').on('input', function(){
   recalc();
 });
 $('#tiModT,#tiModV,#tiPa,#tiZ,#tiX,input[name=tiIo]').on('input change', function(){ defaultMeas(); recalc(); updModHint(); });
+$('#tiModV2').on('input change', updModHint);
 function updModHint(){
   var p = params(), t = $('#tiModT').val();
-  $('#tiModHint').text(p.mn && t!=='M' ? '＝ M'+rnd(p.mn,4) : '');
+  $('#tiModStub').toggle(t==='DP');
+  if (t!=='DP') $('#tiModV2').val('');
+  var v2 = parseFloat($('#tiModV2').val());
+  $('#tiModHint').text(p.mn && t!=='M' ? '＝ M'+rnd(p.mn,4)+(t==='DP'&&v2>0 ? '（短齒 '+$('#tiModV').val()+'/'+v2+'）' : '') : '');
 }
 
 /* ───────── 即時驗證（前端擋一次，後端同規則再擋） ───────── */
@@ -774,7 +778,7 @@ function applyTool(t){   // 料號主檔有刀具規格（d_setting_tool）就�
 }
 function applyGear(g){   // 料號有齒輪資料就帶入，之後仍可手動修改
   $('input[name=tiIo][value='+g.io+']').prop('checked', true);
-  $('#tiModT').val(g.module_type); $('#tiModV').val(nz(g.module_val)); $('#tiPa').val(nz(g.pa)); $('#tiZ').val(nz(g.teeth));
+  $('#tiModT').val(g.module_type); $('#tiModV').val(nz(g.module_val)); updModHint(); $('#tiPa').val(nz(g.pa)); $('#tiZ').val(nz(g.teeth));
   $('#tiX').val(g.x===null?'':g.x); $('#tiHxDir').val(g.helix_dir||'');
   setHelix(g.helix_deg>0 ? g.helix_deg : (g.helix_deg===0?0:null), 'dec');
   T.fwAuto = g.face_width;
@@ -840,7 +844,7 @@ $('#tiAtt').on('click', '.del', function(){ if (confirm('刪除這份附件？')
 function resetForm(){
   initCalc(); MEAS_USER = false; T.fwAuto = null; T.partId = 0; T.gears = []; T.vendors = []; LASTTOOL = {};
   $('#tiBody input[type=text],#tiBody input[type=number],#tiBody textarea').val(''); $('#tiPa').val(20);
-  $('input[name=tiIo][value=ext]').prop('checked', true); $('#tiModT').val('M'); $('#tiHxDir').val('');
+  $('input[name=tiIo][value=ext]').prop('checked', true); $('#tiModT').val('M'); $('#tiModV2').val(''); $('#tiModStub').hide(); $('#tiHxDir').val('');
   $('input[name=tiHx][value=dec]').prop('checked', true); setHelix(null,'dec'); $('input[name=tiTt]').prop('checked', false);
   $('#tiToolHint').text(''); $('#tiPartTag').hide(); $('#tiPartOk').hide(); $('#tiGearSel').hide(); $('#tiCust').val('').prop('readonly', true).addClass('ro-auto'); $('#tiCustHint').text('');
   $('.ti-err').removeClass('show').text(''); $('.ti-bad').removeClass('ti-bad'); $('#tiAttMsg').text('');
@@ -867,7 +871,7 @@ function openEdit(id){
         var $g = $('#tiGearSel').empty(); if (T.gears.length>1) { T.gears.forEach(function(x,i){ $g.append('<option value="'+i+'">'+esc('帶入：'+(x.label||('齒型'+(i+1))))+'</option>'); }); $g.show(); } } }); }
     $('input[name=tiIo][value='+(r.gear_io||'ext')+']').prop('checked', true);
     var s = r.spec||{};
-    $('#tiModT').val(s.module_type||'M'); $('#tiModV').val(nz(s.module_val)); $('#tiPa').val(nz(s.pa)); $('#tiZ').val(nz(s.teeth)); $('#tiX').val(nz(s.x)); $('#tiHxDir').val(s.helix_dir||'');
+    $('#tiModT').val(s.module_type||'M'); $('#tiModV').val(nz(s.module_val)); $('#tiModV2').val(nz(s.module_val2)); updModHint(); $('#tiPa').val(nz(s.pa)); $('#tiZ').val(nz(s.teeth)); $('#tiX').val(nz(s.x)); $('#tiHxDir').val(s.helix_dir||'');
     setHelix(s.helix_deg===undefined?null:s.helix_deg, s.helix_mode||'dec');
     Object.keys(CALC_DEF).forEach(function(k){ var c = s[k]; if (c) CALC[k] = {st:c.st||'auto', v:c.v===undefined?null:c.v, v2:c.v2===undefined?null:c.v2}; });
     if (s.meas) setMeas(s.meas, true); else { MEAS_USER = false; defaultMeas(); }
@@ -894,7 +898,7 @@ $('#tiSave').on('click', function(){
   }
   Object.keys(CALC).forEach(function(k){ var c = CALC[k]; if ((c.v!==null&&c.v<0)||(c.v2!==null&&c.v2<0)) errs.push(CALC_DEF[k].lb+'請填 0 以上的數字'); });
   if (errs.length) { alert('尚有欄位需要修正：\n・'+errs.slice(0,6).join('\n・')); return; }
-  var s = params(), spec = {module_type:$('#tiModT').val(), module_val:$('#tiModV').val(), pa:$('#tiPa').val(), teeth:$('#tiZ').val(), x:$('#tiX').val(),
+  var s = params(), spec = {module_type:$('#tiModT').val(), module_val:$('#tiModV').val(), module_val2:($('#tiModT').val()==='DP'?$('#tiModV2').val():''), pa:$('#tiPa').val(), teeth:$('#tiZ').val(), x:$('#tiX').val(),
       meas:MEAS, helix_mode:$('input[name=tiHx]:checked').val(), helix_deg:(helixDeg()===null?0:rnd(helixDeg(),6)), helix_dir:$('#tiHxDir').val()};
   Object.keys(CALC).forEach(function(k){ spec[k] = {st:CALC[k].st, v:CALC[k].v, v2:CALC[k].v2}; });
   var tool = readTool();
@@ -1283,7 +1287,7 @@ function tpPage(res, v){
     // 工件規格（客戶名稱不印在給廠商的詢價單上，只印工件編號）
     + '<div class="sec">工件規格　Workpiece</div><table class="tp">'
     + full('工件編號<br>Workpiece No.', esc(i.part_no))
-    + pair('外齒／內齒<br>External / Internal', i.gear_io==='int'?'內齒 Internal':'外齒 External', '模數<br>Module', sp.module_val?esc(sp.module_type+' '+sp.module_val):'')
+    + pair('外齒／內齒<br>External / Internal', i.gear_io==='int'?'內齒 Internal':'外齒 External', '模數<br>Module', sp.module_val?esc(sp.module_type+' '+sp.module_val+(sp.module_val2?'/'+sp.module_val2:'')):'')
     + pair('壓力角<br>Pressure angle', sp.pa?esc(sp.pa)+'°':'', '齒數<br>No. of teeth', esc(nz(sp.teeth)))
     + pair('螺旋角<br>Helix angle', hx, '齒面寬<br>Face width', esc(tpCalc(sp,'fw',false)))
     + pair('齒頂徑<br>Out. Dia.', esc(tpCalc(sp,'da',false)), '齒底徑<br>Root dia.', esc(tpCalc(sp,'df',false)))

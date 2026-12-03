@@ -180,7 +180,7 @@ $defaultProductName = td_dev_eval_default_product_name_get($db);
         <div class="te-table-wrap">
             <table class="te-table" id="teTable">
                 <thead><tr>
-                    <th>表單編號</th><th>客戶名稱</th><th>產品件號</th><th>產品名稱</th>
+                    <th>表單編號</th><th>訂單標籤</th><th>客戶名稱</th><th>料號</th><th>產品名稱</th>
                     <th>填表日期</th><th>簽核日期</th><th>列印日期</th><th>狀態</th><th>決行</th><th>簽核進度</th><th>操作</th>
                 </tr></thead>
                 <tbody id="teBody"><tr><td colspan="11" style="padding:20px;color:#8a6d45;">載入中…</td></tr></tbody>
@@ -468,14 +468,15 @@ function dateCell(dt){ return dt ? fmtDate(String(dt).substring(0,10)) : '<span 
 var CUR_LIST_ROWS = [];
 function loadList(){
     $.getJSON(API, {action:'list', kw:$('#kwInput').val()||''}, function(res){
-        if (!res.success){ $('#teBody').html('<tr><td colspan="11" style="padding:20px;color:#DD5138;">'+esc(res.message||'載入失敗')+'</td></tr>'); return; }
+        if (!res.success){ $('#teBody').html('<tr><td colspan="12" style="padding:20px;color:#DD5138;">'+esc(res.message||'載入失敗')+'</td></tr>'); return; }
         CUR_LIST_ROWS = res.rows || [];
-        if (!res.rows.length){ $('#teBody').html('<tr><td colspan="11" style="padding:20px;color:#8a6d45;">尚無資料</td></tr>'); return; }
+        if (!res.rows.length){ $('#teBody').html('<tr><td colspan="12" style="padding:20px;color:#8a6d45;">尚無資料</td></tr>'); return; }
         var html = '';
         res.rows.forEach(function(r){
             var slotTotal = Object.keys(SLOTS).length || 8;
             html += '<tr>'
                 + '<td>'+esc(r.doc_no)+'</td>'
+                + '<td>'+esc(r.as_tag_label||'')+'</td>'
                 + '<td>'+esc(r.customer_name||'')+'</td>'
                 + '<td class="t-left">'+(r.part_no?EGPartPicker.viewerLink(r.part_no, VIEWER_URL, null, r.part_d_id):'')+'</td>'
                 + '<td class="t-left">'+esc(r.product_name||'')+'</td>'
@@ -517,10 +518,10 @@ $('#btnPrintAll').on('click', function(){
 $('#btnCsv').on('click', function(){
     $.getJSON(API, {action:'list', kw:$('#kwInput').val()||''}, function(res){
         if (!res.success) return;
-        var lines = ['表單編號,客戶名稱,產品件號,產品名稱,填表日期,簽核日期,列印日期,狀態,決行,簽核進度,建立人,建立時間'];
+        var lines = ['表單編號,訂單標籤,客戶名稱,料號,產品名稱,填表日期,簽核日期,列印日期,狀態,決行,簽核進度,建立人,建立時間'];
         var slotTotal = Object.keys(SLOTS).length || 8;
         res.rows.forEach(function(r){
-            lines.push([r.doc_no, r.customer_name||'', r.part_no||'', r.product_name||'', fmtDate(r.fill_date),
+            lines.push([r.doc_no, r.as_tag_label||'', r.customer_name||'', r.part_no||'', r.product_name||'', fmtDate(r.fill_date),
                 r.last_signed_at?fmtDate(String(r.last_signed_at).substring(0,10)):'',
                 r.last_printed_at?fmtDate(String(r.last_printed_at).substring(0,10)):'', r.status_label||r.status,
                 r.decision_label||'', r.signed_count+'/'+slotTotal, r.created_by_name||'', (r.created_at||'').substring(0,10)]
@@ -793,6 +794,12 @@ EGPartPicker.attach(document.getElementById('fPartNo'), {
         if (row.customer_name || row.customer_id) $('#fCustomerName').val(row.customer_name||row.customer_id);
         maybeEstimateQty();
         updateEditHdrInfo();
+        // 產品名稱自動代入料號規格(Spec No.)；規格沒內容才用預設值
+        if (!$('#fProductName').prop('disabled')) {
+            $.getJSON(API, {action:'part_spec', part_d_id:row.d_id}, function(res){
+                if (res.success) $('#fProductName').val(res.spec || DEFAULT_PRODUCT_NAME || '');
+            });
+        }
     }
 });
 $('#fPartNo').on('input', function(){ $('#fPartDId').val('0'); });

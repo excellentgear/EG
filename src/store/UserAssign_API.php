@@ -46,9 +46,39 @@ switch ($action) {
                 return true;
             }));
         }
+        // 每個人的主要／兼任部門與職稱（離職者也要查得到，所以直接讀對應表）
+        $uids = array_values(array_unique(array_map('intval', array_column($rows, 'user_id'))));
+        $postMap = [];
+        if ($uids) {
+            $st = $db->query("SELECT m.user_id, m.department_id, m.is_main, d.name AS dept_name, p.name AS pos_name
+                FROM user_department_position_map m
+                LEFT JOIN department d ON d.id = m.department_id
+                LEFT JOIN position p ON p.id = m.position_id
+                WHERE m.user_id IN (" . implode(',', $uids) . ")
+                ORDER BY m.is_main DESC, COALESCE(d.sort_order,999), COALESCE(p.sort_order,999)");
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $po) {
+                $postMap[(int)$po['user_id']][] = ['dept_id'=>(int)$po['department_id'], 'dept'=>(string)$po['dept_name'],
+                    'pos'=>(string)$po['pos_name'], 'main'=>(int)$po['is_main']];
+            }
+        }
+        $deptId = (int)($_GET['dept_id'] ?? 0);
+        $deptSet = $deptId ? array_map('intval', eg_dept_subtree_ids($db, $deptId)) : [];
+        $out = [];
+        foreach ($rows as $r) {
+            $r['posts'] = $postMap[(int)$r['user_id']] ?? [];
+            if ($deptSet) {
+                $hit = false;
+                foreach ($r['posts'] as $po) if (in_array($po['dept_id'], $deptSet, true)) { $hit = true; break; }
+                if (!$hit) continue;
+            }
+            $out[] = $r;
+        }
+        $rows = $out;
+        $deptList = $db->query("SELECT id, name FROM department ORDER BY COALESCE(sort_order,999), id")->fetchAll(PDO::FETCH_ASSOC);
         usort($rows, fn($a, $b) => [$b['inactive'], $a['user_name'], $a['module']] <=> [$a['inactive'], $b['user_name'], $b['module']]);
-        uaOut(['rows'=>$rows, 'csrf'=>$_SESSION['uas_csrf'],
-               'sources'=>array_values(array_unique(array_column(uas_sources(), 'module')))]);
+        uaOut(['rows'=>$rows, 'csrf'=>$_SESSION['uas_csrf'], 'depts'=>$deptList,
+               'sources'=>array_values(array_unique(array_column(uas_sources(), 'module'))),
+               'titles'=>array_map(fn($x) => ['module'=>$x['module'], 'title'=>$x['title']], uas_sources())]);
 
     case 'people':
         $people = []; $seen = [];

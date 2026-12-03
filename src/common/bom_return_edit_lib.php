@@ -126,10 +126,10 @@ if (!function_exists('ber_save_send')) {
             $sq = $db->prepare("SELECT sqty FROM bom_ing WHERE bom_ing_fid=?");
             $sq->execute([$fid]);
             $stage = (float)$sq->fetchColumn();
-            $sum = $db->prepare("SELECT COALESCE(SUM(send_qty - COALESCE(withdrawn_qty,0) + COALESCE(short_qty,0)),0) FROM bom_ing_outsource_batch WHERE bom_ing_fid=? AND batch_id<>?");
+            $sum = $db->prepare("SELECT COALESCE(SUM(send_qty - COALESCE(withdrawn_qty,0) + COALESCE(short_qty,0)),0) FROM bom_ing_outsource_batch WHERE bom_ing_fid=? AND batch_id<>? AND rework_order_id IS NULL");
             $sum->execute([$fid, $batchId]);
             $others = (float)$sum->fetchColumn();
-            if ($others + $newSend - (float)($b['withdrawn_qty'] ?? 0) + (float)($b['short_qty'] ?? 0) > $stage + 1e-9) {
+            if ((int)($b['rework_order_id'] ?? 0) === 0 && $others + $newSend - (float)($b['withdrawn_qty'] ?? 0) + (float)($b['short_qty'] ?? 0) > $stage + 1e-9) {
                 throw new Exception('各批移送數量合計不可超過這一站的發單數 ' . $stage);
             }
             $db->prepare("UPDATE bom_ing_outsource_batch SET send_qty=?, updated_at=NOW() WHERE batch_id=?")->execute([$newSend, $batchId]);
@@ -265,7 +265,7 @@ if (!function_exists('ber_add_batch')) {
             $sq->execute([$fid]);
             $stage = $sq->fetchColumn();
             if ($stage === false) throw new Exception('找不到這個製程');
-            $sum = $db->prepare("SELECT COALESCE(SUM(send_qty - COALESCE(withdrawn_qty,0) + COALESCE(short_qty,0)),0) FROM bom_ing_outsource_batch WHERE bom_ing_fid=?");
+            $sum = $db->prepare("SELECT COALESCE(SUM(send_qty - COALESCE(withdrawn_qty,0) + COALESCE(short_qty,0)),0) FROM bom_ing_outsource_batch WHERE bom_ing_fid=? AND rework_order_id IS NULL");
             $sum->execute([$fid]);
             $have = (float)$sum->fetchColumn();
             if (!$force && $have + $send > (float)$stage + 1e-9) throw new Exception('各批移送數量合計不可超過這一站的發單數 ' . (float)$stage . '（目前已移送 ' . $have . '）');

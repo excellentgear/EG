@@ -2110,7 +2110,7 @@ function kpiReportHtml(k){
         + '　<b>資料基準日：</b>'+esc(META.today||'')
         + (k.ship_latest ? ('　<b>出貨單最新日期：</b>'+esc(k.ship_latest)) : '')
         + (k.return_latest ? ('　<b>退貨單最新日期：</b>'+esc(k.return_latest)) : '') + '</div>'
-        + '<table class="kpi-week-tbl"><tr><th>週別／期間</th><th>期目標</th><th>接單金額</th><th>接單達成率</th>'
+        + '<table class="kpi-week-tbl"><tr><th>週別／期間</th><th>期目標</th><th title="依【訂單交期】計算（不是訂單日期）：\n統計訂單追蹤中交期落在該週期內的訂單，金額＝數量×單價。\n未填單價（單價為0）的訂單不計入，狀態為「已結案」的訂單也不計入。" style="cursor:help;">接單金額</th><th>接單達成率</th>'
         + '<th>出貨金額</th><th>退貨金額</th><th>當期營收</th><th>累計營收</th><th>目標達成率</th><th>與上月同週</th></tr>'
         + rows + totalRow + '</table>'
         + '<div class="kpi-top3-wrap">'
@@ -2340,7 +2340,9 @@ function saveDraft(thenSubmit){
             return;
         }
     }
-    $.post(API, gatherPayload(), function(res){
+    var savePayload = gatherPayload();
+    if (thenSubmit) savePayload.allow_auto_submit = 1;   // 按「存草稿」絕不可被自動送簽核，只有「存檔並送出」才允許
+    $.post(API, savePayload, function(res){
         if (!res.ok){ alert(res.error||'儲存失敗'); return; }
         var wasNewFromTpl = !EDIT_ID && TPL_ID > 0 && mrIsMr();   // 套管審範本新建的會議，第一次存檔後自動匯入管審附件
         EDIT_ID = res.meeting_id;

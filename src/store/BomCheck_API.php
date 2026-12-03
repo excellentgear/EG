@@ -46,7 +46,7 @@ try {
             bchk_out(['success' => true, 'map' => (object)eg_bomchk_open_map($db)]);
         }
         case 'reply': {
-            if (!eg_bomchk_can_report($db, $uid)) bchk_out(['success' => false, 'message' => '沒有回報權限']);
+            if (!eg_bomchk_can_report($db, $uid) || !($canCheck || eg_bomchk_report_token_ok($_POST['rtoken'] ?? ''))) bchk_out(['success' => false, 'message' => '沒有回報權限']);
             $cid = (int)($_POST['check_id'] ?? 0);
             $content = trim((string)($_POST['content'] ?? ''));
             $done = ((string)($_POST['is_done'] ?? '') === '1') ? 1 : 0;

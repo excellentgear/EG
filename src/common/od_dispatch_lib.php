@@ -107,7 +107,16 @@ function od_ensure_schema(PDO $db): void
 function od_format_columns(): array
 {
     return ['no' => '項', 'bom' => 'BOM', 'part_no' => '料號', 'drawing_no' => '圖號', 'client' => '客戶',
-            'process' => '製程', 'qty' => '數量', 'container' => '容器', 'price' => '單價', 'amount' => '金額', 'due' => '交期', 'remark' => '備註'];
+            'process' => '製程', 'qty' => '數量', 'unit' => '單位', 'container' => '容器', 'price' => '單價', 'amount' => '金額', 'due' => '交期', 'remark' => '備註'];
+}
+
+/** 全表統一字體選項（中文／英數）；值＝CSS 字體名稱，空字串＝英數沿用中文字體 */
+function od_format_fonts(): array
+{
+    return [
+        'cjk'   => ['細明體' => 'MingLiU', '新細明體' => 'PMingLiU', '標楷體' => 'DFKai-SB', '微軟正黑體' => 'Microsoft JhengHei', '思源黑體' => 'Noto Sans TC'],
+        'latin' => ['（同中文字體）' => '', 'Times New Roman' => 'Times New Roman', 'Arial' => 'Arial', 'Calibri' => 'Calibri', 'Verdana' => 'Verdana', 'Courier New' => 'Courier New'],
+    ];
 }
 
 function od_format_default_config(): array
@@ -115,11 +124,12 @@ function od_format_default_config(): array
     return [
         'paper'         => 'continuous', // continuous=中一刀(9.5"×5.5") / a4p=A4直式 / a5l=A5橫式
         'rows_per_page' => 8,
-        'cols'          => ['no', 'bom', 'part_no', 'process', 'qty', 'due', 'remark'],
+        'cols'          => ['bom', 'part_no', 'process', 'qty', 'unit', 'due', 'remark'],
         'footer_text'   => '',
         'two_part'      => 0,
         'show_total'    => 1,
         'show_sign'     => 1,
+        'fs_company' => 16, 'fs_contact' => 11, 'fs_form' => 14, 'fs_info' => 12, 'fs_table' => 12, 'fs_remark' => 12, 'fs_body' => 12, 'fs_footer' => 11, 'font_cjk' => 'MingLiU', 'font_latin' => '', 'weight' => 0,
     ];
 }
 
@@ -139,6 +149,17 @@ function od_format_normalize(array $c): array
         'two_part' => !empty($c['two_part']) ? 1 : 0,
         'show_total' => array_key_exists('show_total', $c) ? (empty($c['show_total']) ? 0 : 1) : 1,
         'show_sign' => array_key_exists('show_sign', $c) ? (empty($c['show_sign']) ? 0 : 1) : 1,
+        'fs_company' => max(8, min(40, (int)($c['fs_company'] ?? $d['fs_company']))),   // 公司名稱
+        'fs_contact' => max(7, min(30, (int)($c['fs_contact'] ?? $d['fs_contact']))),   // 公司地址／電話／傳真列
+        'fs_form'    => max(8, min(30, (int)($c['fs_form'] ?? $d['fs_form']))),         // AS 文件標題
+        'fs_info'    => max(7, min(30, (int)($c['fs_info'] ?? $d['fs_info']))),         // 印表日期／加工廠商資訊
+        'fs_table'   => max(7, min(30, (int)($c['fs_table'] ?? $d['fs_table']))),       // 表格／AS 文件編號／發單人
+        'fs_remark'  => max(7, min(30, (int)($c['fs_remark'] ?? $d['fs_remark']))),     // 備註欄
+        'weight'     => max(0, min(2, (int)($c['weight'] ?? 0))),   // 0標準 1粗體 2加深（粗體＋描邊，點陣機列印用）
+        'font_cjk'   => in_array(($c['font_cjk'] ?? ''), od_format_fonts()['cjk'], true) ? $c['font_cjk'] : $d['font_cjk'],
+        'font_latin' => in_array(($c['font_latin'] ?? ''), od_format_fonts()['latin'], true) ? ($c['font_latin'] ?? '') : $d['font_latin'],
+        'fs_body'    => max(7, min(30, (int)($c['fs_body'] ?? $c['fs_remark'] ?? $d['fs_body']))),   // 表格內容（舊格式沿用原備註大小）
+        'fs_footer'  => max(7, min(30, (int)($c['fs_footer'] ?? $d['fs_footer']))),     // 表尾文字
     ];
 }
 
@@ -283,6 +304,7 @@ function od_chain(PDO $db, array $f): array
 /** 單張 BOM 的製程鏈（依 bom_sn；同一 bom_sn 有多列＝拆批，彙總成一格） */
 function od_bom_chain(PDO $db, string $bom): array
 {
+    eg_bom_outsource_ensure_schema($db);   // 重工批次欄位（DDL 一律在交易之外）
     $st = $db->prepare("SELECT bi.bom_ing_fid, bi.bom_sn, bi.process_no, bi.sqty, bi.processing_state, bi.maker_id_no, bi.maker_id,
                                bi.outsource_date, bi.return_date, bi.qc_completed, bi.ps, bi.PS2, bi.is_schedule_split, bi.QC_ps, bi.QC_ps2, bi.pm_ps, bi.pm_ps2,
                                pn.ProcessName, pn.process_type_id, pn.is_exclude_qc, pt.process_type AS ptype_name
@@ -300,7 +322,7 @@ function od_bom_chain(PDO $db, string $bom): array
     $batch = [];
     foreach ($db->query("SELECT bom_ing_fid, COUNT(*) n, COALESCE(SUM(send_qty - withdrawn_qty + short_qty),0) sent,
                                 COALESCE(SUM(return_qty),0) ret, COALESCE(SUM(scrap_qty),0) scrap
-                           FROM bom_ing_outsource_batch WHERE bom_ing_fid IN ($in) GROUP BY bom_ing_fid")->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                           FROM bom_ing_outsource_batch WHERE bom_ing_fid IN ($in) AND rework_order_id IS NULL GROUP BY bom_ing_fid")->fetchAll(PDO::FETCH_ASSOC) as $r) {
         $batch[(int)$r['bom_ing_fid']] = $r;
     }
     $qc = [];
@@ -324,6 +346,8 @@ function od_bom_chain(PDO $db, string $bom): array
         $sqty = (float)$r['sqty'];
         if (isset($batch[$fid])) {
             $sent = (float)$batch[$fid]['sent']; $ret = (float)$batch[$fid]['ret']; $scrap = (float)$batch[$fid]['scrap'];
+        } elseif (empty($r['outsource_date']) && empty($r['return_date'])) { // 沒有流水帳、也沒有發包日／回廠日＝根本沒發過（狀態欄是匯入預設值，不可據以推回）
+            $sent = 0.0; $ret = 0.0; $scrap = 0.0;
         } else { // 舊資料沒有流水帳：由狀態推回
             $sent = in_array($state, ['ing', 'Q', 'P', 'E'], true) ? $sqty : 0.0;
             $ret = in_array($state, ['Q', 'P', 'E'], true) ? $sqty : 0.0;
@@ -346,9 +370,18 @@ function od_bom_chain(PDO $db, string $bom): array
             'remark' => trim((string)$r['ps']), 'remark2' => trim((string)$r['PS2']),
             'container' => od_container_text($r['pm_ps'], $r['pm_ps2'], $r['QC_ps'], $r['QC_ps2']),
             'is_customer_material' => ((int)$r['process_no'] === OD_CUSTOMER_MATERIAL_PROCESS),
-            'avail' => 0.0, 'suggest' => false,
+            'avail' => 0.0, 'suggest' => false, 'rework' => null,
         ];
     }
+    // 重工：這一站有「決策重工、還沒發完」的異常單 → 可用重工發單（數量鎖定＝該單重工數量－已發重工量，不可多發或錯發）
+    foreach ($chain as &$cw) {
+        try {
+            require_once __DIR__ . '/qa_abnormal_lib.php';
+            $rw = qab_rework_open_for_fid($db, (int)$cw['bom_ing_fid']);
+            if ($rw && $rw['left_issue'] > 0) $cw['rework'] = ['order_id' => $rw['id'], 'no' => $rw['no'], 'round' => $rw['round'], 'qty' => $rw['qty'], 'issued' => $rw['issued'], 'left' => $rw['left_issue']];
+        } catch (Throwable $e) {}
+    }
+    unset($cw);
     // 容器：這一站沒填就沿用前面最近一站的（實測 1943 個多站 BOM 中 1687 個各站相同）
     $lastCt = '';
     foreach ($chain as $i => &$cc) {
@@ -472,6 +505,7 @@ function od_next_slip_no(PDO $db, string $issueDate): string
 function od_issue(PDO $db, array $user, array $items, string $issueDate, int $formatId = 0, int $twoPart = 0): array
 {
     od_ensure_schema($db);
+    eg_bom_outsource_ensure_schema($db);
     if (!$items) return ['ok' => false, 'message' => '發單清單是空的'];
     if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $issueDate)) return ['ok' => false, 'message' => '發單日格式不正確'];
     if ($issueDate > date('Y-m-d', strtotime('+1 day'))) return ['ok' => false, 'message' => '發單日不可是未來日期'];
@@ -504,20 +538,43 @@ function od_issue(PDO $db, array $user, array $items, string $issueDate, int $fo
             foreach ($lines as $it) {
                 $fid = (int)($it['bom_ing_fid'] ?? 0);
                 $qty = (float)($it['qty'] ?? 0);
-                if (isset($seenFid[$fid])) throw new Exception('同一個製程不可在同一次發單中重複出現（bom_ing_fid ' . $fid . '）');
-                $seenFid[$fid] = 1;
+                $rwId = (int)($it['rework_order_id'] ?? 0);   // 重工發單：數量只能在該異常單重工數量範圍內
+                $seenKey = $fid . ($rwId > 0 ? 'R' . $rwId : '');
+                if (isset($seenFid[$seenKey])) throw new Exception('同一個製程不可在同一次發單中重複出現（bom_ing_fid ' . $fid . '）');
+                $seenFid[$seenKey] = 1;
                 if ($qty <= 0) throw new Exception('發單量必須大於 0');
-                $ls = $db->prepare("SELECT bi.bom, bi.bom_sn, bi.sqty, bi.processing_state, bi.process_no, pn.ProcessName, b.d_id AS part_no, b.Client_Name AS client
+                $ls = $db->prepare("SELECT bi.bom, bi.bom_sn, bi.sqty, bi.processing_state, bi.outsource_date, bi.process_no, pn.ProcessName, b.d_id AS part_no, b.Client_Name AS client
                                       FROM bom_ing bi LEFT JOIN process_no pn ON pn.ProcessNo=bi.process_no LEFT JOIN bom b ON b.bom=bi.bom
                                      WHERE bi.bom_ing_fid=? FOR UPDATE");
                 $ls->execute([$fid]);
                 $row = $ls->fetch(PDO::FETCH_ASSOC);
                 if (!$row) throw new Exception('找不到製程（' . $fid . '）');
                 $label = $row['bom'] . ' ' . $row['ProcessName'];
-                if (!in_array($row['processing_state'], ['N', 'ing'], true)) throw new Exception($label . '：目前狀態（' . $row['processing_state'] . '）不是「待發單／加工中」，無法發單，請重新整理');
-                $sentSt = $db->prepare("SELECT COALESCE(SUM(send_qty),0) FROM bom_ing_outsource_batch WHERE bom_ing_fid=?");
+                if ($rwId > 0) {
+                    require_once __DIR__ . '/qa_abnormal_lib.php';
+                    $rw = qab_rework_open_for_fid($db, $fid);
+                    if (!$rw || (int)$rw['id'] !== $rwId) throw new Exception($label . '：這一站目前沒有這張重工異常單待發（可能已發完或已檢驗），請重新整理');
+                    if ($qty > $rw['left_issue'] + 1e-9) throw new Exception($label . '：異常單 ' . $rw['no'] . ' 判定重工 ' . $rw['qty'] . ' 件，已發 ' . $rw['issued'] . '，這次最多只能再發 ' . $rw['left_issue'] . ' 件（不可多發）');
+                    $priceRaw = trim((string)($it['price'] ?? ''));
+                    $price = ($priceRaw !== '' && is_numeric($priceRaw) && (float)$priceRaw > 0) ? round((float)$priceRaw, 2) : null;
+                    $batchId = eg_bom_outsource_open_batch($db, $fid, $mk, $mi['maker_id'], $qty, $issueDate, $price,
+                        '重工發單 ' . $rw['no'] . '（第' . $rw['round'] . '次）' . $slipNo, $uid, $uname);
+                    $db->prepare("UPDATE bom_ing_outsource_batch SET batch_no=?, rework_order_id=? WHERE batch_id=?")->execute([$slipNo, $rwId, $batchId]);
+                    $due = trim((string)($it['due_date'] ?? ''));
+                    if ($due !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $due)) throw new Exception('交期格式不正確');
+                    $rmk = mb_substr('【重工】異常單 ' . $rw['no'] . ' 第' . $rw['round'] . '次 ' . trim((string)($it['remark'] ?? '')), 0, 200);
+                    $db->prepare("INSERT INTO od_slip_line (slip_id, sort_no, bom, part_no, client_name, bom_ing_fid, batch_id, process_no, process_name, qty, container, unit_price, due_date, remark)
+                                  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+                       ->execute([$slipId, ++$n, $row['bom'], $row['part_no'], $row['client'], $fid, $batchId, $row['process_no'], $row['ProcessName'] . '（重工）', $qty, mb_substr(trim((string)($it['container'] ?? '')), 0, 60) ?: null, $price,
+                                  $due !== '' ? $due : null, $rmk]);
+                    $detail[] = ['bom' => $row['bom'], 'part_no' => $row['part_no'], 'process' => $row['ProcessName'] . '（重工）', 'qty' => $qty, 'due' => $due, 'price' => $price];
+                    continue;   // 重工發單不動 bom_ing 狀態、不佔 BOM 本站發單量
+                }
+                $sentSt = $db->prepare("SELECT COALESCE(SUM(send_qty),0) FROM bom_ing_outsource_batch WHERE bom_ing_fid=? AND rework_order_id IS NULL");
                 $sentSt->execute([$fid]);
                 $sent = (float)$sentSt->fetchColumn();
+                // 匯入的 BOM 狀態欄常是預設值（如 P），沒有發包日也沒有流水帳＝其實從沒發過，視同待發單
+                if (!in_array($row['processing_state'], ['N', 'ing'], true) && !(empty($row['outsource_date']) && $sent <= 0)) throw new Exception($label . '：目前狀態（' . $row['processing_state'] . '）不是「待發單／加工中」，無法發單，請重新整理');
                 if ((int)$row['process_no'] !== OD_CUSTOMER_MATERIAL_PROCESS) {
                     $prev = eg_bom_outsource_prev_station_qty($db, (string)$row['bom'], (int)$row['bom_sn']);
                     if (($prev['source'] ?? 'fallback') !== 'fallback' && $sent + $qty > (float)$prev['qty'] + 1e-9) {
@@ -780,11 +837,14 @@ function od_print_payload(PDO $db, int $slipId): ?array
     if (!$fm) $fm = $db->query("SELECT * FROM od_format WHERE is_default=1 AND is_active=1 LIMIT 1")->fetch(PDO::FETCH_ASSOC) ?: null;
     $cfg = od_format_normalize($fm ? (json_decode((string)$fm['config_json'], true) ?: []) : []);
     $company = '';
-    try { $company = (string)$db->query("SELECT customer_full FROM customer_list WHERE is_own_company=1 LIMIT 1")->fetchColumn(); } catch (Throwable $e) {}
+    $own = [];
+    try { $own = $db->query("SELECT customer_full, customer_address, customer_tel, customer_fax FROM customer_list WHERE is_own_company=1 LIMIT 1")->fetch(PDO::FETCH_ASSOC) ?: []; } catch (Throwable $e) {}
+    $company = (string)($own['customer_full'] ?? '');
     $doc = eg_asdoc_get($db, 'od_slip');
     return [
         'slip' => $s, 'config' => $cfg, 'format_name' => $fm['name'] ?? '',
         'company' => $company,
+        'company_addr' => (string)($own['customer_address'] ?? ''), 'company_tel' => (string)($own['customer_tel'] ?? ''), 'company_fax' => (string)($own['customer_fax'] ?? ''),
         'form_name' => $doc['doc_name'] ?? '外發加工單',
         'doc_no' => eg_asdoc_no_asof($db, 'od_slip', $s['issue_date']),
         'columns' => od_format_columns(),

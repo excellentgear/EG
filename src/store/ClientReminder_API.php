@@ -147,6 +147,18 @@ switch ($action) {
         ocrReply(['success' => true, 'rows' => $rows]);
     }
 
+    // ── 選定/變更料號當下：這張訂單還沒處理過的「料號提示」（製程中紀錄勾「提示」產生）──
+    case 'unacked_part': {
+        $pid = intval($_POST['part_d_id'] ?? 0);
+        $oid = intval($_POST['order_id'] ?? 0);
+        if ($pid <= 0) ocrReply(['success' => true, 'rows' => []]);
+        $rows = ocr_unacked_part_for_order($pdo, $pid, $oid, !empty($_POST['include_shown']));
+        foreach ($rows as $r) {
+            if ($oid > 0) ocr_ack_mark_shown($pdo, (int)$r['id'], $oid);
+        }
+        ocrReply(['success' => true, 'rows' => $rows]);
+    }
+
     // ── 確認 / 設為待處理（既有訂單，order_id 必須是真的訂單）──────────────
     case 'ack': {
         if (!ocrCanEdit($pdo, $uid)) ocrDeny('您沒有編輯訂單的權限');
@@ -156,7 +168,8 @@ switch ($action) {
         try {
             if ($status === 'confirmed') {
                 ocr_ack_confirm($pdo, $rid, $oid, $uid, $uname);
-                ocrReply(['success' => true, 'status' => 'confirmed']);
+                $ps = ocr_hint_ps_append($pdo, $rid, $oid, $uname);   // 料號提示：確認內容也寫進業務備註
+                ocrReply(['success' => true, 'status' => 'confirmed', 'order_ps' => $ps]);
             } elseif ($status === 'pending') {
                 $r = ocr_ack_pending($pdo, $rid, $oid, $uid, $uname);
                 ocrReply(['success' => true, 'status' => 'pending', 'order_ps' => $r['order_ps'], 'inserted' => $r['inserted'], 'reason' => $r['reason']]);
@@ -187,6 +200,7 @@ switch ($action) {
                     $out[] = ['reminder_id' => $rid, 'ok' => true, 'inserted' => $r['inserted'], 'reason' => $r['reason']];
                 } elseif ($status === 'confirmed') {
                     ocr_ack_confirm($pdo, $rid, $oid, $uid, $uname);
+                    ocr_hint_ps_append($pdo, $rid, $oid, $uname);
                     $out[] = ['reminder_id' => $rid, 'ok' => true];
                 }
             } catch (Exception $e) {

@@ -2082,6 +2082,12 @@ function shipBindHtml(x){
     s += '<span style="'+st+'" title="已綁定製令 '+esc(v.bom)+'（'+v.qty+'）'+(v.src==='order'?'：經由訂單綁定':'')+'｜點擊另開'+(v.closed?'已完工查詢':'BOM總覽')+'篩選此製令"><i class="fa fa-check" style="color:#2E8B57;"></i> 製令 '
        + '<a href="'+esc(u)+'" target="_blank" rel="noopener" style="'+ln+'">'+esc(v.bom)+'</a>'+(v.closed?' <span style="color:var(--muted);">已結案</span>':'')+'</span>';
   });
+  // 報廢品歸還客戶（快速出貨登記，不掛訂單）
+  (x.bind_scrap || []).forEach(function(v){
+    var u = '../pm/OreadyReply_completed_query.php?' + $.param({ boms:v.bom });
+    s += '<span style="'+st+'" title="報廢品歸還客戶（不掛訂單），製令 '+esc(v.bom)+'，數量 '+v.qty+'"><i class="fa fa-check" style="color:#2E8B57;"></i> 報廢品歸還 '
+       + '<a href="'+esc(u)+'" target="_blank" rel="noopener" style="'+ln+'">'+esc(v.bom)+'</a> <span style="color:var(--muted);">'+v.qty+'</span></span>';
+  });
   if (!s) s = '<span style="'+st+'color:var(--muted);">未綁定</span>';
   return s;
 }

@@ -165,10 +165,19 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
     #tblB tbody tr.sel td{background:#FFF3D9;}
     .bb-step input[type=date]{width:136px;}
     </style>
+    <div style="margin:0 0 8px;font-size:12.5px;color:#5b3a1e;">
+      <b>同客戶同月有多份對帳單時：</b>
+      <select id="bbMode" style="width:auto;min-width:260px;">
+        <option value="split">分開開立（每份對帳單各開自己的發票、傳票）</option>
+        <option value="merge">合併開立（同客戶同月合成一組發票、傳票）</option>
+      </select>
+      <span style="color:#8a6d45;">只有同客戶同月真的有 2 份以上才會生效；依「這份對帳單涵蓋哪些出貨單」分，與日期區間是否重疊無關。分開開立前請先對所有份數按「帶到對帳作業」，再一起鎖帳。</span>
+    </div>
     <div class="bb-steps">
       <div class="bb-step"><div class="t">① 全部客戶</div>
         <div class="r"><button id="bbPrep" class="btn-warm"><i class="fa fa-balance-scale"></i> 帶到對帳作業</button>
-        <button id="bbRefresh"><i class="fa fa-refresh"></i> 重新整理狀態</button></div></div>
+        <button id="bbRefresh"><i class="fa fa-refresh"></i> 重新整理狀態</button></div>
+        <label style="margin:0;font-size:12px;font-weight:normal;cursor:pointer;"><input type="checkbox" id="bbAutoSync" checked> 帶入時自動以 ERP 更正單價／補明細<br><span style="color:#8a6d45;">取消勾選＝先到「差異」欄逐客戶勾選要更新的明細</span></label></div>
       <div class="bb-step"><div class="t">② 勾選的客戶</div>
         <div class="r"><button id="bbLock" class="btn-warm"><i class="fa fa-lock"></i> 批次鎖帳</button></div></div>
       <div class="bb-step"><div class="t">③ 勾選的客戶・發票日期</div>
@@ -189,10 +198,19 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
     <div id="bbWrap"><table class="a-t" id="tblB">
       <thead><tr><th style="width:28px;"><input type="checkbox" id="bbAll"></th><th>客戶／檔案</th><th>帳款月</th>
         <th>ERP 未稅</th><th>ERP 稅金</th><th>ERP 含稅</th>
-        <th>已對到 未稅</th><th>稅金</th><th>含稅</th><th>未對到</th>
+        <th>已對到 未稅</th><th>稅金</th><th>含稅</th><th>未對到</th><th>差異</th>
         <th>底稿</th><th>發票</th><th>傳票</th><th>發票日期</th><th>發票號碼</th><th>傳票日期</th><th>ERP傳票號碼（只填流水號）</th><th>結果</th></tr></thead>
       <tbody id="bbBody"></tbody></table></div>
   </div>
+</div></div>
+<div class="a-mask" id="mkBDiff" style="z-index:100000;"><div class="a-modal" style="width:1180px;">
+  <div class="m-head"><i class="fa fa-exchange"></i>&nbsp;<span id="bdTitle">差異明細</span><span class="m-close" data-close="mkBDiff">✕</span></div>
+  <div class="m-body" style="max-height:68vh;">
+    <div style="margin-bottom:8px;font-size:12.5px;color:#8a6d45;">勾選要「以 ERP 為準」更新的明細（單價／數量改成 ERP 的值、網頁查無的依 ERP 新增）；已鎖定或網頁資料被改過的會自動略過。</div>
+    <div style="margin-bottom:6px;"><button id="bdSelAll">全選可更新</button> <button id="bdSelNone">全不選</button> <span id="bdSelN" style="margin-left:8px;font-weight:bold;color:#5b3a1e;"></span></div>
+    <div style="overflow:auto;max-height:50vh;"><table class="a-t"><thead><tr><th style="width:28px;"></th><th>狀態</th><th>單號</th><th>日期</th><th>品名規格</th><th>ERP數量</th><th>網頁數量</th><th>ERP單價</th><th>網頁單價</th></tr></thead><tbody id="bdBody"></tbody></table></div>
+  </div>
+  <div class="m-foot"><button id="bdApply" class="btn-warm" disabled><i class="fa fa-check"></i> 以 ERP 為準更新勾選明細</button> <button data-close="mkBDiff">關閉</button></div>
 </div></div>
 <div class="a-mask" id="mkWarn" style="z-index:100001;"><div class="a-modal narrow">
   <div class="m-head" style="background:#DD5138;color:#fff;"><i class="fa fa-exclamation-triangle"></i>&nbsp;有對帳單對應不到客戶<span class="m-close" data-close="mkWarn">✕</span></div>
@@ -297,6 +315,7 @@ function visible(){
 }
 function canPick(e){
   if((e.kind==='ship'||e.kind==='purc'||e.kind==='tlog') && e.status==='erp_only' && e.erp_qty>0) return true;   // 網頁查無：勾選後自動新增出貨明細／補登進貨單
+  if(e.kind==='return' && e.status==='erp_only' && e.erp_qty) return true;   // 網頁查無的退貨：勾選後自動新增退貨明細
   if(e.lock || !(e.status==='price'||e.status==='qty')) return false;
   if(e.kind==='return') return !!e.ir_id;
   if(e.kind==='tlog') return !!e.tl_id;
@@ -323,7 +342,7 @@ function render(){
       note=(st==='erp_only'?'網頁沒有這張進貨單，勾選後按「以 ERP 為準更新」會補登成「無申請單據」的進貨單':(st==='site_only'?'網頁有、ERP 對帳單沒有':(st==='same'?'':(st==='qty'?'數量不同，請到申請採購頁修改進貨':'採購進貨單：勾選後可「以 ERP 為準更新」單價'))));
     }
     if(e.kind==='return'){
-      note='退貨單：數量為負、單價為正，金額＝數量×單價（負數）'+(st==='erp_only'?'（網頁查無這筆退貨，請確認同步是否漏掉）':(st==='site_only'?'（網頁有、ERP 對帳單沒有）':(st==='same'?'':'（勾選後可「以 ERP 為準更新」）')));
+      note='退貨單：數量為負、單價為正，金額＝數量×單價（負數）'+(st==='erp_only'?'（網頁查無這筆退貨，可勾選後按「以 ERP 為準更新」自動新增）':(st==='site_only'?'（網頁有、ERP 對帳單沒有）':(st==='same'?'':'（勾選後可「以 ERP 為準更新」）')));
     }
     h+='<tr data-i="'+e._i+'" class="'+(SEL[e._i]?'on':'')+'">'
       +'<td>'+(canPick(e)?'<input type="checkbox" class="ck"'+(SEL[e._i]?' checked':'')+'>':'')+'</td>'
@@ -422,12 +441,14 @@ $('#btnApply').on('click',function(){
   var tlIds=idx.filter(function(i){ return ENT[i].kind==='tlog'; }).map(function(i){ return ENT[i].tl_id; });
   var puIds=idx.filter(function(i){ return ENT[i].kind==='purc'; }).map(function(i){ return ENT[i].rcpt_id; });
   var nPur=newIdx.filter(function(i){ return ENT[i].kind==='purc'; }).length;
+  var nRet=newIdx.filter(function(i){ return ENT[i].kind==='return'; }).length;
   if(!ids.length && !irIds.length && !newIdx.length && !tlIds.length && !puIds.length) return;
   var q=idx.filter(function(i){ return ENT[i].status==='qty'; }).length;
   if(!confirm((ids.length||irIds.length?'以 ERP 為準更新 '+ids.length+' 筆出貨明細'+(irIds.length?'、'+irIds.length+' 筆退貨明細':'')+'\n':'')
     +(tlIds.length?'更新 '+tlIds.length+' 筆製程移轉憑單（應付）\n':'')
     +(puIds.length?'更新 '+puIds.length+' 筆採購進貨單單價（應付）\n':'')
-    +(newIdx.length-nPur>0?'依 ERP 新增 '+(newIdx.length-nPur)+' 筆網頁查無的出貨明細（料號對不到主檔者以品名建立，備註註記「匯入ERP自動新增」）\n':'')
+    +(newIdx.length-nPur-nRet>0?'依 ERP 新增 '+(newIdx.length-nPur-nRet)+' 筆網頁查無的出貨明細（料號對不到主檔者以品名建立，備註註記「匯入ERP自動新增」）\n':'')
+    +(nRet?'依 ERP 新增 '+nRet+' 筆網頁查無的退貨明細（數量、單價以正數存放，金額由系統取負）\n':'')
     +(nPur?'補登 '+nPur+' 筆網頁查無的採購進貨明細（建立「無申請單據」的進貨單，之後可再補掛採購單）\n':'')
     +(q?('其中 '+q+' 筆是「數量不同」，數量與單價都會改成 ERP 的值。\n'):'')
     +'（已鎖定或網頁資料已被改過的會自動略過）\n確定執行？')) return;
@@ -497,6 +518,16 @@ function bPost(act,data,cb,fail){
   $.post(API+'?action='+act,data,function(r){ if(!r.ok){ fail(r.error||'失敗'); return; } cb(r); },'json')
    .fail(function(x){ var m='失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){} fail(m); });
 }
+/* 同客戶同月同側有幾份對帳單；≥2 份且選「分開開立」時，發票／傳票／狀態都只看這份對帳單自己的明細（帶 token） */
+function grpN(r){
+  if(!r||!r.ok||!r.party_id) return 1;
+  return BR.filter(function(x){ return x.ok&&x.party_id===r.party_id&&x.bm===r.bm&&(x.side||'ar')===(r.side||'ar'); }).length;
+}
+function grpNo(r){
+  var l=BR.filter(function(x){ return x.ok&&x.party_id===r.party_id&&x.bm===r.bm&&(x.side||'ar')===(r.side||'ar'); });
+  return l.indexOf(r)+1;
+}
+function bySplit(r){ return $('#bbMode').val()==='split'&&grpN(r)>1; }
 function stTxt(st){
   if(!st) return {sheet:'—',inv:'—',vch:'—'};
   var sh={none:'未建立',draft:'暫存中',confirmed:'已鎖帳'}[st.sheet_status]||st.sheet_status;
@@ -537,17 +568,19 @@ function bRender(){
   BR.forEach(function(r,i){
     if(kw && (String(r.customer_id||'')+' '+String(r.party_id||'')+' '+String(r.customer_name||'')+' '+String(r.file_name||'')).toLowerCase().indexOf(kw)<0) return;
     shown++;
-    if(!r.ok){ h+='<tr><td></td><td class="l" colspan="16" style="color:#DD5138;">'+esc(r.file_name)+'：'+esc(r.error||'讀取失敗')+'</td><td></td></tr>'; return; }
+    if(!r.ok){ h+='<tr><td></td><td class="l" colspan="17" style="color:#DD5138;">'+esc(r.file_name)+'：'+esc(r.error||'讀取失敗')+'</td><td></td></tr>'; return; }
     var st=r.status, t=stTxt(st), ok=!!st&&st.sheet_status!=='none';
     var diff=(ok&&r.net!=null)?(st.net-r.net):0;
     h+='<tr data-i="'+i+'"'+(r.sel?' class="sel"':'')+'><td><input type="checkbox" class="bck"'+(r.sel?' checked':'')+'></td>'
       +'<td class="l">'+(r.side==='ap'?'<span class="pill st-price" style="margin-right:4px;">應付</span>':'')+'<b'+(r.miss?' style="color:#DD5138;"':'')+'>'+(r.party_id?'<a href="'+esc(r.link||'#')+'" target="_blank" title="另開分頁核對"'+(r.miss?' style="color:#DD5138;"':'')+'>'+esc(r.party_id)+'</a>':esc(r.customer_name||''))+'</b>'
       +(r.miss?' <a href="customer_invoice_data.php" target="_blank" rel="noopener" title="另開分頁補客戶發票資料" style="text-decoration:none;"><button type="button" style="font-size:11px;padding:1px 6px;border:1px solid #DD5138;color:#DD5138;background:#fff;border-radius:4px;cursor:pointer;">'+({no_tax:'缺統編',bad_tax:'統編錯誤',no_full:'缺發票全名'}[r.miss]||'發票資料不完整')+'</button></a>':'')
+      +(grpN(r)>1?' <span class="pill st-price" title="同客戶同月共 '+grpN(r)+' 份對帳單，'+(bySplit(r)?'分開開立':'合併開立')+'">同月第'+grpNo(r)+'/'+grpN(r)+'份</span>':'')
       +'<div style="font-size:11px;color:#8a6d45;">'+esc(r.customer_id||'')+' '+esc(r.file_name)+'</div></td>'
       +'<td>'+esc(r.bm||'')+'</td>'
       +'<td class="r">'+nf(r.net)+'</td><td class="r">'+nf(r.tax)+'</td><td class="r">'+nf(r.total)+'</td>'
       +'<td class="r'+(ok&&Math.abs(diff)>0.5?' chg':'')+'">'+(ok?nf(st.net):'')+'</td><td class="r">'+(ok?nf(st.tax):'')+'</td><td class="r">'+(ok?nf(st.total):'')+'</td>'
       +'<td class="r'+(ok&&st.unchecked_cnt?' chg':'')+'">'+(ok?st.unchecked_cnt:'')+'</td>'
+      +'<td>'+(r.token?'<button type="button" class="bdf" style="font-size:12px;padding:1px 8px;'+(r.diff_cnt?'border:1px solid #DD5138;color:#DD5138;background:#fff;':'')+'">'+(r.diff_cnt?'差異 '+r.diff_cnt+' 筆':'查看')+'</button>':'')+'</td>'
       +'<td>'+t.sheet+'</td><td>'+t.inv+'</td><td>'+t.vch+'</td>'
       +'<td><input type="date" class="bdi" value="'+esc(r.inv_date||'')+'" style="width:132px;"></td>'
       +'<td><input type="text" class="bin" value="'+esc(r.inv_no||'')+'" style="width:110px;text-transform:uppercase;" maxlength="10" autocomplete="off" data-eg-hint="例：AB12345678（2 英文＋8 數字）；上方設了前 8 碼時只填最後兩碼">'
@@ -559,8 +592,61 @@ function bRender(){
   });
   updSel();
   $('#bbCnt').text(kw?('顯示 '+shown+' / '+BR.length+' 筆'):'');
-  $('#bbBody').html(h||'<tr><td colspan="18" style="padding:20px;color:#8a6d45;">沒有資料</td></tr>');
+  $('#bbBody').html(h||'<tr><td colspan="19" style="padding:20px;color:#8a6d45;">沒有資料</td></tr>');
 }
+/* 批次：單一客戶的差異明細 → 勾選後以 ERP 為準更新（沿用 erp_stmt_apply，新值取自伺服器暫存） */
+var BD={r:null,ents:[],sel:{}};
+function bdCan(e){ if(e.kind==='tlog'&&e.status==='erp_only') return false; return canPick(e); }   // 網頁查無的 J 單要先綁 BOM，請用單檔匯入處理
+function bdRender(){
+  var h='', n=0;
+  BD.ents.forEach(function(e){
+    if(e.status==='same'&&!e.lock) return;
+    if(e.kind==='adj') return;
+    var st=e.lock?'locked':e.status, can=bdCan(e);
+    h+='<tr data-i="'+e._i+'"><td>'+(can?'<input type="checkbox" class="bdc"'+(BD.sel[e._i]?' checked':'')+'>':'')+'</td>'
+      +'<td><span class="pill st-'+st+'">'+(ST[st]||st)+'</span></td><td>'+esc(e.no)+'</td><td>'+esc(e.erp_date||e.site_date)+'</td>'
+      +'<td class="l">'+esc(e.erp_spec||e.site_part)+'</td><td class="r">'+(e.erp_qty==null?'':nf(e.erp_qty))+'</td><td class="r">'+(e.site_qty==null?'':nf(e.site_qty))+'</td>'
+      +'<td class="r">'+np(e.erp_price)+'</td><td class="r">'+np(e.site_price)+'</td></tr>';
+    n++;
+  });
+  $('#bdBody').html(h||'<tr><td colspan="9" style="padding:18px;color:#8a6d45;">沒有差異</td></tr>');
+  var c=Object.keys(BD.sel).length; $('#bdSelN').text('已勾選 '+c+' 筆'); $('#bdApply').prop('disabled',!c);
+}
+$(document).on('click','#bbBody .bdf',function(){
+  var r=BR[$(this).closest('tr').data('i')]; BD={r:r,ents:[],sel:{}};
+  $('#bdTitle').text('差異明細：'+(r.customer_name||r.file_name)+'（'+r.file_name+'）');
+  if(r._ents){ BD.ents=r._ents; bdRender(); openMask('mkBDiff'); return; }   // 已在本機標過更新結果，不再向暫存重抓（暫存不會跟著更新）
+  bPost('erp_batch_diffs',{token:r.token},function(x){ BD.ents=r._ents=x.entries||[]; bdRender(); openMask('mkBDiff'); },function(m){ toast(esc(m),true); });
+});
+$(document).on('change','#bdBody .bdc',function(){ var i=$(this).closest('tr').data('i'); if(this.checked) BD.sel[i]=1; else delete BD.sel[i]; bdRender(); });
+$('#bdSelAll').on('click',function(){ BD.ents.forEach(function(e){ if(bdCan(e)) BD.sel[e._i]=1; }); bdRender(); });
+$('#bdSelNone').on('click',function(){ BD.sel={}; bdRender(); });
+$('#bdApply').on('click',function(){
+  var idx=Object.keys(BD.sel).map(Number), by={};
+  BD.ents.forEach(function(e){ by[e._i]=e; });
+  var newIdx=idx.filter(function(i){ return by[i].status==='erp_only'; });
+  var old=idx.filter(function(i){ return by[i].status!=='erp_only'; }).map(function(i){ return by[i]; });
+  var ids=old.filter(function(e){ return e.kind==='ship'; }).map(function(e){ return e.is_id; });
+  var irIds=old.filter(function(e){ return e.kind==='return'; }).map(function(e){ return e.ir_id; });
+  var tlIds=old.filter(function(e){ return e.kind==='tlog'; }).map(function(e){ return e.tl_id; });
+  var puIds=old.filter(function(e){ return e.kind==='purc'; }).map(function(e){ return e.rcpt_id; });
+  if(!idx.length) return;
+  if(!confirm('以 ERP 為準更新勾選的 '+idx.length+' 筆明細？（單價／數量改成 ERP 的值，網頁查無的新增；已鎖定或被改過的自動略過）')) return;
+  var $b=$(this).prop('disabled',true);
+  $.post(API+'?action=erp_stmt_apply',{csrf:CSRF,token:BD.r.token,tl_pick:'{}',is_ids:JSON.stringify(ids),ir_ids:JSON.stringify(irIds),tl_ids:JSON.stringify(tlIds),rcpt_ids:JSON.stringify(puIds),new_idx:JSON.stringify(newIdx)},function(r){
+    if(!r.ok){ $b.prop('disabled',false); toast(esc(r.error||'更新失敗'),true); return; }
+    toast('<b>'+esc(r.message)+'</b>'+((r.skipped&&r.skipped.length)?'<br>'+r.skipped.map(esc).join('<br>'):''),!!(r.skipped&&r.skipped.length&&!r.updated));
+    // 暫存的比對結果不會隨更新改變，所以在本機把已更新的列改成一致（被略過的維持原狀）
+    idx.forEach(function(i){
+      var e=by[i], lab=e.no+' '+(e.status==='erp_only'?e.erp_spec:e.site_part);
+      if((r.skipped||[]).some(function(s){ return s.indexOf(lab)===0; })) return;
+      e.status='same'; e.site_qty=e.erp_qty; e.site_price=e.erp_price; if(e.erp_spec) e.site_part=e.erp_spec;
+    });
+    BD.sel={}; bdRender();
+    BD.r.diff_cnt=BD.ents.filter(function(e){ return (e.status==='price'||e.status==='qty'||e.status==='erp_only')&&!e.lock; }).length;
+    bRender();
+  },'json').fail(function(x){ $b.prop('disabled',false); var m='更新失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){} toast(esc(m),true); });
+});
 $(document).on('change','#bbBody .bck',function(){ BR[$(this).closest('tr').data('i')].sel=this.checked; });
 $(document).on('input change','#bbBody .bdi',function(){ BR[$(this).closest('tr').data('i')].inv_date=this.value; });
 $(document).on('input change','#bbBody .bdv',function(){ var r=BR[$(this).closest('tr').data('i')]; r.vch_date=this.value; $(this).closest('tr').find('.bvf').text(vFull(r)); });
@@ -621,18 +707,22 @@ $('#bbPrep').on('click',function(){
   var $b=$(this).prop('disabled',true);
   seq(list,function(r,next){
     setMsg(r,'處理中…'); bRender();
-    bPost('erp_batch_prepare',{token:r.token,side:r.side||'ar'},function(x){
+    bPost('erp_batch_prepare',{token:r.token,side:r.side||'ar',nosync:$('#bbAutoSync').prop('checked')?'':'1'},function(x){
       r.party_id=x.party_id; r.bm=x.bm; r.link=x.link||''; r.status=x.status;
       setMsg(r,(x.already?'已鎖帳（未更動）':('單價更正 '+x.synced+'、補明細 '+x.created))+(x.multi_party||x.multi_month?'；涵蓋多客戶／多月份，已取筆數最多者':'')+((x.skipped||[]).length?'；略過 '+x.skipped.length+' 筆':''), x.skipped&&x.skipped.length);
       next();
     },function(m){ setMsg(r,m,true); next(); });
-  },function(){ $b.prop('disabled',false); toast('已帶到對帳作業，請點客戶名稱確認各別對帳，完成後回來鎖帳',false); });
+  },function(){
+    $b.prop('disabled',false);
+    refreshStatus(function(){ toast('已帶到對帳作業，請點客戶名稱確認各別對帳，完成後回來鎖帳'+(BR.some(function(r){ return grpN(r)>1; })?'（同客戶同月有多份對帳單，已併入同一份底稿）':''),false); });
+  });
 });
+$('#bbMode').on('change',function(){ bRender(); refreshStatus(); });
 function refreshStatus(cb){
-  var pairs=BR.filter(function(r){ return r.ok&&r.party_id; }).map(function(r){ return {party_id:r.party_id,bm:r.bm,side:r.side||'ar'}; });
+  var pairs=BR.filter(function(r){ return r.ok&&r.party_id; }).map(function(r){ return {party_id:r.party_id,bm:r.bm,side:r.side||'ar',token:bySplit(r)?r.token:''}; });
   if(!pairs.length){ if(cb) cb(); return; }
   $.post(API+'?action=erp_batch_status',{pairs:JSON.stringify(pairs)},function(x){
-    if(x.ok) (x.rows||[]).forEach(function(s){ BR.forEach(function(r){ if(r.party_id===s.party_id&&r.bm===s.bm&&(r.side||'ar')===s.side) r.status=s.status; }); });
+    if(x.ok) (x.rows||[]).forEach(function(s){ BR.forEach(function(r){ if(r.party_id===s.party_id&&r.bm===s.bm&&(r.side||'ar')===s.side&&(r.token===s.token||!s.token)) r.status=s.status; }); });
     bRender(); if(cb) cb();
   },'json');
 }
@@ -681,7 +771,9 @@ $('#bbInv').on('click',function(){
     if(r.status&&r.status.invoices&&r.status.invoices.length){ setMsg(r,r.side==='ap'?'已登錄廠商發票，略過':'已開過發票，略過'); return false; }
     if(r.side==='ap'&&!String(r.inv_no||'').trim()){ setMsg(r,'未填廠商發票號碼，略過（沒有發票可直接轉傳票）'); return false; }
     if(r.side==='ap'&&!(r.status&&r.status.sheet_status==='confirmed')){ setMsg(r,'請先批次鎖帳再登錄廠商發票',true); return false; }
-    return {party_id:r.party_id,bm:r.bm,side:r.side||'ar',date:r.inv_date,invoice_no:invFull(r)};
+    var d={party_id:r.party_id,bm:r.bm,side:r.side||'ar',date:r.inv_date,invoice_no:invFull(r)};
+    if(bySplit(r)) d.token=r.token;   // 同客戶同月多份對帳單：只開這一份的明細
+    return d;
   },function(x){ return x.message||'已建立發票'; });
 });
 $('#bbVch').on('click',function(){
@@ -690,7 +782,9 @@ $('#bbVch').on('click',function(){
   if(bad.length){ toast('請填 '+esc(bad[0].party_id)+' 的傳票日期與 ERP 傳票號碼',true); return; }
   stepRun(l,'erp_batch_voucher','批次轉傳票',function(r){
     if(r.status&&r.status.vouchers&&r.status.vouchers.length){ setMsg(r,'已有傳票，略過'); return false; }
-    return {party_id:r.party_id,bm:r.bm,side:r.side||'ar',date:r.vch_date,voucher_no:vFull(r)};
+    var d={party_id:r.party_id,bm:r.bm,side:r.side||'ar',date:r.vch_date,voucher_no:vFull(r)};
+    if(bySplit(r)) d.token=r.token;
+    return d;
   },function(x){ return x.message||'已建立傳票'; });
 });
 })(jQuery);

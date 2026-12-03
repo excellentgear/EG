@@ -27,6 +27,12 @@ if (!function_exists('eg_asdoc_editor_ensure')) {
                 updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
                 KEY idx_range (start_date, end_date)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='AS文件管制總覽表－修改(製表)簽章人員任期'");
+            // role：owner＝AS 負責人、deputy＝代理人（2026-11-24；此 MySQL 沒有 ADD COLUMN IF NOT EXISTS，先查再加）
+            $has = $db->query("SHOW COLUMNS FROM as_doc_editor_term LIKE 'role'")->fetch();
+            if (!$has) $db->exec("ALTER TABLE as_doc_editor_term ADD COLUMN role VARCHAR(10) NOT NULL DEFAULT 'owner' AFTER user_id");
+            // dept_id：選的是哪個職務（兼任者同一人有多列，只存人會跳到別的職務）
+            $has = $db->query("SHOW COLUMNS FROM as_doc_editor_term LIKE 'dept_id'")->fetch();
+            if (!$has) $db->exec("ALTER TABLE as_doc_editor_term ADD COLUMN dept_id INT NULL AFTER role");
         } catch (Throwable $e) { /* 沒建表權限時不擋流程，下面查不到就回空清單 */ }
         $done = true;
     }
@@ -37,14 +43,16 @@ if (!function_exists('eg_asdoc_editor_terms')) {
     function eg_asdoc_editor_terms(PDO $db): array {
         eg_asdoc_editor_ensure($db);
         try {
-            $rows = $db->query("SELECT t.id, t.user_id, t.start_date, t.end_date, t.note, u.user_cname, u.state
+            $rows = $db->query("SELECT t.id, t.user_id, t.role, t.dept_id, t.start_date, t.end_date, t.note, u.user_cname, u.state
                                 FROM as_doc_editor_term t LEFT JOIN `user` u ON u.id = t.user_id
                                 ORDER BY COALESCE(t.start_date,'0001-01-01') ASC, t.id ASC")->fetchAll(PDO::FETCH_ASSOC);
         } catch (Throwable $e) { return []; }
         return array_map(fn($r) => [
             'id'         => (int)$r['id'],
             'user_id'    => (int)$r['user_id'],
-            'name'       => (string)($r['user_cname'] ?? ''),
+            'role'       => ($r['role'] ?? 'owner') === 'deputy' ? 'deputy' : 'owner',
+            'dept_id'    => (int)($r['dept_id'] ?? 0),
+            'name'      => (string)($r['user_cname'] ?? ''),
             'start_date' => $r['start_date'],
             'end_date'   => $r['end_date'],
             'note'       => (string)($r['note'] ?? ''),
@@ -61,7 +69,9 @@ if (!function_exists('eg_asdoc_editor_at')) {
     function eg_asdoc_editor_at(PDO $db, string $date, ?array $terms = null): ?array {
         if (!preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/', trim($date))) return null;
         $terms = $terms ?? eg_asdoc_editor_terms($db);
-        foreach ($terms as $t) {
+        // 負責人任期優先；沒有負責人涵蓋該日才用代理人任期
+        foreach (['owner', 'deputy'] as $role) foreach ($terms as $t) {
+            if (($t['role'] ?? 'owner') !== $role) continue;
             if ($t['start_date'] && $date < $t['start_date']) continue;
             if ($t['end_date']   && $date > $t['end_date'])   continue;
             if ($t['name'] === '') continue;
