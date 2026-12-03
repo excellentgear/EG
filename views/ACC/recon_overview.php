@@ -578,7 +578,7 @@ function render(){
     h+='<tr'+tip+(r.due_unpaid?' class="due-red"':'')+'>'
       +'<td><span class="pill sd-'+esc(r.side)+'">'+esc(SIDE_LABEL[r.side]||r.side)+'</span></td>'
       +'<td class="l"><b>'+esc(r.party_disp||r.party_name)+'</b>'
-        +(r.party_id&&r.party_id!==r.party_name?' <span style="color:#a08a6a;font-size:11px;">'+esc(r.party_id)+'</span>':'')+'</td>'
+        +((r.party_code||r.party_id)&&(r.party_code||r.party_id)!==r.party_name?' <span style="color:#a08a6a;font-size:11px;">'+esc(r.party_code||r.party_id)+'</span>':'')+'</td>'
       +'<td>'+esc(mm(r.billing_month))+(r.split&&r.sheet_bm!==r.billing_month?'<div style="font-size:11px;color:#a08a6a;" title="此底稿的發票分屬不同月份，已分列顯示">底稿 '+esc(mm(r.sheet_bm))+'</div>':'')+'</td>'
       +'<td><span class="pill st-'+esc(r.status)+'">'+esc(ST_LABEL[r.status]||r.status)+lockN+'</span></td>'
       +'<td class="l">'+cellInv(r,idx)+'</td>'

@@ -1413,6 +1413,7 @@ function acc_sheet_progress(PDO $db, array &$rows): void
             unset($in);
         }
     } catch (Throwable $e) { $rcInfo = []; }
+    $listedSheets = []; foreach ($rows as $r0) $listedSheets[(int)$r0['sheet_id']] = true;
     foreach ($rows as &$r) {
         $sid = (int)$r['sheet_id']; $n = $tot[$sid] ?? 0;
         $r['lock_cnt'] = $lockCnt[$sid] ?? 0;
@@ -1481,6 +1482,8 @@ function acc_sheet_progress(PDO $db, array &$rows): void
                     $sq = $db->prepare("SELECT sheet_id, status, confirmed_by_name, confirmed_at, reopen_by_name, reopen_at, reopen_reason FROM acc_recon_sheet WHERE side=? AND party_id=? AND billing_month=? LIMIT 1");
                     $sq->execute([$r['side'], $r['party_id'], $sbm]);
                     if ($sib = $sq->fetch(PDO::FETCH_ASSOC)) {
+                        // 該月份的底稿本身已在清單中另列一列，這裡不再重複分列（否則同一月份會出現兩次）
+                        if ((int)$sib['sheet_id'] !== $sid && isset($listedSheets[(int)$sib['sheet_id']])) continue;
                         foreach ($sib as $k => $v) $c[$k] = $v;
                         $c['sheet_bm'] = $sbm;
                         $c['lock_cnt'] = 0;
@@ -1732,6 +1735,7 @@ function acc_sheet_list(PDO $db, array $f): array
             if (($pr['side'] ?? '') === 'ap') $d = $mk[trim((string)($pr['party_id'] ?? ''))] ?? '';
             else $d = trim((string)($cm[$nm]['customer'] ?? ''));
             $pr['party_disp'] = $d !== '' ? $d : $nm;
+            if (($pr['side'] ?? '') !== 'ap') $pr['party_code'] = trim((string)($cm[$nm]['customer_id'] ?? ''));
         }
         unset($pr);
     } catch (Throwable $e) {}
