@@ -6227,6 +6227,15 @@ $stats = [
                             <i class="fa fa-cog" style="font-size:13px;"></i><span class="fb-txt"> 設定</span>
                         </button>
                         <?php endif; ?>
+                        <?php if ($can_as_tag_setting): ?>
+                        <!-- 批次標籤／製程內容（2026-12-04）：限有「設定稽核製程標籤」權限者，開補設定跳窗的逐筆勾選分頁 -->
+                        <button type="button" id="btn-astag-batch"
+                            onclick="astagOpenBackfillOrder()"
+                            title="勾選多筆訂單，一次補標籤與／或製程內容（可只補其中一項）"
+                            style="margin:0;padding:4px 10px;font-size:12px;background:linear-gradient(135deg,#8a5a2b,#c08a4f);color:#fff;border:none;border-radius:4px;cursor:pointer;font-weight:600;display:inline-flex;align-items:center;gap:5px;">
+                            <i class="fa fa-tags" style="font-size:13px;"></i><span class="fb-txt"> 批次補</span>
+                        </button>
+                        <?php endif; ?>
                         <?php if ($can_analysis): ?>
                         <!-- 訂單分析（2026-09-22）：獨立頁面，本頁只負責開它，不做任何計算 -->
                         <button type="button" id="btn-order-analysis"
@@ -14515,6 +14524,13 @@ $stats = [
                     $otag.replaceWith(astagTagSelectHtml('bf-order-tag', keep, ''));
                     $('#bf-order-tag').css('width', '220px');
                 }
+                // 「一次補標籤＋製程內容」那一列的標籤下拉（獨立於上面那顆，選項數對不上才重建並保留已選）
+                var $btag = $('#bf-batch-tag');
+                if ($btag.length && $btag.find('option').length !== wantN) {
+                    var keepB = $btag.val() || '';
+                    $btag.replaceWith(astagTagSelectHtml('bf-batch-tag', keepB, ''));
+                    $('#bf-batch-tag').css({ width: '220px', display: 'inline-block' });
+                }
                 if (!ASTAGCFG.bfOrders.length) {
                     $('#bf-order-tbody').html('<tr><td colspan="9" class="text-center" style="color:#27ae60;padding:16px;">這個條件底下沒有未設定標籤的訂單了 🎉</td></tr>');
                     $('#bf-order-pager').html(''); return;
@@ -14606,6 +14622,39 @@ $stats = [
                     next();
                 });
             })();
+        }
+
+        /** 勾選多筆，一次補標籤與／或製程內容（2026-12-04）。後端 OrderAsTag_API.php 的 batch_set。 */
+        function astagBfBatchSet() {
+            var ids = [];
+            $('#bf-order-tbody .bf-o-ck:checked').each(function () { ids.push($(this).val()); });
+            var proc = $.trim($('#bf-batch-proc').val() || ''), tag = $('#bf-batch-tag').val() || '';
+            var $m = $('#bf-batch-msg');
+            if (!ids.length) { $m.css('color', '#DD5138').text('請先在上面勾選訂單'); return; }
+            if (!proc && !tag) { $m.css('color', '#DD5138').text('製程內容與標籤至少要填一項'); return; }
+            var ovP = $('#bf-batch-ov-proc').is(':checked'), ovT = $('#bf-batch-ov-tag').is(':checked');
+            var warn = [];
+            if (proc && ovP) warn.push('覆蓋已有的製程內容');
+            if (tag && ovT) warn.push('覆蓋已有的標籤');
+            var what = (proc ? '製程內容「' + proc + '」' : '') + (proc && tag ? '＋' : '') + (tag ? '標籤' : '');
+            if (!confirm('把 ' + ids.length + ' 張訂單設定' + what + (warn.length ? '\n\n注意：會' + warn.join('、') + '（不可逆）。' : '\n\n只會補空白，不覆蓋已有的內容。') + '\n\n確定？')) return;
+            var f = astagBfFilter();
+            $('#btn-bf-batch').prop('disabled', true);
+            $m.css('color', '#888').text('套用中…');
+            astagCfgApi({ action: 'batch_set', order_ids: JSON.stringify(ids), process: proc, tag_key: tag,
+                          overwrite_process: ovP ? 1 : 0, overwrite_tag: ovT ? 1 : 0, include_cancelled: f.include_cancelled },
+                function (res) {
+                    $('#btn-bf-batch').prop('disabled', false);
+                    $m.css('color', res.success ? '#27ae60' : '#DD5138').text(res.message || (res.success ? '完成' : '失敗'));
+                    if (typeof showToast === 'function') showToast(res.message || '完成');
+                    if ((res.tag_applied || 0) + (res.process_applied || 0) > 0) { ASTAGCFG.bfDirty = true; astagBfOrders(ASTAGCFG.bfPage, true); }
+                });
+        }
+        /** 工具列「批次標籤」：直接開補設定跳窗並切到逐筆勾選分頁 */
+        function astagOpenBackfillOrder() {
+            if (!$('#asTagBackfillModal').length) return;
+            astagOpenBackfill();
+            astagBfTab('order');
         }
 
         function editOrder(orderId) {
@@ -18088,6 +18137,26 @@ $stats = [
                 <span id="bf-order-msg" style="font-size:12px;"></span>
                 <span id="bf-rebind-note" style="display:none;font-size:11px;color:#fff;background:#DD5138;border-radius:3px;padding:2px 7px;">改綁定模式：會<b>覆蓋</b>勾選訂單原本的標籤（每一筆都會留變更歷程）</span>
                 <span id="bf-order-pager" style="margin-left:auto;"></span>
+              </div>
+              <?php /* 2026-12-04 使用者要求：勾選多筆後，一次補「標籤」與／或「製程內容」（兩者可只填其中一項）。
+                       與上面「套用到勾選的訂單」完全獨立，不改動它的行為；預設只補空白，覆蓋要各自勾選。 */ ?>
+              <div style="margin-top:10px;padding:8px 10px;border:1px solid #F0E2CC;background:#FFF9F0;border-radius:4px;">
+                <div style="font-size:12px;font-weight:600;color:#8a5a2b;margin-bottom:6px;"><i class="fa fa-pencil-square-o"></i> 一次補標籤＋製程內容（對上面勾選的訂單；兩項可只填一項）</div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <label style="font-weight:400;font-size:12px;margin:0;">製程內容
+                    <input type="text" id="bf-batch-proc" class="form-control input-sm" maxlength="50" style="width:200px;display:inline-block;" placeholder="不填＝不改製程內容" autocomplete="new-password" data-lpignore="true" data-form-type="other">
+                  </label>
+                  <label style="font-weight:400;font-size:12px;margin:0;">標籤
+                    <select id="bf-batch-tag" class="form-control input-sm" style="width:220px;display:inline-block;"></select>
+                  </label>
+                  <label style="font-weight:400;font-size:12px;margin:0;display:inline-flex;align-items:center;gap:4px;" title="未勾選＝只補「目前製程內容是空的」訂單">
+                    <input type="checkbox" id="bf-batch-ov-proc"> 覆蓋已有製程內容</label>
+                  <label style="font-weight:400;font-size:12px;margin:0;display:inline-flex;align-items:center;gap:4px;" title="未勾選＝只補「尚未設定標籤」的訂單">
+                    <input type="checkbox" id="bf-batch-ov-tag"> 覆蓋已有標籤</label>
+                  <button type="button" id="btn-bf-batch" class="btn btn-sm btn-primary" onclick="astagBfBatchSet()"><i class="fa fa-check"></i> 套用到勾選的訂單</button>
+                  <span id="bf-batch-msg" style="font-size:12px;"></span>
+                </div>
+                <div style="font-size:11px;color:#999;margin-top:4px;">已暫停／取消、已結案的訂單不會改製程內容；每次異動都會留稽核紀錄。</div>
               </div>
             </div>
           </div>

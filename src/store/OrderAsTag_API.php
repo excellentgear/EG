@@ -240,6 +240,83 @@ switch ($action) {
         oatReply(['success' => true, 'message' => '標籤已儲存']);
     }
 
+    // ── 勾選多張訂單，一次補「標籤」與／或「製程內容」（2026-12-04 使用者要求）────────
+    // 兩者各自可選（可只補標籤或只補製程內容）；預設都只補空白，要覆蓋已有的必須各自明確帶旗標。
+    // 製程內容（order_track.Processing_items）只動這一個欄位，不碰 Modified_At／其他欄位，
+    // 已暫停／取消(6)與已結案(9)的訂單不改製程內容；每次異動把舊值寫進 audit_log 可追溯。
+    // 標籤寫入仍走 ot_astag_backfill_apply()（唯一寫入點，留設定人與歷程）。
+    case 'batch_set': {
+        if (!oatCanSetting($pdo, $uid)) oatDeny();
+        $ids = json_decode((string)($_POST['order_ids'] ?? '[]'), true);
+        if (!is_array($ids)) $ids = [];
+        $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
+        if (!$ids) oatReply(['success' => false, 'message' => '請先勾選要設定的訂單']);
+        if (count($ids) > 2000) oatReply(['success' => false, 'message' => '一次最多設定 2000 張訂單']);
+
+        $tagKey  = trim((string)($_POST['tag_key'] ?? ''));
+        $proc    = trim((string)($_POST['process'] ?? ''));
+        $ovTag   = !empty($_POST['overwrite_tag']) && $_POST['overwrite_tag'] !== '0';
+        $ovProc  = !empty($_POST['overwrite_process']) && $_POST['overwrite_process'] !== '0';
+        $inclCan = !empty($_POST['include_cancelled']) && $_POST['include_cancelled'] !== '0';
+        if ($tagKey === '' && $proc === '') oatReply(['success' => false, 'message' => '標籤與製程內容至少要填一項']);
+        if (mb_strlen($proc, 'UTF-8') > 50) oatReply(['success' => false, 'message' => '製程內容最多 50 個字']);
+
+        $msgs = []; $ok = true; $tagApplied = 0; $procApplied = 0; $procSkipped = 0;
+
+        // ① 製程內容
+        if ($proc !== '') {
+            try {
+                $in = implode(',', $ids);
+                $cond = "Order_id IN ($in) AND (Order_status IS NULL OR Order_status NOT IN (6,9))";
+                if (!$ovProc) $cond .= " AND TRIM(COALESCE(Processing_items,''))=''";
+                $q = $pdo->query("SELECT Order_id, Processing_items FROM order_track WHERE $cond");
+                $old = $q->fetchAll(PDO::FETCH_ASSOC) ?: [];
+                $targets = [];
+                foreach ($old as $r) {
+                    if ((string)$r['Processing_items'] === $proc) continue;   // 沒變就不動
+                    $targets[] = (int)$r['Order_id'];
+                }
+                if ($targets) {
+                    $pdo->beginTransaction();
+                    $up = $pdo->prepare("UPDATE order_track SET Processing_items=? WHERE Order_id=?");
+                    foreach ($targets as $oid) $up->execute([$proc, $oid]);
+                    $olds = [];
+                    foreach ($old as $r) if (in_array((int)$r['Order_id'], $targets, true)) $olds[(int)$r['Order_id']] = (string)($r['Processing_items'] ?? '');
+                    try {
+                        $pdo->prepare("INSERT INTO audit_log (action_type, target_type, target_id, target_name, changes, user_id, operator, created_at)
+                                       VALUES ('update','order_process_batch',?,?,?,?,?,NOW())")
+                            ->execute([substr(implode(',', $targets), 0, 200), '訂單製程內容批次設定',
+                                       json_encode(['new' => $proc, 'old' => $olds, 'overwrite' => $ovProc ? 1 : 0], JSON_UNESCAPED_UNICODE),
+                                       $uid ?: null, $uname]);
+                    } catch (Throwable $e) { /* 稽核寫不進去不擋主要作業 */ }
+                    $pdo->commit();
+                    $procApplied = count($targets);
+                }
+                $procSkipped = count($ids) - count($targets);
+                $msgs[] = '製程內容：已設定 ' . $procApplied . ' 張' . ($procSkipped > 0 ? '，略過 ' . $procSkipped . ' 張（已有內容、已取消／結案或內容相同）' : '');
+            } catch (Throwable $e) {
+                if ($pdo->inTransaction()) $pdo->rollBack();
+                $ok = false; $msgs[] = '製程內容寫入失敗：' . $e->getMessage();
+            }
+        }
+
+        // ② 標籤
+        if ($tagKey !== '') {
+            if (!preg_match('/^(\d+):(single|full|none|multi)$/', $tagKey, $m)) {
+                $ok = false; $msgs[] = '標籤格式有誤';
+            } else {
+                $f = ['include_cancelled' => $inclCan ? 1 : 0, 'overwrite' => $ovTag ? 1 : 0];
+                if ($ovTag) $f['include_tagged'] = 1;
+                $r = ot_astag_backfill_apply($pdo, (int)$m[1], $m[2], $f, $ids, $uid, $uname);
+                if (!$r['ok']) $ok = false;
+                $tagApplied = (int)$r['applied'];
+                $msgs[] = '標籤：' . ($r['ok'] ? ('已設定 ' . $tagApplied . ' 張' . ($ovTag ? '' : '（只補尚未設定的）')) : ('失敗－' . $r['msg']));
+            }
+        }
+        oatReply(['success' => $ok, 'message' => implode('；', $msgs), 'tag_applied' => $tagApplied,
+                  'process_applied' => $procApplied, 'summary' => ot_astag_backfill_summary($pdo)]);
+    }
+
     default:
         oatReply(['success' => false, 'message' => '無效的操作：' . $action]);
 }
