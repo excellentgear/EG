@@ -645,7 +645,8 @@ function ul_orders_new_case_map(PDO $db, array $orders): array
     $st->execute($nos);
     $bomByDid = [];
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
-        $bomByDid[(string)$r['d_id']][] = ['bom' => (string)$r['bom'], 'created_at' => $r['Created_At']];
+        // 2026-12-04：鍵一律小寫（SQL IN 不分大小寫，但 PHP 陣列鍵分；bom 與料號主檔大小寫不同時會誤判成新案件）
+        $bomByDid[strtolower((string)$r['d_id'])][] = ['bom' => (string)$r['bom'], 'created_at' => $r['Created_At']];
     }
     if (!$bomByDid) return $out; // 全部都查無 bom 記錄，維持預設 true（新案件）
 
@@ -662,7 +663,7 @@ function ul_orders_new_case_map(PDO $db, array $orders): array
     }
 
     foreach ($norm as $oid => $r) {
-        $did = $r['d_id'];
+        $did = strtolower($r['d_id']);
         if (!isset($earliestByDid[$did])) continue; // 這個料號的 bom 一筆都解不出日期，維持預設 true
         if ($r['order_date'] === '') continue;       // 訂單沒有接單日可比，維持預設，不可亂猜
         $out[$oid] = ($r['order_date'] <= $earliestByDid[$did]);

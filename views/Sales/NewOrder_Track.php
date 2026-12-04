@@ -4051,9 +4051,14 @@ if (isset($_POST['action']) && $_POST['action'] === 'load_page_data') {
                     try {
                         require_once __DIR__ . '/../../src/common/unit_load_lib.php';
                         $__ncInput = [];
+                        // 2026-12-04：bom.d_id 與料號主檔的料號文字大小寫可能不同（SP-2ND_SUN_GEAR vs SP-2nd_Sun_Gear），
+                        // SQL 的 IN 不分大小寫撈得到、PHP 陣列鍵卻分大小寫，導致有 BOM 的料號被當成「查無 BOM＝新案件」。
+                        // 本區塊一律用小寫鍵比對（只影響 NEW 判定，不動下方圖面判定用的 $bom_by_did）。
+                        $__bomLc = [];
+                        foreach ($bom_by_did as $__k => $__v) { $__bomLc[strtolower((string)$__k)] = array_merge($__bomLc[strtolower((string)$__k)] ?? [], $__v); }
                         foreach ($order_list as $__ncO) {
                             $__ncDid = $__ncO['d_id'] ?? '';
-                            if ($__ncDid === '' || !isset($bom_by_did[$__ncDid])) continue;
+                            if ($__ncDid === '' || !isset($__bomLc[strtolower((string)$__ncDid)])) continue;
                             $__ncInput[(int)$__ncO['Order_id']] = [
                                 'd_id' => $__ncDid,
                                 'order_date' => (string)($__ncO['Order_date'] ?? ''),
@@ -4074,7 +4079,7 @@ if (isset($_POST['action']) && $_POST['action'] === 'load_page_data') {
                             require_once __DIR__ . '/../../src/common/bom_client_lib.php';
                             $__allBoms = [];
                             foreach (array_unique(array_values($__ncCheck)) as $__p) {
-                                foreach (($bom_by_did[$__p] ?? []) as $__b) $__allBoms[] = $__b;
+                                foreach (($__bomLc[strtolower((string)$__p)] ?? []) as $__b) $__allBoms[] = $__b;
                             }
                             $__bomCust = eg_bom_client_resolve($pdo, $__allBoms);
                             $__ordIds = array_keys($__ncCheck);
@@ -4089,7 +4094,7 @@ if (isset($_POST['action']) && $_POST['action'] === 'load_page_data') {
                             foreach ($__ncCheck as $__oid => $__p) {
                                 $oc = $__ordCust[$__oid] ?? '';
                                 if ($oc === '') continue;
-                                $boms = $bom_by_did[$__p] ?? [];
+                                $boms = $__bomLc[strtolower((string)$__p)] ?? [];
                                 if (!$boms) continue;
                                 // 判不出客戶的舊 BOM（料號文字掛多家客戶、也沒綁訂單）無法證明屬於這個客戶，
                                 // 與圖面查閱「此客戶（無資料）」口徑一致：不算這個客戶的製令紀錄。
