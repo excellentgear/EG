@@ -206,6 +206,17 @@ function purchase_ensure_schema(PDO $db): void
         KEY idx_status (status), KEY idx_requester (requester_id), KEY idx_created (Created_At)
     ) DEFAULT CHARSET=utf8mb4 COMMENT='採購申請單(單頭：帳與簽核)'");
 
+    // 簽核人針對單一品項寫的備註（整張單據的意見記在 approval_record.note）
+    $db->exec("CREATE TABLE IF NOT EXISTS purchase_sign_note (
+        note_id INT AUTO_INCREMENT PRIMARY KEY,
+        req_id INT NOT NULL, pr_item_id INT NOT NULL,
+        level_key VARCHAR(8) NULL COMMENT 'S1/S2/L1…簽核關卡',
+        user_id INT NULL, user_name VARCHAR(60) NULL,
+        note VARCHAR(500) NOT NULL,
+        Created_At TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        KEY idx_req (req_id)
+    ) DEFAULT CHARSET=utf8mb4 COMMENT='採購單簽核人逐項備註'");
+
     $db->exec("CREATE TABLE IF NOT EXISTS purchase_request_item (
         pr_item_id INT AUTO_INCREMENT PRIMARY KEY,
         req_id INT NOT NULL,

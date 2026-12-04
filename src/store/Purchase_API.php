@@ -1061,6 +1061,9 @@ case 'req_detail': {
     $st = $db->prepare("SELECT * FROM approval_record WHERE module='purchase' AND entity_id=? ORDER BY id");
     $st->execute([$reqId]);
     $req['approvals'] = $st->fetchAll(PDO::FETCH_ASSOC);
+    $st = $db->prepare("SELECT note_id, pr_item_id, level_key, user_name, note, Created_At FROM purchase_sign_note WHERE req_id=? ORDER BY note_id");
+    $st->execute([$reqId]);
+    $req['sign_notes'] = $st->fetchAll(PDO::FETCH_ASSOC);
 
     $isOwner = ((int)$req['requester_id'] === $uid || (int)($req['proxy_by_id'] ?? 0) === $uid);
     $req['can'] = [
@@ -1364,6 +1367,7 @@ case 'sign': {
     $reqId    = pint('req_id');
     $decision = pv('decision');
     $note     = pv('note');
+    $itemNotes = pjson('item_notes');   // [{pr_item_id, note}] 針對某一品項的備註
     $skipTop  = pint('skip_top') ? 1 : 0;   // 主管核准時順便設定「不須給最高主管簽核」
     if (!in_array($decision, ['approved', 'rejected'], true)) jerr('決策值不正確');
     $req = purchase_load_req($db, $reqId);
@@ -1383,6 +1387,17 @@ case 'sign': {
                       VALUES ('purchase',?,?,?,?,?,NOW(),?,?,?,NOW())")
            ->execute([$reqId, $lvKey, $decision, (int)$req['requester_id'], (string)$req['requester_name'],
                       $uid, $uname, $note ?: null]);
+    }
+    // 逐項備註：品項必須屬於這張單；同一人同一關再送一次就覆蓋他先前寫的
+    foreach ($itemNotes as $in) {
+        $iid = (int)($in['pr_item_id'] ?? 0); $txt = trim((string)($in['note'] ?? ''));
+        $chk = $db->prepare("SELECT 1 FROM purchase_request_item WHERE pr_item_id=? AND req_id=?");
+        $chk->execute([$iid, $reqId]);
+        if (!$iid || !$chk->fetchColumn()) continue;
+        $db->prepare("DELETE FROM purchase_sign_note WHERE req_id=? AND pr_item_id=? AND user_id=? AND level_key=?")
+           ->execute([$reqId, $iid, $uid, $lvKey]);
+        if ($txt !== '') $db->prepare("INSERT INTO purchase_sign_note (req_id, pr_item_id, level_key, user_id, user_name, note) VALUES (?,?,?,?,?,?)")
+                           ->execute([$reqId, $iid, $lvKey, $uid, $uname, mb_substr($txt, 0, 500)]);
     }
     $waivedNow = false;
     if ($decision === 'rejected') {

@@ -800,6 +800,14 @@ window.addEventListener('load', function(){
                 nmMarkRead(nmRemoveFromList);
                 return;
             }
+            if (refType === 'PURCHASE_APPROVAL' || refType === 'PURCHASE_NEW' || refType === 'PURCHASE_RESULT') {
+                // 採購單通知：開採購頁並切到對應分頁、自動顯示這張單（待簽核→待我簽核／新申請→採購作業／結果→我的申請）。
+                // 待簽核(mode=sign)簽完前不移除；其餘為純資訊型，開啟後標記已讀。
+                var puTab = refType === 'PURCHASE_APPROVAL' ? 'sign' : (refType === 'PURCHASE_NEW' ? 'buy' : 'mine');
+                window.open('../pages/purchase_request.php?tab=' + puTab + '&req=' + ($(this).data('refid') || 0) + '&event=' + nmId);
+                if (refType !== 'PURCHASE_APPROVAL' || parseInt($(this).data('needmode'), 10) <= 1) { nmMarkRead(nmRemoveFromList); }
+                return;
+            }
             if (refType === 'SHEET_FORM_APPROVAL') {
                 // 表格模板單據待簽核：開填寫頁並自動彈出該單（含核准／退回列，退回必填原因）；簽核完成前不移除(mode=sign)。
                 window.open('../ADM/sheet_form.php?decide=' + ($(this).data('refid') || 0) + '&event=' + nmId);

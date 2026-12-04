@@ -148,6 +148,10 @@ $(function () {
         }
         bindAll();
         reload(); loadBadges();
+        // 通知深連結：?tab=sign|buy|mine&req=單據ID → 切到該分頁並顯示這張單
+        var qp = new URLSearchParams(location.search), dlTab = qp.get('tab'), dlReq = parseInt(qp.get('req'), 10) || 0;
+        if (dlTab && $('.pq-tab[data-tab="' + dlTab + '"]').length) $('.pq-tab[data-tab="' + dlTab + '"]').trigger('click');
+        if (dlReq) openDetail(dlReq);
     }).fail(function (m) { $('#listBody').html('<tr><td colspan="11" class="pq-empty">' + esc(m) + '</td></tr>'); });
 });
 
@@ -1250,6 +1254,15 @@ function renderDetail(q) {
         }
         if (parseInt(q.acc_locked, 10)) h += '<div class="hint" style="margin-top:4px;">這張單已進入對帳並鎖帳，到貨與金額不可修改（要改請會計先解鎖該月對帳）。</div>';
     }
+    if (q.sign_notes && q.sign_notes.length) {
+        h += '<div class="pq-sec"><h5>簽核人逐項備註</h5><div class="pq-wrap"><table class="pq-table"><thead><tr><th>品項</th><th>關卡</th><th>簽核人</th><th>時間</th><th>備註</th></tr></thead><tbody>';
+        q.sign_notes.forEach(function (n) {
+            var nm = ''; (q.items || []).forEach(function (x) { if (String(x.pr_item_id) === String(n.pr_item_id)) nm = x.item_name; });
+            h += '<tr><td class="l">' + esc(nm) + '</td><td>' + esc(apprLvName(n.level_key)) + '</td><td>' + esc(n.user_name || '') +
+                 '</td><td>' + esc(dotDate(n.Created_At)) + '</td><td class="l">' + esc(n.note) + '</td></tr>';
+        });
+        h += '</tbody></table></div></div>';
+    }
     if (q.approvals && q.approvals.length) {
         h += '<div class="pq-sec"><h5>簽核紀錄</h5><div class="pq-wrap"><table class="pq-table">' +
              '<thead><tr><th>關卡</th><th>結果</th><th>簽核人</th><th>時間</th><th>意見</th></tr></thead><tbody>';
@@ -2200,13 +2213,14 @@ function openSign() {
         fld('關卡', ['pending_sup', 'pending_top'].indexOf(q.status) >= 0 ? esc(META.statuses[q.status])
             : '第 ' + (q.pending_level || 1) + ' 關 / 共 ' + q.need_levels + ' 關') + '</div></div>';
     h += '<div class="pq-wrap"><table class="pq-table"><thead><tr><th>品名</th><th>規格</th><th>數量</th>' +
-         '<th>單價</th><th>小計</th></tr></thead><tbody>';
+         '<th>單價</th><th>小計</th><th>此品項備註（選填）</th></tr></thead><tbody>';
     q.items.forEach(function (it) {
         h += '<tr><td class="l">' + esc(it.item_name) + '</td><td class="l">' + esc(it.spec_text || '') + '</td>' +
              '<td class="r">' + nz(it.qty_requested) + '</td><td class="r money">' + money(it.unit_price) + '</td>' +
-             '<td class="r money">' + money(it.amount) + '</td></tr>';
+             '<td class="r money">' + money(it.amount) + '</td>' +
+             '<td><input type="text" class="signItemNote" data-id="' + it.pr_item_id + '" maxlength="500" style="width:100%;min-width:160px;" autocomplete="off"></td></tr>';
     });
-    h += '</tbody></table></div><div class="pq-fld" style="margin-top:10px;"><label>簽核意見（駁回必填）</label>' +
+    h += '</tbody></table></div><div class="pq-fld" style="margin-top:10px;"><label>整張單據的簽核意見（駁回必填）</label>' +
          '<textarea id="signNote"></textarea></div>';
     if (q.status === 'pending_sup' && !q.top_waived_by)
         h += '<label style="display:block;margin-top:8px;"><input type="checkbox" id="signSkipTop"> 核准後不須再給最高主管簽核（會記錄您與設定時間）</label>';
@@ -2217,7 +2231,8 @@ function doSign(decision) {
     var note = $('#signNote').val().trim();
     if (decision === 'rejected' && !note) { alert('駁回必須填寫原因'); return; }
     if (!confirm(decision === 'approved' ? '確認核准這張採購單？' : '確認駁回？')) return;
-    api('sign', { req_id: CUR.req_id, decision: decision, note: note, skip_top: $('#signSkipTop').is(':checked') ? 1 : 0 }, 'POST').done(function (r) {
+    var itemNotes = $('.signItemNote').map(function () { var v = $.trim(this.value); return v ? { pr_item_id: $(this).data('id'), note: v } : null; }).get();
+    api('sign', { req_id: CUR.req_id, decision: decision, note: note, item_notes: JSON.stringify(itemNotes), skip_top: $('#signSkipTop').is(':checked') ? 1 : 0 }, 'POST').done(function (r) {
         closeMask('mSign'); reload(); loadBadges();
         alert(r.status === 'submitted' ? '已簽核完成，已通知採購詢價' : r.status === 'approved' ? '已核准，採購可下單' :
               r.status === 'rejected' ? '已駁回' : r.status === 'pending_top' ? '主管已核准，已轉送最高主管簽核' : '已核准第一關，已轉送下一關簽核');
