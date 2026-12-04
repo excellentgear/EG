@@ -1073,7 +1073,7 @@ case 'req_detail': {
     // 否則換個 req_id 就把別人的單撈出來了
     if (!$isOwner && !$perms['canView'] && !$req['can']['sign']) jerr('無權檢視此單據', 403);
     if (in_array($req['status'], ['pending_sup', 'pending_top', 'quoted'], true)) {
-        $lv = $req['status'] === 'pending_sup' ? 1 : ($req['status'] === 'pending_top' ? 2 : (int)$req['level_done'] + 1);
+        $lv = $req['status'] === 'pending_sup' ? 1 : 2;   // 詢價後簽核（quoted）也只給最高主管
         $signers = purchase_level_signers($db, $req, $lv);
         if ($signers) {
             $in = implode(',', array_fill(0, count($signers), '?'));
@@ -1308,8 +1308,8 @@ case 'save_quote': {
     }
     $t = purchase_calc_totals($db, $reqId, $taxType);
     [$l1, $l2] = purchase_thresholds($db);
-    // 簽核已改在申請送出後（主管→最高主管），詢價後不再依金額另外簽核
-    $levels = 0;
+    // 申請後已先走主管→最高主管簽核；詢價完金額超過門檻再給最高主管簽一次（只要這一關）
+    $levels = purchase_need_levels($t['grand_total'], $l1, $l2) > 0 ? 1 : 0;
     // 用途屬於「自動簽核類別」：不論金額一律免簽核，而且不通知任何人（簽核者與送單人都不通知）
     $autoQuiet = purchase_is_auto_purpose($db, $req, $reqId);
     if ($autoQuiet) $levels = 0;
@@ -1334,8 +1334,8 @@ case 'save_quote': {
     $req = purchase_load_req($db, $reqId);
     if ($levels > 0) {
         eg_approval_submit($db, 'purchase', $reqId, 'L1', $uid, $uname);
-        $signers = purchase_level_signers($db, $req, 1);
-        purchase_notify($db, $signers, 'PURCHASE_APPROVAL', $reqId, '採購單待簽核：' . $req['req_no'],
+        $signers = purchase_level_signers($db, $req, 2);
+        purchase_notify($db, $signers, 'PURCHASE_APPROVAL', $reqId, '採購單待最高主管簽核：' . $req['req_no'],
             $uname . ' 送出採購單 ' . $req['req_no'] . '，含稅總額 ' . number_format($t['grand_total'], 2) . ' 元，請簽核。',
             'sign', $uid);
     } elseif (!$autoQuiet) {

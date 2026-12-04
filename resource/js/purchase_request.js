@@ -42,7 +42,7 @@ function api(action, data, method) {
 function fail(msg) { alert('操作失敗：' + msg); }
 window.closeMask = function (id) { $('#' + id).removeClass('show'); };
 function openMask(id) { $('#' + id).addClass('show'); }
-function apprLvName(l) { return { S1: '主管簽核', S2: '最高主管簽核', L1: '詢價後第1關', L2: '詢價後第2關' }[l] || l; }
+function apprLvName(l) { return { S1: '主管簽核', S2: '最高主管簽核', L1: '詢價後最高主管簽核', L2: '詢價後最高主管簽核' }[l] || l; }
 function pill(st) { return '<span class="pill ' + esc(st) + '">' + esc((META.statuses || {})[st] || st) + '</span>'; }
 function unitLabel(uid) { var u = (META.units || []).filter(function (x) { return String(x.unit_id) === String(uid); })[0];
     return u ? (u.unit_symbol || u.unit_name) : ''; }
@@ -1600,7 +1600,8 @@ function saveQuote() {
     $('#btnSaveQuote').prop('disabled', true);
     api('save_quote', d, 'POST').done(function (r) {
         closeMask('mQuote'); reload(); loadBadges();
-        alert('含稅總額 ' + money(r.grand_total) + ' 元，已詢價，可直接下單。');
+        alert(r.need_levels > 0 ? '已詢價，含稅總額 ' + money(r.grand_total) + ' 元超過門檻，已送最高主管簽核。'
+                                : '含稅總額 ' + money(r.grand_total) + ' 元，已詢價，可直接下單。');
     }).fail(fail).always(function () { $('#btnSaveQuote').prop('disabled', false); });
 }
 

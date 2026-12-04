@@ -1160,7 +1160,8 @@ function purchase_can_sign(PDO $db, array $req, int $uid, array $perms): bool
         if ($level > (int)$req['need_levels']) return false;
     } else return false;
     if ($perms['isAdmin']) return true;
-    return in_array($uid, purchase_level_signers($db, $req, $level), true);
+    // 詢價後的金額簽核一律只給最高主管（第2關的簽核人）
+    return in_array($uid, purchase_level_signers($db, $req, $st === 'quoted' ? 2 : $level), true);
 }
 
 /** 設定「不須給最高主管簽核」：申請人的主管（第1關簽核人）或採購管理員，限簽核尚未完成時 */
