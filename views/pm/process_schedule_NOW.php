@@ -1825,6 +1825,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             $report_date = date('Y-m-d', min($timestamps_for_date));
         }
 
+        // 整天請假（已核准、當天 ≥8 小時）的人員，當天不可被報工
+        try {
+            require_once __DIR__ . '/../../src/common/leave_lib.php';
+            foreach ([['架機', $setup_user ?? null, $setup_start], ['生產', $prod_user ?? null, $prod_start]] as $lv) {
+                if (empty($lv[1])) continue;
+                $lvDate = $lv[2] ? date('Y-m-d', strtotime($lv[2])) : $report_date;
+                $lvName = eg_leave_fullday_name($pdo, (int)$lv[1], (string)$lvDate);
+                if ($lvName !== '') {
+                    $un = $pdo->prepare("SELECT user_cname FROM user WHERE id = ?");
+                    $un->execute([(int)$lv[1]]);
+                    throw new Exception(($un->fetchColumn() ?: '該人員') . ' 於 ' . $lvDate . ' 整天請' . $lvName . '，不可報工（' . $lv[0] . '人員請改選其他人）。');
+                }
+            }
+        } catch (PDOException $e) { /* 查詢失敗不擋報工 */ }
+
         // --- 新增：後端驗證總數量 ---
         $produced_qty = !empty($_POST['produced_qty']) ? (int)$_POST['produced_qty'] : 0;
         $ng_qtys = $_POST['ng_qty'] ?? [];
@@ -2546,7 +2561,7 @@ try {
     try {
         $have = array_flip(array_map('intval', array_column($tasks, 'bom_ing_fid')));
         $extra = array_values(array_filter(ps_partial_ing_fids($pdo), function ($f) use ($have) { return !isset($have[$f]); }));
-        $cut = strpos($sql_extended, "\nWHERE\n");
+        $cut = preg_match('/\r?\nWHERE\r?\n/', $sql_extended, $cutM, PREG_OFFSET_CAPTURE) ? $cutM[0][1] : false;
         if ($extra && $cut !== false) {
             // 直接讀 bom_ing：vw_bom_ing_filtered 會濾掉「發包日為空且非第一關」的製程（正是尚未移轉的關卡）
             $sql_extra = str_replace('FROM vw_bom_ing AS bi',

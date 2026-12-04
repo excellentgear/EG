@@ -108,6 +108,32 @@ if (!function_exists('eg_leave_is_workday')) {
     }
 }
 
+if (!function_exists('eg_leave_fullday_name')) {
+    /**
+     * 這個人在某一天是否「整天請假」（已核准的假，當天重疊時數 ≥ 一天工時，預設 8 小時）。
+     * 是 → 回假別名稱；否／查詢失敗 → 空字串（查不到就不擋，絕不因此影響現場報工）。
+     * 只認 approved／cancel_pending（已生效的假），待簽核中的不算。
+     */
+    function eg_leave_fullday_name(PDO $db, int $userId, string $date): string {
+        if ($userId <= 0 || !preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/', $date)) return '';
+        try {
+            $cfg = eg_leave_settings($db);
+            $perDay = max(1, (float)$cfg['leave_hours_per_day']);
+            $st = $db->prepare("SELECT lr.start_datetime, lr.end_datetime, lt.leave_name
+                                FROM leave_request lr LEFT JOIN leave_type lt ON lt.id = lr.leave_type_id
+                                WHERE lr.employee_id = ? AND lr.status IN ('approved','cancel_pending')
+                                  AND lr.start_datetime < ? AND lr.end_datetime > ?");
+            $st->execute([$userId, $date . ' 23:59:59', $date . ' 00:00:00']);
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $ovS = max(strtotime((string)$r['start_datetime']), strtotime($date . ' 00:00:00'));
+                $ovE = min(strtotime((string)$r['end_datetime']),   strtotime($date . ' 23:59:59'));
+                if ($ovE > $ovS && ($ovE - $ovS) / 3600 >= $perDay) return (string)($r['leave_name'] ?: '請假');
+            }
+        } catch (Throwable $e) { /* 查不到＝不擋 */ }
+        return '';
+    }
+}
+
 if (!function_exists('eg_leave_calc_amount')) {
     /**
      * 計算請假時數/天數（只計工作日；粒度依假別 unit_type）。

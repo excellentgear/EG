@@ -2105,6 +2105,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             $report_date = date('Y-m-d', min($timestamps_for_date));
         }
 
+        // 整天請假（已核准、當天 ≥8 小時）的人員，當天不可被報工（架機人員／生產人員各依自己的報工日期判斷）
+        try {
+            require_once __DIR__ . '/../../src/common/leave_lib.php';
+            foreach ([['架機', $setup_user, $setup_start], ['生產', $prod_user, $prod_start]] as $lv) {
+                if (empty($lv[1])) continue;
+                $lvDate = $lv[2] ? date('Y-m-d', strtotime($lv[2])) : $report_date;
+                $lvName = eg_leave_fullday_name($pdo, (int)$lv[1], (string)$lvDate);
+                if ($lvName !== '') {
+                    $un = $pdo->prepare("SELECT user_cname FROM user WHERE id = ?");
+                    $un->execute([(int)$lv[1]]);
+                    throw new Exception(($un->fetchColumn() ?: '該人員') . ' 於 ' . $lvDate . ' 整天請' . $lvName . '，不可報工（' . $lv[0] . '人員請改選其他人）。');
+                }
+            }
+        } catch (PDOException $e) { /* 查詢失敗不擋報工 */ }
+
         // --- 新增：後端驗證總數量 ---
         $produced_qty = !empty($_POST['produced_qty']) ? (int)$_POST['produced_qty'] : 0;
         $ng_qtys = $_POST['ng_qty'] ?? [];
@@ -2945,7 +2960,8 @@ try {
         if ($preDone) $pdo->exec("UPDATE bom_ing SET pre_plan = 0 WHERE bom_ing_fid IN (" . implode(',', $preDone) . ")");
         $preOnly = array_values(array_diff($preFids, $preDone));
         $extra = array_values(array_filter(array_merge(ps_partial_ing_fids($pdo), $preOnly), function ($f) use ($have) { return !isset($have[$f]); }));
-        $cut = strpos($sql_extended, "\nWHERE\n");
+        // 檔案若混有 CRLF，SQL 字串內的換行會是 \r\n，嚴格比對 "\nWHERE\n" 會失敗（補進的製程就整批不顯示）
+        $cut = preg_match('/\r?\nWHERE\r?\n/', $sql_extended, $cutM, PREG_OFFSET_CAPTURE) ? $cutM[0][1] : false;
         if ($extra && $cut !== false) {
             $sql_extra = str_replace('FROM vw_bom_ing AS bi',
                 'FROM (SELECT o.*, pn0.ProcessName, pn0.process_type_id FROM bom_ing o LEFT JOIN process_no pn0 ON o.process_no = pn0.ProcessNo WHERE o.bom_ing_fid IN (' . implode(',', $extra) . ')) AS bi',
