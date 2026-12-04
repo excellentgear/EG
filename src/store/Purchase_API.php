@@ -1305,6 +1305,43 @@ case 'save_quote': {
     $prices  = pjson('prices');
 
     $db->beginTransaction();
+    // 只報其中幾項：沒報的品項拆成一張新單（同申請人、同用途、已完成申請後的簽核），之後可另找廠商詢價。
+    // 為什麼用拆單而不是單據內逐項廠商：廠商、到貨、對帳（應付）都是以「一張單一個廠商」為單位。
+    $splitNo = null;
+    $unq = array_values(array_unique(array_filter(array_map('intval', pjson('unquoted_ids')))));
+    if ($unq) {
+        $in = implode(',', array_fill(0, count($unq), '?'));
+        $c = $db->prepare("SELECT COUNT(*) FROM purchase_request_item WHERE req_id=? AND pr_item_id IN ($in) AND qty_received=0");
+        $c->execute(array_merge([$reqId], $unq));
+        if ((int)$c->fetchColumn() !== count($unq)) { $db->rollBack(); jerr('要拆出的品項不屬於這張單，或已有到貨紀錄'); }
+        $t0 = $db->prepare("SELECT COUNT(*) FROM purchase_request_item WHERE req_id=?");
+        $t0->execute([$reqId]);
+        if ((int)$t0->fetchColumn() <= count($unq)) { $db->rollBack(); jerr('至少要報價其中一項'); }
+        foreach ($prices as $p) if (in_array((int)($p['pr_item_id'] ?? 0), $unq, true)) { $db->rollBack(); jerr('不報價的品項不可同時填價'); }
+        $splitNo = purchase_next_req_no($db);
+        $pc = implode(', ', purchase_purpose_cols());
+        $db->prepare("INSERT INTO purchase_request (req_no, title, dept_id, dept_name, requester_id, requester_name, need_date, reason, apply_date,
+                      $pc, designated_vendor_id, designated_vendor_name, is_urgent, status, approved_at,
+                      top_waived_by, top_waived_name, top_waived_at, proxy_by_id, proxy_by_name, Created_By, split_from_req_id)
+                      SELECT ?, title, dept_id, dept_name, requester_id, requester_name, need_date, reason, apply_date,
+                      $pc, designated_vendor_id, designated_vendor_name, is_urgent, 'submitted', approved_at,
+                      top_waived_by, top_waived_name, top_waived_at, proxy_by_id, proxy_by_name, ?, req_id
+                      FROM purchase_request WHERE req_id=?")
+           ->execute([$splitNo, $uid, $reqId]);
+        $newId = (int)$db->lastInsertId();
+        $mv = array_merge([$newId, $reqId], $unq);
+        $db->prepare("UPDATE purchase_request_item SET req_id=? WHERE req_id=? AND pr_item_id IN ($in)")->execute($mv);
+        $db->prepare("UPDATE purchase_sign_note SET req_id=? WHERE req_id=? AND pr_item_id IN ($in)")->execute($mv);
+        // 申請後的簽核紀錄一併複製，新單詳情才看得到簽核已完成
+        $db->prepare("INSERT INTO approval_record (module, entity_id, level, status, submitted_by, submitted_by_name, submitted_at,
+                      approver_id, approver_name, note, decided_at)
+                      SELECT module, ?, level, status, submitted_by, submitted_by_name, submitted_at, approver_id, approver_name, note, decided_at
+                      FROM approval_record WHERE module='purchase' AND entity_id=? AND level IN ('S1','S2')")
+           ->execute([$newId, $reqId]);
+        foreach ([$reqId, $newId] as $rid) {
+            $db->prepare("UPDATE purchase_request r SET r.is_urgent = COALESCE((SELECT MAX(pi.is_urgent) FROM purchase_request_item pi WHERE pi.req_id=r.req_id),0) WHERE r.req_id=?")->execute([$rid]);
+        }
+    }
     $upd = $db->prepare("UPDATE purchase_request_item
                          SET unit_price=?, buy_qty=?, buy_item_name=?, buy_spec_text=?, buy_remark=?,
                              amount=ROUND(COALESCE(?, qty_requested) * ?, 2),
@@ -1360,7 +1397,7 @@ case 'save_quote': {
             '採購申請已詢價：' . $req['req_no'],
             '含稅總額 ' . number_format($t['grand_total'], 2) . ' 元，採購可下單。', 'read', $uid);
     }
-    jout(['status' => $status, 'need_levels' => $levels] + $t);
+    jout(['status' => $status, 'need_levels' => $levels, 'split_req_no' => $splitNo] + $t);
 }
 
 /** 簽核 */

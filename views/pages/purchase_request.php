@@ -575,10 +575,10 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
             <table class="pq-table" id="quoteTable">
                 <thead>
                     <tr>
-                        <th colspan="4" style="background:#F3E2C7;">申請內容（唯讀，不可修改）</th>
+                        <th colspan="5" style="background:#F3E2C7;">申請內容（唯讀，不可修改）</th>
                         <th colspan="9" style="background:var(--pq-soft);">採購實際登錄（品名／規格／數量留白＝同申請）</th>
                     </tr>
-                    <tr><th>品名</th><th>規格</th><th>數量</th><th>單位</th>
+                    <tr><th title="沒勾的品項不在這張單報價，會自動拆成新單，可另找廠商詢價">本次報價</th><th>品名</th><th>規格</th><th>數量</th><th>單位</th>
                         <th>採購料號</th><th>實際品名</th><th>實際規格</th><th>數量</th>
                         <th>實際單價</th><th>到貨處理</th><th>入庫儲位</th><th>採購備註</th><th>小計</th></tr>
                 </thead>

@@ -1590,6 +1590,7 @@ function openQuote() {
     q.items.forEach(function (it) {
         // 左半＝申請人填的，唯讀；右半＝採購自己那一層，寫進 buy_* 欄位，不動申請內容
         h += '<tr data-id="' + it.pr_item_id + '" data-qty="' + it.qty_requested + '">' +
+            '<td><input type="checkbox" class="q-on" checked title="取消勾選＝這一項不在這張單報價，會拆成新單另找廠商"></td>' +
             '<td class="l">' + esc(it.item_name) +
                 (parseInt(it.is_urgent, 10) ? ' <span class="urg">急</span>' : '') + itemTags(it) + '</td>' +
             '<td class="l">' + esc(it.spec_text || '') + '</td>' +
@@ -1615,11 +1616,13 @@ function openQuote() {
     calcQuote();
     openMask('mQuote');
 }
-$(document).on('input change', '.q-price,.q-bqty,#qTax', calcQuote);
+$(document).on('input change', '.q-price,.q-bqty,#qTax,.q-on', calcQuote);
+$(document).on('change', '.q-on', function () { $(this).closest('tr').css('opacity', this.checked ? 1 : 0.45); });
 function calcQuote() {
     var sub = 0;
     $('#quoteBody tr').each(function () {
         var $t = $(this);
+        if (!$t.find('.q-on').is(':checked')) { $t.find('.q-amt').text('—'); return; }
         // 小計用採購實際數量；留白就是申請數量（與後端 COALESCE(buy_qty, qty_requested) 一致）
         var bq = $t.find('.q-bqty').val();
         var qty = (bq === '' || bq === undefined) ? (parseFloat($t.data('qty')) || 0) : (parseFloat(bq) || 0);
@@ -1637,10 +1640,11 @@ function calcQuote() {
     $('#qLevelHint').html('<b>' + esc(msg) + '</b>（實際仍以後端計算為準）');
 }
 function saveQuote() {
-    var prices = [], bad = '';
+    var prices = [], bad = '', unq = [];
     $('#quoteBody tr').each(function () {
         var $t = $(this), v = $t.find('.q-price').val();
-        if (v === '' || parseFloat(v) < 0) bad = '每一列都要填實際單價（沒有就填 0）';
+        if (!$t.find('.q-on').is(':checked')) { unq.push($t.data('id')); return; }
+        if (v === '' || parseFloat(v) < 0) bad = '勾選「本次報價」的每一列都要填實際單價（沒有就填 0）';
         prices.push({ pr_item_id: $t.data('id'), unit_price: v, receive_mode: $t.find('.q-mode').val(),
                       location_id: $t.find('.q-loc').val() || 0,
                       // 採購自己那一層；留白＝同申請（後端存 NULL）
@@ -1650,12 +1654,15 @@ function saveQuote() {
                       buy_remark: $t.find('.q-bremark').val() || '' });
     });
     if (bad) { alert(bad); return; }
-    var d = { req_id: CUR.req_id, vendor_name: $('#qVendor').val(), vendor_id: $('#qVendor').data('vid') || '',
+    if (!prices.length) { alert('至少要勾選一項來報價'); return; }
+    if (unq.length && !confirm('有 ' + unq.length + ' 項沒勾選，會拆成一張新的採購單（待詢價），可另找廠商報價。確定嗎？')) return;
+    var d = { unquoted_ids: JSON.stringify(unq), req_id: CUR.req_id, vendor_name: $('#qVendor').val(), vendor_id: $('#qVendor').data('vid') || '',
               tax_type: $('#qTax').val(), pay_method: $('#qPayMethod').val(), quote_valid_until: $('#qValid').val(), expected_date: $('#qExpect').val(),
               prices: JSON.stringify(prices) };
     $('#btnSaveQuote').prop('disabled', true);
     api('save_quote', d, 'POST').done(function (r) {
         closeMask('mQuote'); reload(); loadBadges();
+        if (r.split_req_no) alert('未勾選的品項已拆成新單 ' + r.split_req_no + '（待詢價）。');
         alert(r.need_levels > 0 ? '已詢價，含稅總額 ' + money(r.grand_total) + ' 元超過門檻，已送最高主管簽核。'
                                 : '含稅總額 ' + money(r.grand_total) + ' 元，已詢價，可直接下單。');
     }).fail(fail).always(function () { $('#btnSaveQuote').prop('disabled', false); });
