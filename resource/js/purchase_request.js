@@ -1148,6 +1148,8 @@ function renderDetail(q) {
     $('#dtTitle').text('採購單 ' + q.req_no + '　' + (q.title || ''));
     var types = { quote: '估價單', invoice: '發票', receipt: '收據', delivery: '進貨單', other: '其他' };
     var h = flowBar(q);
+    // 簽核人（輪到自己簽主管／最高主管這一關）只看申請內容；採購實際、稅額、發票、付款等與簽核無關，不顯示
+    var simple = !!(q.can && q.can.sign && ['pending_sup', 'pending_top'].indexOf(q.status) >= 0);
     h += '<div class="pq-sec"><div class="pq-grid" style="margin:0;">' +
         fld('狀態', (parseInt(q.skip_quote, 10) === 1 && q.status === 'approved' ? '<span class="pill approved">免詢價</span>' : pill(q.status)) + (parseInt(q.is_urgent, 10) ? ' <span class="urg">急件</span>' : '')) +
         fld('用途', q.purpose_type
@@ -1157,23 +1159,42 @@ function renderDetail(q) {
         fld('申請人', esc(q.requester_name) + '／' + esc(q.dept_name || '') + (q.proxy_by_name ? ' <span class="urg" style="background:#F0A24B;color:#fff;">補單：' + esc(q.proxy_by_name) + '</span>' : '')) +
         fld('申請日', esc(applyDateOf(q)) + backTagHtml(q) + (isBackfill(q) ? ' <span class="hint">（建立於 ' + esc(String(q.Created_At || '').substr(0, 16)) + '）</span>' : '')) + fld('希望到貨日', q.need_date || '—') +
         fld('廠商', q.masked_vendor ? '＊＊＊' : esc(q.vendor_name || '—')) +
-        fld('稅別', esc(META.tax_types[q.tax_type] || '')) +
+        (simple ? '' : fld('稅別', esc(META.tax_types[q.tax_type] || '')) +
         fld('未稅小計', '<span class="money">' + money(q.subtotal) + '</span>') +
         fld('稅額', '<span class="money">' + money(q.tax_amount) + '</span>') +
-        fld('含稅總額', '<b class="money" style="font-size:16px;color:#8A5A2B;">' + money(q.grand_total) + '</b>') +
+        fld('含稅總額', '<b class="money" style="font-size:16px;color:#8A5A2B;">' + money(q.grand_total) + '</b>')) +
         fld('簽核', (['pending_sup', 'pending_top'].indexOf(q.status) >= 0
             ? '<b>' + esc(META.statuses[q.status]) + '</b>' + (q.pending_signers ? '（待簽：' + esc(q.pending_signers) + '）' : '')
             : (q.need_levels > 0 ? '需 ' + q.need_levels + ' 層，已完成 ' + q.level_done + ' 層' + (q.pending_signers ? '（待簽：' + esc(q.pending_signers) + '）' : '')
                : (parseInt(q.skip_quote, 10) === 1 ? '免詢價' : '主管／最高主管簽核流程'))) +
             (q.top_waived_by ? '<div class="hint" style="color:#8A4A0F;">不須最高主管簽核：' + esc(q.top_waived_name || '') + ' 於 ' + esc(dotDate(q.top_waived_at)) + ' ' + esc(String(q.top_waived_at || '').substr(11, 5)) + ' 設定</div>' : '')) +
         (q.designated_vendor_name ? fld('指定廠商', esc(q.designated_vendor_name)) : '') +
-        fld('採購', esc(q.buyer_name || '—')) + fld('預計到貨', q.expected_date || '—') +
+        (simple ? '' : fld('採購', esc(q.buyer_name || '—')) + fld('預計到貨', q.expected_date || '—') +
         fld('發票', q.masked_vendor ? '＊＊＊' : esc(q.invoice_no || '—') + (q.invoice_date ? '（' + q.invoice_date + '）' : '')) +
         fld('付款', q.masked_vendor ? '＊＊＊'
             : '<span class="pill ' + (q.pay_status === 'paid' ? 'paid' : 'unpaid') + '">' +
-              (q.pay_status === 'paid' ? '已付' : '未付') + '</span> ' + esc(q.pay_date || '') + ' ' + esc(q.pay_method || '')) +
+              (q.pay_status === 'paid' ? '已付' : '未付') + '</span> ' + esc(q.pay_date || '') + ' ' + esc(q.pay_method || ''))) +
         '</div>' + (q.reason ? '<div class="hint" style="margin-top:6px;">事由：' + esc(q.reason) + '</div>' : '') + '</div>';
 
+    if (simple) {
+        // 簽核人檢視：只列申請內容；單價／小計有填才顯示；用途「同單頭」直接帶出表頭用途與事由
+        var hasPrice = q.items.some(function (it) { return it.unit_price !== null && it.unit_price !== undefined && parseFloat(it.unit_price) > 0; });
+        var hdrPurpose = (q.purpose_type ? esc(ppTypeName(q.purpose_type)) + (q.purpose_label ? '　' + esc(q.purpose_label) : '') : '')
+                       + (q.reason ? '<div class="hint">備註：' + esc(q.reason) + '</div>' : '');
+        h += '<div class="pq-wrap"><table class="pq-table"><thead><tr><th>品名</th><th>規格</th><th>數量</th><th>單位</th>' +
+             (hasPrice ? '<th>單價</th><th>小計</th>' : '') + '<th>備註</th><th>用途</th></tr></thead><tbody>';
+        q.items.forEach(function (it) {
+            h += '<tr><td class="l">' + esc(it.item_name) + (parseInt(it.is_urgent, 10) ? ' <span class="urg">急</span>' : '') + itemTags(it) + '</td>' +
+                 '<td class="l">' + esc(it.spec_text || '') + '</td><td class="r">' + nz(it.qty_requested) + '</td><td>' + esc(it.unit_label || '') + '</td>' +
+                 (hasPrice ? '<td class="r money">' + (it.unit_price === null || !parseFloat(it.unit_price) ? '—' : money(it.unit_price)) + '</td>' +
+                             '<td class="r money">' + (it.amount === null || !parseFloat(it.amount) ? '—' : money(it.amount)) + '</td>' : '') +
+                 '<td class="l">' + esc(it.remark || '') + '</td>' +
+                 '<td class="l">' + (it.purpose_type ? esc(ppTypeName(it.purpose_type) + (it.purpose_label ? '：' + it.purpose_label : '')) : hdrPurpose) + '</td></tr>';
+        });
+        h += '</tbody></table></div>';
+        if (hasPrice && q.grand_total !== null && parseFloat(q.grand_total) > 0)
+            h += '<div class="pq-sec" style="margin-top:8px;text-align:right;font-size:14px;color:#5b3a1e;">含稅總額 <b class="money" style="font-size:17px;color:#8A5A2B;">' + money(q.grand_total) + '</b></div>';
+    } else {
     h += '<div class="pq-wrap"><table class="pq-table"><thead>' +
          '<tr><th colspan="4" style="background:#F3E2C7;">申請內容</th>' +
          '<th colspan="4" style="background:var(--pq-soft);">採購實際</th>' +
@@ -1204,8 +1225,9 @@ function renderDetail(q) {
                  : '<span class="hint">同單頭</span>') + '</td></tr>';
     });
     h += '</tbody></table></div>';
+    }   // end if (simple) else
     // 金額核對：總金額 未稅 稅額 含稅（含稅可能有人工調整）
-    if (!q.masked_vendor && q.grand_total !== null && q.grand_total !== undefined) {
+    if (!simple && !q.masked_vendor && q.grand_total !== null && q.grand_total !== undefined) {
         var adjN = parseFloat(q.total_adjust) || 0;
         h += '<div class="pq-sec" style="margin-top:8px;text-align:right;font-size:14px;color:#5b3a1e;">' +
              '未稅 <b class="money">' + money(q.subtotal) + '</b>　稅額 <b class="money">' + money(q.tax_amount) + '</b>' +
