@@ -11852,7 +11852,8 @@ $mdMakerPaytermView = _mdPerm('payterm','view', true); $mdMakerPaytermEditV = _m
 <?php if ($canMakerEdit || $canMakerAdd): ?>
 <div style="display:flex;gap:6px;align-items:center;">
     <div style="position:relative;">
-        <input type="text" id="mf-alias-input" class="form-control input-sm" placeholder="輸入舊廠商編號（最多11碼）" maxlength="11" style="width:200px;text-transform:uppercase;" oninput="this.value=this.value.toUpperCase()">
+        <input type="text" id="mf-alias-input" class="form-control input-sm" placeholder="輸入舊廠商編號或名稱，自動列出選單" autocomplete="off" style="width:260px;" oninput="onAliasMakerInput(this)" onfocus="onAliasMakerInput(this)" onblur="setTimeout(function(){var d=document.getElementById('mf-alias-dd');if(d)d.style.display='none';},150)">
+        <div id="mf-alias-dd" style="display:none;position:fixed;z-index:100000;background:#fff;border:1px solid #ccc;border-radius:4px;box-shadow:0 4px 12px rgba(0,0,0,.2);max-height:240px;overflow-y:auto;font-size:13px;"></div>
     </div>
     <button type="button" class="btn btn-sm btn-default" onclick="addMakerAlias()"><i class="fa fa-link"></i> 連結舊編號</button>
 </div>
@@ -22152,6 +22153,47 @@ function renderMakerAliases(list) {
             + '<button type="button" onclick="removeMakerAlias('+a.alias_id+',this)" style="background:none;border:none;cursor:pointer;color:#8e44ad;padding:0;margin-left:2px;font-size:11px;" title="移除連結"><i class="fa fa-times"></i></button>'
             + '</span>';
     }).join('');
+}
+
+var _aliasAcTimer = null, _aliasAcSeq = 0;
+function onAliasMakerInput(inp) {
+    clearTimeout(_aliasAcTimer);
+    var dd = document.getElementById('mf-alias-dd');
+    if (!dd) return;
+    var kw = inp.value.trim();
+    if (!kw) { dd.style.display = 'none'; return; }
+    var seq = ++_aliasAcSeq;
+    _aliasAcTimer = setTimeout(function() {
+        api({ action:'search_makers_ac', kw:kw }).done(function(r) {
+            if (seq !== _aliasAcSeq) return;
+            var self = (document.getElementById('mf-maker_id_no').value || '').trim().toUpperCase();
+            var rows = ((r && r.success && r.data) || []).filter(function(m){ return String(m.maker_id_no).toUpperCase() !== self; });
+            if (!rows.length) {
+                dd.innerHTML = '<div style="padding:6px 10px;color:#999;">查無符合的廠商</div>';
+            } else {
+                dd.innerHTML = rows.map(function(m) {
+                    return '<div class="mf-alias-item" data-val="'+escHtml(m.maker_id_no)+'" style="padding:5px 10px;cursor:pointer;border-bottom:1px solid #f0f0f0;"><strong>'+escHtml(m.maker_id_no)+'</strong>'
+                        + (m.maker_short?'<span style="color:#555;margin-left:8px;">'+escHtml(m.maker_short)+'</span>':'')
+                        + (m.maker_full&&m.maker_full!==m.maker_short?'<span style="color:#999;margin-left:6px;font-size:12px;">'+escHtml(m.maker_full)+'</span>':'')
+                        + '</div>';
+                }).join('');
+                dd.querySelectorAll('.mf-alias-item').forEach(function(it) {
+                    it.addEventListener('mouseover', function(){ this.style.background='#f3e5f5'; });
+                    it.addEventListener('mouseout', function(){ this.style.background=''; });
+                    it.addEventListener('mousedown', function(e) {
+                        e.preventDefault();
+                        inp.value = this.dataset.val;
+                        dd.style.display = 'none';
+                    });
+                });
+            }
+            var rc = inp.getBoundingClientRect();
+            dd.style.left = rc.left + 'px';
+            dd.style.top = rc.bottom + 2 + 'px';
+            dd.style.width = Math.max(rc.width, 320) + 'px';
+            dd.style.display = 'block';
+        });
+    }, 200);
 }
 
 function addMakerAlias() {
