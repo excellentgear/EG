@@ -1606,8 +1606,8 @@ function openQuote() {
                 (it.unit_price === null ? (it.est_price === null ? '' : nz(it.est_price)) : nz(it.unit_price)) + '"></td>' +
             '<td><select class="q-mode">' + modes + '</select></td>' +
             '<td><select class="q-loc">' + optList(META.locations, 'location_id', 'location_code', it.location_id, '（未指定）') + '</select></td>' +
-            '<td><input type="text" class="q-bremark" style="width:100%;" placeholder="選填" value="' +
-                esc(it.buy_remark || '') + '"></td>' +
+            '<td><textarea class="q-bremark" rows="2" style="width:100%;min-width:200px;min-height:48px;resize:both;" placeholder="選填（可多行，右下角可拖曳放大）">' +
+                esc(it.buy_remark || '') + '</textarea></td>' +
             '<td class="r money q-amt">0</td></tr>';
         });
     $('#quoteBody').html(h);
