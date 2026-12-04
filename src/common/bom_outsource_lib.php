@@ -450,6 +450,15 @@ if (!function_exists('eg_bom_outsource_batch_map')) {
                                 $b['outside'] = max(0, $b['send'] - $b['ret'] - $b['scrap'] - $b['wd']);
                                 if ($b['outside'] <= 1e-9) $b['status'] = 'closed';
                                 $b['xfer'] = true; $anyX = true;
+                            } elseif ($b['ret'] > 1e-9 && $b['outside'] > 1e-9 && !empty($byB[$b['id']])
+                                      && $byB[$b['id']] + $b['ret'] <= max(0, $b['send'] - $b['scrap'] - $b['wd']) + 1e-9) {
+                                // 已登錄一部分回廠、剩下的量有移轉憑單證明已從這批移走：憑單數量認定為回廠。
+                                // 只在「登錄回廠＋憑單」合計不超過發單數時才加（超過代表憑單與登錄的是同一批貨，不重複算）。
+                                $add = min($b['outside'], $byB[$b['id']]);
+                                $b['ret'] += $add;
+                                $b['outside'] = max(0, $b['send'] - $b['ret'] - $b['scrap'] - $b['wd']);
+                                if ($b['outside'] <= 1e-9) $b['status'] = 'closed';
+                                $b['xfer'] = true; $anyX = true;
                             }
                             $sumRet += $b['ret'];
                         }
