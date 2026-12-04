@@ -1004,8 +1004,19 @@ function sq_create_shipment(PDO $db, string $shipDate, array $items, string $use
         } catch (Throwable $e) { /* 結案失敗不阻斷出貨 */ }
     }
 
+    // 製令自動結案：這批出貨涉及的製令，良品已全數由綁定出貨單出完就結案（BOM總覽不必等開頁面才結）
+    $closedBoms = [];
+    if (!empty($newIsIds)) {
+        try {
+            require_once __DIR__ . '/bom_bound_ship_lib.php';
+            $bq = $db->query("SELECT DISTINCT bom FROM is_bom_map WHERE IS_id IN (" . implode(',', array_map('intval', $newIsIds)) . ")");
+            $closedBoms = eg_bom_auto_close_shipped($db, $bq->fetchAll(PDO::FETCH_COLUMN), null, (int)$userId);
+        } catch (Throwable $e) { error_log('[shipping] bom auto close: ' . $e->getMessage()); }
+    }
+
     $msg = '已建立 ' . count($shipments) . ' 張出貨單（共 ' . array_sum($shipments) . ' 筆明細）';
     if ($closed) $msg .= '，' . count($closed) . ' 筆訂單自動結案';
+    if ($closedBoms) $msg .= '，製令自動結案：' . implode('、', $closedBoms);
 
     return ['success' => true, 'shipments' => $shipments, 'closed_orders' => $closed,
             'errors' => $errors, 'message' => $msg];
@@ -1838,7 +1849,7 @@ function sq_bom_bind_apply(PDO $db, string $bom, array $pairs, string $userId, b
             $autoClosedOo = sq_auto_close_orders($db, array_keys($oset), (string)$userId);
         } catch (Throwable $e) { error_log('bind auto close: ' . $e->getMessage()); }
     }
-    if ($force && $ids) {   // 良品已全數涵蓋 → 製令自動結案（與一般綁定後的自動結案同一支）
+    if ($ids) {   // 良品已全數涵蓋 → 製令自動結案（與一般綁定後的自動結案同一支）
         try { require_once __DIR__ . '/bom_bound_ship_lib.php'; eg_bom_auto_close_shipped($db, [$bom], null, (int)$userId); } catch (Throwable $e) { error_log('force close bom: ' . $e->getMessage()); }
     }
     return ['success' => true, 'applied' => $applied, 'skipped' => $skipped,
