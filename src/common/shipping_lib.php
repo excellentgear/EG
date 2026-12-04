@@ -819,9 +819,8 @@ function sq_pending_orders(PDO $db, array $f): array
             case 'delivery': return $dir * strcmp($a['delivery_date'] ?: '9999-12-31',
                                                   $b['delivery_date'] ?: '9999-12-31');
             default:
-                // 預設：可立即出貨的排前面，再依交期
-                if (($a['ready_qty'] > 0) !== ($b['ready_qty'] > 0)) return $b['ready_qty'] > 0 ? 1 : -1;
-                // 同組內依訂單號由舊到新（OO+民國年月日+流水號，自然排序即時間序）
+                // 預設：一律依訂單號由舊到新，不分可出貨與否（帶入製令時也相同）
+                // 訂單號（OO+民國年月日+流水號，自然排序即時間序）
                 return strnatcasecmp($a['order_oo'], $b['order_oo']);
         }
     });
