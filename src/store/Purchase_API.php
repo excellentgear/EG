@@ -958,7 +958,8 @@ case 'req_export': {
     $stats = $sst->fetch(PDO::FETCH_ASSOC);
 
     $sql = "SELECT r.*, (SELECT COUNT(*) FROM purchase_request_item pi WHERE pi.req_id=r.req_id) item_cnt,
-            (SELECT SUM(pi.is_urgent) FROM purchase_request_item pi WHERE pi.req_id=r.req_id) urgent_cnt
+            (SELECT SUM(pi.is_urgent) FROM purchase_request_item pi WHERE pi.req_id=r.req_id) urgent_cnt,
+            (SELECT GROUP_CONCAT(DISTINCT pi.item_name ORDER BY pi.sort_order, pi.pr_item_id SEPARATOR '||') FROM purchase_request_item pi WHERE pi.req_id=r.req_id) item_names
             FROM purchase_request r WHERE $w ORDER BY r.Created_At DESC";
 
     // 待簽核分頁：簽核關卡要逐單解析，無法寫進 SQL —— 先撈全部、過濾完再自行分頁，
@@ -1332,10 +1333,10 @@ case 'save_quote': {
     $status = $levels === 0 ? 'approved' : 'quoted';
     $db->prepare("UPDATE purchase_request SET vendor_id=?, vendor_name=?, tax_type=?, subtotal=?, tax_amount=?,
                   grand_total=?, need_levels=?, level_done=0, status=?, buyer_id=?, buyer_name=?, quoted_at=NOW(),
-                  expected_date=?, pay_method=?, approved_at=?, reject_reason=NULL, skip_quote=?, Modified_By=? WHERE req_id=?")
+                  expected_date=?, pay_method=?, quote_valid_until=?, approved_at=?, reject_reason=NULL, skip_quote=?, Modified_By=? WHERE req_id=?")
        ->execute([pv('vendor_id') ?: null, pv('vendor_name') ?: null, $taxType,
                   $t['subtotal'], $t['tax_amount'], $t['grand_total'], $levels, $status, $uid, $uname,
-                  pdate('expected_date'), pv('pay_method') ?: null,
+                  pdate('expected_date'), pv('pay_method') ?: null, pdate('quote_valid_until'),
                   $levels === 0 ? date('Y-m-d H:i:s') : null, pv('skip_quote') === '1' ? 1 : 0, $uid, $reqId]);
     // 最近採購價回寫規格主檔（下次申請自動帶）
     $sp = $db->prepare("SELECT COALESCE(buy_spec_id, spec_id) spec_id, unit_price FROM purchase_request_item

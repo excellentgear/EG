@@ -322,6 +322,7 @@ function purchase_ensure_schema(PDO $db): void
                                     "order_date DATE NULL COMMENT '下訂日期'",
                                     "no_doc TINYINT NOT NULL DEFAULT 0 COMMENT '1=無申請單據的補登進貨單（ERP對帳單匯入）'",
                                     "proxy_by_id INT NULL COMMENT '補單人（代申請人填單者）'", 'proxy_by_name VARCHAR(60) NULL',
+                                    "quote_valid_until DATE NULL COMMENT '報價單有效期限（採購填，非必填）'",
                                     "pre_reject TINYINT NOT NULL DEFAULT 0 COMMENT '1=申請後的主管簽核被駁回（申請人可修改重送）'",
                                     "top_waived_by INT NULL COMMENT '設定免最高主管簽核者'", 'top_waived_name VARCHAR(60) NULL',
                                     'top_waived_at DATETIME NULL'],

@@ -91,6 +91,8 @@ table.pq-table td.l{text-align:left;} table.pq-table td.r{text-align:right;}
 .pill.canceled{background:#CFC3B0;color:#4a3c2a;}
 .pill.paid{background:var(--pq-deep);color:#fff;} .pill.unpaid{background:#FFF3E0;color:#8A5A2B;border-color:#E8D5B5;}
 .urg{background:var(--pq-warm);color:#fff;border-radius:8px;padding:0 6px;font-size:11px;}
+.kw-tag{cursor:pointer;display:inline-block;background:#FFF3E0;color:#8A5A2B;border:1px solid #E8D5B5;border-radius:10px;padding:0 7px;margin:2px 3px 0 0;font-size:11px;line-height:17px;}
+.kw-tag:hover{background:#F0A24B;color:#fff;}
 .tag-chip{display:inline-block;background:var(--pq-soft);color:var(--pq-ink);border:1px solid #dcbf8c;
   border-radius:9px;padding:0 7px;font-size:11px;margin:1px;}
 /* 遮罩 / 跳窗 */
@@ -565,7 +567,8 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
                 <input type="text" id="qVendor" placeholder="輸入廠商名稱搜尋" autocomplete="off">
                 <div id="qVendorList"></div></div>
             <div class="pq-fld"><label>稅別</label><select id="qTax"></select></div>
-            <div class="pq-fld"><label>付款方式</label><input type="text" id="qPayMethod" placeholder="匯款／月結／現金"></div>
+            <div class="pq-fld"><label>付款方式</label><select id="qPayMethod"></select></div>
+            <div class="pq-fld"><label>報價單有效期限（選填）</label><input type="date" id="qValid"></div>
             <div class="pq-fld"><label>預計到貨日</label><input type="date" id="qExpect"></div>
         </div>
         <div class="pq-wrap">

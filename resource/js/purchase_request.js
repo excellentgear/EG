@@ -240,6 +240,9 @@ function bindAll() {
     $('#btnSaveRecv').on('click', saveRecv);
     // 綁定採購料號：查既有 / 建新的（詳細理由見 openBind 上方註解）
     $(document).on('click', '.bind-spec', function () { openBind($(this).data('id')); });
+    $(document).on('click', '.bind-quick', function () { openBind($(this).data('id'), true); });
+    // 清單上的品名 #標籤：點一下就以該品名篩選
+    $(document).on('click', '.kw-tag', function () { $('#fKw').val($(this).data('kw')); PAGE = 1; reload(); });
     $('#bdTabs').on('click', '.pq-tab', function () { bdTab($(this).data('bd')); });
     $('#bdFGo').on('click', bdSearch);
     var bdT = null;
@@ -305,7 +308,7 @@ function bindAll() {
     // 廠商 / 品名即時搜尋
     bindSearch('#qVendor', '#qVendorList', 'search_vendor', function (v) { return v.maker_id + '（' + v.maker_id_no + '）'; },
         function (v) { $('#qVendor').val(v.maker_id).data('vid', v.maker_id_no);
-                       if (v.payment_method && !$('#qPayMethod').val()) $('#qPayMethod').val(v.payment_method); });
+                       if (v.payment_method && !$('#qPayMethod').val()) fillPayMethod(v.payment_method); });
     // 指定廠商（整張單／各品項）：ID 或名稱模糊搜尋、點選才算；手動改字就解除綁定
     bindSearch('#rDVendor', '#rDVendorList', 'search_vendor', function (v) { return v.maker_id + '（' + v.maker_id_no + '）'; },
         function (v) { $('#rDVendor').val(v.maker_id).data('vid', v.maker_id_no); });
@@ -390,6 +393,13 @@ function reload() {
         renderList(r); loadBadges();
     }).fail(function (m) { $('#listBody').html('<tr><td colspan="11" class="pq-empty">' + esc(m) + '</td></tr>'); });
 }
+// 申請人填的品名當 #標籤（最多顯示 4 個），點了就用該品名篩選
+function kwTags(names) {
+    var a = String(names || '').split('||').filter(function (n) { return n; });
+    if (!a.length) return '';
+    var h = '<br>' + a.slice(0, 4).map(function (n) { return '<span class="kw-tag" data-kw="' + esc(n) + '" title="點選以此品名篩選">#' + esc(n) + '</span>'; }).join('');
+    return h + (a.length > 4 ? '<span class="hint">＋' + (a.length - 4) + '</span>' : '');
+}
 function renderList(r) {
     $('#stCnt').text(r.stats.cnt || 0);
     $('#stSum').text(money(r.stats.sum_total));
@@ -403,7 +413,7 @@ function renderList(r) {
         var urg = parseInt(x.is_urgent, 10) || parseInt(x.urgent_cnt, 10);
         h += '<tr>' +
             '<td><a href="javascript:;" class="op-detail" data-id="' + x.req_id + '">' + esc(x.req_no) + '</a></td>' +
-            '<td class="l">' + esc(x.title || '') + (urg ? ' <span class="urg">急</span>' : '') + '</td>' +
+            '<td class="l">' + esc(x.title || '') + (urg ? ' <span class="urg">急</span>' : '') + kwTags(x.item_names) + '</td>' +
             '<td class="l">' + (x.purpose_type
                 ? '<span class="hint">' + esc(ppTypeName(x.purpose_type)) + '</span>' +
                   (x.purpose_label ? '<br>' + esc(x.purpose_label) : '')
@@ -1170,6 +1180,7 @@ function renderDetail(q) {
             (q.top_waived_by ? '<div class="hint" style="color:#8A4A0F;">不須最高主管簽核：' + esc(q.top_waived_name || '') + ' 於 ' + esc(dotDate(q.top_waived_at)) + ' ' + esc(String(q.top_waived_at || '').substr(11, 5)) + ' 設定</div>' : '')) +
         (q.designated_vendor_name ? fld('指定廠商', esc(q.designated_vendor_name)) : '') +
         (simple ? '' : fld('採購', esc(q.buyer_name || '—')) + fld('預計到貨', q.expected_date || '—') +
+        (q.quote_valid_until ? fld('報價有效期限', esc(dotDate(q.quote_valid_until))) : '') +
         fld('發票', q.masked_vendor ? '＊＊＊' : esc(q.invoice_no || '—') + (q.invoice_date ? '（' + q.invoice_date + '）' : '')) +
         fld('付款', q.masked_vendor ? '＊＊＊'
             : '<span class="pill ' + (q.pay_status === 'paid' ? 'paid' : 'unpaid') + '">' +
@@ -1556,15 +1567,24 @@ function bindCell(it) {
     var h = code ? '<b style="color:#8A5A2B;">' + esc(code) + '</b>' : '<span class="hint">未綁定</span>';
     if (!(META.perms && META.perms.canBuy)) return h + (code ? '' : '<br><span class="hint">請採購綁定</span>');
     return h + '<br><button class="pq-btn bind-spec" data-id="' + it.pr_item_id + '">' +
-           '<i class="fa fa-link"></i> ' + (code ? '改綁／新建' : '綁定料號') + '</button>';
+           '<i class="fa fa-link"></i> ' + (code ? '改綁／新建' : '綁定料號') + '</button> ' +
+           '<button class="pq-btn warm bind-quick" data-id="' + it.pr_item_id + '" title="用右邊填的實際品名／規格直接建立新採購料號並綁定">' +
+           '<i class="fa fa-bolt"></i> 快速建立</button>';
 }
 
+// 付款方式選單：沿用主檔管理「廠商付款設定」的選項（匯款／支票／現金／信用狀），現金一定要有
+var PAY_METHODS = ['匯款', '支票', '現金', '信用狀'];
+function fillPayMethod(cur) {
+    var list = PAY_METHODS.slice();
+    if (cur && list.indexOf(cur) < 0) list.push(cur);   // 舊資料寫的是別種說法時照樣保留，不會被洗掉
+    $('#qPayMethod').html('<option value="">（未指定）</option>' + list.map(function (m) { return '<option value="' + esc(m) + '">' + esc(m) + '</option>'; }).join('')).val(cur || '');
+}
 function openQuote() {
     var q = CUR;
     // 申請人有指定廠商時，詢價預設帶那一家（採購仍可改）
     $('#qVendor').val(q.vendor_name || q.designated_vendor_name || '').data('vid', q.vendor_id || q.designated_vendor_id || '');
     $('#qTax').val(q.tax_type || 'taxable');
-    $('#qPayMethod').val(q.pay_method || ''); $('#qExpect').val(q.expected_date || '');
+    fillPayMethod(q.pay_method || ''); $('#qValid').val(q.quote_valid_until || ''); $('#qExpect').val(q.expected_date || '');
     var modes = ''; $.each(META.receive_modes, function (k, v) { modes += '<option value="' + esc(k) + '">' + esc(v) + '</option>'; });
     var h = '';
     q.items.forEach(function (it) {
@@ -1576,9 +1596,9 @@ function openQuote() {
             '<td class="r">' + nz(it.qty_requested) + '</td><td>' + esc(it.unit_label || '') + '</td>' +
             // 採購料號一律可點：沒綁的來綁，綁錯的可改綁或另建一支（申請人選的也可能買到別支）
             '<td class="l">' + bindCell(it) + '</td>' +
-            '<td><input type="text" class="q-bname" style="width:100%;" placeholder="同申請" value="' +
+            '<td><input type="text" class="q-bname" style="width:100%;min-width:190px;" placeholder="同申請" value="' +
                 esc(it.buy_item_name || '') + '"></td>' +
-            '<td><input type="text" class="q-bspec" style="width:100%;" placeholder="同申請" value="' +
+            '<td><input type="text" class="q-bspec" style="width:100%;min-width:240px;" placeholder="同申請" value="' +
                 esc(it.buy_spec_text || '') + '"></td>' +
             '<td><input type="number" class="q-bqty" step="0.01" style="width:70px;text-align:right;" placeholder="同申請" value="' +
                 nz(it.buy_qty) + '"></td>' +
@@ -1612,9 +1632,8 @@ function calcQuote() {
     var grand = Math.round((sub + tax) * 100) / 100;
     $('#qSub').text(money(sub)); $('#qTaxAmt').text(money(tax)); $('#qGrand').text(money(grand));
     var l1 = parseFloat(META.thresholds.l1), l2 = parseFloat(META.thresholds.l2);
-    var msg = grand <= l1 ? '未達 ' + money(l1) + ' → 免簽核，送出後可直接下單'
-            : (grand <= l2 ? '超過 ' + money(l1) + ' → 需部門主管簽核 1 層'
-                           : '超過 ' + money(l2) + ' → 需主管＋高階核准共 2 層');
+    var msg = grand <= l1 ? '未達 ' + money(l1) + ' → 免再簽核，送出後可直接下單'
+                          : '超過 ' + money(l1) + ' → 需再給最高主管簽核一次';
     $('#qLevelHint').html('<b>' + esc(msg) + '</b>（實際仍以後端計算為準）');
 }
 function saveQuote() {
@@ -1632,7 +1651,7 @@ function saveQuote() {
     });
     if (bad) { alert(bad); return; }
     var d = { req_id: CUR.req_id, vendor_name: $('#qVendor').val(), vendor_id: $('#qVendor').data('vid') || '',
-              tax_type: $('#qTax').val(), pay_method: $('#qPayMethod').val(), expected_date: $('#qExpect').val(),
+              tax_type: $('#qTax').val(), pay_method: $('#qPayMethod').val(), quote_valid_until: $('#qValid').val(), expected_date: $('#qExpect').val(),
               prices: JSON.stringify(prices) };
     $('#btnSaveQuote').prop('disabled', true);
     api('save_quote', d, 'POST').done(function (r) {
@@ -1911,7 +1930,7 @@ function restoreRecvPeople() {
    （類別／掛哪個品項／規格屬性／料號自己決定，可自訂編號），重複一律當場擋下並指出是哪一筆。 */
 var BIND = { prItemId: 0, back: '', boundId: 0, codeTouched: false, textTouched: false, attrs: [], items: [] };
 
-function openBind(prItemId) {
+function openBind(prItemId, quick) {
     var it = ((CUR && CUR.items) || []).filter(function (x) { return String(x.pr_item_id) === String(prItemId); })[0];
     if (!it) return;
     BIND = { prItemId: prItemId, boundId: parseInt(it.buy_spec_id, 10) || 0,
@@ -1936,6 +1955,15 @@ function openBind(prItemId) {
     $('#bdSpecText').val(it.spec_text || ''); $('#bdSpecCode').val('');
     $('#bdUnit').val(it.unit_id || ''); $('#bdLoc').val(it.location_id || ''); $('#bdSafe').val('');
     $('#bdErr').hide().empty();
+    if (quick) {
+        // 快速建立：直接帶採購在詢價畫面填的實際品名／規格，切到「建立新採購料號」，只要確認類別就能建立並綁定
+        var $qr = $('#quoteBody tr[data-id="' + prItemId + '"]');
+        var qn = $.trim($qr.find('.q-bname').val() || ''), qs = $.trim($qr.find('.q-bspec').val() || '');
+        if (qn) $('#bdItemName').val(qn);
+        if (qs) { $('#bdSpecText').val(qs); BIND.textTouched = true; }
+        $('#bdFKw').val(qn || it.item_name || '');
+        bdTab('new');
+    }
     // textTouched 只在採購自己動過規格說明時才成立：帶進來的申請人原文可以被屬性組合覆蓋
     bdCatChanged();
     openMask('mBind');
