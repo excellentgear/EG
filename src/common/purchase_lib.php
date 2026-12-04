@@ -77,9 +77,11 @@ define('PURCHASE_DEFAULT_ROLE_FEATURES', [
 
 /** 單據狀態 */
 define('PURCHASE_STATUS', [
-    'submitted' => '待詢價',
-    'quoted'    => '待簽核',
-    'approved'  => '待下單',
+    'pending_sup' => '待主管簽核',
+    'pending_top' => '待最高主管簽核',
+    'submitted' => '已簽核(待詢價)',
+    'quoted'    => '詢價後待簽核',
+    'approved'  => '已詢價(待下單)',
     'ordered'   => '待到貨',
     'partial'   => '部分到貨',
     'received'  => '已到貨',
@@ -306,7 +308,10 @@ function purchase_ensure_schema(PDO $db): void
                                     "total_adjust DECIMAL(12,2) NOT NULL DEFAULT 0 COMMENT '含稅總額調整（廠商四捨五入／無條件捨去的差額）'",
                                     "order_date DATE NULL COMMENT '下訂日期'",
                                     "no_doc TINYINT NOT NULL DEFAULT 0 COMMENT '1=無申請單據的補登進貨單（ERP對帳單匯入）'",
-                                    "proxy_by_id INT NULL COMMENT '補單人（代申請人填單者）'", 'proxy_by_name VARCHAR(60) NULL'],
+                                    "proxy_by_id INT NULL COMMENT '補單人（代申請人填單者）'", 'proxy_by_name VARCHAR(60) NULL',
+                                    "pre_reject TINYINT NOT NULL DEFAULT 0 COMMENT '1=申請後的主管簽核被駁回（申請人可修改重送）'",
+                                    "top_waived_by INT NULL COMMENT '設定免最高主管簽核者'", 'top_waived_name VARCHAR(60) NULL',
+                                    'top_waived_at DATETIME NULL'],
         'stock_items'           => ["source VARCHAR(20) NULL COMMENT 'purchase=採購進貨'"],
         'stock_item_categories' => ["party_label VARCHAR(10) NOT NULL DEFAULT '客戶' COMMENT '列表「客戶」欄顯示名稱：客戶／廠商'"],
         'purchase_request_item' => ['purpose_vehicle_id INT NULL', 'purpose_equip_kind VARCHAR(10) NULL', 'purpose_equip_id INT NULL',
@@ -1144,14 +1149,69 @@ function purchase_level_signers(PDO $db, array $req, int $level): array
     return array_values(array_unique(array_filter($signers)));
 }
 
-/** 某使用者對某單是否為當層簽核人 */
+/** 某使用者對某單是否為當層簽核人（申請後的主管／最高主管簽核，以及舊流程的詢價後簽核） */
 function purchase_can_sign(PDO $db, array $req, int $uid, array $perms): bool
 {
-    if (($req['status'] ?? '') !== 'quoted') return false;
-    $level = (int)$req['level_done'] + 1;
-    if ($level > (int)$req['need_levels']) return false;
+    $st = (string)($req['status'] ?? '');
+    if ($st === 'pending_sup')      $level = 1;
+    elseif ($st === 'pending_top')  $level = 2;
+    elseif ($st === 'quoted') {
+        $level = (int)$req['level_done'] + 1;
+        if ($level > (int)$req['need_levels']) return false;
+    } else return false;
     if ($perms['isAdmin']) return true;
     return in_array($uid, purchase_level_signers($db, $req, $level), true);
+}
+
+/** 設定「不須給最高主管簽核」：申請人的主管（第1關簽核人）或採購管理員，限簽核尚未完成時 */
+function purchase_can_waive_top(PDO $db, array $req, int $uid, array $perms): bool
+{
+    if (!in_array((string)($req['status'] ?? ''), ['pending_sup', 'pending_top'], true)) return false;
+    if (!empty($req['top_waived_by'])) return false;
+    if ($perms['canAdmin']) return true;
+    return in_array($uid, purchase_level_signers($db, $req, 1), true);
+}
+
+/**
+ * 申請送出（或被駁回後重送）：進入簽核流程。申請人主管 → 最高主管；
+ * 用途屬「自動簽核類別」、或找不到任何簽核人時直接視為已簽核。回傳新狀態。
+ * 通知與簽核紀錄都在這裡建立；呼叫時交易必須已 commit。
+ */
+function purchase_pre_approval_start(PDO $db, int $reqId, int $actorId, string $actorName): string
+{
+    $st = $db->prepare("SELECT * FROM purchase_request WHERE req_id=?");
+    $st->execute([$reqId]);
+    $req = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$req) return '';
+    $status = 'submitted';
+    if (!purchase_is_auto_purpose($db, $req, $reqId)) {
+        $s1 = purchase_level_signers($db, $req, 1);
+        $s2 = purchase_level_signers($db, $req, 2);
+        if ($s1 && array_diff($s1, $s2)) $status = 'pending_sup';   // 主管與最高主管是同一批人時略過主管關，免得同一人簽兩次
+        elseif ($s2)                     $status = 'pending_top';
+    }
+    $db->prepare("UPDATE purchase_request SET status=?, level_done=0, need_levels=0, pre_reject=0, reject_reason=NULL,
+                  top_waived_by=NULL, top_waived_name=NULL, top_waived_at=NULL, approved_at=NULL WHERE req_id=?")
+       ->execute([$status, $reqId]);
+    $req['status'] = $status;
+    if ($status === 'submitted') { purchase_notify_approved($db, $req, $actorId); return $status; }
+    $lv = $status === 'pending_sup' ? 1 : 2;
+    eg_approval_submit($db, 'purchase', $reqId, 'S' . $lv, $actorId, $actorName);
+    purchase_notify($db, purchase_level_signers($db, $req, $lv), 'PURCHASE_APPROVAL', $reqId,
+        '採購申請待' . ($lv === 1 ? '主管' : '最高主管') . '簽核：' . $req['req_no'],
+        $req['requester_name'] . ' 提出採購申請 ' . $req['req_no'] . '（' . ($req['title'] ?? '') . '），請簽核。', 'sign', $actorId);
+    return $status;
+}
+
+/** 申請後的簽核全部完成：通知採購詢價，並告知申請人 */
+function purchase_notify_approved(PDO $db, array $req, int $actorId): void
+{
+    $reqId = (int)$req['req_id'];
+    $targets = purchase_role_users($db, 'purchase_buy');
+    if (!$targets) $targets = purchase_role_users($db, 'purchase_admin');
+    purchase_notify($db, $targets, 'PURCHASE_NEW', $reqId,
+        (!empty($req['is_urgent']) ? '【急】' : '') . '新採購申請：' . $req['req_no'],
+        $req['requester_name'] . ' 的採購申請 ' . $req['req_no'] . '（' . ($req['title'] ?? '') . '）已簽核完成，請詢價。', 'read', $actorId);
 }
 
 /* ============================================================

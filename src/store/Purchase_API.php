@@ -916,8 +916,8 @@ case 'req_export': {
     $where = ['r.is_active=1']; $bind = [];
     if ($scope === 'mine')       { $where[] = '(r.requester_id=? OR r.proxy_by_id=?)'; array_push($bind, $uid, $uid); }
     elseif ($scope === 'buy')    { if (!$perms['canBuy']) jerr('無採購作業權限', 403);
-                                   $where[] = "r.status IN ('submitted','approved','ordered','partial')"; }
-    elseif ($scope === 'sign')   { $where[] = "r.status='quoted'"; }
+                                   $where[] = "r.status IN ('pending_sup','pending_top','submitted','approved','ordered','partial')"; }
+    elseif ($scope === 'sign')   { $where[] = "r.status IN ('pending_sup','pending_top','quoted')"; }
     elseif ($scope === 'unpaid') { if (!$perms['canBuy']) jerr('無採購作業權限', 403);
                                    $where[] = "r.pay_status='unpaid' AND r.status IN ('ordered','partial','received','closed')"; }
     elseif ($scope === 'all')    { if (!$perms['canView']) jerr('無「檢閱全部單據」權限', 403); }
@@ -1000,7 +1000,7 @@ case 'req_badges': {
         $out['unpaid'] = (int)$db->query("SELECT COUNT(*) FROM purchase_request WHERE is_active=1
                                           AND pay_status='unpaid' AND status IN ('ordered','partial','received','closed')")->fetchColumn();
     }
-    $q = $db->query("SELECT * FROM purchase_request WHERE is_active=1 AND status='quoted'")->fetchAll(PDO::FETCH_ASSOC);
+    $q = $db->query("SELECT * FROM purchase_request WHERE is_active=1 AND status IN ('pending_sup','pending_top','quoted')")->fetchAll(PDO::FETCH_ASSOC);
     foreach ($q as $r) if (purchase_can_sign($db, $r, $uid, $perms)) $out['sign']++;
     jout(['badges' => $out]);
 }
@@ -1053,16 +1053,17 @@ case 'req_detail': {
     $req['can'] = [
         // 申請內容只有申請人本人能改（且限尚未進入採購流程）。採購人員一律不得修改申請單，
         // 他們買到什麼寫在 buy_* 那一層（詢價頁）。系統管理者保留更正權限。
-        'edit'    => ($req['status'] === 'submitted' && $isOwner) || $perms['isAdmin'],
-        'quote'   => $perms['canBuy'] && in_array($req['status'], ['submitted', 'rejected'], true),
+        'edit'    => (($req['status'] === 'pending_sup' || ($req['status'] === 'rejected' && (int)$req['pre_reject'] === 1)) && $isOwner) || $perms['isAdmin'],
+        'quote'   => $perms['canBuy'] && ($req['status'] === 'submitted' || ($req['status'] === 'rejected' && !(int)$req['pre_reject'])),
         'sign'    => purchase_can_sign($db, $req, $uid, $perms),
+        'waive_top' => purchase_can_waive_top($db, $req, $uid, $perms),
         'order'   => $perms['canBuy'] && $req['status'] === 'approved',
         // 核准後可直接到貨：有些是直接去購買、並沒有向廠商訂貨，所以不強制先按「已下單」
         'receive' => $perms['canReceive'] && in_array($req['status'], ['approved', 'ordered', 'partial'], true),
         'receipt_edit' => ($perms['canReceive'] || $perms['canAdmin']) && in_array($req['status'], ['approved', 'ordered', 'partial', 'received'], true),
         'account' => $perms['canBuy'] && in_array($req['status'], ['approved', 'ordered', 'partial', 'received', 'closed'], true),
         'close'   => $perms['canBuy'] && in_array($req['status'], ['received', 'partial'], true),
-        'delete'  => $perms['canAdmin'] || ($isOwner && $req['status'] === 'submitted'),
+        'delete'  => $perms['canAdmin'] || ($isOwner && (in_array($req['status'], ['pending_sup', 'submitted'], true) || ($req['status'] === 'rejected' && (int)$req['pre_reject'] === 1))),
     ];
     $req['acc_locked'] = purchase_acc_locked($db, $reqId) ? 1 : 0;
     // 進貨後可修改金額：到貨權或採購權，對帳鎖帳前
@@ -1071,8 +1072,8 @@ case 'req_detail': {
     // 只有申請權的人不該看得到別人的單——列表擋住了，這裡也要擋，
     // 否則換個 req_id 就把別人的單撈出來了
     if (!$isOwner && !$perms['canView'] && !$req['can']['sign']) jerr('無權檢視此單據', 403);
-    if ($req['status'] === 'quoted') {
-        $lv = (int)$req['level_done'] + 1;
+    if (in_array($req['status'], ['pending_sup', 'pending_top', 'quoted'], true)) {
+        $lv = $req['status'] === 'pending_sup' ? 1 : ($req['status'] === 'pending_top' ? 2 : (int)$req['level_done'] + 1);
         $signers = purchase_level_signers($db, $req, $lv);
         if ($signers) {
             $in = implode(',', array_fill(0, count($signers), '?'));
@@ -1170,7 +1171,8 @@ case 'req_save': {
         $req = purchase_load_req($db, $reqId);
         $isOwner = ((int)$req['requester_id'] === $uid || (int)($req['proxy_by_id'] ?? 0) === $uid);
         // 採購人員不得改申請內容（連 canBuy 都不行）；他們的資料寫在 buy_* 那一層
-        if (!($perms['isAdmin'] || ($isOwner && $req['status'] === 'submitted'))) {
+        $wasPreRejected = ($req['status'] === 'rejected' && (int)$req['pre_reject'] === 1);
+        if (!($perms['isAdmin'] || ($isOwner && ($req['status'] === 'pending_sup' || $wasPreRejected)))) {
             $db->rollBack();
             jerr($isOwner ? '此單已進入採購流程，不可再修改申請內容'
                           : '只有申請人本人可以修改申請內容；採購請在「詢價／填入實際金額」頁登錄實際採購內容', 403);
@@ -1242,16 +1244,12 @@ case 'req_save': {
     if ($tempAtts) purchase_commit_temp_atts($db, $tempAtts, $reqId, $reqNo, $uid);
     $db->commit();
 
-    if (($_POST['is_new'] ?? '') === '1') {
-        $targets = purchase_role_users($db, 'purchase_buy');
-        if (!$targets) $targets = purchase_role_users($db, 'purchase_admin');
-        purchase_notify($db, $targets, 'PURCHASE_NEW', $reqId,
-            ($urgent ? '【急】' : '') . '新採購申請：' . $reqNo,
-            ($rq['id'] !== $uid ? $uname . ' 代 ' . $rq['name'] . ' 補單：' : $uname . ' 提出採購申請 ') . $reqNo . '（' . $title . '）'
-            . '，用途：' . PURCHASE_PURPOSE_TYPES[$pp['type']] . ' ' . (string)$pp['label']
-            . '，請詢價。', 'read', $uid);
+    // 新單，或被主管駁回後修改重送：進入簽核流程（申請人主管 → 最高主管），簽完才通知採購詢價
+    $newStatus = '';
+    if (($_POST['is_new'] ?? '') === '1' || !empty($wasPreRejected)) {
+        $newStatus = purchase_pre_approval_start($db, $reqId, $uid, $uname);
     }
-    jout(['req_id' => $reqId, 'req_no' => $reqNo]);
+    jout(['req_id' => $reqId, 'req_no' => $reqNo, 'status' => $newStatus]);
 }
 
 case 'req_delete': {
@@ -1260,7 +1258,8 @@ case 'req_delete': {
     if ($reason === '') jerr('請輸入刪除原因');
     $req = purchase_load_req($db, $reqId);
     $isOwner = ((int)$req['requester_id'] === $uid || (int)($req['proxy_by_id'] ?? 0) === $uid);
-    if (!($perms['canAdmin'] || ($isOwner && $req['status'] === 'submitted'))) jerr('無刪除權限或此單已進入採購流程', 403);
+    $ownerDel = $isOwner && (in_array($req['status'], ['pending_sup', 'submitted'], true) || ($req['status'] === 'rejected' && (int)$req['pre_reject'] === 1));
+    if (!($perms['canAdmin'] || $ownerDel)) jerr('無刪除權限或此單已進入採購流程', 403);
     $st = $db->prepare("SELECT COALESCE(SUM(qty_received),0) FROM purchase_request_item WHERE req_id=?");
     $st->execute([$reqId]);
     if ((float)$st->fetchColumn() > 0) jerr('此單已有到貨紀錄，不可刪除（請改用結案）');
@@ -1280,7 +1279,8 @@ case 'save_quote': {
     if (!$perms['canBuy']) jerr('無採購作業權限', 403);
     $reqId = pint('req_id');
     $req = purchase_load_req($db, $reqId);
-    if (!in_array($req['status'], ['submitted', 'rejected'], true)) jerr('此單目前狀態不可填價');
+    if (!in_array($req['status'], ['submitted', 'rejected'], true)) jerr('此單目前狀態不可填價（需先完成主管簽核）');
+    if ($req['status'] === 'rejected' && (int)$req['pre_reject'] === 1) jerr('此單被駁回，需申請人修改後重新送簽才能詢價');
     $taxType = in_array(pv('tax_type', 'taxable'), array_keys(PURCHASE_TAX_TYPES), true) ? pv('tax_type', 'taxable') : 'taxable';
     // 採購側資料：[{pr_item_id, unit_price, receive_mode, location_id,
     //               buy_item_name, buy_spec_text, buy_qty, buy_remark}]
@@ -1308,7 +1308,8 @@ case 'save_quote': {
     }
     $t = purchase_calc_totals($db, $reqId, $taxType);
     [$l1, $l2] = purchase_thresholds($db);
-    $levels = purchase_need_levels($t['grand_total'], $l1, $l2);
+    // 簽核已改在申請送出後（主管→最高主管），詢價後不再依金額另外簽核
+    $levels = 0;
     // 用途屬於「自動簽核類別」：不論金額一律免簽核，而且不通知任何人（簽核者與送單人都不通知）
     $autoQuiet = purchase_is_auto_purpose($db, $req, $reqId);
     if ($autoQuiet) $levels = 0;
@@ -1339,8 +1340,8 @@ case 'save_quote': {
             'sign', $uid);
     } elseif (!$autoQuiet) {
         purchase_notify($db, [(int)$req['requester_id']], 'PURCHASE_RESULT', $reqId,
-            '採購申請已核價（免簽核）：' . $req['req_no'],
-            '含稅總額 ' . number_format($t['grand_total'], 2) . ' 元，未達簽核門檻，採購可直接下單。', 'read', $uid);
+            '採購申請已詢價：' . $req['req_no'],
+            '含稅總額 ' . number_format($t['grand_total'], 2) . ' 元，採購可下單。', 'read', $uid);
     }
     jout(['status' => $status, 'need_levels' => $levels] + $t);
 }
@@ -1350,27 +1351,45 @@ case 'sign': {
     $reqId    = pint('req_id');
     $decision = pv('decision');
     $note     = pv('note');
+    $skipTop  = pint('skip_top') ? 1 : 0;   // 主管核准時順便設定「不須給最高主管簽核」
     if (!in_array($decision, ['approved', 'rejected'], true)) jerr('決策值不正確');
     $req = purchase_load_req($db, $reqId);
     if (!purchase_can_sign($db, $req, $uid, $perms)) jerr('目前不是您的簽核關卡', 403);
     if ($decision === 'rejected' && $note === '') jerr('駁回必須填寫原因');
-    $level = (int)$req['level_done'] + 1;
+    $pre   = in_array($req['status'], ['pending_sup', 'pending_top'], true);   // 申請後的簽核
+    $level = $pre ? ($req['status'] === 'pending_sup' ? 1 : 2) : (int)$req['level_done'] + 1;
+    $lvKey = ($pre ? 'S' : 'L') . $level;
 
     $db->beginTransaction();
-    $ar = eg_approval_latest($db, 'purchase', $reqId, 'L' . $level);
+    $ar = eg_approval_latest($db, 'purchase', $reqId, $lvKey);
     if ($ar && $ar['status'] === 'pending') {
         eg_approval_decide($db, (int)$ar['id'], $uid, $uname, $decision, $note ?: null);
     } else {
         $db->prepare("INSERT INTO approval_record (module, entity_id, level, status, submitted_by, submitted_by_name,
                       submitted_at, approver_id, approver_name, note, decided_at)
                       VALUES ('purchase',?,?,?,?,?,NOW(),?,?,?,NOW())")
-           ->execute([$reqId, 'L' . $level, $decision, (int)$req['requester_id'], (string)$req['requester_name'],
+           ->execute([$reqId, $lvKey, $decision, (int)$req['requester_id'], (string)$req['requester_name'],
                       $uid, $uname, $note ?: null]);
     }
+    $waivedNow = false;
     if ($decision === 'rejected') {
-        $db->prepare("UPDATE purchase_request SET status='rejected', reject_reason=?, Modified_By=? WHERE req_id=?")
-           ->execute([$note, $uid, $reqId]);
+        $db->prepare("UPDATE purchase_request SET status='rejected', pre_reject=?, reject_reason=?, Modified_By=? WHERE req_id=?")
+           ->execute([$pre ? 1 : 0, $note, $uid, $reqId]);
         $newStatus = 'rejected';
+    } elseif ($pre) {
+        if ($level === 1 && $skipTop && empty($req['top_waived_by'])) {
+            $db->prepare("UPDATE purchase_request SET top_waived_by=?, top_waived_name=?, top_waived_at=NOW() WHERE req_id=?")
+               ->execute([$uid, $uname, $reqId]);
+            $req['top_waived_by'] = $uid; $waivedNow = true;
+        }
+        if ($level === 2 || !empty($req['top_waived_by'])) {
+            $db->prepare("UPDATE purchase_request SET status='submitted', level_done=?, approved_at=NOW(), Modified_By=? WHERE req_id=?")
+               ->execute([$level, $uid, $reqId]);
+            $newStatus = 'submitted';
+        } else {
+            $db->prepare("UPDATE purchase_request SET status='pending_top', level_done=1, Modified_By=? WHERE req_id=?")->execute([$uid, $reqId]);
+            $newStatus = 'pending_top';
+        }
     } elseif ($level >= (int)$req['need_levels']) {
         $db->prepare("UPDATE purchase_request SET status='approved', level_done=?, approved_at=NOW(), Modified_By=? WHERE req_id=?")
            ->execute([$level, $uid, $reqId]);
@@ -1382,18 +1401,54 @@ case 'sign': {
     $db->commit();
 
     purchase_close_sign_notice($db, $reqId, $uid);
-    if ($newStatus === 'quoted') {
-        $req2 = purchase_load_req($db, $reqId);
+    $req2 = purchase_load_req($db, $reqId);
+    if ($newStatus === 'pending_top') {
+        eg_approval_submit($db, 'purchase', $reqId, 'S2', (int)$req['requester_id'], (string)$req['requester_name']);
+        purchase_notify($db, purchase_level_signers($db, $req2, 2), 'PURCHASE_APPROVAL', $reqId,
+            '採購申請待最高主管簽核：' . $req['req_no'],
+            $uname . ' 已核准 ' . $req['req_no'] . '（' . ($req['title'] ?? '') . '），請最高主管簽核。', 'sign', $uid);
+    } elseif ($newStatus === 'quoted') {
         $signers = purchase_level_signers($db, $req2, $level + 1);
         purchase_notify($db, $signers, 'PURCHASE_APPROVAL', $reqId, '採購單待簽核(第2關)：' . $req['req_no'],
             $uname . ' 已核准第1關，含稅總額 ' . number_format((float)$req['grand_total'], 2) . ' 元，請簽核。', 'sign', $uid);
     } else {
-        $targets = array_merge([(int)$req['requester_id']], $req['buyer_id'] ? [(int)$req['buyer_id']] : []);
-        $title = $newStatus === 'approved' ? '採購單已核准：' . $req['req_no'] : '採購單被駁回：' . $req['req_no'];
-        $body  = $newStatus === 'approved'
-               ? $uname . ' 已核准 ' . $req['req_no'] . '，採購可下單。' . ($note ? '（意見：' . $note . '）' : '')
-               : $uname . ' 駁回 ' . $req['req_no'] . '，原因：' . $note;
+        $ok = in_array($newStatus, ['approved', 'submitted'], true);
+        $title = $ok ? ($pre ? '採購申請已簽核完成：' : '採購單已核准：') . $req['req_no'] : '採購單被駁回：' . $req['req_no'];
+        $body  = $ok ? $uname . ' 已核准 ' . $req['req_no'] . ($pre ? '，已通知採購詢價。' : '，採購可下單。')
+                       . ($waivedNow ? '（已設定不須最高主管簽核）' : '') . ($note ? '（意見：' . $note . '）' : '')
+                     : $uname . ' 駁回 ' . $req['req_no'] . '，原因：' . $note . ($pre ? '。請修改後重新送出。' : '');
+        $targets = $pre ? [(int)$req['requester_id']] : array_merge([(int)$req['requester_id']], $req['buyer_id'] ? [(int)$req['buyer_id']] : []);
         purchase_notify($db, $targets, 'PURCHASE_RESULT', $reqId, $title, $body, 'read', $uid);
+        if ($pre && $newStatus === 'submitted') purchase_notify_approved($db, $req2, $uid);
+    }
+    jout(['status' => $newStatus]);
+}
+
+/** 設定「不須給最高主管簽核」（申請人主管或採購管理員；留下是誰、什麼時候設定的） */
+case 'waive_top': {
+    $reqId = pint('req_id');
+    $req = purchase_load_req($db, $reqId);
+    if (!purchase_can_waive_top($db, $req, $uid, $perms)) jerr('目前無法設定免最高主管簽核（僅申請人主管或採購管理員，且簽核尚未完成）', 403);
+    $db->beginTransaction();
+    $db->prepare("UPDATE purchase_request SET top_waived_by=?, top_waived_name=?, top_waived_at=NOW(), Modified_By=? WHERE req_id=?")
+       ->execute([$uid, $uname, $uid, $reqId]);
+    $newStatus = $req['status'];
+    if ($req['status'] === 'pending_top') {   // 已輪到最高主管：不用他簽了，直接視為簽核完成
+        $db->prepare("UPDATE purchase_request SET status='submitted', approved_at=NOW() WHERE req_id=?")->execute([$reqId]);
+        $newStatus = 'submitted';
+    }
+    if ($newStatus === 'submitted') {   // 輪到最高主管時留下的待簽紀錄一併結案，註明是免簽
+        $db->prepare("UPDATE approval_record SET status='approved', approver_id=?, approver_name=?, decided_at=NOW(),
+                      note=? WHERE module='purchase' AND entity_id=? AND level='S2' AND status='pending'")
+           ->execute([$uid, $uname, '免最高主管簽核（由 ' . $uname . ' 設定）', $reqId]);
+    }
+    $db->commit();
+    if ($newStatus === 'submitted') {
+        purchase_close_sign_notice($db, $reqId, $uid);
+        $req2 = purchase_load_req($db, $reqId);
+        purchase_notify($db, [(int)$req['requester_id']], 'PURCHASE_RESULT', $reqId,
+            '採購申請已簽核完成：' . $req['req_no'], $uname . ' 設定 ' . $req['req_no'] . ' 不須最高主管簽核，已通知採購詢價。', 'read', $uid);
+        purchase_notify_approved($db, $req2, $uid);
     }
     jout(['status' => $newStatus]);
 }

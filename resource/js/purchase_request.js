@@ -42,6 +42,7 @@ function api(action, data, method) {
 function fail(msg) { alert('操作失敗：' + msg); }
 window.closeMask = function (id) { $('#' + id).removeClass('show'); };
 function openMask(id) { $('#' + id).addClass('show'); }
+function apprLvName(l) { return { S1: '主管簽核', S2: '最高主管簽核', L1: '詢價後第1關', L2: '詢價後第2關' }[l] || l; }
 function pill(st) { return '<span class="pill ' + esc(st) + '">' + esc((META.statuses || {})[st] || st) + '</span>'; }
 function unitLabel(uid) { var u = (META.units || []).filter(function (x) { return String(x.unit_id) === String(uid); })[0];
     return u ? (u.unit_symbol || u.unit_name) : ''; }
@@ -388,7 +389,7 @@ function renderList(r) {
     $('#stSum').text(money(r.stats.sum_total));
     $('#stUnpaid').text(money(r.stats.sum_unpaid));
     $('#stHint').text(TAB === 'sign' ? '只列出目前輪到您簽核的單' :
-                     (TAB === 'buy' ? '待詢價／待下單／待到貨的單' : '統計為所有符合篩選條件的資料，不只本頁'));
+                     (TAB === 'buy' ? '簽核中（僅供查看）／待詢價／待下單／待到貨的單' : '統計為所有符合篩選條件的資料，不只本頁'));
     if (!r.rows.length) { $('#listBody').html('<tr><td colspan="12" class="pq-empty">沒有符合條件的單據</td></tr>');
         renderPager(r); return; }
     var h = '';
@@ -681,7 +682,7 @@ function saveReq() {
     $('#btnSaveReq').prop('disabled', true);
     api('req_save', d, 'POST').done(function (r) {
         closeMask('mReq'); reload(); loadBadges();
-        alert('已' + (EDIT.id ? '儲存' : '送出') + '：' + r.req_no);
+        alert('已' + (EDIT.id ? '儲存' : '送出') + '：' + r.req_no + ((r.status === 'pending_sup' || r.status === 'pending_top') ? '\n已送出簽核（' + META.statuses[r.status] + '）' : ''));
     }).fail(fail).always(function () { $('#btnSaveReq').prop('disabled', false); });
 }
 
@@ -1122,13 +1123,12 @@ function openDetail(id) {
     }).fail(fail);
 }
 function flowBar(q) {
-    var steps = [['submitted', '申請'], ['quoted', '詢價/簽核'], ['approved', '核准'],
-                 ['ordered', '下單'], ['received', '到貨'], ['closed', '結案']];
-    var order = { submitted: 0, quoted: 1, rejected: 1, approved: 2, ordered: 3, partial: 4, received: 4, closed: 5, canceled: 5 };
-    if (parseInt(q.skip_quote, 10) === 1) {   // 免詢價：沒有詢價與核准這兩步，只顯示「免詢價」
-        steps = [['submitted', '申請'], ['approved', '免詢價'], ['ordered', '下單'], ['received', '到貨'], ['closed', '結案']];
-        order = { submitted: 0, quoted: 1, rejected: 0, approved: 1, ordered: 2, partial: 3, received: 3, closed: 4, canceled: 4 };
-    }
+    var waived = !!q.top_waived_by;
+    var steps = [['x', '申請'], ['x', '主管簽核'], ['x', waived ? '免最高主管簽核' : '最高主管簽核'], ['x', '詢價'],
+                 ['x', '下單'], ['x', '到貨'], ['x', '結案']];
+    var order = { pending_sup: 1, pending_top: 2, submitted: 3, quoted: 3, rejected: 1, approved: 4, ordered: 4, partial: 5, received: 5, closed: 6, canceled: 6 };
+    if (q.status === 'rejected' && !parseInt(q.pre_reject, 10)) order.rejected = 3;
+    if (parseInt(q.skip_quote, 10) === 1) steps[3][1] = '免詢價';
     var cur = order[q.status] === undefined ? 0 : order[q.status];
     var h = '';
     steps.forEach(function (s, i) {
@@ -1155,8 +1155,11 @@ function renderDetail(q) {
         fld('未稅小計', '<span class="money">' + money(q.subtotal) + '</span>') +
         fld('稅額', '<span class="money">' + money(q.tax_amount) + '</span>') +
         fld('含稅總額', '<b class="money" style="font-size:16px;color:#8A5A2B;">' + money(q.grand_total) + '</b>') +
-        fld('簽核', parseInt(q.skip_quote, 10) === 1 && !(q.need_levels > 0) ? '免詢價' : q.need_levels > 0 ? ('需 ' + q.need_levels + ' 層，已完成 ' + q.level_done + ' 層' +
-            (q.pending_signers ? '（待簽：' + esc(q.pending_signers) + '）' : '')) : '未達門檻，免簽核') +
+        fld('簽核', (['pending_sup', 'pending_top'].indexOf(q.status) >= 0
+            ? '<b>' + esc(META.statuses[q.status]) + '</b>' + (q.pending_signers ? '（待簽：' + esc(q.pending_signers) + '）' : '')
+            : (q.need_levels > 0 ? '需 ' + q.need_levels + ' 層，已完成 ' + q.level_done + ' 層' + (q.pending_signers ? '（待簽：' + esc(q.pending_signers) + '）' : '')
+               : (parseInt(q.skip_quote, 10) === 1 ? '免詢價' : '主管／最高主管簽核流程'))) +
+            (q.top_waived_by ? '<div class="hint" style="color:#8A4A0F;">不須最高主管簽核：' + esc(q.top_waived_name || '') + ' 於 ' + esc(dotDate(q.top_waived_at)) + ' ' + esc(String(q.top_waived_at || '').substr(11, 5)) + ' 設定</div>' : '')) +
         (q.designated_vendor_name ? fld('指定廠商', esc(q.designated_vendor_name)) : '') +
         fld('採購', esc(q.buyer_name || '—')) + fld('預計到貨', q.expected_date || '—') +
         fld('發票', q.masked_vendor ? '＊＊＊' : esc(q.invoice_no || '—') + (q.invoice_date ? '（' + q.invoice_date + '）' : '')) +
@@ -1249,7 +1252,7 @@ function renderDetail(q) {
         h += '<div class="pq-sec"><h5>簽核紀錄</h5><div class="pq-wrap"><table class="pq-table">' +
              '<thead><tr><th>關卡</th><th>結果</th><th>簽核人</th><th>時間</th><th>意見</th></tr></thead><tbody>';
         q.approvals.forEach(function (a) {
-            h += '<tr><td>' + esc(a.level) + '</td><td>' +
+            h += '<tr><td>' + esc(apprLvName(a.level)) + '</td><td>' +
                  (a.status === 'approved' ? '<span class="pill received">核准</span>' :
                   a.status === 'rejected' ? '<span class="pill rejected">駁回</span>' : '<span class="pill quoted">待簽</span>') +
                  '</td><td>' + esc(a.approver_name || '') + '</td><td>' + esc(a.decided_at || '') + '</td>' +
@@ -1270,8 +1273,9 @@ function renderDetail(q) {
     if (q.can.edit)    f += '<button class="pq-btn" id="dtEdit">修改申請</button> ';
     if (q.can.delete)  f += '<button class="pq-btn danger" id="dtDel">刪除</button> ';
     if (q.can.quote)   f += '<button class="pq-btn warm" id="dtQuote"><i class="fa fa-usd"></i> 詢價填金額</button> ' +
-                            '<button class="pq-btn" id="dtSkipQuote" title="不用詢價：以申請人預估單價（沒填就是 0）直接進入簽核"><i class="fa fa-forward"></i> 免詢價，直接核價</button> ';
+                            '<button class="pq-btn" id="dtSkipQuote" title="不用詢價：以申請人預估單價（沒填就是 0）直接核價"><i class="fa fa-forward"></i> 免詢價，直接核價</button> ';
     if (q.can.sign)    f += '<button class="pq-btn warm" id="dtSign"><i class="fa fa-pencil-square-o"></i> 簽核</button> ';
+    if (q.can.waive_top) f += '<button class="pq-btn" id="dtWaive" title="設定後不需最高主管簽核，會留下設定人與時間"><i class="fa fa-fast-forward"></i> 設為免最高主管簽核</button> ';
     if (q.can.order)   f += '<button class="pq-btn warm" id="dtOrder"><i class="fa fa-shopping-cart"></i> 已下單（有向廠商訂貨才需要）</button> ';
     if (q.can.receive) f += '<button class="pq-btn warm" id="dtRecv"><i class="fa fa-truck"></i> ' + (q.status === 'approved' ? '直接登錄到貨（沒有訂貨）' : '登錄到貨') + '</button> ';
     if (q.can.amend && q.receipts && q.receipts.length) f += '<button class="pq-btn" id="dtAmend" title="更正各品項單價或含稅總額（對帳鎖帳前都可修改）"><i class="fa fa-pencil"></i> 修改金額</button> ';
@@ -1352,7 +1356,7 @@ $(document).on('click', '#dtPrint', function () {
     if (q.approvals && q.approvals.length) {
         h += '<div class="sec">簽核紀錄</div><table class="d"><thead><tr><th>關卡</th><th>結果</th><th>簽核人</th><th>日期</th><th>意見</th></tr></thead><tbody>';
         q.approvals.forEach(function (a) {
-            h += '<tr><td>' + esc(a.level) + '</td><td>' + (a.status === 'approved' ? '核准' : a.status === 'rejected' ? '駁回' : '待簽') + '</td><td>' +
+            h += '<tr><td>' + esc(apprLvName(a.level)) + '</td><td>' + (a.status === 'approved' ? '核准' : a.status === 'rejected' ? '駁回' : '待簽') + '</td><td>' +
                  esc(a.approver_name || '') + '</td><td>' + esc(dotDate(a.decided_at)) + '</td><td class="l">' + esc(a.note || '') + '</td></tr>';
         });
         h += '</tbody></table>';
@@ -1379,6 +1383,13 @@ $(document).on('click', '#dtPrint', function () {
     setTimeout(function () { URL.revokeObjectURL(url); }, 120000);
 });
 $(document).on('click', '#dtSign', function () { closeMask('mDetail'); openSign(); });
+$(document).on('click', '#dtWaive', function () {
+    if (!confirm('確定這張單不需要給最高主管簽核？\n（系統會記錄由誰、什麼時候設定）')) return;
+    api('waive_top', { req_id: CUR.req_id }, 'POST').done(function (r) {
+        closeMask('mDetail'); reload(); loadBadges();
+        alert(r.status === 'submitted' ? '已設定免最高主管簽核，簽核完成，已通知採購詢價。' : '已設定免最高主管簽核。');
+    }).fail(fail);
+});
 $(document).on('click', '#dtRecv', function () { closeMask('mDetail'); openRecv(); });
 $(document).on('click', '#dtAcct', function () { closeMask('mDetail'); openAcct(); });
 // 已下單：下訂日期（不填＝今天）、預計到貨（填日期，或填「幾天後到貨」；都可不填）
@@ -1589,8 +1600,7 @@ function saveQuote() {
     $('#btnSaveQuote').prop('disabled', true);
     api('save_quote', d, 'POST').done(function (r) {
         closeMask('mQuote'); reload(); loadBadges();
-        alert(r.need_levels > 0 ? '已送出核價，含稅總額 ' + money(r.grand_total) + ' 元，需 ' + r.need_levels + ' 層簽核，通知已送出。'
-                                : '含稅總額 ' + money(r.grand_total) + ' 元，未達簽核門檻，已自動核准，可直接下單。');
+        alert('含稅總額 ' + money(r.grand_total) + ' 元，已詢價，可直接下單。');
     }).fail(fail).always(function () { $('#btnSaveQuote').prop('disabled', false); });
 }
 
@@ -2184,7 +2194,8 @@ function openSign() {
         (q.vehicle_mileage ? fld('里程數', esc(String(q.vehicle_mileage).replace(/\B(?=(\d{3})+(?!\d))/g, ',')) + ' 公里' + (q.vehicle_mileage_date ? '　(' + esc(q.vehicle_mileage_date.replace(/-/g, '.')) + ')' : '')) : '') +
         fld('廠商', esc(q.vendor_name || '—')) +
         fld('含稅總額', '<b class="money" style="font-size:18px;color:#8A5A2B;">' + money(q.grand_total) + '</b>') +
-        fld('關卡', '第 ' + (q.pending_level || 1) + ' 關 / 共 ' + q.need_levels + ' 關') + '</div></div>';
+        fld('關卡', ['pending_sup', 'pending_top'].indexOf(q.status) >= 0 ? esc(META.statuses[q.status])
+            : '第 ' + (q.pending_level || 1) + ' 關 / 共 ' + q.need_levels + ' 關') + '</div></div>';
     h += '<div class="pq-wrap"><table class="pq-table"><thead><tr><th>品名</th><th>規格</th><th>數量</th>' +
          '<th>單價</th><th>小計</th></tr></thead><tbody>';
     q.items.forEach(function (it) {
@@ -2194,6 +2205,8 @@ function openSign() {
     });
     h += '</tbody></table></div><div class="pq-fld" style="margin-top:10px;"><label>簽核意見（駁回必填）</label>' +
          '<textarea id="signNote"></textarea></div>';
+    if (q.status === 'pending_sup' && !q.top_waived_by)
+        h += '<label style="display:block;margin-top:8px;"><input type="checkbox" id="signSkipTop"> 核准後不須再給最高主管簽核（會記錄您與設定時間）</label>';
     $('#signBody').html(h);
     openMask('mSign');
 }
@@ -2201,10 +2214,10 @@ function doSign(decision) {
     var note = $('#signNote').val().trim();
     if (decision === 'rejected' && !note) { alert('駁回必須填寫原因'); return; }
     if (!confirm(decision === 'approved' ? '確認核准這張採購單？' : '確認駁回？')) return;
-    api('sign', { req_id: CUR.req_id, decision: decision, note: note }, 'POST').done(function (r) {
+    api('sign', { req_id: CUR.req_id, decision: decision, note: note, skip_top: $('#signSkipTop').is(':checked') ? 1 : 0 }, 'POST').done(function (r) {
         closeMask('mSign'); reload(); loadBadges();
-        alert(r.status === 'approved' ? '已核准，採購可下單' :
-              r.status === 'rejected' ? '已駁回' : '已核准第一關，已轉送下一關簽核');
+        alert(r.status === 'submitted' ? '已簽核完成，已通知採購詢價' : r.status === 'approved' ? '已核准，採購可下單' :
+              r.status === 'rejected' ? '已駁回' : r.status === 'pending_top' ? '主管已核准，已轉送最高主管簽核' : '已核准第一關，已轉送下一關簽核');
     }).fail(fail);
 }
 

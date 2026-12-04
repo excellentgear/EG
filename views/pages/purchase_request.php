@@ -80,6 +80,7 @@ table.pq-table td.l{text-align:left;} table.pq-table td.r{text-align:right;}
 /* 狀態 pill：顏色不是唯一資訊，一律配文字 */
 .pill{display:inline-block;border-radius:10px;padding:1px 9px;font-size:12px;border:1px solid transparent;}
 .pill.submitted{background:#FFF3E0;color:#8A5A2B;border-color:#E8D5B5;}
+.pill.pending_sup,.pill.pending_top{background:#FBE3C4;color:#8A4A0F;border-color:#EBB878;}
 .pill.quoted{background:var(--pq-soft);color:#7a4a12;border-color:#dcbf8c;}
 .pill.approved{background:#F3E2C7;color:#6b4415;border-color:#dcbf8c;}
 .pill.ordered{background:var(--pq-warm);color:#fff;}
