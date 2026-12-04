@@ -108,6 +108,37 @@ if (!function_exists('eg_leave_is_workday')) {
     }
 }
 
+if (!function_exists('eg_leave_overlap_map')) {
+    /**
+     * 已核准的假與 [$from,$to]（Y-m-d H:i[:s]）有重疊的人 → [user_id => ['name'=>假別,'start'=>,'end'=>]]。
+     * $fullDayOnly＝true 時只回「該區間所在那一天整天請假（重疊 ≥ 一天工時）」的人。
+     * 查詢失敗回空陣列（不影響報工）。
+     */
+    function eg_leave_overlap_map(PDO $db, string $from, string $to, bool $fullDayOnly = false, array $uids = []): array {
+        $out = [];
+        $fs = strtotime($from); $ts = strtotime($to);
+        if ($fs === false || $ts === false) return $out;
+        if ($ts <= $fs) $ts = $fs + 60;
+        try {
+            if ($fullDayOnly) { $fs = strtotime(date('Y-m-d', $fs) . ' 00:00:00'); $ts = strtotime(date('Y-m-d', $fs) . ' 23:59:59'); }
+            $perDay = max(1, (float)eg_leave_settings($db)['leave_hours_per_day']);
+            $sql = "SELECT lr.employee_id, lr.start_datetime, lr.end_datetime, lt.leave_name
+                    FROM leave_request lr LEFT JOIN leave_type lt ON lt.id = lr.leave_type_id
+                    WHERE lr.status IN ('approved','cancel_pending') AND lr.start_datetime < ? AND lr.end_datetime > ?";
+            $par = [date('Y-m-d H:i:s', $ts), date('Y-m-d H:i:s', $fs)];
+            if ($uids) { $sql .= ' AND lr.employee_id IN (' . implode(',', array_map('intval', $uids)) . ')'; }
+            $st = $db->prepare($sql); $st->execute($par);
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $ls = strtotime((string)$r['start_datetime']); $le = strtotime((string)$r['end_datetime']);
+                if ($fullDayOnly && (min($le, $ts) - max($ls, $fs)) / 3600 < $perDay) continue;
+                $out[(int)$r['employee_id']] = ['name' => (string)($r['leave_name'] ?: '請假'),
+                                                 'start' => substr((string)$r['start_datetime'], 0, 16), 'end' => substr((string)$r['end_datetime'], 0, 16)];
+            }
+        } catch (Throwable $e) { return []; }
+        return $out;
+    }
+}
+
 if (!function_exists('eg_leave_fullday_name')) {
     /**
      * 這個人在某一天是否「整天請假」（已核准的假，當天重疊時數 ≥ 一天工時，預設 8 小時）。

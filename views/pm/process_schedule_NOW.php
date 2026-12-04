@@ -1828,14 +1828,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         // 整天請假（已核准、當天 ≥8 小時）的人員，當天不可被報工
         try {
             require_once __DIR__ . '/../../src/common/leave_lib.php';
-            foreach ([['架機', $setup_user ?? null, $setup_start], ['生產', $prod_user ?? null, $prod_start]] as $lv) {
+            foreach ([['架機', $setup_user ?? null, $setup_start, $setup_end], ['生產', $prod_user ?? null, $prod_start, $prod_end]] as $lv) {
                 if (empty($lv[1])) continue;
                 $lvDate = $lv[2] ? date('Y-m-d', strtotime($lv[2])) : $report_date;
-                $lvName = eg_leave_fullday_name($pdo, (int)$lv[1], (string)$lvDate);
-                if ($lvName !== '') {
+                // 有填開始與結束時間：只要與請假時段重疊就擋；沒填結束時間：整天請假才擋
+                $lvMap = ($lv[2] && $lv[3]) ? eg_leave_overlap_map($pdo, $lv[2], $lv[3], false, [(int)$lv[1]])
+                                            : eg_leave_overlap_map($pdo, $lvDate . ' 00:00:00', $lvDate . ' 23:59:59', true, [(int)$lv[1]]);
+                if (isset($lvMap[(int)$lv[1]])) {
+                    $lvI = $lvMap[(int)$lv[1]];
                     $un = $pdo->prepare("SELECT user_cname FROM user WHERE id = ?");
                     $un->execute([(int)$lv[1]]);
-                    throw new Exception(($un->fetchColumn() ?: '該人員') . ' 於 ' . $lvDate . ' 整天請' . $lvName . '，不可報工（' . $lv[0] . '人員請改選其他人）。');
+                    throw new Exception(($un->fetchColumn() ?: '該人員') . ' 在 ' . $lvI['start'] . ' ~ ' . $lvI['end'] . ' 請' . $lvI['name'] . '，與' . $lv[0] . '時間重疊，不可報工（請改選其他人或調整時間）。');
                 }
             }
         } catch (PDOException $e) { /* 查詢失敗不擋報工 */ }

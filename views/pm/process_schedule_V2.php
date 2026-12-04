@@ -2108,14 +2108,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         // 整天請假（已核准、當天 ≥8 小時）的人員，當天不可被報工（架機人員／生產人員各依自己的報工日期判斷）
         try {
             require_once __DIR__ . '/../../src/common/leave_lib.php';
-            foreach ([['架機', $setup_user, $setup_start], ['生產', $prod_user, $prod_start]] as $lv) {
+            foreach ([['架機', $setup_user ?? null, $setup_start, $setup_end], ['生產', $prod_user ?? null, $prod_start, $prod_end]] as $lv) {
                 if (empty($lv[1])) continue;
                 $lvDate = $lv[2] ? date('Y-m-d', strtotime($lv[2])) : $report_date;
-                $lvName = eg_leave_fullday_name($pdo, (int)$lv[1], (string)$lvDate);
-                if ($lvName !== '') {
+                // 有填開始與結束時間：只要與請假時段重疊就擋；沒填結束時間：整天請假才擋
+                $lvMap = ($lv[2] && $lv[3]) ? eg_leave_overlap_map($pdo, $lv[2], $lv[3], false, [(int)$lv[1]])
+                                            : eg_leave_overlap_map($pdo, $lvDate . ' 00:00:00', $lvDate . ' 23:59:59', true, [(int)$lv[1]]);
+                if (isset($lvMap[(int)$lv[1]])) {
+                    $lvI = $lvMap[(int)$lv[1]];
                     $un = $pdo->prepare("SELECT user_cname FROM user WHERE id = ?");
                     $un->execute([(int)$lv[1]]);
-                    throw new Exception(($un->fetchColumn() ?: '該人員') . ' 於 ' . $lvDate . ' 整天請' . $lvName . '，不可報工（' . $lv[0] . '人員請改選其他人）。');
+                    throw new Exception(($un->fetchColumn() ?: '該人員') . ' 在 ' . $lvI['start'] . ' ~ ' . $lvI['end'] . ' 請' . $lvI['name'] . '，與' . $lv[0] . '時間重疊，不可報工（請改選其他人或調整時間）。');
                 }
             }
         } catch (PDOException $e) { /* 查詢失敗不擋報工 */ }
@@ -2377,6 +2380,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 // 後端邏輯：持續性生產兩週提醒跳窗按下「先開立」——把這一站目前累積的NG一次開單
 // （與完工自動觸發共用同一支 qab_auto_open_from_bom_ing()，鐵律4）
 // =================================================================================
+// 後端邏輯：請假者查詢（報工人員下拉反灰用）。windows＝{prod:{from,to},setup:{from,to}}，沒帶時間就只看「整天請假」
+// =================================================================================
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'get_leave_block') {
+    header('Content-Type: application/json');
+    $res = ['success' => true, 'prod' => new stdClass(), 'setup' => new stdClass()];
+    try {
+        require_once __DIR__ . '/../../src/common/leave_lib.php';
+        $day = preg_match('/^\d{4}-\d{2}-\d{2}$/', $_POST['date'] ?? '') ? $_POST['date'] : date('Y-m-d');
+        $wins = json_decode($_POST['windows'] ?? '{}', true) ?: [];
+        foreach (['prod', 'setup'] as $k) {
+            $f = $wins[$k]['from'] ?? ''; $t = $wins[$k]['to'] ?? '';
+            $m = ($f !== '' && strtotime($f) !== false)
+                ? eg_leave_overlap_map($pdo, $f, ($t !== '' && strtotime($t) !== false) ? $t : $f, false)
+                : eg_leave_overlap_map($pdo, $day . ' 00:00:00', $day . ' 23:59:59', true);
+            $o = [];
+            foreach ($m as $uid => $r) $o[(string)$uid] = $r['name'] . ' ' . substr($r['start'], 5) . '~' . substr($r['end'], 5);
+            $res[$k] = $o ?: new stdClass();
+        }
+    } catch (Throwable $e) { /* 查不到＝不反灰 */ }
+    echo json_encode($res, JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
 // =================================================================================
 // 後端邏輯：這台機台報工過的人員（人員下拉置頂用）＋當天最後一筆報工的結束時間（開始時間接續用）
 // =================================================================================
@@ -11194,7 +11220,7 @@ $(document).on('submit', '.dynamic-modal-form', function(e) {
     }
     function applyReporters(d) {
         reorderUsers('#modal_production_user_id', d.prod);
-        reorderUsers('#modal_setup_user_id', d.setup);
+        reorderUsers('#modal_setup_user_id', d.setup); if (window.scheduleLeaveBlock) setTimeout(scheduleLeaveBlock, 0);
         // 開始時間：沒被使用者改過的自動值 → 改成這台機台當天最後結束時間（接續上一筆，仍可自行修改）
         var $s = $('#modal_production_start_time'), $e = $('#modal_production_end_time');
         if (d.last_end && $s.val() && $s.val() === $s.data('v2auto') && d.last_end > $s.val()) {
@@ -11216,6 +11242,45 @@ $(document).on('submit', '.dynamic-modal-form', function(e) {
     }
     $(document).on('change', '#modal_machine_id', loadReporters);
     $(document).on('shown.bs.modal', '#quickReportModal', function () { MR_CACHE = {}; setTimeout(loadReporters, 50); });
+
+    // ===== 請假者反灰：報工人員／架機人員下拉，與該次報工時段重疊的請假者不可選 =====
+    var LB_TIMER = null, LB_SEQ = 0;
+    function lbWindow(sSel, eSel, date) {
+        var $s = $(sSel), $e = $(eSel), sv = $s.val() || '', ev = $e.val() || '';
+        // 系統自動帶的時間（使用者沒改過）→ 只看整天請假；使用者改過／後補的實際時間 → 看時段重疊
+        if (!sv || sv === $s.data('v2auto')) return { from: '', to: '' };
+        return { from: sv, to: ev && ev !== $e.data('v2auto') ? ev : (ev || sv) };
+    }
+    function applyLeaveBlock(d) {
+        [['#modal_production_user_id', d.prod], ['#modal_setup_user_id', d.setup]].forEach(function (t) {
+            var $sel = $(t[0]), map = t[1] || {};
+            $sel.find('option').each(function () {
+                var v = this.value; if (!v) return;
+                var info = map[v], $o = $(this), base = $o.data('lbBase');
+                if (base === undefined) { base = $o.text(); $o.data('lbBase', base); }
+                $o.prop('disabled', !!info).text(info ? base + '（' + info + ' 請假）' : base).css('color', info ? '#aaa' : '');
+            });
+            var cur = $sel.val();
+            if (cur && map[cur]) {
+                $sel.val('');
+                if (window.showToast) showToast('該人員於此時段請假（' + map[cur] + '），不可報工', 'warning'); else alert('該人員於此時段請假（' + map[cur] + '），不可報工');
+            }
+        });
+    }
+    function checkLeaveBlock() {
+        var date = $('input[name="report_date"]').val(); if (!date) return;
+        var seq = ++LB_SEQ;
+        $.post(SELF, { action: 'get_leave_block', date: date, windows: JSON.stringify({
+            prod: lbWindow('#modal_production_start_time', '#modal_production_end_time', date),
+            setup: lbWindow('#modal_setup_start_time', '#modal_setup_end_time', date) }) }, function (d) {
+            if (seq === LB_SEQ && d && d.success) applyLeaveBlock(d);
+        }, 'json');
+    }
+    function scheduleLeaveBlock() { clearTimeout(LB_TIMER); LB_TIMER = setTimeout(checkLeaveBlock, 250); }
+    window.scheduleLeaveBlock = scheduleLeaveBlock;
+    $(document).on('change input dp.change', '#modal_production_start_time, #modal_production_end_time, #modal_setup_start_time, #modal_setup_end_time, input[name="report_date"]', scheduleLeaveBlock);
+    $(document).on('change', '#modal_machine_id', function () { setTimeout(scheduleLeaveBlock, 400); });   // 人員下拉重排後再套一次
+    $(document).on('shown.bs.modal', '#quickReportModal', function () { setTimeout(checkLeaveBlock, 300); });
 
     // NG 紀錄預設收合：有 NG 資料列（編輯舊報工、或按 + 新增）時自動展開，並在標題旁顯示筆數
     (function () {
