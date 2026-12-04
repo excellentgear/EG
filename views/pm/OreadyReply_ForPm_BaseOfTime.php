@@ -7670,7 +7670,25 @@ echo "</script>\n";
                                     if (_pgUnsent > 1e-9) _pH += '<div style="font-size:10px;line-height:1.4;color:#B8431F;font-weight:bold;">尚有 ' + _obNum(_pgUnsent) + ' pcs 未發</div>';
                                     if (_pgNotYet > 1e-9) _pH += '<div style="font-size:10px;line-height:1.4;color:#B8431F;font-weight:bold;">尚有 ' + _obNum(_pgNotYet) + ' pcs 未到此關' + '</div>';
                                 }
+                                // 最後一關（包裝等）已回廠的部分：就算整站還沒發完，已回廠的量也算待出貨（可部分出貨）
+                                try {
+                                    var _lsiP = ocLastShipInfo(row, processInfo);
+                                    if (!_lsiP && (Number(_pm.ret) || 0) > 1e-9) {
+                                        // 還有批次在外面（部分回廠）：已回廠的量先算待出貨，與快速出貨的可出量同一口徑
+                                        var _gP = ocGrp(processInfo), _bmP = String(row.bom || '').trim();
+                                        var _laterP = (Array.isArray(window.bomPSList) ? window.bomPSList : []).some(function (q) { return q && String(q.bom || '').trim() === _bmP && parseInt(q.is_consumed || 0, 10) !== 1 && parseInt(q.bom_sn, 10) > _gP; });
+                                        if (!_laterP) { var _shP = Number(row.bound_ships && row.bound_ships.qty) || 0; _lsiP = { ret: Number(_pm.ret) || 0, shipped: _shP, left: Math.max(0, (Number(_pm.ret) || 0) - _shP) }; }
+                                    }
+                                    if (_lsiP && _lsiP.left > 1e-9) {
+                                        var _shipBomP = String(row.bom || '').trim();
+                                        _pH += '<div class="ob-ship-ready" style="font-size:10px;line-height:1.4;color:#2E8B57;font-weight:bold;' + (window.canShipQuick ? 'cursor:pointer;text-decoration:underline;' : '') + '" data-bom="' + escapeHtml(_shipBomP) + '" title="' + (window.canShipQuick ? '已回廠的部分可先出貨：點擊開啟快速出貨' : '已回廠，等待出貨') + '">' + _obNum(_lsiP.left) + ' PCS 待出貨</div>';
+                                    }
+                                } catch (_eP) {}
                                 tdDynamicProcess.innerHTML = _pH;
+                                if (window.canShipQuick) {
+                                    var _shipEl = tdDynamicProcess.querySelector('.ob-ship-ready');
+                                    if (_shipEl) _shipEl.addEventListener('click', function (e) { e.stopPropagation(); window.open('../Sales/Shipping_Quick.php?bom=' + encodeURIComponent(this.getAttribute('data-bom')), '_blank', 'noopener'); });
+                                }
                             } else {
                                 // ── 單批次顯示（原有邏輯）────────────────────
                                 let processDisplayText = escapeHtml(processInfo.process_no || '');
