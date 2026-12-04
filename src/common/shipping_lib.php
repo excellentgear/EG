@@ -806,7 +806,7 @@ function sq_pending_orders(PDO $db, array $f): array
     ];
     foreach ($out as $r) $summary['amount'] += $r['ready_qty'] * $r['unit_price'];
 
-    // 排序（sort 欄位 + dir 方向；預設可立即出貨者優先、再依交期）
+    // 排序（sort 欄位 + dir 方向；預設可立即出貨者優先、再依訂單號由舊到新）
     $sort = $f['sort'] ?? 'delivery';
     $dir  = (($f['dir'] ?? 'asc') === 'desc') ? -1 : 1;
     usort($out, function ($a, $b) use ($sort, $dir) {
@@ -821,7 +821,8 @@ function sq_pending_orders(PDO $db, array $f): array
             default:
                 // 預設：可立即出貨的排前面，再依交期
                 if (($a['ready_qty'] > 0) !== ($b['ready_qty'] > 0)) return $b['ready_qty'] > 0 ? 1 : -1;
-                return strcmp($a['delivery_date'] ?: '9999-12-31', $b['delivery_date'] ?: '9999-12-31');
+                // 同組內依訂單號由舊到新（OO+民國年月日+流水號，自然排序即時間序）
+                return strnatcasecmp($a['order_oo'], $b['order_oo']);
         }
     });
 
