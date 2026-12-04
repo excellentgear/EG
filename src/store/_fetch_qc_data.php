@@ -209,7 +209,7 @@ SELECT SQL_CALC_FOUND_ROWS
     bi.QC_ps_aod AS QC_ps_aod_remark,
     bi.single_bet_ps,
     bi.ps,
-    (CASE WHEN bi.sqty>0 THEN bi.sqty ELSE COALESCE(ob.send_sum,0) END) AS sqty,   -- 發單列數量為0（管理員重建/補登）時，改取此製程發單批次送出量，不寫死為0
+    CAST((CASE WHEN bi.sqty>0 THEN bi.sqty ELSE COALESCE(ob.send_sum,0) END) AS SIGNED) AS sqty,   -- 發單列數量為0（管理員重建/補登）時，改取此製程發單批次送出量，不寫死為0
     COALESCE(ob.scrap_qty,0) AS outsource_scrap_qty,
     COALESCE(ob.withdrawn_qty,0) AS outsource_withdrawn_qty,   -- 取回不加工（含發單短少）：不會回廠，要從可驗量扣掉
     ob.scrap_vendors AS outsource_scrap_vendors,
