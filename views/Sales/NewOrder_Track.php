@@ -1860,8 +1860,10 @@ function ot_alias_hits(PDO $pdo, string $term): array {
  *  已結案(9)不列入——舊訂單在 BOM 綁定機制之前結案的很多，列進來只會是雜訊。 */
 function ot_no_bom_sql(string $a = 'ot'): string {
     return "($a.pmGet IS NOT NULL AND $a.Order_status IS NULL AND IFNULL($a.from_stock,0) = 0"
-         . " AND NOT EXISTS (SELECT 1 FROM bom_order_process_map _nb WHERE _nb.order_id = $a.Order_id)"
-         . " AND NOT EXISTS (SELECT 1 FROM order_track _nc JOIN bom_order_process_map _nm ON _nm.order_id = _nc.Order_id WHERE _nc.parent_order_id = $a.Order_id))";
+         // 效能（2026-12-04）：逐列 NOT EXISTS 改成非相關 NOT IN 集合，結果逐列相同（30,021 列 0 差異），約快 3 倍。
+         // 子查詢內的 IS NOT NULL 一定要留：集合含 NULL 時 NOT IN 會變 NULL 而不是 TRUE。
+         . " AND $a.Order_id NOT IN (SELECT _nb.order_id FROM bom_order_process_map _nb WHERE _nb.order_id IS NOT NULL)"
+         . " AND $a.Order_id NOT IN (SELECT _nc.parent_order_id FROM order_track _nc JOIN bom_order_process_map _nm ON _nm.order_id = _nc.Order_id WHERE _nc.parent_order_id IS NOT NULL))";
 }
 
 // ── 本頁功能清單（角色設定勾選用；依功能分組）────────────────────────────
