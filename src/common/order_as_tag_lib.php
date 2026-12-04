@@ -1325,7 +1325,7 @@ function ot_astag_backfill_orders(PDO $db, array $f = [], int $page = 1, int $pe
         $cst->execute($params);
         $total = (int)$cst->fetchColumn();
 
-        $st = $db->prepare("SELECT ot.Order_id, ot.Order_oo, ot.d_id, ot.Client_name, ot.Client_name_ID,
+        $st = $db->prepare("SELECT ot.Order_id, ot.Order_oo, ot.d_id, ot.d_id_ID, ot.Client_name, ot.Client_name_ID,
                                    ot.Processing_items, ot.Qty, ot.Order_date, ot.Order_status,
                                    ot.as_tag_id, ot.as_tag_scope, ot.as_tag_src, ot.as_tag_at,
                                    cl.customer AS cl_name
@@ -1355,6 +1355,7 @@ function ot_astag_backfill_orders(PDO $db, array $f = [], int $page = 1, int $pe
             'order_id'   => (int)$r['Order_id'],
             'order_no'   => (string)($r['Order_oo'] ?? ''),
             'part_no'    => (string)($r['d_id'] ?? ''),
+            'part_pk'    => (int)($r['d_id_ID'] ?? 0),
             'client'     => (string)($r['cl_name'] ?? ($r['Client_name'] ?? '')),
             'is_own'     => $isOwn ? 1 : 0,
             'process'    => (string)($r['Processing_items'] ?? ''),

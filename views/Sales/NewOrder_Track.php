@@ -14542,7 +14542,7 @@ $stats = [
                        + '<td>' + escapeHtml(r.order_no) + '</td>'
                        + '<td style="font-size:11px;">' + escapeHtml((r.order_date || '').replace(/-/g, '.')) + '</td>'
                        + '<td>' + escapeHtml(r.client) + (r.is_own ? '<br><span style="font-size:10px;color:#8a5a2b;">本公司</span>' : '') + '</td>'
-                       + '<td style="word-break:break-all;">' + escapeHtml(r.part_no) + '</td>'
+                       + '<td style="word-break:break-all;">' + (r.part_no ? '<a href="javascript:;" class="bf-part-link" title="開啟圖面／附件" data-part="' + escapeHtml(String(r.part_no)) + '" data-pk="' + (parseInt(r.part_pk || 0, 10) || 0) + '">' + escapeHtml(r.part_no) + '</a>' : '') + '</td>'
                        + '<td style="text-align:right;">' + astagNum(r.qty) + '</td>'
                        + '<td style="word-break:break-all;">' + escapeHtml(r.process) + '</td>'
                        + '<td style="font-size:11px;">' + (r.cur_label
@@ -14572,6 +14572,11 @@ $stats = [
             if (typeof astagSettingsOpen === 'function') astagSettingsOpen();   // 設定區的數字跟著更新
         });
 
+        // 補設定逐筆清單：點料號開圖面／附件（帶料號主檔 PK，同名料號不會開錯）
+        $(document).on('click', '.bf-part-link', function (e) {
+            e.preventDefault();
+            openPartDrawing(String($(this).data('part') || ''), parseInt($(this).data('pk') || 0, 10) || 0);
+        });
         $(document).on('change', '#bf-check-all', function () {
             var on = $(this).is(':checked');
             $('#bf-order-tbody .bf-o-ck').prop('checked', on).each(function () { $(this).closest('tr').toggleClass('sel', on); });
