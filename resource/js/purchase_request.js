@@ -124,6 +124,8 @@ $(function () {
         applyFormMode();
         if (r.perms.canAdmin) {
             $('#cfgL1').val(r.thresholds.l1); $('#cfgL2').val(r.thresholds.l2);
+            $('#cfgSupMode').val(r.sup_mode || 'any'); $('#cfgSupLv').val(r.sup_level_max || 3);
+            $('#cfgSupLvWrap').toggle($('#cfgSupMode').val() === 'level');
             $('#cfgNas').val(r.attach_nas_raw || r.attach_nas_dir || '');
             renderNasState(r);
             $('#cfgPh').val(r.print_header || ''); $('#cfgPf').val(r.print_footer || '');
@@ -2633,8 +2635,9 @@ $(document).on('click', '#btnCfgAs', function () {
         $('#cfgAsLabel').text(doc ? doc.doc_no + '（' + doc.doc_name + '）' : '尚未綁定');
     } });
 });
+$(document).on('change', '#cfgSupMode', function () { $('#cfgSupLvWrap').toggle($(this).val() === 'level'); });
 function saveCfg() {
-    api('save_settings', { as_doc_id: CFG_AS.id, l1: $('#cfgL1').val(), l2: $('#cfgL2').val(), nas_dir: $('#cfgNas').val(),
+    api('save_settings', { sup_mode: $('#cfgSupMode').val(), sup_level_max: $('#cfgSupLv').val(), as_doc_id: CFG_AS.id, l1: $('#cfgL1').val(), l2: $('#cfgL2').val(), nas_dir: $('#cfgNas').val(),
         auto_approve_types: JSON.stringify($('.cfgAutoType:checked').map(function () { return this.value; }).get()),
         recv_loc_ids: JSON.stringify($('.cfgRecvLoc:checked').map(function () { return parseInt(this.value, 10); }).get()),
         print_header: $('#cfgPh').val(), print_footer: $('#cfgPf').val() }, 'POST')

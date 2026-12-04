@@ -120,6 +120,8 @@ case 'meta': {
             return $ids ? array_values(array_filter($locs, fn($l) => in_array((int)$l['location_id'], $ids, true))) : $locs;
         })(),
         'thresholds' => ['l1' => $l1, 'l2' => $l2],
+        'sup_mode' => purchase_setting($db, 'purchase_sup_mode', 'any'),
+        'sup_level_max' => (int)purchase_setting($db, 'purchase_sup_level_max', '3'),
         'tax_types' => PURCHASE_TAX_TYPES, 'receive_modes' => PURCHASE_RECEIVE_MODES,
         'statuses' => PURCHASE_STATUS, 'purpose_types' => PURCHASE_PURPOSE_TYPES,
         'print_header' => purchase_setting($db, 'purchase_print_header', '超正齒輪科技有限公司　採購申請單'),
@@ -147,6 +149,17 @@ case 'save_settings': {
     $l2 = max($l1, (float)pv('l2', '30000'));
     purchase_set_setting($db, 'purchase_appr_l1', (string)$l1);
     purchase_set_setting($db, 'purchase_appr_l2', (string)$l2);
+    // 主管簽核範圍：沒送＝不動
+    if (isset($_POST['sup_mode'])) {
+        $sm = pv('sup_mode');
+        if (!in_array($sm, ['any', 'level', 'direct'], true)) jerr('主管簽核範圍不正確');
+        purchase_set_setting($db, 'purchase_sup_mode', $sm);
+    }
+    if (isset($_POST['sup_level_max'])) {
+        $sl = (int)pv('sup_level_max');
+        if ($sl < 1 || $sl > 10) jerr('職級上限請填 1～10');
+        purchase_set_setting($db, 'purchase_sup_level_max', (string)$sl);
+    }
     $nasIn = pv('nas_dir');
     if ($nasIn !== '') {
         // 擋掉把網址填進實體路徑欄的情況——存進去要等到有人上傳附件才會發現壞了

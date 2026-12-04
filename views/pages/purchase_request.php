@@ -288,7 +288,19 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <?php if ($perms['canAdmin']): ?>
         <div id="view-setting" style="display:none;">
             <div class="pq-sec" style="max-width:760px;">
-                <h5>簽核金額門檻（採購詢完價、填入實際金額後判定）</h5>
+                <h5>申請後的主管簽核範圍（任一位簽核即通過）</h5>
+                <div class="pq-grid">
+                    <div class="pq-fld"><label>誰可以簽「申請人主管」這一關</label>
+                        <select id="cfgSupMode">
+                            <option value="any">上方任一位主管（本單位職位高於申請人者＋往上各層單位主管，到課級為止）</option>
+                            <option value="level">限定職級以上的主管</option>
+                            <option value="direct">只有正上方的直屬單位主管</option>
+                        </select></div>
+                    <div class="pq-fld" id="cfgSupLvWrap"><label>職級上限（1＝最高；3＝組長級以上都可簽）</label>
+                        <input type="number" id="cfgSupLv" min="1" max="10" step="1"></div>
+                </div>
+                <p class="hint">主管不在時自動走代理人。找不到任何主管時改由最高主管簽核。改動只影響之後才送簽的單。</p>
+                <h5 style="margin-top:14px;">詢價後簽核金額門檻（超過免簽上限時，再給最高主管簽一次）</h5>
                 <div class="pq-grid">
                     <div class="pq-fld"><label>免簽上限（含稅總額 ≤ 此金額免簽核）</label>
                         <input type="number" id="cfgL1" step="1"></div>

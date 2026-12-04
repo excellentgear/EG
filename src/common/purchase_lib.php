@@ -25,6 +25,8 @@ define('PURCHASE_LIB_LOADED', 1);
 
 require_once __DIR__ . '/approval_lib.php';
 require_once __DIR__ . '/delegate_lib.php';
+require_once __DIR__ . '/unit_supervisor_lib.php';
+require_once __DIR__ . '/org_role_lib.php';
 
 /** 稅別 */
 define('PURCHASE_TAX_TYPES', ['taxable' => '應稅5%', 'free' => '免稅', 'zero' => '零稅率']);
@@ -480,6 +482,10 @@ function purchase_perms(PDO $db, ?array $u): array
     // 只有申請權的人本來就只該看得到自己的單（2026-07-30 修：原本兩者混用，一般申請人會看到全部單據）
     $canView     = $canBuy     || $has('purchase_view');
     $canApproveTop = $isAdmin  || $has('purchase_approve_top');
+    // 全站組織角色綁定的「最高核准人員」本來就是最高主管簽核關的簽核人，不必另外指派採購角色就能進來簽
+    if (!$canApproveTop) {
+        try { $ta = eg_org_user($db, 'top_approver'); $canApproveTop = $ta && (int)$ta['id'] === $uid; } catch (Throwable $e) {}
+    }
     // 能不能進這頁是另一件事：有任何一種採購角色就進得來
     $canEnter    = $canView || $canApply || $canApproveTop;
     // 申請單有兩種版型：一般使用者＝精簡版（只問買什麼、為了什麼）；採購版＝多了找採購品、
@@ -1109,6 +1115,63 @@ function purchase_calc_totals(PDO $db, int $reqId, string $taxType): array
 /* ============================================================
  * 簽核人解析（一律經 delegate_lib，含代理與權責分離）
  * ============================================================ */
+/**
+ * 申請人「主管簽核」的候選人（任一位簽核即通過）。管理員在採購設定選範圍：
+ *   any    ＝上方任一位主管（本單位職位高於申請人的主管＋往上各層單位的主管，追到課級為止）
+ *   level  ＝同上，但限定職級在 purchase_sup_level_max 以內（1＝最高，數字越大越低）
+ *   direct ＝只有正上方的直屬單位主管（eg_unit_supervisor 解析的那一位）
+ * 一律只算在職者、依單據申請日回推當時職務（ai-rules/22）。回傳 user id 陣列（尚未過代理）。
+ */
+function purchase_sup_pool(PDO $db, array $req): array
+{
+    $requesterId = (int)($req['requester_id'] ?? 0);
+    $deptId      = ($req['dept_id'] ?? null) !== null ? (int)$req['dept_id'] : 0;
+    $today = (string)$db->query("SELECT CURDATE()")->fetchColumn();
+    $asof  = (!empty($req['apply_date']) && $req['apply_date'] < $today) ? (string)$req['apply_date'] : '';
+    $mode  = purchase_setting($db, 'purchase_sup_mode', 'any');
+    $maxLv = max(1, (int)purchase_setting($db, 'purchase_sup_level_max', '3'));
+    if ($requesterId <= 0) return [];
+
+    if ($mode === 'direct') {
+        $sup = eg_unit_supervisor($db, $requesterId, $deptId ?: null, $asof);
+        return !empty($sup['id']) && (int)$sup['id'] !== $requesterId ? [(int)$sup['id']] : [];
+    }
+
+    $lvMap = eg_unit_position_levels($db);
+    $depts = eg_unit_dept_map($db);
+    $posts = eg_unit_posts($db, $asof);
+    if (!$deptId) $deptId = eg_unit_user_dept($db, $requesterId, $asof);
+    if (!$deptId || !isset($depts[$deptId])) return [];
+
+    // 申請人在本單位的職位編號（愈小愈高）；他自己是主管時，本單位只算比他高的人
+    $mySort = null; $myIsMgr = false;
+    foreach ($posts as $p) {
+        if ((int)$p['id'] !== $requesterId || (int)($p['dept_id'] ?? 0) !== $deptId) continue;
+        $ps = (int)($p['position_sort'] ?? 999);
+        if ($mySort === null || $ps < $mySort) $mySort = $ps;
+        $l = $lvMap[(int)($p['position_id'] ?? 0)] ?? null;
+        if ($l !== null && $l >= 1 && $l < 99) $myIsMgr = true;
+    }
+
+    $out = []; $cursor = $deptId;
+    for ($hop = 0; $hop < 8 && $cursor; $hop++) {
+        foreach ($posts as $p) {
+            if ((int)($p['dept_id'] ?? 0) !== $cursor || (int)$p['id'] === $requesterId) continue;
+            $lv = $lvMap[(int)($p['position_id'] ?? 0)] ?? null;
+            if ($lv === null || $lv < 1 || $lv >= 99) continue;             // 沒有職級或非主管職
+            if ($mode === 'level' && $lv > $maxLv) continue;
+            if ($cursor === $deptId && $myIsMgr && $mySort !== null && (int)($p['position_sort'] ?? 999) >= $mySort) continue;
+            $out[(int)$p['id']] = true;
+        }
+        $curLevel = $depts[$cursor]['level'] ?? 9;
+        $parent   = $depts[$cursor]['parent_id'] ?? null;
+        if ($curLevel <= EG_UNIT_SUP_TOP_LEVEL) break;                      // 課級為天花板（ai-rules/24）
+        if (!$parent || !isset($depts[$parent]) || ($depts[$parent]['level'] ?? 9) < EG_UNIT_SUP_TOP_LEVEL) break;
+        $cursor = (int)$parent;
+    }
+    return array_keys($out);
+}
+
 function purchase_level_signers(PDO $db, array $req, int $level): array
 {
     $requesterId = (int)($req['requester_id'] ?? 0);
@@ -1116,9 +1179,10 @@ function purchase_level_signers(PDO $db, array $req, int $level): array
     $signers     = [];
 
     if ($level === 1) {
-        $sup = null;
-        try { $sup = eg_resolve_supervisor($db, $requesterId, $deptId); } catch (Throwable $e) {}
-        if ($sup && (int)$sup !== $requesterId) {
+        $pool = [];
+        try { $pool = purchase_sup_pool($db, $req); } catch (Throwable $e) { error_log('[purchase] sup_pool: ' . $e->getMessage()); }
+        foreach ($pool as $sup) {
+            if ((int)$sup === $requesterId) continue;
             try {
                 $r = eg_resolve_signer($db, (int)$sup, [
                     'applicant_id' => $requesterId,
@@ -1133,7 +1197,10 @@ function purchase_level_signers(PDO $db, array $req, int $level): array
         if (!$signers) $signers = purchase_role_users($db, 'purchase_approve_top');
         if (!$signers) $signers = purchase_role_users($db, 'purchase_admin');
     } else {
-        foreach (purchase_role_users($db, 'purchase_approve_top') as $uid) {
+        // 最高主管＝全站組織角色綁定的「最高核准人員」＋採購「高階核准」角色者
+        $cands = purchase_role_users($db, 'purchase_approve_top');
+        try { $ta = eg_org_user($db, 'top_approver'); if ($ta) array_unshift($cands, (int)$ta['id']); } catch (Throwable $e) {}
+        foreach (array_values(array_unique($cands)) as $uid) {
             if ($uid === $requesterId) continue;
             try {
                 $r = eg_resolve_signer($db, $uid, [
