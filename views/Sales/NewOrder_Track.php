@@ -14544,7 +14544,7 @@ $stats = [
                        + '<td>' + escapeHtml(r.client) + (r.is_own ? '<br><span style="font-size:10px;color:#8a5a2b;">本公司</span>' : '') + '</td>'
                        + '<td style="word-break:break-all;">' + (r.part_no ? '<a href="javascript:;" class="bf-part-link" title="開啟圖面／附件" data-part="' + escapeHtml(String(r.part_no)) + '" data-pk="' + (parseInt(r.part_pk || 0, 10) || 0) + '">' + escapeHtml(r.part_no) + '</a>' : '') + '</td>'
                        + '<td style="text-align:right;">' + astagNum(r.qty) + '</td>'
-                       + '<td style="word-break:break-all;">' + escapeHtml(r.process) + '</td>'
+                       + '<td><input type="text" class="form-control input-sm bf-proc-in" maxlength="50" data-id="' + r.order_id + '" data-orig="' + escapeHtml(r.process).replace(/"/g, '&quot;') + '" value="' + escapeHtml(r.process).replace(/"/g, '&quot;') + '" placeholder="直接輸入製程，Enter存檔" style="font-size:12px;min-width:160px;"></td>'
                        + '<td style="font-size:11px;">' + (r.cur_label
                             ? '<span class="as-tag-cell" title="' + escapeHtml('設定來源 ' + (r.cur_src || '') + ' 於 ' + (r.cur_at || '')) + '">' + escapeHtml(r.cur_label) + '</span>'
                             : '<span style="color:#bbb;">尚未設定</span>') + '</td>'
@@ -14572,6 +14572,26 @@ $stats = [
             if (typeof astagSettingsOpen === 'function') astagSettingsOpen();   // 設定區的數字跟著更新
         });
 
+        // 補設定逐筆清單：製程欄可直接輸入並存檔（Enter 或離開欄位；走 batch_set，已有內容才視為覆蓋）
+        $(document).on('keydown', '.bf-proc-in', function (e) { if (e.key === 'Enter') { e.preventDefault(); this.blur(); } });
+        $(document).on('change', '.bf-proc-in', function () {
+            var $i = $(this), v = $.trim($i.val() || ''), orig = String($i.data('orig') || '');
+            if (v === orig) return;
+            if (!v) { $i.val(orig); $('#bf-order-msg').css('color', '#DD5138').text('製程內容不可清空（要清空請到訂單編輯）'); return; }
+            $i.prop('disabled', true);
+            astagCfgApi({ action: 'batch_set', order_ids: JSON.stringify([$i.data('id')]), process: v,
+                          overwrite_process: orig !== '' ? 1 : 0, include_cancelled: 1 }, function (res) {
+                $i.prop('disabled', false);
+                if (res.success && (res.process_applied || 0) > 0) {
+                    $i.data('orig', v).css({ borderColor: '#27ae60', background: '#EAF7EE' });
+                    ASTAGCFG.bfDirty = true;
+                    $('#bf-order-msg').css('color', '#27ae60').text('已存製程：' + v);
+                } else {
+                    $i.val(orig).css({ borderColor: '#DD5138' });
+                    $('#bf-order-msg').css('color', '#DD5138').text(res.success ? '未寫入（訂單已取消／結案不改製程）' : (res.message || '儲存失敗'));
+                }
+            });
+        });
         // 補設定逐筆清單：點料號開圖面／附件（帶料號主檔 PK，同名料號不會開錯）
         $(document).on('click', '.bf-part-link', function (e) {
             e.preventDefault();
