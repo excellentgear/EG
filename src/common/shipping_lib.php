@@ -1558,8 +1558,19 @@ function sq_bom_bind_candidates(PDO $db, string $bom): array
     $out = [];
     $markIds = [];
     foreach (sq_mark_kinds() as $mk => $mn) { $mid = sq_sale_type_id_by_name($db, $mn); if ($mid > 0) $markIds[$mid] = $mk; }
+    // 「經訂單」綁定：沒有製令分配（is_bom_map）、但綁了這張製令的訂單，且該訂單只有這一張製令 → BOM總覽（eg_ship_bound_boms）一樣算已綁本製令
+    $singleBomOrders = [];
+    try {
+        foreach ($oids as $_oid) {
+            $bc = $db->prepare("SELECT COUNT(DISTINCT bom) FROM (SELECT bom FROM bom_order_process_map WHERE order_id=? UNION SELECT bom FROM bom WHERE o_order_id=?) x");
+            $bc->execute([$_oid, (string)$_oid]);
+            if ((int)$bc->fetchColumn() === 1) $singleBomOrders[$_oid] = true;
+        }
+    } catch (Throwable $e) {}
     foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
         if ($bd !== '' && $r['d'] < $bd) continue;   // 出貨早於製令開立＝不可能是這張製令出的
+        $viaOrder = ((int)$r['alloc'] === 0 && $r['Order_id'] !== null && !empty($singleBomOrders[(int)$r['Order_id']]) && !isset($markIds[(int)$r['sale_type']]));
+        if ($viaOrder) { $r['alloc'] = (int)$r['Qty']; $r['this_bom'] = (int)$r['Qty']; }
         $left = (int)$r['Qty'] - (int)$r['alloc'];
         // 單價相符＝出貨單價等於它綁的訂單單價（尚未綁訂單者，與這張製令任一綁定訂單的單價相同）
         $refs = $r['Order_id'] ? [$op[(int)$r['Order_id']] ?? 0.0] : array_values($op);
@@ -1567,7 +1578,7 @@ function sq_bom_bind_candidates(PDO $db, string $bom): array
         $out[] = ['price_match' => $pm, 'order_price' => $refs[0] ?? 0, 'is_id' => (int)$r['IS_id'], 'no' => (string)$r['IS_number'], 'date' => (string)$r['d'],
                   'part' => (string)$r['Product_id'], 'spec' => trim((string)$r['Specification'] . ' ' . (string)$r['Content']), 'note' => (string)$r['Note'], 'qty' => (int)$r['Qty'], 'price' => (float)$r['Unit_price'],
                   'order_oo' => $r['Order_id'] ? ($oo[(int)$r['Order_id']] ?? '') : '',
-                  'has_order' => $r['Order_id'] !== null, 'alloc' => (int)$r['alloc'], 'this_bom' => (int)$r['this_bom'],
+                  'has_order' => $r['Order_id'] !== null, 'alloc' => (int)$r['alloc'], 'this_bom' => (int)$r['this_bom'], 'via_order' => $viaOrder, 'order_id' => (int)$r['Order_id'],
                   'left' => max(0, $left), 'sale_kind' => ($markIds[(int)$r['sale_type']] ?? ''), 'returned' => isset($markIds[(int)$r['sale_type']]),
                   'selectable' => $left > 0 && (int)$r['this_bom'] === 0];
     }

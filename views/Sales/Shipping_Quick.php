@@ -1261,21 +1261,21 @@ function openBomBind(bom, alts){
           + '<td><input type="number" class="bb-q" min="1" max="'+s.left+'" value="'+s.left+'" style="width:90px;"'+(dr?' disabled':'')+' title="退貨數量（會從製令已出貨量扣除）"></td></tr>';
         return;
       }
-      var dis = !s.selectable, retd = !!s.returned, rec = s.selectable && (s.fifo===undefined ? s.price_match : s.fifo), note = retd ? ('已設為'+(BB_LABEL[s.sale_kind]||'標記')) : (s.this_bom>0 ? '已綁本製令 ×'+s.this_bom : (s.left<=0 ? '已全數分配' : ''));
+      var dis = !s.selectable, retd = !!s.returned, rec = s.selectable && (s.fifo===undefined ? s.price_match : s.fifo), note = retd ? ('已設為'+(BB_LABEL[s.sale_kind]||'標記')) : (s.this_bom>0 ? (s.via_order?'已綁本製令（經訂單）×':'已綁本製令 ×')+s.this_bom : (s.left<=0 ? '已全數分配' : ''));
       h += '<tr data-i="'+i+'" style="'+(dis?'color:#a2916f;background:#f6f1e7;':(rec?'background:#E3F2E6;':''))+'"><td><input type="checkbox" class="bb-ck"'+(dis?' disabled':'')+'></td>'
         + '<td><b>'+esc(s.no)+'</b></td><td>'+esc(String(s.date).replace(/-/g,'.'))+'</td><td>'+esc(s.part)+'</td>'
         + '<td style="max-width:240px;white-space:normal;">'+esc(s.spec||'')+'</td><td style="max-width:200px;white-space:normal;">'+esc(s.note||'')+(retd?' <span class="bb-rtag" style="background:#F0A24B;color:#5a2d0c;font-weight:bold;border-radius:3px;padding:0 5px;font-size:11px;">'+(BB_LABEL[s.sale_kind]||'標記')+'</span>':'')+(CAN_BIND_OLD&&s.this_bom<=0&&s.alloc<=0?(retd?' ':'<br>')+(retd?'<button type="button" class="bb-ret" data-on="0" data-kind="'+esc(s.sale_kind||'return')+'" style="'+BB_BTN+'">取消標記</button>':bbMarkBtns()):'')+'</td>'
-        + '<td>'+(s.order_oo?ooLink(s.order_oo):'<span style="color:#c9792a;">未綁訂單</span>')+'</td><td>'+nf(s.qty)+'</td><td style="white-space:nowrap;">'+np(s.price)+(rec?'<br><span style="background:#2E8B57;color:#fff;border-radius:3px;padding:0 5px;font-size:11px;line-height:16px;">✔ 單價相符・建議</span>':(s.price_match&&s.selectable?'<br><span style="color:#2E8B57;font-size:11px;">單價相符</span>':''))+'</td><td>'+nf(s.alloc)+(note?'<br><small>'+esc(note)+'</small>':'')+(CAN_CHAIN&&s.this_bom>0?'<br><button type="button" class="bb-unbind" data-is="'+s.is_id+'" style="margin-top:2px;padding:0 6px;font-size:11px;border:1px solid #DD5138;background:#fff;color:#DD5138;border-radius:3px;cursor:pointer;" title="解除這張出貨單與本製令的綁定">解除綁定</button>':'')+'</td>'
+        + '<td>'+(s.order_oo?ooLink(s.order_oo):'<span style="color:#c9792a;">未綁訂單</span>')+'</td><td>'+nf(s.qty)+'</td><td style="white-space:nowrap;">'+np(s.price)+(rec?'<br><span style="background:#2E8B57;color:#fff;border-radius:3px;padding:0 5px;font-size:11px;line-height:16px;">✔ 單價相符・建議</span>':(s.price_match&&s.selectable?'<br><span style="color:#2E8B57;font-size:11px;">單價相符</span>':''))+'</td><td>'+nf(s.alloc)+(note?'<br><small>'+esc(note)+'</small>':'')+(CAN_CHAIN&&s.this_bom>0?'<br><button type="button" class="bb-unbind" data-is="'+s.is_id+'" data-oid="'+(s.via_order?s.order_id:0)+'" style="margin-top:2px;padding:0 6px;font-size:11px;border:1px solid #DD5138;background:#fff;color:#DD5138;border-radius:3px;cursor:pointer;" title="解除這張出貨單與本製令的綁定">解除綁定</button>':'')+'</td>'
         + '<td><input type="number" class="bb-q" min="1" max="'+s.left+'" value="'+s.left+'" style="width:90px;"'+(dis?' disabled':'')+'></td></tr>';
     });
     $('#bbList').html(h+'</tbody></table>'); bbCount();
   },'json').fail(function(){ $('#bbList').html('<div style="padding:16px;color:#c0392b;">查詢失敗（網路或伺服器錯誤）</div>'); });
 }
 $(document).on('click','.bb-unbind',function(){
-  var is=$(this).data('is'), $b=$(this);
+  var is=$(this).data('is'), oid=parseInt($(this).data('oid'),10)||0, $b=$(this);
   if(!confirm('確定解除這張出貨單與製令 '+BB.bom+' 的綁定？'+String.fromCharCode(10)+'解除後這張製令已出貨量會減少。')) return;
   $b.prop('disabled',true);
-  $.post(API+'?action=chain_unlink',{csrf:CSRF,type:'bom_ship',from_id:BB.bom,to_id:is,src_kind:'map'},function(r){
+  $.post(API+'?action=chain_unlink',(oid>0 ? {csrf:CSRF,type:'order_ship',from_id:oid,to_id:is,src_kind:'map'} : {csrf:CSRF,type:'bom_ship',from_id:BB.bom,to_id:is,src_kind:'map'}),function(r){
     if(!r.ok){ $b.prop('disabled',false); toast(esc(r.error||'解除失敗'), true); return; }
     toast(esc(r.message||'已解除')); openBomBind(BB.bom, BB.alts);
   },'json').fail(function(){ $b.prop('disabled',false); toast('解除失敗', true); });
