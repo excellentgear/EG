@@ -3460,7 +3460,7 @@ if (isset($_GET['but']) && $_GET['but'] === 'Transfer_ERP_Commit') {
 
         // 預設資料列（開 BOM 時建的空列）被第一批蓋掉；其餘批次一律新增一列，不覆蓋既有紀錄
         $updStmt = $db->prepare("UPDATE bom_ing SET
-                machine_id = NULL, process_no = ?, maker_id_no = ?, maker_id = ?, sqty = ?,
+                machine_id = NULL, process_no = ?, maker_id_no = ?, maker_id = ?, sqty = IF(COALESCE(?,0) > 0, ?, sqty),
                 processing_sequence = NULL, processing_state = 'ing', QC_check = NULL, QC_check_date = NULL,
                 ps = ?, outsource_date = ?, return_date = NULL, Delivery_date = NULL, PS2 = NULL, 1_side = NULL,
                 transfer_no = ?, transfer_changed_at = ?,
@@ -3468,7 +3468,7 @@ if (isset($_GET['but']) && $_GET['but'] === 'Transfer_ERP_Commit') {
                 WHERE bom_ing_fid = ? AND processing_state = 'N' AND transfer_no IS NULL AND outsource_date IS NULL");
         // 舊 BOM（不套分批規則）：維持原本的覆蓋做法
         $updLegacyStmt = $db->prepare("UPDATE bom_ing SET
-                machine_id = NULL, process_no = ?, maker_id_no = ?, maker_id = ?, sqty = ?,
+                machine_id = NULL, process_no = ?, maker_id_no = ?, maker_id = ?, sqty = IF(COALESCE(?,0) > 0, ?, sqty),
                 processing_sequence = NULL, processing_state = 'ing', QC_check = NULL, QC_check_date = NULL,
                 ps = ?, outsource_date = ?, return_date = NULL, Delivery_date = NULL, PS2 = NULL, 1_side = NULL,
                 transfer_no = ?, transfer_changed_at = ?,
@@ -3505,14 +3505,14 @@ if (isset($_GET['but']) && $_GET['but'] === 'Transfer_ERP_Commit') {
                 }
             } elseif ($row['action'] === 'write' && !empty($row['legacy'])) {
                 $updLegacyStmt->execute([
-                    $row['process_no'], $row['maker_id_no'], $makerId, $row['sqty'],
+                    $row['process_no'], $row['maker_id_no'], $makerId, $row['sqty'], $row['sqty'],
                     $row['ps'], $row['move_date'], $row['transfer_no'], $row['changed_ts'],
                     $userId, $row['move_date'], $row['target_fid'],
                 ]);
                 $written++;
             } elseif ($row['action'] === 'write') {
                 $updStmt->execute([
-                    $row['process_no'], $row['maker_id_no'], $makerId, $row['sqty'],
+                    $row['process_no'], $row['maker_id_no'], $makerId, $row['sqty'], $row['sqty'],
                     $row['ps'], $row['move_date'], $row['transfer_no'], $row['changed_ts'],
                     $userId, $row['move_date'], $row['target_fid'],
                 ]);
@@ -3520,7 +3520,7 @@ if (isset($_GET['but']) && $_GET['but'] === 'Transfer_ERP_Commit') {
                 $written++;
                 if (!empty($row['target_fid'])) {
                     $hasB = $db->prepare("SELECT COUNT(*) FROM bom_ing_outsource_batch WHERE bom_ing_fid = ?"); $hasB->execute([$row['target_fid']]);
-                    if ((int)$hasB->fetchColumn() === 0) eg_bom_outsource_open_batch($db, (int)$row['target_fid'], $row['maker_id_no'], $makerId, (float)$row['sqty'], substr($row['move_date'], 0, 10), null, 'ERP移轉匯入', $userId);
+                    if ((int)$hasB->fetchColumn() === 0) { $effQ = $db->prepare('SELECT sqty FROM bom_ing WHERE bom_ing_fid = ?'); $effQ->execute([$row['target_fid']]); eg_bom_outsource_open_batch($db, (int)$row['target_fid'], $row['maker_id_no'], $makerId, (float)$effQ->fetchColumn(), substr($row['move_date'], 0, 10), null, 'ERP移轉匯入', $userId); }
                 }
             } elseif ($row['action'] === 'skip_stale') {
                 $skippedStale++;
