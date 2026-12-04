@@ -240,6 +240,7 @@ function bindAll() {
     $('#btnSaveRecv').on('click', saveRecv);
     // 綁定採購料號：查既有 / 建新的（詳細理由見 openBind 上方註解）
     $(document).on('click', '.bind-spec', function () { openBind($(this).data('id')); });
+    $(document).on('click', '.bind-hint', function () { openBind($(this).data('id')); });
     $(document).on('click', '.bind-quick', function () { openBind($(this).data('id'), true); });
     // 清單上的品名 #標籤：點一下就以該品名篩選
     $(document).on('click', '.kw-tag', function () { $('#fKw').val($(this).data('kw')); PAGE = 1; reload(); });
@@ -1579,6 +1580,22 @@ function fillPayMethod(cur) {
     if (cur && list.indexOf(cur) < 0) list.push(cur);   // 舊資料寫的是別種說法時照樣保留，不會被洗掉
     $('#qPayMethod').html('<option value="">（未指定）</option>' + list.map(function (m) { return '<option value="' + esc(m) + '">' + esc(m) + '</option>'; }).join('')).val(cur || '');
 }
+// 已綁定採購料號：實際品名／規格由採購品主檔帶入，這裡不可改（要改請到「採購品主檔」改）
+function boundAttr(it) { return it.buy_spec_id ? ' readonly title="已綁定採購料號，品名與規格由採購品主檔帶入；要修改請到「採購品主檔」"' : ''; }
+function boundCss(it) { return it.buy_spec_id ? 'background:#EEE;color:#777;cursor:not-allowed;' : ''; }
+// 單位旁的 + 圖示：採購品主檔查得到類似品項（還沒綁定的才提示），點了直接開綁定視窗
+function quoteBindHints(items) {
+    items.forEach(function (it) {
+        if (it.buy_spec_id || !it.item_name) return;
+        api('spec_search', { kw: it.item_name }).done(function (r) {
+            var n = (r.specs || []).length;
+            if (!n) return;
+            var $td = $('#quoteBody tr[data-id="' + it.pr_item_id + '"]').children('td').eq(4);
+            if ($td.find('.bind-hint').length) return;
+            $td.append(' <a href="javascript:;" class="bind-hint" data-id="' + it.pr_item_id + '" title="採購品主檔有 ' + n + ' 筆類似的採購料號，點此查看並綁定" style="color:#F0A24B;font-size:16px;"><i class="fa fa-plus-circle"></i></a>');
+        });
+    });
+}
 function openQuote() {
     var q = CUR;
     // 申請人有指定廠商時，詢價預設帶那一家（採購仍可改）
@@ -1597,9 +1614,9 @@ function openQuote() {
             '<td class="r">' + nz(it.qty_requested) + '</td><td>' + esc(it.unit_label || '') + '</td>' +
             // 採購料號一律可點：沒綁的來綁，綁錯的可改綁或另建一支（申請人選的也可能買到別支）
             '<td class="l">' + bindCell(it) + '</td>' +
-            '<td><input type="text" class="q-bname" style="width:100%;min-width:190px;" placeholder="同申請" value="' +
+            '<td><input type="text" class="q-bname"' + boundAttr(it) + ' style="width:100%;min-width:190px;' + boundCss(it) + '" placeholder="同申請" value="' +
                 esc(it.buy_item_name || '') + '"></td>' +
-            '<td><textarea class="q-bspec" rows="2" style="width:100%;min-width:260px;min-height:48px;resize:both;" placeholder="同申請（可多行，右下角可拖曳放大）">' +
+            '<td><textarea class="q-bspec" rows="2"' + boundAttr(it) + ' style="width:100%;min-width:260px;min-height:48px;resize:both;' + boundCss(it) + '" placeholder="同申請（可多行，右下角可拖曳放大）">' +
                 esc(it.buy_spec_text || '') + '</textarea></td>' +
             '<td><input type="number" class="q-bqty" step="0.01" style="width:70px;text-align:right;" placeholder="同申請" value="' +
                 nz(it.buy_qty) + '"></td>' +
@@ -1615,6 +1632,7 @@ function openQuote() {
     q.items.forEach(function (it, i) { $('#quoteBody tr').eq(i).find('.q-mode').val(it.receive_mode || 'stock'); });
     calcQuote();
     openMask('mQuote');
+    quoteBindHints(q.items);
 }
 $(document).on('input change', '.q-price,.q-bqty,#qTax,.q-on', calcQuote);
 $(document).on('change', '.q-on', function () { $(this).closest('tr').css('opacity', this.checked ? 1 : 0.45); });
@@ -2129,7 +2147,13 @@ function bdRefreshRow(prItemId) {
     var it = ((CUR && CUR.items) || []).filter(function (x) { return String(x.pr_item_id) === String(prItemId); })[0];
     if (!it) return;
     var $q = $('#quoteBody tr[data-id="' + prItemId + '"]');
-    if ($q.length) $q.children('td').eq(4).html(bindCell(it));
+    if ($q.length) {
+        $q.children('td').eq(5).html(bindCell(it));            // 欄位：0 勾選 1 品名 2 規格 3 數量 4 單位 5 採購料號
+        $q.children('td').eq(4).find('.bind-hint').remove();
+        var lock = !!it.buy_spec_id;
+        $q.find('.q-bname').val(it.buy_item_name || '').prop('readonly', lock).css({ background: lock ? '#EEE' : '', color: lock ? '#777' : '', cursor: lock ? 'not-allowed' : '' });
+        $q.find('.q-bspec').val(it.buy_spec_text || '').prop('readonly', lock).css({ background: lock ? '#EEE' : '', color: lock ? '#777' : '', cursor: lock ? 'not-allowed' : '' });
+    }
     var $r = $('#recvBody tr[data-id="' + prItemId + '"]');
     if ($r.length) {
         // data-spec 是「能不能入庫」的判定依據，跟著一起更新
@@ -2163,7 +2187,6 @@ function bdSubmit(data, okMsg) {
             // 只換那一列的料號欄，不整個重畫——重畫會把採購剛打好還沒送出的單價／數量清掉
             if (BIND.back === 'quote' || BIND.back === 'recv') bdRefreshRow(prId);
             else openDetail(CUR.req_id);
-            if (okMsg) alert(okMsg + (r.spec_code ? '：' + r.spec_code : ''));
         });
     }).fail(function (m) { bdErr('操作失敗：' + m); })
       .always(function () { $('#bdSave,#bdClear').prop('disabled', false); });
