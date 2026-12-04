@@ -150,7 +150,7 @@ if ($filterSearch !== '') {
 }
 // 已檢驗數量＝允收＋異常＋驗退＋特採（與正式版 _fetch_qc_data.php 同一算法）；有效量扣外包回廠報廢
 const QC_DONE_SUM = "(COALESCE(qc.QC_ok_sqty,0)+COALESCE(qc.QC_QQ_sqty,0)+COALESCE(qc.QC_ng_sqty,0)+COALESCE(qc.QC_aod_sqty,0))";
-const QC_EFFECTIVE_SQTY = "(bi.sqty - COALESCE(ob.scrap_qty,0) - COALESCE(ob.withdrawn_qty,0))";
+const QC_EFFECTIVE_SQTY = "((CASE WHEN bi.sqty>0 THEN bi.sqty ELSE COALESCE(ob.send_sum,0) END) - COALESCE(ob.scrap_qty,0) - COALESCE(ob.withdrawn_qty,0))";
 // 2026-10-30 分批回廠：製程還在加工中(ing)，但已有一部分回廠且回廠量還沒驗完 → 可先驗（與正式版 _fetch_qc_data.php 同規則）
 const QC_PARTIAL_SQL = "(bi.processing_state = 'ing' AND COALESCE(ob.ret_sum,0) > " . QC_DONE_SUM . ")";
 // 後站已開工：同 BOM 更後面的站別已發單且進行中／已回廠
@@ -200,7 +200,7 @@ SELECT SQL_CALC_FOUND_ROWS
     bi.QC_ps_aod AS QC_ps_aod_remark,
     bi.single_bet_ps,
     bi.ps,
-    bi.sqty,
+    (CASE WHEN bi.sqty>0 THEN bi.sqty ELSE COALESCE(ob.send_sum,0) END) AS sqty,   -- 發單列數量為0（管理員重建/補登）時，改取此製程發單批次送出量，不寫死為0
     COALESCE(ob.scrap_qty,0) AS outsource_scrap_qty,
     COALESCE(ob.withdrawn_qty,0) AS outsource_withdrawn_qty,   -- 取回不加工（含發單短少）：不會回廠，要從可驗量扣掉
     ob.scrap_vendors AS outsource_scrap_vendors,

@@ -154,7 +154,7 @@ const QC_DONE_SUM = "(COALESCE(qc.QC_ok_sqty,0)+COALESCE(qc.QC_QQ_sqty,0)+COALES
 // 2026-10-07 使用者交辦：外包廠商回廠回報的報廢量要反映在「已驗滿」判定上——這一站真正要驗的量
 // 等於發包量扣掉已回報報廢（不用等異常單結案配發報廐單號），否則報廢掉的量永遠驗不滿、「已驗滿」
 // 永遠不會出現。唯一資料來源 bom_ing_outsource_batch（下方 LEFT JOIN ob），不在這裡另算一次。
-const QC_EFFECTIVE_SQTY = "(bi.sqty - COALESCE(ob.scrap_qty,0) - COALESCE(ob.withdrawn_qty,0))";
+const QC_EFFECTIVE_SQTY = "((CASE WHEN bi.sqty>0 THEN bi.sqty ELSE COALESCE(ob.send_sum,0) END) - COALESCE(ob.scrap_qty,0) - COALESCE(ob.withdrawn_qty,0))";
 // 2026-10-30 分批回廠：製程還在加工中(ing)，但已經有一部分回廠且回廠量還沒驗完 → 這一部分可以先驗，
 // 不必等整站回齊。回廠量以流水帳 return_qty 為準（唯一來源 bom_ing_outsource_batch，下方 LEFT JOIN ob）；
 // 整站全部回齊時狀態會自動轉成 Q，走原本的待驗路徑，這裡只補「還沒回齊」的那段空窗。
@@ -209,7 +209,7 @@ SELECT SQL_CALC_FOUND_ROWS
     bi.QC_ps_aod AS QC_ps_aod_remark,
     bi.single_bet_ps,
     bi.ps,
-    bi.sqty,
+    (CASE WHEN bi.sqty>0 THEN bi.sqty ELSE COALESCE(ob.send_sum,0) END) AS sqty,   -- 發單列數量為0（管理員重建/補登）時，改取此製程發單批次送出量，不寫死為0
     COALESCE(ob.scrap_qty,0) AS outsource_scrap_qty,
     COALESCE(ob.withdrawn_qty,0) AS outsource_withdrawn_qty,   -- 取回不加工（含發單短少）：不會回廠，要從可驗量扣掉
     ob.scrap_vendors AS outsource_scrap_vendors,
