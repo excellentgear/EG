@@ -1598,8 +1598,8 @@ function openQuote() {
             '<td class="l">' + bindCell(it) + '</td>' +
             '<td><input type="text" class="q-bname" style="width:100%;min-width:190px;" placeholder="同申請" value="' +
                 esc(it.buy_item_name || '') + '"></td>' +
-            '<td><input type="text" class="q-bspec" style="width:100%;min-width:240px;" placeholder="同申請" value="' +
-                esc(it.buy_spec_text || '') + '"></td>' +
+            '<td><textarea class="q-bspec" rows="2" style="width:100%;min-width:260px;min-height:48px;resize:both;" placeholder="同申請（可多行，右下角可拖曳放大）">' +
+                esc(it.buy_spec_text || '') + '</textarea></td>' +
             '<td><input type="number" class="q-bqty" step="0.01" style="width:70px;text-align:right;" placeholder="同申請" value="' +
                 nz(it.buy_qty) + '"></td>' +
             '<td><input type="number" class="q-price" step="0.0001" style="width:100%;text-align:right;" value="' +
