@@ -124,10 +124,12 @@ $(function () {
         applyFormMode();
         if (r.perms.canAdmin) {
             $('#cfgL1').val(r.thresholds.l1); $('#cfgL2').val(r.thresholds.l2);
+            $('#cfgTopMode').val(r.top_mode || 'threshold');
             $('#cfgSupMode').val(r.sup_mode || 'any'); $('#cfgSupLv').val(r.sup_level_max || 3);
             $('#cfgSupLvWrap').toggle($('#cfgSupMode').val() === 'level');
             $('#cfgNas').val(r.attach_nas_raw || r.attach_nas_dir || '');
             renderNasState(r);
+            $('#cfgPayM').val((r.pay_methods || []).join('\n')); $('#cfgInvM').val((r.invoice_methods || []).join('\n'));
             $('#cfgPh').val(r.print_header || ''); $('#cfgPf').val(r.print_footer || '');
             CFG_AS = { docs: r.as_docs || [], id: r.as_doc_id || 0 };
             $('#cfgAsLabel').text(r.as_doc ? r.as_doc.doc_no + '（' + r.as_doc.doc_name + '）' : '尚未綁定');
@@ -1143,7 +1145,7 @@ function flowBar(q) {
     var waived = !!q.top_waived_by;
     var steps = [['x', '申請'], ['x', '主管簽核'], ['x', waived ? '免最高主管簽核' : '最高主管簽核'], ['x', '詢價'],
                  ['x', '下單'], ['x', '到貨'], ['x', '結案']];
-    var order = { pending_sup: 1, pending_top: 2, submitted: 3, quoted: 3, rejected: 1, approved: 4, ordered: 4, partial: 5, received: 5, closed: 6, canceled: 6 };
+    var order = { pending_sup: 1, pending_top: 2, submitted: 3, quoting: 3, quoted: 3, rejected: 1, approved: 4, ordered: 4, partial: 5, received: 5, closed: 6, canceled: 6 };
     if (q.status === 'rejected' && !parseInt(q.pre_reject, 10)) order.rejected = 3;
     if (parseInt(q.skip_quote, 10) === 1) steps[3][1] = '免詢價';
     var cur = order[q.status] === undefined ? 0 : order[q.status];
@@ -1182,6 +1184,9 @@ function renderDetail(q) {
         (q.designated_vendor_name ? fld('指定廠商', esc(q.designated_vendor_name)) : '') +
         (simple ? '' : fld('採購', esc(q.buyer_name || '—')) + fld('預計到貨', q.expected_date || '—') +
         (q.quote_valid_until ? fld('報價有效期限', esc(dotDate(q.quote_valid_until))) : '') +
+        (q.invoice_method ? fld('發票方式', esc(q.invoice_method)) : '') +
+        (q.deposit_amount !== null && q.deposit_amount !== undefined && parseFloat(q.deposit_amount) > 0 ? fld('訂金', '<span class="money">' + money(q.deposit_amount) + '</span>') : '') +
+        (q.quote_note ? fld('詢價備註', '<span style="white-space:pre-wrap;">' + esc(q.quote_note) + '</span>') : '') +
         fld('發票', q.masked_vendor ? '＊＊＊' : esc(q.invoice_no || '—') + (q.invoice_date ? '（' + q.invoice_date + '）' : '')) +
         fld('付款', q.masked_vendor ? '＊＊＊'
             : '<span class="pill ' + (q.pay_status === 'paid' ? 'paid' : 'unpaid') + '">' +
@@ -1288,6 +1293,7 @@ function renderDetail(q) {
         }
         if (parseInt(q.acc_locked, 10)) h += '<div class="hint" style="margin-top:4px;">這張單已進入對帳並鎖帳，到貨與金額不可修改（要改請會計先解鎖該月對帳）。</div>';
     }
+    h += quotesSection(q);
     if (q.sign_notes && q.sign_notes.length) {
         h += '<div class="pq-sec"><h5>簽核人逐項備註</h5><div class="pq-wrap"><table class="pq-table"><thead><tr><th>品項</th><th>關卡</th><th>簽核人</th><th>時間</th><th>備註</th></tr></thead><tbody>';
         q.sign_notes.forEach(function (n) {
@@ -1321,7 +1327,8 @@ function renderDetail(q) {
     f += '<button class="pq-btn" id="dtPrint"><i class="fa fa-print"></i> 列印</button> ';
     if (q.can.edit)    f += '<button class="pq-btn" id="dtEdit">修改申請</button> ';
     if (q.can.delete)  f += '<button class="pq-btn danger" id="dtDel">刪除</button> ';
-    if (q.can.quote)   f += '<button class="pq-btn warm" id="dtQuote"><i class="fa fa-usd"></i> 詢價填金額</button> ' +
+    if (q.can.quote_send) f += '<button class="pq-btn warm" id="dtQuoteSend" title="所有廠商都詢完後，把詢價資料一次送最高主管，由主管挑選採用哪一家"><i class="fa fa-paper-plane"></i> 詢價送簽</button> ';
+    if (q.can.quote)   f += '<button class="pq-btn warm" id="dtQuote"><i class="fa fa-usd"></i> ' + ((q.quotes || []).length ? '再新增一家詢價' : '詢價填金額') + '</button> ' +
                             '<button class="pq-btn" id="dtSkipQuote" title="不用詢價：以申請人預估單價（沒填就是 0）直接核價"><i class="fa fa-forward"></i> 免詢價，直接核價</button> ';
     if (q.can.sign)    f += '<button class="pq-btn warm" id="dtSign"><i class="fa fa-pencil-square-o"></i> 簽核</button> ';
     if (q.can.waive_top) f += '<button class="pq-btn" id="dtWaive" title="設定後不需最高主管簽核，會留下設定人與時間"><i class="fa fa-fast-forward"></i> 設為免最高主管簽核</button> ';
@@ -1344,6 +1351,52 @@ $(document).on('click', '#dtEdit', function () { closeMask('mDetail'); openReq(C
 $(document).on('click', '#dtDel', function () { DELID = CUR.req_id; $('#delWho').text('單號 ' + CUR.req_no);
     $('#delReason').val(''); openMask('mDel'); });
 $(document).on('click', '#dtQuote', function () { closeMask('mDetail'); openQuote(); });
+$(document).on('click', '.q-edit', function () { closeMask('mDetail'); openQuote($(this).data('id')); });
+$(document).on('click', '.q-del', function () {
+    if (!confirm('刪除這筆詢價（含附件）？')) return;
+    api('quote_delete', { quote_id: $(this).data('id') }, 'POST').done(function () { reload(); openDetail(CUR.req_id); }).fail(fail);
+});
+$(document).on('click', '.q-att-del', function () {
+    if (!confirm('刪除這個附件？')) return;
+    var $c = $(this).closest('.tag-chip');
+    api('att_delete', { att_id: $(this).data('id') }, 'POST').done(function () { $c.remove(); }).fail(fail);
+});
+$(document).on('click', '#dtQuoteSend', function () {
+    if (!confirm('確定詢價完畢，把所有詢價資料送出給最高主管？\n（金額未達門檻時會直接採用最便宜的報價，不需簽核）')) return;
+    api('quote_send', { req_id: CUR.req_id }, 'POST').done(function (r) {
+        closeMask('mDetail'); reload(); loadBadges();
+        alert(r.need_sign ? '已送出給最高主管，由主管挑選採用的廠商。'
+                          : '金額未達簽核門檻，已直接採用最便宜的報價，可下單。' + ((r.split || []).length ? '\n不同廠商已拆成：' + r.split.join('、') : ''));
+    }).fail(fail);
+});
+// 詢價紀錄＋比價（每個品項最便宜的排最前面並標示，其他廠商報價也列出來給主管比較）
+function quotesSection(q, pickMode) {
+    var Q = q.quotes || []; if (!Q.length) return '';
+    var editable = q.can && q.can.quote && ['quoting', 'submitted', 'rejected'].indexOf(q.status) >= 0;
+    var h = '<div class="pq-sec"><h5>詢價紀錄（共 ' + Q.length + ' 家）</h5><div class="pq-wrap"><table class="pq-table"><thead><tr><th>廠商</th><th>含稅小計</th><th>稅別</th><th>付款</th><th>發票</th><th>訂金</th><th>有效期限</th><th>預計到貨</th><th>備註</th><th>附件</th>' + (editable ? '<th></th>' : '') + '</tr></thead><tbody>';
+    Q.forEach(function (x) {
+        h += '<tr><td class="l"><b>' + esc(x.vendor_name || '') + '</b></td><td class="r money">' + money(x.grand_total) + '</td>' +
+             '<td>' + esc((META.tax_types || {})[x.tax_type] || '') + '</td><td>' + esc(x.pay_method || '') + '</td><td>' + esc(x.invoice_method || '') + '</td>' +
+             '<td class="r">' + (x.deposit_amount !== null && parseFloat(x.deposit_amount) > 0 ? money(x.deposit_amount) : '') + '</td>' +
+             '<td>' + esc(dotDate(x.quote_valid_until)) + '</td><td>' + esc(dotDate(x.expected_date)) + '</td>' +
+             '<td class="l" style="white-space:pre-wrap;">' + esc(x.quote_note || '') + '</td>' +
+             '<td class="l">' + ((x.atts || []).map(function (a) { return '<a href="' + esc(a.url) + '" target="_blank">' + esc(a.original_name || a.file_name) + '</a>'; }).join('<br>') || '<span class="hint">—</span>') + '</td>' +
+             (editable ? '<td><button class="pq-btn q-edit" data-id="' + x.quote_id + '">修改</button> <button class="pq-btn danger q-del" data-id="' + x.quote_id + '">刪除</button></td>' : '') + '</tr>';
+    });
+    h += '</tbody></table></div>';
+    // 逐品項比價：最低價在前（綠底），其他廠商報價接在後面
+    h += '<div class="pq-wrap" style="margin-top:8px;"><table class="pq-table"><thead><tr><th>品項</th><th>最低報價</th><th>其他廠商報價</th></tr></thead><tbody>';
+    (q.items || []).forEach(function (it) {
+        var offers = [];
+        Q.forEach(function (x) { (x.items || []).forEach(function (qi) { if (String(qi.pr_item_id) === String(it.pr_item_id)) offers.push({ q: x, qi: qi }); }); });
+        offers.sort(function (a, b) { return parseFloat(a.qi.unit_price) - parseFloat(b.qi.unit_price); });
+        var fmt = function (o) { return esc(o.q.vendor_name || '') + '　單價 ' + money(o.qi.unit_price) + '　小計 ' + money(o.qi.amount) + (parseInt(o.qi.adopted, 10) ? ' ✔採用' : ''); };
+        h += '<tr><td class="l">' + esc(it.item_name) + ' <span class="hint">× ' + nz(it.qty_requested) + '</span></td>' +
+             '<td class="l">' + (offers.length ? '<span class="q-cheap">' + fmt(offers[0]) + '</span>' : '<span class="hint">尚無報價</span>') + '</td>' +
+             '<td class="l">' + (offers.slice(1).map(function (o) { return '<span class="q-other">' + fmt(o) + '</span>'; }).join('') || '<span class="hint">—</span>') + '</td></tr>';
+    });
+    return h + '</tbody></table></div></div>';
+}
 // 免詢價：以申請人的預估單價直接算總額並進入簽核流程（金額沒填就是 0，依用途／門檻可能直接核准）
 $(document).on('click', '#dtSkipQuote', function () {
     if (!confirm('不經詢價，直接以申請人預估單價核價？\n（預估單價沒填的品項金額會是 0；之後仍可在到貨後補發票與付款資料）')) return;
@@ -1574,9 +1627,8 @@ function bindCell(it) {
 }
 
 // 付款方式選單：沿用主檔管理「廠商付款設定」的選項（匯款／支票／現金／信用狀），現金一定要有
-var PAY_METHODS = ['匯款', '支票', '現金', '信用狀'];
 function fillPayMethod(cur) {
-    var list = PAY_METHODS.slice();
+    var list = ((META && META.pay_methods) || ['匯款', '支票', '現金', '信用狀', '貨到付款']).slice();
     if (cur && list.indexOf(cur) < 0) list.push(cur);   // 舊資料寫的是別種說法時照樣保留，不會被洗掉
     $('#qPayMethod').html('<option value="">（未指定）</option>' + list.map(function (m) { return '<option value="' + esc(m) + '">' + esc(m) + '</option>'; }).join('')).val(cur || '');
 }
@@ -1596,18 +1648,36 @@ function quoteBindHints(items) {
         });
     });
 }
-function openQuote() {
-    var q = CUR;
-    // 申請人有指定廠商時，詢價預設帶那一家（採購仍可改）
-    $('#qVendor').val(q.vendor_name || q.designated_vendor_name || '').data('vid', q.vendor_id || q.designated_vendor_id || '');
-    $('#qTax').val(q.tax_type || 'taxable');
-    fillPayMethod(q.pay_method || ''); $('#qValid').val(q.quote_valid_until || ''); $('#qExpect').val(q.expected_date || '');
+function fillInvoiceMethod(cur) {
+    var list = ((META && META.invoice_methods) || ['隨貨附發票']).slice();
+    if (cur && list.indexOf(cur) < 0) list.push(cur);
+    $('#qInvoice').html('<option value="">（未指定）</option>' + list.map(function (m) { return '<option value="' + esc(m) + '">' + esc(m) + '</option>'; }).join('')).val(cur || '');
+}
+var QUOTE_EDIT = 0;
+function openQuote(quoteId) {
+    var q = CUR, qt = null;
+    if (quoteId) (q.quotes || []).forEach(function (x) { if (String(x.quote_id) === String(quoteId)) qt = x; });
+    QUOTE_EDIT = qt ? parseInt(qt.quote_id, 10) : 0;
+    $('#btnSaveQuote').html('<i class="fa fa-save"></i> ' + (qt ? '儲存修改' : '儲存這筆詢價'));
+    // 一次記錄一家廠商的報價；申請人有指定廠商時預設帶那一家
+    $('#qVendor').val(qt ? (qt.vendor_name || '') : (q.designated_vendor_name || '')).data('vid', qt ? (qt.vendor_id || '') : (q.designated_vendor_id || ''));
+    $('#qTax').val(qt ? qt.tax_type : 'taxable');
+    fillPayMethod(qt ? (qt.pay_method || '') : ''); fillInvoiceMethod(qt ? (qt.invoice_method || '') : '');
+    $('#qDeposit').val(qt && qt.deposit_amount !== null ? nz(qt.deposit_amount) : ''); $('#qNote').val(qt ? (qt.quote_note || '') : '');
+    $('#qValid').val(qt ? (qt.quote_valid_until || '') : ''); $('#qExpect').val(qt ? (qt.expected_date || '') : '');
+    $('#qFiles').val('');
+    $('#qAtts').html(qt && qt.atts && qt.atts.length ? '已上傳：' + qt.atts.map(function (a) {
+        return '<span class="tag-chip"><a href="' + esc(a.url) + '" target="_blank">' + esc(a.original_name || a.file_name) + '</a> ' +
+               '<a href="javascript:;" class="q-att-del" data-id="' + a.att_id + '" style="color:#DD5138;" title="刪除">✕</a></span> ';
+    }).join('') : '');
     var modes = ''; $.each(META.receive_modes, function (k, v) { modes += '<option value="' + esc(k) + '">' + esc(v) + '</option>'; });
     var h = '';
+    var QI = {}; if (qt) (qt.items || []).forEach(function (x) { QI[x.pr_item_id] = x; });
     q.items.forEach(function (it) {
-        // 左半＝申請人填的，唯讀；右半＝採購自己那一層，寫進 buy_* 欄位，不動申請內容
+        var qi = QI[it.pr_item_id];
+        // 左半＝申請人填的，唯讀；右半＝這家廠商的報價（品名／規格／數量／單價…）
         h += '<tr data-id="' + it.pr_item_id + '" data-qty="' + it.qty_requested + '">' +
-            '<td><input type="checkbox" class="q-on" checked title="取消勾選＝這一項不在這張單報價，會拆成新單另找廠商"></td>' +
+            '<td><input type="checkbox" class="q-on"' + (!qt || qi ? ' checked' : '') + ' title="這家廠商有報價的品項才勾；沒報的不用勾（其他廠商可以另外詢）"></td>' +
             '<td class="l">' + esc(it.item_name) +
                 (parseInt(it.is_urgent, 10) ? ' <span class="urg">急</span>' : '') + itemTags(it) + '</td>' +
             '<td class="l">' + esc(it.spec_text || '') + '</td>' +
@@ -1615,21 +1685,22 @@ function openQuote() {
             // 採購料號一律可點：沒綁的來綁，綁錯的可改綁或另建一支（申請人選的也可能買到別支）
             '<td class="l">' + bindCell(it) + '</td>' +
             '<td><input type="text" class="q-bname"' + boundAttr(it) + ' style="width:100%;min-width:190px;' + boundCss(it) + '" placeholder="同申請" value="' +
-                esc(it.buy_item_name || '') + '"></td>' +
+                esc(it.buy_spec_id ? (it.buy_item_name || '') : (qi ? (qi.buy_item_name || '') : (it.buy_item_name || ''))) + '"></td>' +
             '<td><textarea class="q-bspec" rows="2"' + boundAttr(it) + ' style="width:100%;min-width:260px;min-height:48px;resize:both;' + boundCss(it) + '" placeholder="同申請（可多行，右下角可拖曳放大）">' +
-                esc(it.buy_spec_text || '') + '</textarea></td>' +
+                esc(it.buy_spec_id ? (it.buy_spec_text || '') : (qi ? (qi.buy_spec_text || '') : (it.buy_spec_text || ''))) + '</textarea></td>' +
             '<td><input type="number" class="q-bqty" step="0.01" style="width:70px;text-align:right;" placeholder="同申請" value="' +
-                nz(it.buy_qty) + '"></td>' +
+                nz(qi ? qi.buy_qty : it.buy_qty) + '"></td>' +
             '<td><input type="number" class="q-price" step="0.0001" style="width:100%;text-align:right;" value="' +
-                (it.unit_price === null ? (it.est_price === null ? '' : nz(it.est_price)) : nz(it.unit_price)) + '"></td>' +
+                (qi ? nz(qi.unit_price) : (it.est_price === null ? '' : nz(it.est_price))) + '"></td>' +
             '<td><select class="q-mode">' + modes + '</select></td>' +
-            '<td><select class="q-loc">' + optList(META.locations, 'location_id', 'location_code', it.location_id, '（未指定）') + '</select></td>' +
+            '<td><select class="q-loc">' + optList(META.locations, 'location_id', 'location_code', qi ? qi.location_id : it.location_id, '（未指定）') + '</select></td>' +
             '<td><textarea class="q-bremark" rows="2" style="width:100%;min-width:200px;min-height:48px;resize:both;" placeholder="選填（可多行，右下角可拖曳放大）">' +
-                esc(it.buy_remark || '') + '</textarea></td>' +
+                esc(qi ? (qi.buy_remark || '') : '') + '</textarea></td>' +
             '<td class="r money q-amt">0</td></tr>';
         });
     $('#quoteBody').html(h);
-    q.items.forEach(function (it, i) { $('#quoteBody tr').eq(i).find('.q-mode').val(it.receive_mode || 'stock'); });
+    q.items.forEach(function (it, i) { $('#quoteBody tr').eq(i).find('.q-mode').val((QI[it.pr_item_id] && QI[it.pr_item_id].receive_mode) || it.receive_mode || 'stock'); });
+    $('#quoteBody tr').each(function () { $(this).css('opacity', $(this).find('.q-on').is(':checked') ? 1 : 0.45); });
     calcQuote();
     openMask('mQuote');
     quoteBindHints(q.items);
@@ -1655,13 +1726,13 @@ function calcQuote() {
     var l1 = parseFloat(META.thresholds.l1), l2 = parseFloat(META.thresholds.l2);
     var msg = grand <= l1 ? '未達 ' + money(l1) + ' → 免再簽核，送出後可直接下單'
                           : '超過 ' + money(l1) + ' → 需再給最高主管簽核一次';
-    $('#qLevelHint').html('<b>' + esc(msg) + '</b>（實際仍以後端計算為準）');
+
 }
 function saveQuote() {
-    var prices = [], bad = '', unq = [];
+    var prices = [], bad = '';
     $('#quoteBody tr').each(function () {
         var $t = $(this), v = $t.find('.q-price').val();
-        if (!$t.find('.q-on').is(':checked')) { unq.push($t.data('id')); return; }
+        if (!$t.find('.q-on').is(':checked')) return;
         if (v === '' || parseFloat(v) < 0) bad = '勾選「本次報價」的每一列都要填實際單價（沒有就填 0）';
         prices.push({ pr_item_id: $t.data('id'), unit_price: v, receive_mode: $t.find('.q-mode').val(),
                       location_id: $t.find('.q-loc').val() || 0,
@@ -1673,16 +1744,28 @@ function saveQuote() {
     });
     if (bad) { alert(bad); return; }
     if (!prices.length) { alert('至少要勾選一項來報價'); return; }
-    if (unq.length && !confirm('有 ' + unq.length + ' 項沒勾選，會拆成一張新的採購單（待詢價），可另找廠商報價。確定嗎？')) return;
-    var d = { unquoted_ids: JSON.stringify(unq), req_id: CUR.req_id, vendor_name: $('#qVendor').val(), vendor_id: $('#qVendor').data('vid') || '',
-              tax_type: $('#qTax').val(), pay_method: $('#qPayMethod').val(), quote_valid_until: $('#qValid').val(), expected_date: $('#qExpect').val(),
+    if (!$.trim($('#qVendor').val())) { alert('請填廠商'); $('#qVendor').focus(); return; }
+    var d = { quote_id: QUOTE_EDIT, req_id: CUR.req_id, vendor_name: $('#qVendor').val(), vendor_id: $('#qVendor').data('vid') || '',
+              tax_type: $('#qTax').val(), pay_method: $('#qPayMethod').val(), quote_valid_until: $('#qValid').val(), deposit_amount: $('#qDeposit').val(), invoice_method: $('#qInvoice').val(), quote_note: $('#qNote').val(), expected_date: $('#qExpect').val(),
               prices: JSON.stringify(prices) };
     $('#btnSaveQuote').prop('disabled', true);
-    api('save_quote', d, 'POST').done(function (r) {
-        closeMask('mQuote'); reload(); loadBadges();
-        if (r.split_req_no) alert('未勾選的品項已拆成新單 ' + r.split_req_no + '（待詢價）。');
-        alert(r.need_levels > 0 ? '已詢價，含稅總額 ' + money(r.grand_total) + ' 元超過門檻，已送最高主管簽核。'
-                                : '含稅總額 ' + money(r.grand_total) + ' 元，已詢價，可直接下單。');
+    api('quote_save', d, 'POST').done(function (r) {
+        // 先把選好的附件傳完，再回到詳情頁（詢價記錄與附件一起看得到）
+        var files = $('#qFiles')[0].files ? [].slice.call($('#qFiles')[0].files) : [], bad = [];
+        var next = function () {
+            var f = files.shift();
+            if (!f) {
+                closeMask('mQuote'); reload(); loadBadges(); openDetail(CUR.req_id);
+                if (bad.length) alert('下列附件上傳失敗：\n' + bad.join('\n'));
+                return;
+            }
+            var fd = new FormData();
+            fd.append('action', 'att_upload'); fd.append('req_id', CUR.req_id); fd.append('quote_id', r.quote_id); fd.append('file', f);
+            $.ajax({ url: API, type: 'POST', data: fd, processData: false, contentType: false, dataType: 'json' })
+            .done(function (x) { if (!x.ok) bad.push(f.name + '（' + x.error + '）'); next(); })
+            .fail(function () { bad.push(f.name); next(); });
+        };
+        next();
     }).fail(fail).always(function () { $('#btnSaveQuote').prop('disabled', false); });
 }
 
@@ -2292,6 +2375,26 @@ function openSign() {
         fld('含稅總額', '<b class="money" style="font-size:18px;color:#8A5A2B;">' + money(q.grand_total) + '</b>') +
         fld('關卡', ['pending_sup', 'pending_top'].indexOf(q.status) >= 0 ? esc(META.statuses[q.status])
             : '第 ' + (q.pending_level || 1) + ' 關 / 共 ' + q.need_levels + ' 關') + '</div></div>';
+    if (q.status === 'quoted' && (q.quotes || []).length) {
+        // 詢價簽核：每個品項列出各家報價，預設最便宜；最高主管逐項挑要採用哪一家（不同廠商會自動拆單）
+        h += '<div class="pq-wrap"><table class="pq-table"><thead><tr><th>品名</th><th>數量</th><th>採用哪一家報價</th><th>此品項備註（選填）</th></tr></thead><tbody>';
+        q.items.forEach(function (it) {
+            var offers = [];
+            q.quotes.forEach(function (x) { (x.items || []).forEach(function (qi) { if (String(qi.pr_item_id) === String(it.pr_item_id)) offers.push({ q: x, qi: qi }); }); });
+            offers.sort(function (a, b) { return parseFloat(a.qi.unit_price) - parseFloat(b.qi.unit_price); });
+            h += '<tr><td class="l">' + esc(it.item_name) + '</td><td class="r">' + nz(it.qty_requested) + '</td><td class="l">' +
+                 offers.map(function (o, i) {
+                     return '<label style="display:block;margin:2px 0;font-weight:normal;cursor:pointer;"><input type="radio" class="adopt-radio" name="adopt_' + it.pr_item_id + '" data-item="' + it.pr_item_id + '" value="' + o.q.quote_id + '"' + (i === 0 ? ' checked' : '') + '> ' +
+                            '<span class="' + (i === 0 ? 'q-cheap' : '') + '">' + esc(o.q.vendor_name || '') + '　單價 ' + money(o.qi.unit_price) + '　小計 ' + money(o.qi.amount) + (i === 0 ? '（最低）' : '') + '</span></label>';
+                 }).join('') + '</td>' +
+                 '<td><input type="text" class="signItemNote" data-id="' + it.pr_item_id + '" maxlength="500" style="width:100%;min-width:160px;" autocomplete="off"></td></tr>';
+        });
+        h += '</tbody></table></div><div class="hint" style="margin-top:4px;">選了不同廠商的品項，核准後會自動拆成各廠商一張單。各家報價與附件請看單據詳情的「詢價紀錄」。</div>' +
+             '<div class="pq-fld" style="margin-top:10px;"><label>整張單據的簽核意見（駁回必填）</label><textarea id="signNote"></textarea></div>';
+        $('#signBody').html(h);
+        openMask('mSign');
+        return;
+    }
     h += '<div class="pq-wrap"><table class="pq-table"><thead><tr><th>品名</th><th>規格</th><th>數量</th>' +
          '<th>單價</th><th>小計</th><th>此品項備註（選填）</th></tr></thead><tbody>';
     q.items.forEach(function (it) {
@@ -2312,7 +2415,7 @@ function doSign(decision) {
     if (decision === 'rejected' && !note) { alert('駁回必須填寫原因'); return; }
     if (!confirm(decision === 'approved' ? '確認核准這張採購單？' : '確認駁回？')) return;
     var itemNotes = $('.signItemNote').map(function () { var v = $.trim(this.value); return v ? { pr_item_id: $(this).data('id'), note: v } : null; }).get();
-    api('sign', { req_id: CUR.req_id, decision: decision, note: note, item_notes: JSON.stringify(itemNotes), skip_top: $('#signSkipTop').is(':checked') ? 1 : 0 }, 'POST').done(function (r) {
+    api('sign', { req_id: CUR.req_id, decision: decision, note: note, item_notes: JSON.stringify(itemNotes), adopt: JSON.stringify((function () { var m = {}; $('.adopt-radio:checked').each(function () { m[$(this).data('item')] = parseInt(this.value, 10); }); return m; })()), skip_top: $('#signSkipTop').is(':checked') ? 1 : 0 }, 'POST').done(function (r) {
         closeMask('mSign'); reload(); loadBadges();
         alert(r.status === 'submitted' ? '已簽核完成，已通知採購詢價' : r.status === 'approved' ? '已核准，採購可下單' :
               r.status === 'rejected' ? '已駁回' : r.status === 'pending_top' ? '主管已核准，已轉送最高主管簽核' : '已核准第一關，已轉送下一關簽核');
@@ -2732,16 +2835,17 @@ $(document).on('click', '#btnCfgAs', function () {
 });
 $(document).on('change', '#cfgSupMode', function () { $('#cfgSupLvWrap').toggle($(this).val() === 'level'); });
 function saveCfg() {
-    api('save_settings', { sup_mode: $('#cfgSupMode').val(), sup_level_max: $('#cfgSupLv').val(), as_doc_id: CFG_AS.id, l1: $('#cfgL1').val(), l2: $('#cfgL2').val(), nas_dir: $('#cfgNas').val(),
+    api('save_settings', { top_mode: $('#cfgTopMode').val(), sup_mode: $('#cfgSupMode').val(), sup_level_max: $('#cfgSupLv').val(), as_doc_id: CFG_AS.id, l1: $('#cfgL1').val(), l2: $('#cfgL2').val(), nas_dir: $('#cfgNas').val(),
         auto_approve_types: JSON.stringify($('.cfgAutoType:checked').map(function () { return this.value; }).get()),
         recv_loc_ids: JSON.stringify($('.cfgRecvLoc:checked').map(function () { return parseInt(this.value, 10); }).get()),
+        pay_methods: $('#cfgPayM').val(), invoice_methods: $('#cfgInvM').val(),
         print_header: $('#cfgPh').val(), print_footer: $('#cfgPf').val() }, 'POST')
     .done(function () {
         META.thresholds.l1 = parseFloat($('#cfgL1').val()); META.thresholds.l2 = parseFloat($('#cfgL2').val());
         META.print_header = $('#cfgPh').val(); META.print_footer = $('#cfgPf').val();
         $('#printHead').text(META.print_header || '');
         // 重撈一次，讓「目前實際使用／可否寫入」立刻反映剛存的路徑
-        api('meta').done(function (r) { renderNasState(r); });
+        api('meta').done(function (r) { renderNasState(r); META.pay_methods = r.pay_methods; META.invoice_methods = r.invoice_methods; $('#cfgPayM').val((r.pay_methods || []).join('\n')); $('#cfgInvM').val((r.invoice_methods || []).join('\n')); });
         alert('已儲存設定');
     }).fail(fail);
 }

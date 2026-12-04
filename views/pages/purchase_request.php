@@ -81,6 +81,9 @@ table.pq-table td.l{text-align:left;} table.pq-table td.r{text-align:right;}
 .pill{display:inline-block;border-radius:10px;padding:1px 9px;font-size:12px;border:1px solid transparent;}
 .pill.submitted{background:#FFF3E0;color:#8A5A2B;border-color:#E8D5B5;}
 .pill.pending_sup,.pill.pending_top{background:#FBE3C4;color:#8A4A0F;border-color:#EBB878;}
+.pill.quoting{background:#E8F1FB;color:#2D5F8B;border-color:#B7D0E8;}
+.q-cheap{background:#EAF6E3;border:1px solid #9CC585;border-radius:4px;padding:1px 6px;font-weight:bold;color:#3E6F26;}
+.q-other{display:inline-block;margin:1px 4px 1px 0;padding:0 6px;border:1px solid #E0D2B8;border-radius:4px;color:#6b4415;font-size:12px;}
 .pill.quoted{background:var(--pq-soft);color:#7a4a12;border-color:#dcbf8c;}
 .pill.approved{background:#F3E2C7;color:#6b4415;border-color:#dcbf8c;}
 .pill.ordered{background:var(--pq-warm);color:#fff;}
@@ -302,6 +305,16 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
                         <input type="number" id="cfgSupLv" min="1" max="10" step="1"></div>
                 </div>
                 <p class="hint">主管不在時自動走代理人。找不到任何主管時改由最高主管簽核。改動只影響之後才送簽的單。</p>
+                <h5 style="margin-top:14px;">詢價後給最高主管的方式</h5>
+                <div class="pq-grid">
+                    <div class="pq-fld" style="grid-column:1/-1;"><label>採購按「詢價送簽」之後</label>
+                        <select id="cfgTopMode">
+                            <option value="threshold">只有超過金額門檻的單才給最高主管簽核（不需簽核的不通知）</option>
+                            <option value="all">每一張都給最高主管簽核（不論金額）</option>
+                            <option value="notify">超過門檻的給最高主管簽核；不需簽核的單據僅通知最高主管</option>
+                        </select></div>
+                </div>
+                <p class="hint">用途屬於「自動簽核」類別的單據不受影響。</p>
                 <h5 style="margin-top:14px;">詢價後簽核金額門檻（超過免簽上限時，再給最高主管簽一次）</h5>
                 <div class="pq-grid">
                     <div class="pq-fld"><label>免簽上限（含稅總額 ≤ 此金額免簽核）</label>
@@ -347,6 +360,14 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
                     換 NAS 或搬資料夾時，把資料夾原封不動複製過去、改這裡即可，舊附件立刻讀得到。
                     每張單會在底下自動開一個以單號命名的子資料夾（新增中還沒存檔的附件先放 <code>_temp</code>）。
                 </p>
+            </div>
+            <div class="pq-sec" style="max-width:760px;">
+                <h5>詢價單下拉選項（一行一個）</h5>
+                <div class="pq-grid">
+                    <div class="pq-fld"><label>付款方式</label><textarea id="cfgPayM" rows="6" style="width:100%;resize:both;"></textarea></div>
+                    <div class="pq-fld"><label>發票方式</label><textarea id="cfgInvM" rows="6" style="width:100%;resize:both;"></textarea></div>
+                </div>
+                <p class="hint">採購詢價時的「付款方式」「發票方式」下拉會照這裡的順序顯示。「現金」固定會出現在付款方式裡。已存在單據上的舊選項不受影響。</p>
             </div>
             <div class="pq-sec" style="max-width:760px;">
                 <h5>列印表頭／表尾</h5>
@@ -568,8 +589,15 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
                 <div id="qVendorList"></div></div>
             <div class="pq-fld"><label>稅別</label><select id="qTax"></select></div>
             <div class="pq-fld"><label>付款方式</label><select id="qPayMethod"></select></div>
+            <div class="pq-fld"><label>訂金（選填）</label><input type="number" id="qDeposit" min="0" step="1" placeholder="沒有就留空"></div>
+            <div class="pq-fld"><label>發票方式</label><select id="qInvoice"></select></div>
             <div class="pq-fld"><label>報價單有效期限（選填）</label><input type="date" id="qValid"></div>
             <div class="pq-fld"><label>預計到貨日</label><input type="date" id="qExpect"></div>
+            <div class="pq-fld" style="grid-column:1/-1;"><label>詢價附件（估價單等，可複選；主管可點閱）</label>
+                <div id="qAtts" class="hint"></div>
+                <input type="file" id="qFiles" multiple accept=".pdf,.jpg,.jpeg,.png,.gif,.webp,.bmp,.xls,.xlsx,.doc,.docx"></div>
+            <div class="pq-fld" style="grid-column:1/-1;"><label>本張詢價單備註（選填）</label>
+                <textarea id="qNote" rows="2" maxlength="500" style="width:100%;min-height:48px;resize:both;" placeholder="例：A 廠商交期較快；含運費…（可多行，右下角可拖曳放大）"></textarea></div>
         </div>
         <div class="pq-wrap">
             <table class="pq-table" id="quoteTable">
@@ -589,12 +617,12 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
             <div><span class="n money" id="qSub">0</span> <span class="l">未稅小計</span></div>
             <div><span class="n money" id="qTaxAmt">0</span> <span class="l">稅額</span></div>
             <div><span class="n money" id="qGrand">0</span> <span class="l">含稅總額</span></div>
-            <div class="l" id="qLevelHint" style="margin-left:auto;"></div>
+            <div class="l hint" id="qLevelHint" style="margin-left:auto;">這裡只是記錄一家廠商的報價；各家都詢完後，到單據詳情按「詢價送簽」才會送最高主管。</div>
         </div>
     </div>
     <div class="m-foot">
         <button class="pq-btn" onclick="closeMask('mQuote')">取消</button>
-        <button class="pq-btn warm" id="btnSaveQuote"><i class="fa fa-check"></i> 送出核價</button>
+        <button class="pq-btn warm" id="btnSaveQuote"><i class="fa fa-save"></i> 儲存這筆詢價</button>
     </div>
 </div></div>
 

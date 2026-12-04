@@ -120,6 +120,8 @@ case 'meta': {
             return $ids ? array_values(array_filter($locs, fn($l) => in_array((int)$l['location_id'], $ids, true))) : $locs;
         })(),
         'thresholds' => ['l1' => $l1, 'l2' => $l2],
+        'top_mode' => purchase_setting($db, 'purchase_top_mode', 'threshold'),
+        'pay_methods' => purchase_pay_methods($db), 'invoice_methods' => purchase_invoice_methods($db),
         'sup_mode' => purchase_setting($db, 'purchase_sup_mode', 'any'),
         'sup_level_max' => (int)purchase_setting($db, 'purchase_sup_level_max', '3'),
         'tax_types' => PURCHASE_TAX_TYPES, 'receive_modes' => PURCHASE_RECEIVE_MODES,
@@ -149,6 +151,25 @@ case 'save_settings': {
     $l2 = max($l1, (float)pv('l2', '30000'));
     purchase_set_setting($db, 'purchase_appr_l1', (string)$l1);
     purchase_set_setting($db, 'purchase_appr_l2', (string)$l2);
+    // 詢價單下拉選項（一行一個）：沒送＝不動；送空字串＝回預設
+    foreach (['pay_methods' => 'purchase_pay_methods', 'invoice_methods' => 'purchase_invoice_methods'] as $pk => $sk) {
+        if (!isset($_POST[$pk])) continue;
+        $lines = [];
+        foreach (preg_split('/\R/u', (string)$_POST[$pk]) as $l) {
+            $l = trim($l);
+            if ($l === '') continue;
+            if (mb_strlen($l) > 20) jerr('選項「' . mb_substr($l, 0, 8) . '…」太長（最多 20 字）');
+            if (!in_array($l, $lines, true)) $lines[] = $l;
+        }
+        if (count($lines) > 20) jerr('選項最多 20 個');
+        purchase_set_setting($db, $sk, implode("\n", $lines));
+    }
+    // 最高主管簽核方式：沒送＝不動
+    if (isset($_POST['top_mode'])) {
+        $tm = pv('top_mode');
+        if (!in_array($tm, ['threshold', 'all', 'notify'], true)) jerr('最高主管簽核方式不正確');
+        purchase_set_setting($db, 'purchase_top_mode', $tm);
+    }
     // 主管簽核範圍：沒送＝不動
     if (isset($_POST['sup_mode'])) {
         $sm = pv('sup_mode');
@@ -929,7 +950,7 @@ case 'req_export': {
     $where = ['r.is_active=1']; $bind = [];
     if ($scope === 'mine')       { $where[] = '(r.requester_id=? OR r.proxy_by_id=?)'; array_push($bind, $uid, $uid); }
     elseif ($scope === 'buy')    { if (!$perms['canBuy']) jerr('無採購作業權限', 403);
-                                   $where[] = "r.status IN ('pending_sup','pending_top','submitted','approved','ordered','partial')"; }
+                                   $where[] = "r.status IN ('pending_sup','pending_top','submitted','quoting','approved','ordered','partial')"; }
     elseif ($scope === 'sign')   { $where[] = "r.status IN ('pending_sup','pending_top','quoted')"; }
     elseif ($scope === 'unpaid') { if (!$perms['canBuy']) jerr('無採購作業權限', 403);
                                    $where[] = "r.pay_status='unpaid' AND r.status IN ('ordered','partial','received','closed')"; }
@@ -1010,7 +1031,7 @@ case 'req_badges': {
     $out['mine'] = (int)$st->fetchColumn();
     if ($perms['canBuy']) {
         $out['buy'] = (int)$db->query("SELECT COUNT(*) FROM purchase_request WHERE is_active=1
-                                       AND status IN ('submitted','approved','ordered','partial')")->fetchColumn();
+                                       AND status IN ('submitted','quoting','approved','ordered','partial')")->fetchColumn();
         $out['unpaid'] = (int)$db->query("SELECT COUNT(*) FROM purchase_request WHERE is_active=1
                                           AND pay_status='unpaid' AND status IN ('ordered','partial','received','closed')")->fetchColumn();
     }
@@ -1052,7 +1073,7 @@ case 'req_detail': {
     $req['receipts'] = $st->fetchAll(PDO::FETCH_ASSOC);
 
     $st = $db->prepare("SELECT att_id, att_type, file_name, original_name, file_size, Created_At
-                        FROM purchase_attachment WHERE req_id=? AND status='active' ORDER BY att_id");
+                        FROM purchase_attachment WHERE req_id=? AND status='active' AND quote_id IS NULL ORDER BY att_id");
     $st->execute([$reqId]);
     $atts = $st->fetchAll(PDO::FETCH_ASSOC);
     foreach ($atts as &$a) $a['url'] = purchase_att_url($db, $a + ['status' => 'active'], $req['req_no']);
@@ -1062,6 +1083,24 @@ case 'req_detail': {
     $st = $db->prepare("SELECT * FROM approval_record WHERE module='purchase' AND entity_id=? ORDER BY id");
     $st->execute([$reqId]);
     $req['approvals'] = $st->fetchAll(PDO::FETCH_ASSOC);
+    // 詢價紀錄：這張單的品項被哪些廠商報過價（拆單後的新單只看得到自己品項的報價）
+    $st = $db->prepare("SELECT DISTINCT q.* FROM purchase_quote q JOIN purchase_quote_item qi ON qi.quote_id=q.quote_id
+                        JOIN purchase_request_item pi ON pi.pr_item_id=qi.pr_item_id WHERE pi.req_id=? ORDER BY q.quote_id");
+    $st->execute([$reqId]);
+    $quotes = $st->fetchAll(PDO::FETCH_ASSOC);
+    foreach ($quotes as &$qq) {
+        $s2 = $db->prepare("SELECT qi.* FROM purchase_quote_item qi JOIN purchase_request_item pi ON pi.pr_item_id=qi.pr_item_id
+                            WHERE qi.quote_id=? AND pi.req_id=? ORDER BY qi.qi_id");
+        $s2->execute([(int)$qq['quote_id'], $reqId]);
+        $qq['items'] = $s2->fetchAll(PDO::FETCH_ASSOC);
+        $s3 = $db->prepare("SELECT att_id, original_name, file_name FROM purchase_attachment WHERE quote_id=? ORDER BY att_id");
+        $s3->execute([(int)$qq['quote_id']]);
+        $qq['atts'] = $s3->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($qq['atts'] as &$aa) $aa['url'] = purchase_att_url($db, ['att_id' => (int)$aa['att_id']]);
+        unset($aa);
+    }
+    unset($qq);
+    $req['quotes'] = $quotes;
     $st = $db->prepare("SELECT note_id, pr_item_id, level_key, user_name, note, Created_At FROM purchase_sign_note WHERE req_id=? ORDER BY note_id");
     $st->execute([$reqId]);
     $req['sign_notes'] = $st->fetchAll(PDO::FETCH_ASSOC);
@@ -1071,7 +1110,8 @@ case 'req_detail': {
         // 申請內容只有申請人本人能改（且限尚未進入採購流程）。採購人員一律不得修改申請單，
         // 他們買到什麼寫在 buy_* 那一層（詢價頁）。系統管理者保留更正權限。
         'edit'    => (($req['status'] === 'pending_sup' || ($req['status'] === 'rejected' && (int)$req['pre_reject'] === 1)) && $isOwner) || $perms['isAdmin'],
-        'quote'   => $perms['canBuy'] && ($req['status'] === 'submitted' || ($req['status'] === 'rejected' && !(int)$req['pre_reject'])),
+        'quote'   => $perms['canBuy'] && (in_array($req['status'], ['submitted', 'quoting'], true) || ($req['status'] === 'rejected' && !(int)$req['pre_reject'])),
+        'quote_send' => $perms['canBuy'] && $req['status'] === 'quoting',
         'sign'    => purchase_can_sign($db, $req, $uid, $perms),
         'waive_top' => purchase_can_waive_top($db, $req, $uid, $perms),
         'order'   => $perms['canBuy'] && $req['status'] === 'approved',
@@ -1296,7 +1336,7 @@ case 'save_quote': {
     if (!$perms['canBuy']) jerr('無採購作業權限', 403);
     $reqId = pint('req_id');
     $req = purchase_load_req($db, $reqId);
-    if (!in_array($req['status'], ['submitted', 'rejected'], true)) jerr('此單目前狀態不可填價（需先完成主管簽核）');
+    if (!in_array($req['status'], ['submitted', 'quoting', 'rejected'], true)) jerr('此單目前狀態不可填價（需先完成主管簽核）');
     if ($req['status'] === 'rejected' && (int)$req['pre_reject'] === 1) jerr('此單被駁回，需申請人修改後重新送簽才能詢價');
     $taxType = in_array(pv('tax_type', 'taxable'), array_keys(PURCHASE_TAX_TYPES), true) ? pv('tax_type', 'taxable') : 'taxable';
     // 採購側資料：[{pr_item_id, unit_price, receive_mode, location_id,
@@ -1370,10 +1410,12 @@ case 'save_quote': {
     $status = $levels === 0 ? 'approved' : 'quoted';
     $db->prepare("UPDATE purchase_request SET vendor_id=?, vendor_name=?, tax_type=?, subtotal=?, tax_amount=?,
                   grand_total=?, need_levels=?, level_done=0, status=?, buyer_id=?, buyer_name=?, quoted_at=NOW(),
-                  expected_date=?, pay_method=?, quote_valid_until=?, approved_at=?, reject_reason=NULL, skip_quote=?, Modified_By=? WHERE req_id=?")
+                  expected_date=?, pay_method=?, quote_valid_until=?, deposit_amount=?, invoice_method=?, quote_note=?, approved_at=?, reject_reason=NULL, skip_quote=?, Modified_By=? WHERE req_id=?")
        ->execute([pv('vendor_id') ?: null, pv('vendor_name') ?: null, $taxType,
                   $t['subtotal'], $t['tax_amount'], $t['grand_total'], $levels, $status, $uid, $uname,
                   pdate('expected_date'), pv('pay_method') ?: null, pdate('quote_valid_until'),
+                  ($_POST['deposit_amount'] ?? '') === '' ? null : max(0, round((float)$_POST['deposit_amount'], 2)),
+                  pv('invoice_method') ?: null, mb_substr(pv('quote_note'), 0, 500) ?: null,
                   $levels === 0 ? date('Y-m-d H:i:s') : null, pv('skip_quote') === '1' ? 1 : 0, $uid, $reqId]);
     // 最近採購價回寫規格主檔（下次申請自動帶）
     $sp = $db->prepare("SELECT COALESCE(buy_spec_id, spec_id) spec_id, unit_price FROM purchase_request_item
@@ -1400,12 +1442,130 @@ case 'save_quote': {
     jout(['status' => $status, 'need_levels' => $levels, 'split_req_no' => $splitNo] + $t);
 }
 
+/** 新增／修改一筆詢價（一家廠商）。不改單據狀態以外的任何東西，也不會送簽——詢完所有廠商再按「詢價送簽」 */
+case 'quote_save': {
+    if (!$perms['canBuy']) jerr('無採購作業權限', 403);
+    $reqId = pint('req_id'); $quoteId = pint('quote_id');
+    $req = purchase_load_req($db, $reqId);
+    if (!in_array($req['status'], ['submitted', 'quoting', 'rejected'], true) || ($req['status'] === 'rejected' && (int)$req['pre_reject'])) jerr('此單目前狀態不可新增詢價');
+    $lines = pjson('prices');
+    if (!$lines) jerr('請至少勾選一個品項來報價');
+    $taxType = in_array(pv('tax_type', 'taxable'), array_keys(PURCHASE_TAX_TYPES), true) ? pv('tax_type', 'taxable') : 'taxable';
+    if (pv('vendor_name') === '') jerr('請填廠商');
+    $db->beginTransaction();
+    if ($quoteId > 0) {
+        $c = $db->prepare("SELECT 1 FROM purchase_quote WHERE quote_id=? AND req_id=?"); $c->execute([$quoteId, $reqId]);
+        if (!$c->fetchColumn()) { $db->rollBack(); jerr('找不到這筆詢價'); }
+        $db->prepare("DELETE FROM purchase_quote_item WHERE quote_id=?")->execute([$quoteId]);
+    } else {
+        $db->prepare("INSERT INTO purchase_quote (req_id, buyer_id, buyer_name) VALUES (?,?,?)")->execute([$reqId, $uid, $uname]);
+        $quoteId = (int)$db->lastInsertId();
+    }
+    $sub = 0.0;
+    $ins = $db->prepare("INSERT INTO purchase_quote_item (quote_id, pr_item_id, unit_price, buy_qty, buy_item_name, buy_spec_text, buy_remark, receive_mode, location_id, amount)
+                         VALUES (?,?,?,?,?,?,?,?,?,?)");
+    $own = $db->prepare("SELECT qty_requested FROM purchase_request_item WHERE pr_item_id=? AND req_id=?");
+    foreach ($lines as $p) {
+        $iid = (int)($p['pr_item_id'] ?? 0);
+        $own->execute([$iid, $reqId]);
+        $qtyReq = $own->fetchColumn();
+        if ($qtyReq === false) { $db->rollBack(); jerr('品項不屬於這張單'); }
+        $price = ($p['unit_price'] ?? '') === '' ? 0 : max(0, (float)$p['unit_price']);
+        $bq = ($p['buy_qty'] ?? '') === '' ? null : max(0.0001, (float)$p['buy_qty']);
+        $mode = (string)($p['receive_mode'] ?? 'stock');
+        if (!in_array($mode, array_keys(PURCHASE_RECEIVE_MODES), true)) $mode = 'stock';
+        $amt = round(($bq ?? (float)$qtyReq) * $price, 2); $sub += $amt;
+        $ins->execute([$quoteId, $iid, $price, $bq, trim((string)($p['buy_item_name'] ?? '')) ?: null, trim((string)($p['buy_spec_text'] ?? '')) ?: null,
+                       trim((string)($p['buy_remark'] ?? '')) ?: null, $mode, (int)($p['location_id'] ?? 0) ?: null, $amt]);
+    }
+    $sub = round($sub, 2); $tax = $taxType === 'taxable' ? round($sub * 0.05, 2) : 0.0;
+    $db->prepare("UPDATE purchase_quote SET vendor_id=?, vendor_name=?, tax_type=?, pay_method=?, invoice_method=?, deposit_amount=?,
+                  quote_valid_until=?, expected_date=?, quote_note=?, subtotal=?, tax_amount=?, grand_total=? WHERE quote_id=?")
+       ->execute([pv('vendor_id') ?: null, pv('vendor_name'), $taxType, pv('pay_method') ?: null, pv('invoice_method') ?: null,
+                  ($_POST['deposit_amount'] ?? '') === '' ? null : max(0, round((float)$_POST['deposit_amount'], 2)),
+                  pdate('quote_valid_until'), pdate('expected_date'), mb_substr(pv('quote_note'), 0, 500) ?: null,
+                  $sub, $tax, round($sub + $tax, 2), $quoteId]);
+    $db->prepare("UPDATE purchase_request SET status='quoting', reject_reason=NULL, pre_reject=0, Modified_By=? WHERE req_id=?")->execute([$uid, $reqId]);
+    $db->commit();
+    jout(['quote_id' => $quoteId]);
+}
+
+case 'quote_delete': {
+    if (!$perms['canBuy']) jerr('無採購作業權限', 403);
+    $quoteId = pint('quote_id');
+    $q = $db->prepare("SELECT q.*, r.status, r.req_no FROM purchase_quote q JOIN purchase_request r ON r.req_id=q.req_id WHERE q.quote_id=?");
+    $q->execute([$quoteId]);
+    $row = $q->fetch(PDO::FETCH_ASSOC);
+    if (!$row) jerr('找不到這筆詢價');
+    if (!in_array($row['status'], ['quoting', 'submitted', 'rejected'], true)) jerr('送簽後不可刪除詢價紀錄');
+    foreach ($db->query("SELECT * FROM purchase_attachment WHERE quote_id=" . (int)$quoteId)->fetchAll(PDO::FETCH_ASSOC) as $a) {
+        $fp = purchase_att_path($db, $a, (string)$row['req_no']); if (is_file($fp)) @unlink($fp);
+    }
+    $db->beginTransaction();
+    $db->prepare("DELETE FROM purchase_attachment WHERE quote_id=?")->execute([$quoteId]);
+    $db->prepare("DELETE FROM purchase_quote_item WHERE quote_id=?")->execute([$quoteId]);
+    $db->prepare("DELETE FROM purchase_quote WHERE quote_id=?")->execute([$quoteId]);
+    $left = $db->prepare("SELECT COUNT(*) FROM purchase_quote WHERE req_id=?"); $left->execute([(int)$row['req_id']]);
+    if ((int)$left->fetchColumn() === 0 && $row['status'] === 'quoting')
+        $db->prepare("UPDATE purchase_request SET status='submitted' WHERE req_id=?")->execute([(int)$row['req_id']]);
+    $db->commit();
+    jout([]);
+}
+
+/** 詢價送簽：所有品項都至少有一筆報價才能送；金額超過門檻才需要最高主管簽核（由主管逐項挑採用哪一家），否則直接採用最便宜的 */
+case 'quote_send': {
+    if (!$perms['canBuy']) jerr('無採購作業權限', 403);
+    $reqId = pint('req_id');
+    $req = purchase_load_req($db, $reqId);
+    if ($req['status'] !== 'quoting') jerr('此單目前不是詢價中，無法送簽');
+    $items = $db->prepare("SELECT pr_item_id, item_name FROM purchase_request_item WHERE req_id=? ORDER BY sort_order, pr_item_id");
+    $items->execute([$reqId]);
+    $cheap = purchase_quote_cheapest($db, $reqId);
+    $miss = [];
+    foreach ($items->fetchAll(PDO::FETCH_ASSOC) as $it) if (!isset($cheap[(int)$it['pr_item_id']])) $miss[] = $it['item_name'];
+    if ($miss) jerr('以下品項還沒有任何報價，請先詢價或把該項拆出：' . implode('、', $miss));
+    // 以「每項取最便宜」估算含稅總額，判斷要不要送簽
+    $est = 0.0;
+    foreach ($cheap as $iid => $qid) {
+        $r = $db->prepare("SELECT qi.amount, q.tax_type FROM purchase_quote_item qi JOIN purchase_quote q ON q.quote_id=qi.quote_id WHERE qi.quote_id=? AND qi.pr_item_id=?");
+        $r->execute([$qid, $iid]); $x = $r->fetch(PDO::FETCH_ASSOC);
+        $est += (float)$x['amount'] * ($x['tax_type'] === 'taxable' ? 1.05 : 1);
+    }
+    [$l1, $l2] = purchase_thresholds($db);
+    $auto = purchase_is_auto_purpose($db, $req, $reqId);
+    // 管理員設定：threshold＝只有超過門檻的單才給最高主管簽核（預設）／all＝每張都給最高主管簽核／
+    // notify＝超過門檻的照簽，不需簽核的單據僅通知最高主管（不用他簽）
+    $topMode = purchase_setting($db, 'purchase_top_mode', 'threshold');
+    $needSign = !$auto && ($topMode === 'all' || purchase_need_levels($est, $l1, $l2) > 0);
+    $db->beginTransaction();
+    if (!$needSign) {
+        $ap = purchase_apply_adoption($db, $reqId, $cheap, $uid);
+        $db->commit();
+        $note = $ap['split'] ? '（不同廠商已拆成：' . implode('、', $ap['split']) . '）' : '';
+        if (!$auto) purchase_notify($db, [(int)$req['requester_id']], 'PURCHASE_RESULT', $reqId, '採購申請已詢價：' . $req['req_no'],
+            '已完成詢價，金額未達簽核門檻，採購可直接下單。' . $note, 'read', $uid);
+        if (!$auto && $topMode === 'notify') {
+            purchase_notify($db, purchase_level_signers($db, $req, 2), 'PURCHASE_RESULT', $reqId, '採購單免簽核（通知）：' . $req['req_no'],
+                $uname . ' 已完成 ' . $req['req_no'] . ' 的詢價，含稅約 ' . number_format($est, 2) . ' 元，未達簽核門檻，已直接採用最便宜的報價。' . $note, 'read', $uid);
+        }
+        jout(['status' => 'approved', 'split' => $ap['split'], 'need_sign' => 0]);
+    }
+    $db->prepare("UPDATE purchase_request SET status='quoted', need_levels=1, level_done=0, quoted_at=NOW(), Modified_By=? WHERE req_id=?")->execute([$uid, $reqId]);
+    $db->commit();
+    eg_approval_submit($db, 'purchase', $reqId, 'L1', $uid, $uname);
+    $req = purchase_load_req($db, $reqId);
+    purchase_notify($db, purchase_level_signers($db, $req, 2), 'PURCHASE_APPROVAL', $reqId, '採購詢價待最高主管簽核：' . $req['req_no'],
+        $uname . ' 已完成 ' . $req['req_no'] . ' 的詢價（共 ' . $db->query("SELECT COUNT(*) FROM purchase_quote WHERE req_id=" . (int)$reqId)->fetchColumn() . ' 家），請挑選採用的廠商。', 'sign', $uid);
+    jout(['status' => 'quoted', 'need_sign' => 1]);
+}
+
 /** 簽核 */
 case 'sign': {
     $reqId    = pint('req_id');
     $decision = pv('decision');
     $note     = pv('note');
-    $itemNotes = pjson('item_notes');   // [{pr_item_id, note}] 針對某一品項的備註
+    $itemNotes = pjson('item_notes');
+    $adoptIn   = pjson('adopt');   // 詢價簽核：{pr_item_id: quote_id} 最高主管逐項挑的採用報價   // [{pr_item_id, note}] 針對某一品項的備註
     $skipTop  = pint('skip_top') ? 1 : 0;   // 主管核准時順便設定「不須給最高主管簽核」
     if (!in_array($decision, ['approved', 'rejected'], true)) jerr('決策值不正確');
     $req = purchase_load_req($db, $reqId);
@@ -1460,6 +1620,21 @@ case 'sign': {
         $db->prepare("UPDATE purchase_request SET status='approved', level_done=?, approved_at=NOW(), Modified_By=? WHERE req_id=?")
            ->execute([$level, $uid, $reqId]);
         $newStatus = 'approved';
+        // 有詢價紀錄：依主管挑的採用報價帶回品項；沒挑的項目預設採最便宜的。不同廠商自動拆單
+        $cnt = $db->prepare("SELECT COUNT(*) FROM purchase_quote WHERE req_id=?"); $cnt->execute([$reqId]);
+        if ((int)$cnt->fetchColumn() > 0) {
+            $cheapMap = purchase_quote_cheapest($db, $reqId);
+            $final = [];
+            foreach ($cheapMap as $iid => $cq) {
+                $pick = (int)($adoptIn[$iid] ?? $adoptIn[(string)$iid] ?? 0);
+                if ($pick > 0) {
+                    $ck = $db->prepare("SELECT 1 FROM purchase_quote_item WHERE quote_id=? AND pr_item_id=?"); $ck->execute([$pick, $iid]);
+                    if (!$ck->fetchColumn()) { $db->rollBack(); jerr('所選的報價不包含該品項'); }
+                    $final[$iid] = $pick;
+                } else $final[$iid] = $cq;
+            }
+            $adoptRes = purchase_apply_adoption($db, $reqId, $final, $uid);
+        }
     } else {
         $db->prepare("UPDATE purchase_request SET level_done=?, Modified_By=? WHERE req_id=?")->execute([$level, $uid, $reqId]);
         $newStatus = 'quoted';
@@ -1487,7 +1662,7 @@ case 'sign': {
         purchase_notify($db, $targets, 'PURCHASE_RESULT', $reqId, $title, $body, 'read', $uid);
         if ($pre && $newStatus === 'submitted') purchase_notify_approved($db, $req2, $uid);
     }
-    jout(['status' => $newStatus]);
+    jout(['status' => $newStatus, 'split' => $adoptRes['split'] ?? []]);
 }
 
 /** 設定「不須給最高主管簽核」（申請人主管或採購管理員；留下是誰、什麼時候設定的） */
@@ -1852,6 +2027,14 @@ case 'close_req': {
 case 'att_upload': {
     if (!$perms['canApply']) jerr('無上傳權限', 403);
     $reqId = pint('req_id');
+    $quoteIdUp = pint('quote_id');   // 有帶＝這是某一筆詢價的附件（估價單），簽核的最高主管可以點閱
+    if ($quoteIdUp > 0) {
+        if (!$perms['canBuy']) jerr('只有採購可上傳詢價附件', 403);
+        $qc = $db->prepare("SELECT req_id FROM purchase_quote WHERE quote_id=?"); $qc->execute([$quoteIdUp]);
+        $qr = (int)$qc->fetchColumn();
+        if ($qr <= 0 || ($reqId > 0 && $qr !== $reqId)) jerr('找不到這筆詢價');
+        $reqId = $qr;
+    }
     if (!isset($_FILES['file']) || $_FILES['file']['error'] !== UPLOAD_ERR_OK) jerr('上傳失敗');
     $orig = basename($_FILES['file']['name']);
     $ext  = strtolower(pathinfo($orig, PATHINFO_EXTENSION));
@@ -1876,9 +2059,9 @@ case 'att_upload': {
     if (!move_uploaded_file($_FILES['file']['tmp_name'], $dir . DIRECTORY_SEPARATOR . $fname)) jerr('檔案寫入失敗');
 
     if ($reqId > 0) {
-        $db->prepare("INSERT INTO purchase_attachment (req_id, user_id, att_type, file_name, original_name, file_size, status)
-                      VALUES (?,?,?,?,?,?, 'active')")
-           ->execute([$reqId, $uid, $attType, $fname, $orig, (int)$_FILES['file']['size']]);
+        $db->prepare("INSERT INTO purchase_attachment (req_id, user_id, att_type, file_name, original_name, file_size, status, quote_id)
+                      VALUES (?,?,?,?,?,?, 'active', ?)")
+           ->execute([$reqId, $uid, $quoteIdUp > 0 ? 'quote' : $attType, $fname, $orig, (int)$_FILES['file']['size'], $quoteIdUp > 0 ? $quoteIdUp : null]);
     } else {
         $db->prepare("INSERT INTO purchase_attachment (req_id, user_id, att_type, file_name, original_name, file_size, status, expire_at)
                       VALUES (0,?,?,?,?,?, 'temp', DATE_ADD(NOW(), INTERVAL 2 DAY))")
@@ -1900,9 +2083,10 @@ case 'att_download': {
     // 看得到這張單的人才下載得到：全域檢閱者、單據申請人、或這個 temp 附件的上傳者
     $ok = $perms['canView'];
     if (!$ok && (int)$att['req_id'] > 0) {
-        $st = $db->prepare("SELECT requester_id FROM purchase_request WHERE req_id=?");
+        $st = $db->prepare("SELECT * FROM purchase_request WHERE req_id=?");
         $st->execute([(int)$att['req_id']]);
-        $ok = ((int)$st->fetchColumn() === $uid);
+        $rq = $st->fetch(PDO::FETCH_ASSOC);
+        $ok = $rq && ((int)$rq['requester_id'] === $uid || purchase_can_sign($db, $rq, $uid, $perms));   // 輪到我簽的單，附件也要點得開
     }
     if (!$ok) $ok = ((int)$att['user_id'] === $uid);
     if (!$ok) jerr('無權下載此附件', 403);

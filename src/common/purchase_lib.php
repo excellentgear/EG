@@ -82,7 +82,8 @@ define('PURCHASE_STATUS', [
     'pending_sup' => '待主管簽核',
     'pending_top' => '待最高主管簽核',
     'submitted' => '已簽核(待詢價)',
-    'quoted'    => '詢價後待簽核',
+    'quoting'   => '詢價中',
+    'quoted'    => '詢價待最高主管簽核',
     'approved'  => '已詢價(待下單)',
     'ordered'   => '待到貨',
     'partial'   => '部分到貨',
@@ -206,6 +207,36 @@ function purchase_ensure_schema(PDO $db): void
         KEY idx_status (status), KEY idx_requester (requester_id), KEY idx_created (Created_At)
     ) DEFAULT CHARSET=utf8mb4 COMMENT='採購申請單(單頭：帳與簽核)'");
 
+    // 詢價紀錄：一張申請單可向多家廠商詢價（每家一筆），詢完才一次「詢價送簽」給最高主管，由主管挑採用哪一家下訂
+    $db->exec("CREATE TABLE IF NOT EXISTS purchase_quote (
+        quote_id INT AUTO_INCREMENT PRIMARY KEY,
+        req_id INT NOT NULL,
+        vendor_id VARCHAR(11) NULL, vendor_name VARCHAR(120) NULL,
+        tax_type VARCHAR(10) NOT NULL DEFAULT 'taxable',
+        pay_method VARCHAR(40) NULL, invoice_method VARCHAR(40) NULL,
+        deposit_amount DECIMAL(14,2) NULL, quote_valid_until DATE NULL, expected_date DATE NULL,
+        quote_note VARCHAR(500) NULL,
+        subtotal DECIMAL(14,2) NOT NULL DEFAULT 0, tax_amount DECIMAL(14,2) NOT NULL DEFAULT 0, grand_total DECIMAL(14,2) NOT NULL DEFAULT 0,
+        buyer_id INT NULL, buyer_name VARCHAR(60) NULL,
+        Created_At TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        Modified_At TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        KEY idx_req (req_id)
+    ) DEFAULT CHARSET=utf8mb4 COMMENT='採購詢價紀錄（單頭：一家廠商一筆）'");
+    $db->exec("CREATE TABLE IF NOT EXISTS purchase_quote_item (
+        qi_id INT AUTO_INCREMENT PRIMARY KEY,
+        quote_id INT NOT NULL, pr_item_id INT NOT NULL,
+        unit_price DECIMAL(12,4) NOT NULL DEFAULT 0, buy_qty DECIMAL(15,4) NULL,
+        buy_item_name VARCHAR(120) NULL, buy_spec_text VARCHAR(150) NULL, buy_remark VARCHAR(300) NULL,
+        receive_mode VARCHAR(12) NULL, location_id INT NULL,
+        amount DECIMAL(14,2) NOT NULL DEFAULT 0,
+        adopted TINYINT NOT NULL DEFAULT 0 COMMENT '1=最高主管採用此家報價',
+        KEY idx_quote (quote_id), KEY idx_item (pr_item_id)
+    ) DEFAULT CHARSET=utf8mb4 COMMENT='採購詢價紀錄（明細：某廠商對某品項的報價）'");
+    if (!$db->query("SHOW COLUMNS FROM purchase_attachment LIKE 'quote_id'")->fetch()) {
+        try { $db->exec("ALTER TABLE purchase_attachment ADD COLUMN quote_id INT NULL COMMENT '屬於哪一筆詢價（NULL＝單據附件）'"); }
+        catch (Throwable $e) { error_log('purchase ALTER purchase_attachment.quote_id: ' . $e->getMessage()); }
+    }
+
     // 簽核人針對單一品項寫的備註（整張單據的意見記在 approval_record.note）
     $db->exec("CREATE TABLE IF NOT EXISTS purchase_sign_note (
         note_id INT AUTO_INCREMENT PRIMARY KEY,
@@ -323,6 +354,9 @@ function purchase_ensure_schema(PDO $db): void
                                     "no_doc TINYINT NOT NULL DEFAULT 0 COMMENT '1=無申請單據的補登進貨單（ERP對帳單匯入）'",
                                     "proxy_by_id INT NULL COMMENT '補單人（代申請人填單者）'", 'proxy_by_name VARCHAR(60) NULL',
                                     "split_from_req_id INT NULL COMMENT '由哪張申請單拆出（詢價時只報部分品項，其餘拆成新單換廠商）'",
+                                    "deposit_amount DECIMAL(14,2) NULL COMMENT '訂金（採購填）'",
+                                    "invoice_method VARCHAR(40) NULL COMMENT '發票方式（隨貨附發票…，選項由管理員設定）'",
+                                    "quote_note VARCHAR(500) NULL COMMENT '本張詢價單備註'",
                                     "quote_valid_until DATE NULL COMMENT '報價單有效期限（採購填，非必填）'",
                                     "pre_reject TINYINT NOT NULL DEFAULT 0 COMMENT '1=申請後的主管簽核被駁回（申請人可修改重送）'",
                                     "top_waived_by INT NULL COMMENT '設定免最高主管簽核者'", 'top_waived_name VARCHAR(60) NULL',
@@ -655,6 +689,25 @@ function purchase_is_auto_purpose(PDO $db, array $req, int $reqId): bool
         if (!in_array(strtoupper((string)$t), $types, true)) return false;
     }
     return true;
+}
+
+/** 詢價單的下拉選項（付款方式／發票方式）：管理員在設定頁維護，一行一個；沒設定用預設值 */
+function purchase_option_list(PDO $db, string $key, array $default, array $mustHave = []): array
+{
+    $raw = purchase_setting($db, $key, '');
+    $out = [];
+    foreach (preg_split('/\R/u', (string)$raw) as $l) { $l = trim($l); if ($l !== '' && !in_array($l, $out, true)) $out[] = $l; }
+    if (!$out) $out = $default;
+    foreach ($mustHave as $m) if (!in_array($m, $out, true)) $out[] = $m;
+    return $out;
+}
+function purchase_pay_methods(PDO $db): array
+{
+    return purchase_option_list($db, 'purchase_pay_methods', ['匯款', '支票', '現金', '信用狀', '貨到付款'], ['現金']);
+}
+function purchase_invoice_methods(PDO $db): array
+{
+    return purchase_option_list($db, 'purchase_invoice_methods', ['隨貨附發票']);
 }
 
 /** 簽核金額門檻 [L1, L2] */
@@ -1123,6 +1176,93 @@ function purchase_calc_totals(PDO $db, int $reqId, string $taxType): array
     $adj->execute([$reqId]);
     $adjust = round((float)$adj->fetchColumn(), 2);
     return ['subtotal' => $subtotal, 'tax_amount' => $tax, 'grand_total' => round($subtotal + $tax + $adjust, 2), 'adjust' => $adjust];
+}
+
+/* ============================================================
+ * 詢價紀錄（多家廠商報價 → 一次送最高主管 → 主管逐項挑採用哪一家）
+ * ============================================================ */
+/** 每個品項最便宜的那一筆報價：[pr_item_id => quote_id] */
+function purchase_quote_cheapest(PDO $db, int $reqId): array
+{
+    $st = $db->prepare("SELECT qi.pr_item_id, qi.quote_id, qi.amount, qi.unit_price
+                        FROM purchase_quote_item qi JOIN purchase_quote q ON q.quote_id=qi.quote_id
+                        JOIN purchase_request_item pi ON pi.pr_item_id=qi.pr_item_id
+                        WHERE pi.req_id=? ORDER BY qi.pr_item_id, qi.unit_price ASC, qi.quote_id ASC");
+    $st->execute([$reqId]);
+    $out = [];
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) if (!isset($out[(int)$r['pr_item_id']])) $out[(int)$r['pr_item_id']] = (int)$r['quote_id'];
+    return $out;
+}
+
+/**
+ * 套用「採用哪一家」：依採用的報價（廠商）分組。第一組留在原單，其餘各自拆成新單（一張單一個廠商，
+ * 到貨與應付對帳都以此為單位）。每一組把該家報價帶回品項（單價／實際品名規格／數量…）並進入「待下單」。
+ * @param array $map [pr_item_id => quote_id]
+ * @return array ['split' => [新單單號…]]
+ */
+function purchase_apply_adoption(PDO $db, int $reqId, array $map, int $uid): array
+{
+    $groups = [];
+    foreach ($map as $iid => $qid) $groups[(int)$qid][] = (int)$iid;
+    uasort($groups, fn($a, $b) => count($b) <=> count($a));
+    $pc = implode(', ', purchase_purpose_cols());
+    $first = true; $splitNos = [];
+    foreach ($groups as $qid => $iids) {
+        $q = $db->prepare("SELECT * FROM purchase_quote WHERE quote_id=?");
+        $q->execute([$qid]);
+        $quote = $q->fetch(PDO::FETCH_ASSOC);
+        if (!$quote) throw new RuntimeException('找不到採用的詢價紀錄');
+        $target = $reqId;
+        if (!$first) {
+            $no = purchase_next_req_no($db);
+            $db->prepare("INSERT INTO purchase_request (req_no, title, dept_id, dept_name, requester_id, requester_name, need_date, reason, apply_date,
+                          $pc, designated_vendor_id, designated_vendor_name, is_urgent, status, approved_at,
+                          top_waived_by, top_waived_name, top_waived_at, proxy_by_id, proxy_by_name, Created_By, split_from_req_id, need_levels, level_done)
+                          SELECT ?, title, dept_id, dept_name, requester_id, requester_name, need_date, reason, apply_date,
+                          $pc, designated_vendor_id, designated_vendor_name, is_urgent, 'approved', NOW(),
+                          top_waived_by, top_waived_name, top_waived_at, proxy_by_id, proxy_by_name, ?, req_id, need_levels, level_done
+                          FROM purchase_request WHERE req_id=?")
+               ->execute([$no, $uid, $reqId]);
+            $target = (int)$db->lastInsertId();
+            $splitNos[] = $no;
+            $in = implode(',', array_fill(0, count($iids), '?'));
+            $db->prepare("UPDATE purchase_request_item SET req_id=? WHERE req_id=? AND pr_item_id IN ($in)")->execute(array_merge([$target, $reqId], $iids));
+            $db->prepare("UPDATE purchase_sign_note SET req_id=? WHERE req_id=? AND pr_item_id IN ($in)")->execute(array_merge([$target, $reqId], $iids));
+            $db->prepare("INSERT INTO approval_record (module, entity_id, level, status, submitted_by, submitted_by_name, submitted_at,
+                          approver_id, approver_name, note, decided_at)
+                          SELECT module, ?, level, status, submitted_by, submitted_by_name, submitted_at, approver_id, approver_name, note, decided_at
+                          FROM approval_record WHERE module='purchase' AND entity_id=?")
+               ->execute([$target, $reqId]);
+        }
+        foreach ($iids as $iid) {
+            $qi = $db->prepare("SELECT * FROM purchase_quote_item WHERE quote_id=? AND pr_item_id=?");
+            $qi->execute([$qid, $iid]);
+            $row = $qi->fetch(PDO::FETCH_ASSOC);
+            if (!$row) throw new RuntimeException('採用的報價不包含該品項');
+            $db->prepare("UPDATE purchase_request_item SET unit_price=?, buy_qty=?, buy_remark=?,
+                          buy_item_name=COALESCE(NULLIF(buy_item_name,''), ?), buy_spec_text=COALESCE(NULLIF(buy_spec_text,''), ?),
+                          amount=ROUND(COALESCE(?, qty_requested) * ?, 2),
+                          receive_mode=COALESCE(?, receive_mode), location_id=COALESCE(?, location_id)
+                          WHERE pr_item_id=?")
+               ->execute([$row['unit_price'], $row['buy_qty'], $row['buy_remark'],
+                          $row['buy_item_name'], $row['buy_spec_text'],
+                          $row['buy_qty'], $row['unit_price'], $row['receive_mode'], $row['location_id'], $iid]);
+            // 未綁定採購料號的品項：實際品名／規格取這家報價填的（已綁定者沿用主檔帶入的，不蓋掉）
+            $db->prepare("UPDATE purchase_request_item SET buy_item_name=?, buy_spec_text=? WHERE pr_item_id=? AND buy_spec_id IS NULL")
+               ->execute([$row['buy_item_name'], $row['buy_spec_text'], $iid]);
+            $db->prepare("UPDATE purchase_quote_item SET adopted=1 WHERE qi_id=?")->execute([$row['qi_id']]);
+        }
+        $t = purchase_calc_totals($db, $target, (string)$quote['tax_type']);
+        $db->prepare("UPDATE purchase_request SET vendor_id=?, vendor_name=?, tax_type=?, pay_method=?, invoice_method=?, deposit_amount=?,
+                      quote_valid_until=?, expected_date=?, quote_note=?, buyer_id=?, buyer_name=?, quoted_at=NOW(), skip_quote=0,
+                      subtotal=?, tax_amount=?, grand_total=?, status='approved', approved_at=NOW(), reject_reason=NULL, Modified_By=? WHERE req_id=?")
+           ->execute([$quote['vendor_id'], $quote['vendor_name'], $quote['tax_type'], $quote['pay_method'], $quote['invoice_method'], $quote['deposit_amount'],
+                      $quote['quote_valid_until'], $quote['expected_date'], $quote['quote_note'], $quote['buyer_id'], $quote['buyer_name'],
+                      $t['subtotal'], $t['tax_amount'], $t['grand_total'], $uid, $target]);
+        $db->prepare("UPDATE purchase_request r SET r.is_urgent = COALESCE((SELECT MAX(pi.is_urgent) FROM purchase_request_item pi WHERE pi.req_id=r.req_id),0) WHERE r.req_id=?")->execute([$target]);
+        $first = false;
+    }
+    return ['split' => $splitNos];
 }
 
 /* ============================================================
