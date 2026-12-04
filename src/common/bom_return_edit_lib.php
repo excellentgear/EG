@@ -91,6 +91,8 @@ if (!function_exists('ber_log')) {
 if (!function_exists('ber_after_change')) {
     /** 重算批次狀態（回廠+報廢+取回 >= 移送 才算結清）；若整站因此從「已回廠」變成還有貨在外且尚無報工／檢驗，狀態退回加工中、清回廠日。 */
     function ber_after_change(PDO $db, int $fid, int $batchId): void {
+        // 發單列數量為 0（管理員重建／補登）時，以發單批次送出量為準回填，QC 與其他畫面才不會讀到 0
+        $db->prepare("UPDATE bom_ing SET sqty=(SELECT COALESCE(SUM(send_qty),0) FROM bom_ing_outsource_batch WHERE bom_ing_fid=? AND rework_order_id IS NULL) WHERE bom_ing_fid=? AND COALESCE(sqty,0)<=0")->execute([$fid, $fid]);
         $db->prepare("UPDATE bom_ing_outsource_batch SET status=IF(return_qty+scrap_qty+COALESCE(withdrawn_qty,0) >= send_qty - 0.0000001,'closed','open'), updated_at=NOW() WHERE batch_id=?")->execute([$batchId]);
         $allDone = eg_bom_outsource_all_closed($db, $fid) && eg_bom_outsource_fully_sent($db, $fid);
         if ($allDone) return;
@@ -129,7 +131,7 @@ if (!function_exists('ber_save_send')) {
             $sum = $db->prepare("SELECT COALESCE(SUM(send_qty - COALESCE(withdrawn_qty,0) + COALESCE(short_qty,0)),0) FROM bom_ing_outsource_batch WHERE bom_ing_fid=? AND batch_id<>? AND rework_order_id IS NULL");
             $sum->execute([$fid, $batchId]);
             $others = (float)$sum->fetchColumn();
-            if ((int)($b['rework_order_id'] ?? 0) === 0 && $others + $newSend - (float)($b['withdrawn_qty'] ?? 0) + (float)($b['short_qty'] ?? 0) > $stage + 1e-9) {
+            if ($stage > 0 && (int)($b['rework_order_id'] ?? 0) === 0 && $others + $newSend - (float)($b['withdrawn_qty'] ?? 0) + (float)($b['short_qty'] ?? 0) > $stage + 1e-9) {
                 throw new Exception('各批移送數量合計不可超過這一站的發單數 ' . $stage);
             }
             $db->prepare("UPDATE bom_ing_outsource_batch SET send_qty=?, updated_at=NOW() WHERE batch_id=?")->execute([$newSend, $batchId]);
@@ -268,8 +270,9 @@ if (!function_exists('ber_add_batch')) {
             $sum = $db->prepare("SELECT COALESCE(SUM(send_qty - COALESCE(withdrawn_qty,0) + COALESCE(short_qty,0)),0) FROM bom_ing_outsource_batch WHERE bom_ing_fid=? AND rework_order_id IS NULL");
             $sum->execute([$fid]);
             $have = (float)$sum->fetchColumn();
-            if (!$force && $have + $send > (float)$stage + 1e-9) throw new Exception('各批移送數量合計不可超過這一站的發單數 ' . (float)$stage . '（目前已移送 ' . $have . '）');
+            if (!$force && (float)$stage > 0 && $have + $send > (float)$stage + 1e-9) throw new Exception('各批移送數量合計不可超過這一站的發單數 ' . (float)$stage . '（目前已移送 ' . $have . '）');
             $id = eg_bom_outsource_open_batch($db, $fid, $makerNo !== '' ? $makerNo : null, $makerName !== '' ? $makerName : null, $send, $date, null, '（補登）', $uid);
+            $db->prepare("UPDATE bom_ing SET sqty=(SELECT COALESCE(SUM(send_qty),0) FROM bom_ing_outsource_batch WHERE bom_ing_fid=? AND rework_order_id IS NULL) WHERE bom_ing_fid=? AND COALESCE(sqty,0)<=0")->execute([$fid, $fid]);
             ber_log($db, $fid, 'send_backfill', '補登移送批次#' . $id . '：' . $makerName . ' ' . $send . '（送出日 ' . ($date ?? '-') . '）', $uid);
             $db->commit();
             return $id;
