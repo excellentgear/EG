@@ -565,7 +565,9 @@ else if (isset($_POST['action']) && $_POST['action'] === 'transfer_process') {
             }
             $appending = ($trow['processing_state'] === 'ing' && $sent > 0);
             if (!$appending) {
-                $db->prepare("UPDATE bom_ing SET processing_state = IF(qc_completed = 1 OR EXISTS(SELECT 1 FROM qc_check WHERE bom_ing_fid_ref = bom_ing.bom_ing_fid LIMIT 1), processing_state, 'ing'),
+                // 分批發單已開出一批在外的貨，這站一定要進「加工中」才會列在發單日欄、才按得到回廠；
+                // 這裡不可沿用整站移轉的「有舊 QC 紀錄就維持原狀態」（那會讓批次已建、狀態卻停在 N＝畫面看不到）。只有已按完工者維持不動。
+                $db->prepare("UPDATE bom_ing SET processing_state = IF(qc_completed = 1, processing_state, 'ing'),
                                  outsource_date = ?, maker_id_no = ?, maker_id = ?, Modified_At = NOW(), Modified_By = ? WHERE bom_ing_fid = ?")
                    ->execute([$transfer_datetime, $maker_no, $maker_name, $user_id, (int)$bom_ing_fid]);
             }
