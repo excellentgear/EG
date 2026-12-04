@@ -4318,20 +4318,27 @@ function acc_invoice_change_no(PDO $db, int $invoiceId, string $newNo, string $u
     if ($iv['status'] !== 'issued' || $iv['doc_type'] === 'ALLOWANCE') return ['success' => false, 'message' => '只有已開立的發票可更正號碼'];
     if ($newDate === '') $newDate = (string)$iv['invoice_date'];
     if ($iv['invoice_no'] === $no && (string)$iv['invoice_date'] === $newDate) return ['success' => false, 'message' => '號碼與日期都與原本相同'];
-    $v = $db->prepare("SELECT 1 FROM acc_invoice_item xi
+    // 傳票以 invoice_id 連動（傳票明細→發票明細→發票），發票號碼是即時 JOIN 出來的，所以已開傳票也可更正號碼／日期；
+    // 唯一會存成文字的是傳票分錄摘要「發票 XXXX」，下面一併換成新號碼。
+    $v = $db->prepare("SELECT av.voucher_id FROM acc_invoice_item xi
                          JOIN acc_voucher_item vi ON vi.src_type = xi.src_type AND vi.src_id = xi.src_id
                          JOIN acc_voucher av ON av.voucher_id = vi.voucher_id AND av.status <> 'void'
                         WHERE xi.invoice_id = ?
                        UNION
-                       SELECT 1 FROM acc_invoice_item pi
+                       SELECT av2.voucher_id FROM acc_invoice_item pi
                          JOIN acc_voucher av2 ON av2.voucher_id = pi.src_id AND av2.status <> 'void'
-                        WHERE pi.invoice_id = ? AND pi.src_type = 'PRE' LIMIT 1");
+                        WHERE pi.invoice_id = ? AND pi.src_type = 'PRE'");
     $v->execute([$invoiceId, $invoiceId]);
-    if ($v->fetchColumn()) return ['success' => false, 'message' => '此發票已開傳票，不可更改號碼（請先作廢傳票）'];
+    $vchIds = array_map('intval', $v->fetchAll(PDO::FETCH_COLUMN));
     try {
         $db->prepare("UPDATE acc_invoice SET invoice_no=?, invoice_date=?, Modified_By=?, Modified_At=NOW() WHERE invoice_id=? AND status='issued'")
            ->execute([$no, $newDate, $userId, $invoiceId]);
         if ((string)$iv['invoice_date'] !== $newDate) acc_invoice_align_bm_by_date($db, $invoiceId, $newDate);
+        if ($vchIds && (string)$iv['invoice_no'] !== '' && (string)$iv['invoice_no'] !== $no) {
+            $in = implode(',', $vchIds);
+            $db->prepare("UPDATE acc_voucher_line SET memo = REPLACE(memo, ?, ?) WHERE voucher_id IN ($in) AND memo LIKE ?")
+               ->execute([(string)$iv['invoice_no'], $no, '%' . $iv['invoice_no'] . '%']);
+        }
     } catch (PDOException $e) {
         return ['success' => false, 'message' => "發票號碼 {$no} 已存在於系統"];
     }

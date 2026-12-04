@@ -1211,8 +1211,8 @@ function renderInv(){
           ? '<button class="btn-mini iv-vch" data-bm="'+esc(v.billing_month)+'" data-c="'+esc(v.customer_name)+'" title="到傳票管理，帶入這家客戶與帳款月份">開傳票</button> ' : ''))
         +(CAN_EDIT && !isVoid && Number(v.man_cnt)>0 && !(Number(v.vch_id)>0)
           ? '<button class="btn-mini iv-manvch" data-id="'+id+'" style="background:#F6D0C4;border-color:#DD5138;color:#8a2b17;" title="無單據發票：還沒有傳票，請補開">補傳票</button> ' : '')
-        +(CAN_EDIT && v.status==='issued' && !isAllow && !(Number(v.vch_id)>0)
-          ? '<button class="btn-mini iv-chno" data-id="'+id+'" data-no="'+esc(v.invoice_no||'')+'" title="發票號碼或開立日期填錯時直接更正（尚未開傳票才可改，不必作廢）">改號碼/日期</button> ' : '')
+        +(CAN_EDIT && v.status==='issued' && !isAllow
+          ? '<button class="btn-mini iv-chno" data-id="'+id+'" data-no="'+esc(v.invoice_no||'')+'" title="發票號碼或開立日期填錯時直接更正（已開傳票也可改，傳票以發票ID連動，會自動帶新號碼）">改號碼/日期</button> ' : '')
         +(CAN_EDIT && !isVoid
           ? '<button class="btn-mini iv-void" data-id="'+id+'">作廢</button>' : '')+'</td>'
       +'</tr>';
