@@ -54,8 +54,9 @@ require_once('../../src/common/user_active_lib.php'); // 在職狀態封鎖（�
         // $user_password = trim($_POST['password']);
 
         if (isset($admin['user_uname'], $admin['user_password'])
-            && $_POST['userName'] == $admin['user_uname']
-            && $_POST['password'] == $admin['user_password']) {
+            // 一律以字串嚴格比對：PHP 的 == 會把數字字串當數字比（"022"=="22"），開頭為 0 的密碼會被放行
+            && (string)$_POST['userName'] === (string)$admin['user_uname']
+            && (string)$_POST['password'] === (string)$admin['user_password']) {
             // 在職狀態封鎖（離職/留停，或預定離職日已過）——規則收斂在 src/common/user_active_lib.php，
             // 這裡不可自己判斷 state，否則新增封鎖條件時會漏掉登入這一關
             $blocked = eg_user_blocked_state($conn->getPDO(), (int)$admin['id']);
