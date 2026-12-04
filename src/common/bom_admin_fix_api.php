@@ -89,7 +89,7 @@
         if ($kind !== 'transfer' && !baf_fid_ok($db, $fid, $bom)) { echo json_encode(['success'=>false,'message'=>'這個製程不屬於這個 BOM']); exit; }
         if ($act === 'baf_save') {
             if ($kind === 'send') {
-                ber_save_send($db, $fid, $id, $fl('send_qty'), $uid);
+                ber_save_send($db, $fid, $id, $fl('send_qty'), $uid, true);   // 管理員修正：不受「各批合計不可超過發單數」限制（超過會在總數異常紅字提示）
                 ber_save_batch_meta($db, $fid, $id, trim((string)($_POST['maker_no'] ?? '')), trim((string)($_POST['maker'] ?? '')), $d, $uid);
             } elseif ($kind === 'return') {
                 ber_save_return($db, $fid, $id, $fl('return_qty'), $fl('scrap_qty'), $fl('withdraw_qty'), $d, $uid, true, $fl('short_qty'), $fl('badmat_qty'));

@@ -114,7 +114,7 @@ if (!function_exists('ber_check_return_floor')) {
 
 if (!function_exists('ber_save_send')) {
     /** 修改某一批的移送數量。 */
-    function ber_save_send(PDO $db, int $fid, int $batchId, float $newSend, int $uid): array {
+    function ber_save_send(PDO $db, int $fid, int $batchId, float $newSend, int $uid, bool $force = false): array {
         eg_bom_outsource_ensure_schema($db);
         if ($newSend <= 0) throw new Exception('移送數量必須大於 0');
         $db->beginTransaction();
@@ -131,7 +131,7 @@ if (!function_exists('ber_save_send')) {
             $sum = $db->prepare("SELECT COALESCE(SUM(send_qty - COALESCE(withdrawn_qty,0) + COALESCE(short_qty,0)),0) FROM bom_ing_outsource_batch WHERE bom_ing_fid=? AND batch_id<>? AND rework_order_id IS NULL");
             $sum->execute([$fid, $batchId]);
             $others = (float)$sum->fetchColumn();
-            if ($stage > 0 && (int)($b['rework_order_id'] ?? 0) === 0 && $others + $newSend - (float)($b['withdrawn_qty'] ?? 0) + (float)($b['short_qty'] ?? 0) > $stage + 1e-9) {
+            if (!$force && $stage > 0 && (int)($b['rework_order_id'] ?? 0) === 0 && $others + $newSend - (float)($b['withdrawn_qty'] ?? 0) + (float)($b['short_qty'] ?? 0) > $stage + 1e-9) {
                 throw new Exception('各批移送數量合計不可超過這一站的發單數 ' . $stage);
             }
             $db->prepare("UPDATE bom_ing_outsource_batch SET send_qty=?, updated_at=NOW() WHERE batch_id=?")->execute([$newSend, $batchId]);

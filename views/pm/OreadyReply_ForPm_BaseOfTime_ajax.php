@@ -2768,7 +2768,7 @@ else if (isset($_POST['action']) && in_array($_POST['action'], ['ber_list','ber_
         if ($act === 'ber_list') {
             echo json_encode(['success'=>true, 'is_admin'=>$isAdm, 'qc'=>$isAdm ? ber_qc_list($db, $fid) : []] + ber_list($db, $fid));
         } elseif ($act === 'ber_save_send') {
-            $r = ber_save_send($db, $fid, (int)($_POST['batch_id'] ?? 0), (float)($_POST['send_qty'] ?? 0), $uid);
+            $r = ber_save_send($db, $fid, (int)($_POST['batch_id'] ?? 0), (float)($_POST['send_qty'] ?? 0), $uid, $force);
             echo json_encode(['success'=>true,'message'=>'已將移送數量由 '.$r['old'].' 改為 '.$r['new']]);
         } elseif ($act === 'ber_save_return') {
             ber_save_return($db, $fid, (int)($_POST['return_id'] ?? 0), (float)($_POST['return_qty'] ?? 0), (float)($_POST['scrap_qty'] ?? 0),
