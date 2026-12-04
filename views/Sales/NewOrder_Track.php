@@ -4601,8 +4601,9 @@ if (isset($_POST['action']) && $_POST['action'] === 'load_page_data') {
                         <span style="background:#27ae60;color:#fff;border-radius:3px;padding:0 4px;font-size:9px;line-height:15px;flex-shrink:0;white-space:nowrap;cursor:default;"
                               title="此組合件訂單已展開子件訂單"><i class="fa fa-check-circle" style="font-size:8px;"></i> 子件已展開</span>
                         <?php else: ?>
-                        <span style="background:#e67e22;color:#fff;border-radius:3px;padding:0 4px;font-size:9px;line-height:15px;flex-shrink:0;white-space:nowrap;cursor:default;"
-                              title="此組合件訂單尚未展開子件訂單"><i class="fa fa-exclamation-circle" style="font-size:8px;"></i> 子件未展開</span>
+                        <span style="background:#e67e22;color:#fff;border-radius:3px;padding:0 4px;font-size:9px;line-height:15px;flex-shrink:0;white-space:nowrap;cursor:pointer;"
+                              onclick="quickExpandAssembly(<?= (int)$order['Order_id'] ?>)"
+                              title="此組合件訂單尚未展開子件訂單，點一下即可展開"><i class="fa fa-exclamation-circle" style="font-size:8px;"></i> 子件未展開（點此展開）</span>
                         <?php endif; ?>
                         <?php endif; ?>
                         <?php if ($is_perm_a): ?>
@@ -15960,6 +15961,16 @@ $stats = [
                 $('#newOrderModal').modal('hide');
                 setTimeout(function() { $('#assemblyExpandModal').modal('show'); }, 350);
             }, 'json').fail(function() { done(false); });
+        }
+        // 清單上「子件未展開」徽章：點一下直接開展開確認視窗（沿用儲存後的同一套詢問）
+        function quickExpandAssembly(orderId) {
+            $.post('', { action: 'check_assembly_expand', order_id: orderId }, function(res) {
+                if (!res || !res.success || !res.need_prompt) {
+                    showToast((res && res.message) || '此訂單目前沒有需要展開的子件（可能已展開或無子件）');
+                    return;
+                }
+                maybePromptAssemblyExpand(orderId, function() { location.reload(); });
+            }, 'json').fail(function() { showToast('連線失敗，請稍後再試'); });
         }
         $(document).on('click', '#asm-expand-skip', function() {
             $('#assemblyExpandModal').modal('hide');
