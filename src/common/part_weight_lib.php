@@ -84,9 +84,11 @@ function eg_pw_context(PDO $pdo, int $dId, callable $daExpr, ?array $gears = nul
             foreach (array_slice($gears, 0, 20) as $g) {
                 if (!is_array($g)) continue;
                 $n = function ($k) use ($g) { $v = $g[$k] ?? null; return ($v === '' || $v === null || !is_numeric($v)) ? null : (float)$v; };
-                $sel[] = "SELECT ? AS Module, ? AS Teeth, ? AS Face_Width, ? AS Helix_Angle, ? AS Profile_Shift_X, ? AS Gear_Type, ? AS spec_spline_std, ? AS spec_spline_nominal_dia";
+                $sel[] = "SELECT ? AS Module, ? AS Teeth, ? AS Face_Width, ? AS Helix_Angle, ? AS Profile_Shift_X, ? AS Gear_Type, ? AS spec_spline_std, ? AS spec_spline_nominal_dia, ? AS module_input_type, ? AS module_display";
                 array_push($prm, (string)($g['Module'] ?? ''), $n('Teeth'), $n('Face_Width'), $n('Helix_Angle'), $n('Profile_Shift_X'),
-                           (int)($g['Gear_Type'] ?? 0) ?: null, ($g['spec_spline_std'] ?? '') !== '' ? (string)$g['spec_spline_std'] : null, $n('spec_spline_nominal_dia'));
+                           (int)($g['Gear_Type'] ?? 0) ?: null, ($g['spec_spline_std'] ?? '') !== '' ? (string)$g['spec_spline_std'] : null, $n('spec_spline_nominal_dia'),
+                           ($g['module_input_type'] ?? '') !== '' ? strtoupper((string)$g['module_input_type']) : null,
+                           ($g['module_display'] ?? '') !== '' ? (string)$g['module_display'] : null);
             }
             if ($sel) {
                 $st = $pdo->prepare("SELECT MAX(ROUND($da, 3)) AS da, MAX(g.Face_Width) AS fw

@@ -1525,7 +1525,14 @@ eg_cust_opt_ensure($pdo);
 // 其中一邊算對：畫面印 48.8、篩 50~100 卻把它撈出來，使用者只會以為篩選壞了。
 // $g = d_setting_gear 的別名，$dt = dict_gear_type 的別名（需 LEFT JOIN 進來）。
 function _gear_da_expr($g, $dt) {
-    $m = "CAST(REPLACE($g.Module,'M','') AS DECIMAL(20,8))";
+    // 模數 M：徑節 DP／周節 CP 存檔時 Module 欄只是把原始值前面補 'M'（DP12 → 'M12'，並未換算），
+    // 所以 input_type 是 DP／CP 時一律從 module_display 的數字換算（DP: 25.4/值、CP: 值/π，與篩選區同一套），
+    // 否則 DP12×81 齒會被當成模數 12 算出 da=996。Module 欄位為舊資料／公制時維持原算法。
+    $raw = "CAST(REPLACE($g.Module,'M','') AS DECIMAL(20,8))";
+    $dn  = "CAST(REPLACE(REPLACE(UPPER(TRIM($g.module_display)),'DP',''),'CP','') AS DECIMAL(20,8))";
+    $m = "(CASE WHEN $g.module_input_type='DP' AND $dn>0 THEN 25.4/$dn"
+       . " WHEN $g.module_input_type='CP' AND $dn>0 THEN $dn/PI()"
+       . " ELSE $raw END)";
     return "CASE"
          // DIN5480 花鍵（外花鍵/花鍵）：有公稱直徑用 da=D_B-0.2m，否則短齒型 da=mz+2m(0.4+x)
          . " WHEN $g.spec_spline_std='DIN5480' AND $g.spec_spline_nominal_dia>0 AND $dt.spec_category='spline' AND $dt.type_name NOT LIKE '%內%'"
