@@ -1013,6 +1013,8 @@ try {
     foreach ($ing_active_map as $_ob_procs) foreach ($_ob_procs as $_ob_p) { if (!empty($_ob_p['bom_ing_fid'])) $_ob_fids[] = (int)$_ob_p['bom_ing_fid']; }
     $ob_batch_map = eg_bom_outsource_batch_map($db, $_ob_fids);
 } catch (Throwable $e) { error_log('ob_batch_map error: ' . $e->getMessage()); $ob_batch_map = []; }
+$pack_map = [];
+try { $pack_map = eg_bom_pack_closed_map($db, $_ob_fids ?? []); } catch (Throwable $e) { $pack_map = []; }
 $inhouse_report_map = [];
 try { $inhouse_report_map = eg_bom_inhouse_report_map($db, $_ob_fids ?? []); } catch (Throwable $e) { $inhouse_report_map = []; }
 
@@ -1056,6 +1058,7 @@ echo json_encode([
     'transfer_price_map' => $transfer_price_map,
     'ing_active_map' => $ing_active_map ?: (object)[],
     'ob_batch_map' => $ob_batch_map ?: (object)[],
+    'pack_map' => $pack_map ?: (object)[],
     'inhouse_report_map' => $inhouse_report_map ?: (object)[],
     'maker_info_map' => $maker_info_map ?: (object)[],
 ]);

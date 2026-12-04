@@ -881,6 +881,8 @@ try {
     foreach ($bom_ing_active_map as $_ob_procs) foreach ($_ob_procs as $_ob_p) { if (!empty($_ob_p['bom_ing_fid'])) $_ob_fids[] = (int)$_ob_p['bom_ing_fid']; }
     $ob_batch_map = eg_bom_outsource_batch_map($db, $_ob_fids);
 } catch (Throwable $e) { error_log('ob_batch_map error: ' . $e->getMessage()); $ob_batch_map = []; }
+$pack_map = [];
+try { $pack_map = eg_bom_pack_closed_map($db, $_ob_fids ?? []); } catch (Throwable $e) { $pack_map = []; }
 // 非廠內廠商但有廠內報工資料的製程（製程欄位下方提示用）
 $inhouse_report_map = [];
 try { $inhouse_report_map = eg_bom_inhouse_report_map($db, $_ob_fids ?? []); } catch (Throwable $e) { $inhouse_report_map = []; }
@@ -1696,6 +1698,7 @@ echo "    window.initialMaxCount = " . json_encode((int)($bom_ps_list_max ?: 0))
 echo "    window.transferPriceMap = " . json_encode($transfer_price_map ?: []) . "; // [bom][bom_sn] 最新單價\n";
 echo "    window.ingActiveMap = " . json_encode($bom_ing_active_map ?: (object)[]) . "; // [bom] => [{per-process active data}] 供發單日欄位使用\n";
 echo "    window.transferHistoryMap = " . json_encode($transfer_history_map ?: []) . "; // [product_id][bom_sn] 同料號歷史\n";
+echo "    window.packMap = " . json_encode($pack_map ?: (object)[]) . "; // [bom_ing_fid] => 包裝已結案數量\n";
 echo "    window.obBatchMap = " . json_encode($ob_batch_map ?: (object)[]) . "; // [bom_ing_fid] => 分批回廠各批次明細（2026-10-30）\n";
 echo "    window.inhouseReportMap = " . json_encode($inhouse_report_map ?: (object)[]) . "; // [bom_ing_fid] => 1：非廠內廠商但有廠內報工\n";
 echo "    window.makerInfoMap = " . json_encode($maker_info_map ?: (object)[]) . "; // [maker_id_no] => {tel,tel2,fax,addr} 供廠商名稱浮動視窗使用\n";
@@ -3424,6 +3427,8 @@ echo "</script>\n";
             if (String(proc.processing_state || '') !== 'E' && !ocPackLastStage(row, proc)) return null;
             var _sq = Number(proc.sqty) || 0, _xq = Number(proc.xfer_qty) || 0;
             _xferReady = _xq > 0 ? (_sq > 0 ? Math.min(_sq, _xq) : _xq) : _sq;
+            var _pkq = Number((window.packMap || {})[String(proc.bom_ing_fid)]) || 0;   // 包裝製程：已包裝(結案)的數量才算已回廠
+            if (_pkq > 0 && (window.PACKING_PROCESS_NOS || []).indexOf(parseInt(proc.process_no, 10)) >= 0) _xferReady = _sq > 0 ? Math.min(_sq, _pkq) : _pkq;
             if (!(_xferReady > 0)) return null;
         } else if (!((Number(m.outside) || 0) <= 1e-9 && (Number(m.ret) || 0) > 0)) return null;
         var g = ocGrp(proc), bm = String(row.bom || '').trim();
@@ -5453,6 +5458,7 @@ echo "</script>\n";
                         // 廠商聯絡資訊：合併而非取代，後端沒回傳時仍沿用初載那份（浮動視窗不會消失）
                         // 分批回廠明細：整份取代（回廠結清後該製程就不該再顯示批次，不能用合併）
                         if (response.ob_batch_map && typeof response.ob_batch_map === 'object') { window.obBatchMap = response.ob_batch_map; }
+                        if (response.pack_map && typeof response.pack_map === 'object') { window.packMap = response.pack_map; }
                         if (response.inhouse_report_map && typeof response.inhouse_report_map === 'object') { window.inhouseReportMap = response.inhouse_report_map; }
                         if (response.maker_info_map && typeof response.maker_info_map === 'object') {
                             window.makerInfoMap = Object.assign(window.makerInfoMap || {}, response.maker_info_map);
@@ -7532,6 +7538,15 @@ echo "</script>\n";
                         (_qcSyncReasons[_rk] = _qcSyncReasons[_rk] || []).push('有報工紀錄');
                     }
 
+                    // 包裝製程已有已包裝(結案)紀錄、但製程還沒移轉／回廠：也顯示快速移轉（移轉後已包裝數量認定為已回廠）
+                    matchingProcesses.forEach(function (_mp) {
+                        var _pq = Number((window.packMap || {})[String(_mp.bom_ing_fid)]) || 0;
+                        if (_pq > 0 && (window.PACKING_PROCESS_NOS || []).indexOf(parseInt(_mp.process_no, 10)) >= 0 && ['N', 'ing'].indexOf(String(_mp.processing_state || '')) >= 0) {
+                            var _pg = ocGrp(_mp);
+                            var _pLater = matchingProcesses.some(function (q) { return parseInt(q.is_consumed || 0, 10) !== 1 && parseInt(q.bom_sn, 10) > _pg; });
+                            if (!_pLater) (_qcSyncReasons[String(_mp.bom_ing_fid)] = _qcSyncReasons[String(_mp.bom_ing_fid)] || []).push('已包裝 ' + _obNum(_pq) + ' pcs');
+                        }
+                    });
                     for (var i = 0; i < window.maxCount; i++) {
                         var tdDynamicProcess = document.createElement('td');
                         tdDynamicProcess.className = 'process-col';
@@ -7764,6 +7779,14 @@ echo "</script>\n";
                                     var _eQcOk = String(processInfo.QC_check || '') === 'ok' ? '（QC允收）' : '';
                                     tdDynamicProcess.innerHTML += `<div style="font-size: 0.9em; color: #555;" title="這一關已移轉，下一關尚未發包">${_eQcMd}已移轉${_eQcOk}</div>`;
                                 }
+                                // 包裝製程移轉後：已包裝(結案)的數量認定為已回廠
+                                try {
+                                    var _pkS = String(processInfo.processing_state || '');
+                                    var _pkQ = Number((window.packMap || {})[String(processInfo.bom_ing_fid)]) || 0;
+                                    if (_pkQ > 0 && ['Q', 'P', 'E'].indexOf(_pkS) >= 0 && (window.PACKING_PROCESS_NOS || []).indexOf(parseInt(processInfo.process_no, 10)) >= 0) {
+                                        tdDynamicProcess.innerHTML += '<div style="font-size:10px;line-height:1.4;"><span style="background:#cfe3fb;color:#123d73;font-weight:bold;padding:0 4px;border-radius:3px;line-height:1.4;" title="包裝紀錄（已結案）">已回 ' + _obNum(_pkQ) + ' pcs</span> <span style="color:#2a7ae2;font-size:9px;">[已回廠]</span></div>';
+                                    }
+                                } catch (_pkE) {}
                                 // QC 檢驗結果：每一關只要有檢驗紀錄就顯示（檢驗日＋結果＋是否已按完工）；「已移轉」那行已含允收字樣者不重複
                                 if (processInfo.QC_check && !(isCurrentProcess && _hlE && _dynRawSt === 'E')) {
                                     var _qcBad = (processInfo.QC_check === 'ng' || processInfo.QC_check === 'QQ');

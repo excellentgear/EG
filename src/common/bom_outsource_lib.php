@@ -862,3 +862,22 @@ if (!function_exists('eg_bom_inhouse_report_map')) {
         return $out;
     }
 }
+
+if (!function_exists('eg_bom_pack_closed_map')) {
+    /**
+     * 包裝已結案數量：[bom_ing_fid => 已結案的包裝數量合計]（來源 qc_packing_inspection，status=closed）。
+     * BOM總覽用：包裝製程已有包裝紀錄時，顯示快速移轉，移轉後這些數量認定為已回廠。
+     */
+    function eg_bom_pack_closed_map(PDO $db, array $fids): array {
+        $fids = array_values(array_unique(array_filter(array_map('intval', $fids))));
+        if (!$fids) return [];
+        $out = [];
+        try {
+            $in = implode(',', $fids);
+            foreach ($db->query("SELECT bom_ing_fid, SUM(order_qty) q FROM qc_packing_inspection WHERE bom_ing_fid IN ($in) AND status='closed' GROUP BY bom_ing_fid")->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                if ((float)$r['q'] > 0) $out[(int)$r['bom_ing_fid']] = (float)$r['q'];
+            }
+        } catch (Throwable $e) { return []; }
+        return $out;
+    }
+}
