@@ -7638,9 +7638,9 @@ echo "</script>\n";
                                     var _bLast = (b.returns && b.returns.length) ? b.returns[b.returns.length - 1].date : '';
                                     var _bRd = _bLast ? formatDynamicProcessDate(_bLast) : '';
                                     var _bOut = Number(b.outside) || 0;
-                                    var _bSt = _bOut > 1e-9 ? '<span style="color:#1a7a1a;font-size:9px;">[加工中]</span>' : (b.xfer ? '<span style="color:#888;font-size:9px;">[已移轉]</span>' : '<span style="color:#2a7ae2;font-size:9px;">[已回]</span>');
+                                    var _bSt = _bOut > 1e-9 ? '<span style="color:#1a7a1a;font-size:9px;">[加工中]</span>' : (b.xfer ? '<span style="color:#888;font-size:9px;">[已移轉]</span>' : '<span style="color:#2a7ae2;font-size:9px;">[已回廠]</span>');
                                     _pH += '<div style="border-left:2px solid #c5d5f5;padding:1px 0 1px 5px;margin:2px 0;font-size:10px;line-height:1.4;">'
-                                        + (_bOut > 1e-9 ? '<span style="background:#F0A24B;color:#5a2d0c;font-weight:bold;padding:0 4px;border-radius:3px;line-height:1.4;" title="送出 ' + _obNum(b.send) + '">未回 ' + _obNum(_bOut) + ' pcs</span>' : _obNum(b.send) + ' pcs')
+                                        + (_bOut > 1e-9 ? '<span style="background:#F0A24B;color:#5a2d0c;font-weight:bold;padding:0 4px;border-radius:3px;line-height:1.4;" title="送出 ' + _obNum(b.send) + '">未回 ' + _obNum(_bOut) + ' pcs</span>' : ((Number(b.ret) || 0) > 1e-9 ? '<span style="background:#cfe3fb;color:#123d73;font-weight:bold;padding:0 4px;border-radius:3px;line-height:1.4;" title="送出 ' + _obNum(b.send) + '">已回 ' + _obNum(b.ret) + ' pcs</span>' : _obNum(b.send) + ' pcs'))
                                         + (_bMk ? '<br><span style="color:#555;">' + escapeHtml(_bMk) + '</span>' : '')
                                         + (_bOd && _bRd ? '<span style="color:#2a7ae2;"> ' + _bOd + '~' + _bRd + '</span>'
                                             : (_bOd ? '<span style="color:#aaa;"> ' + _bOd + '</span>' : '') + (_bRd ? '<span style="color:#2a7ae2;"> 回:' + _bRd + '</span>' : ((Number(b.ret) || 0) > 1e-9 && _bOut <= 1e-9 ? '<span style="color:#2a7ae2;"> 回</span>' : '')))
@@ -7934,7 +7934,10 @@ echo "</script>\n";
                         }
                         // QC/生管製程不同步：此關是QC已檢驗/完工但目前製程還在前面的目標關 → 顯示快速移轉按鈕
                         // QC待驗／待移轉／已移轉＝已經回廠、前面也有發包資料，不需要再「快速移轉」
-                        if (processInfo && _canTransferRole && _qcSyncReasons[String(processInfo.bom_ing_fid)] &&
+                        // 這一關發出去的數量已全部回廠（有批次、送出＝已回）且 QC 有檢驗：數量相符，不需要再快速移轉
+                        var _qsBm = (window.obBatchMap || {})[String(processInfo && processInfo.bom_ing_fid)];
+                        var _qsQtyOk = !!(_qsBm && (Number(_qsBm.send) || 0) > 0 && (Number(_qsBm.ret) || 0) > 0 && (Number(_qsBm.outside) || 0) <= 1e-9);
+                        if (processInfo && _canTransferRole && !_qsQtyOk && _qcSyncReasons[String(processInfo.bom_ing_fid)] &&
                             (['Q', 'P', 'E', '1'].indexOf(String(processInfo.processing_state || '')) < 0 ||
                              // 報工的最遠製程已是 Q/P，但目前製程還停在前面（例：客供料還沒移轉）→ 仍要能快速移轉
                              (['Q', 'P'].indexOf(String(processInfo.processing_state || '')) >= 0 && _qcSyncReasons[String(processInfo.bom_ing_fid)].indexOf('有報工紀錄') >= 0))) {
