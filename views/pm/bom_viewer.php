@@ -184,8 +184,12 @@ if (isset($_POST['action']) && $_POST['action'] === 'get_attachments_by_did') {
         include_once '../../src/common/DBConnection.php';
         require_once '../../src/common/part_scope_lib.php';
         $pdo2 = (new DBConnection())->getPDO();
-        $scope          = eg_part_scope_resolve($pdo2, $pk, $partNo);
+        // 組合件：主件看得到子件的料號附件、子件看得到主件的（標示「主件 料號」「子件 料號」＋附件類型）。
+        // 只展開「料號附件」；併入的報價／訂單附件仍只用本料號自己的範圍（$scopeBase／$didsBase）。
+        $scope          = eg_part_scope_resolve($pdo2, $pk, $partNo, ['assembly' => true]);
+        $scopeBase      = eg_part_scope_resolve($pdo2, $pk, $partNo);
         $dids           = $scope['dids'];
+        $didsBase       = $scopeBase['dids'];
         $bindLabelByDid = $scope['bind_label_by_did'];
         if (empty($dids)) {
             echo json_encode(['success' => true, 'attachments' => []]);
@@ -289,8 +293,8 @@ if (isset($_POST['action']) && $_POST['action'] === 'get_attachments_by_did') {
         // 不影響它們原本上傳位置（報價資料／訂單附件分頁）仍然照常顯示，這裡只是額外一併帶出。
         try {
             $showOtherIds = array_map('intval', $pdo2->query("SELECT id FROM quotation_file_categories WHERE show_in_other_attach=1")->fetchAll(PDO::FETCH_COLUMN));
-            if ($showOtherIds && $dids) {
-                $phD2 = implode(',', array_fill(0, count($dids), '?'));
+            if ($showOtherIds && $didsBase) {
+                $phD2 = implode(',', array_fill(0, count($didsBase), '?'));
                 $catCond = implode(' OR ', array_fill(0, count($showOtherIds), 'FIND_IN_SET(?, a.category_ids)'));
 
                 /* 「這份報價附件屬不屬於這個料號」一律走共用判定（唯一實作 quote_attach_scope_lib）：
@@ -299,7 +303,7 @@ if (isset($_POST['action']) && $_POST['action'] === 'get_attachments_by_did') {
                    同一張報價單上**別的料號**的原圖會一起列進來（實測 24 個附件錯帶到 25 個料號頁），
                    D1A-61017-0B-00 的頁面上會列著 D1B-61017-0B-00 的原圖＝會真的拿錯圖去加工。 */
                 require_once __DIR__ . '/../../src/common/quote_attach_scope_lib.php';
-                $qBel = eg_quote_attach_scope_cond($scope['part_nos'], $dids);
+                $qBel = eg_quote_attach_scope_cond($scopeBase['part_nos'], $didsBase);
                 $qStmt = $pdo2->prepare("SELECT a.id, a.filename, a.original_name, a.category_ids, a.file_size, a.uploaded_at,
                                                 COALESCE(u.user_cname, a.uploaded_by) AS uploaded_by, a.quote_no
                                          FROM quotation_attachments a
@@ -336,7 +340,7 @@ if (isset($_POST['action']) && $_POST['action'] === 'get_attachments_by_did') {
                                          JOIN order_track ot ON ot.Order_oo = src.Order_oo
                                          LEFT JOIN user u ON u.id = a.uploaded_by
                                          WHERE a.status='active' AND ot.d_id_ID IN ($phD2) AND ($catCond)");
-                $oStmt->execute(array_merge($dids, $showOtherIds));
+                $oStmt->execute(array_merge($didsBase, $showOtherIds));
                 // 多頁文件若已指定「這個料號的原圖／其他標籤在第幾頁」，這裡也只列那幾頁
                 // （與「訂單／報價」分頁同一套資料：order_attachment_pages／order_attachment_tag_pages）；
                 // 沒有指定頁的檔案完全維持原樣。表不存在＝沒人用過，略過。
@@ -466,7 +470,8 @@ if (isset($_POST['action']) && $_POST['action'] === 'get_quote_attachments_by_di
             exit;
         }
         // 歸戶鍵＝d_setting.d_id（整數 PK），不再用文字把同名的別家主檔一起撈進來
-        $scope   = eg_part_scope_resolve($pdo2, $pk, $partNo);
+        // 組合件：主件／子件的報價附件互看（標示「主件 料號」「子件 料號」）
+        $scope   = eg_part_scope_resolve($pdo2, $pk, $partNo, ['assembly' => true]);
         $partNo  = $scope['part_no'];
         $ownDids = $scope['pk'] > 0 ? [$scope['pk']] : [];
         if (empty($ownDids)) { echo json_encode(['success' => true, 'attachments' => []]); exit; }
@@ -1326,6 +1331,12 @@ var _rotBust     = {};   // 剛旋轉過的檔案 → 新的 mtime（重新載�
 // 顯示用日期格式化（ai-rules/20：一律 YYYY.MM.DD，唯一實作在 eg_date_fmt.js）。
 // 注意：排序／比對用的日期字串仍要用原始 Y-m-d，不要經過這層。
 function dispDate(d, withTime) { return egFmtDate(d, withTime); }
+// 附件來源標示：組合件主件／子件互看時後端給「主件 料號」「子件 料號」，其餘維持「來自綁定料號 …」
+function bindFromText(label) {
+    var s = String(label || '');
+    if (/^(主件|子件) /.test(s)) return '<b>' + escapeHtml(s) + '</b>';
+    return '來自綁定料號 ' + escapeHtml(s);
+}
 function escapeHtml(s) {
     return String(s)
         .replace(/&/g,'&amp;').replace(/</g,'&lt;')
@@ -2166,7 +2177,7 @@ function makeItem(f, active) {
         });
     }
     var displayName = (f.label && _mode === 'did') ? f.label + ' / ' + f.name : f.name;
-    var bindTag = f.bind_from ? '<br><span style="font-size:10px;color:#1ABB9C;"><i class="fa fa-link"></i> 來自綁定料號 '+escapeHtml(f.bind_from)+'</span>' : '';
+    var bindTag = f.bind_from ? '<br><span style="font-size:10px;color:#1ABB9C;"><i class="fa fa-link"></i> '+bindFromText(f.bind_from)+'</span>' : '';
     // 未綁料號主檔的舊 BOM（bom.d_setting_id 全庫有 82% 是空的）無法判定屬於哪一個客戶，
     // 依使用者 2026-08-28 拍板：仍然列出但標示清楚，不可以直接藏起來讓圖面憑空消失。
     if (f.unbound) {
@@ -2276,7 +2287,7 @@ function makeAttItem(att, showSource, hideName) {
         issBadge = '<span style="background:#fdecea;color:#c0392b;border:1px solid #f5b7b1;font-size:10px;font-weight:600;padding:0 5px;border-radius:3px;margin-right:4px;" title="自家出的圖但沒有發行章日期，無法偵測圖面變更——請到料號主檔的附件編輯補上">未設發行日</span>';
     var isObs = (att.category_names || []).indexOf('作廢') >= 0;
     var st = isObs ? 'background:#fff0f0;border-left:3px solid #e74c3c;' : '';
-    var bindTag = att.bind_from ? '<br><span style="font-size:10px;color:#1ABB9C;"><i class="fa fa-link"></i> 來自綁定料號 '+escapeHtml(att.bind_from)+'</span>' : '';
+    var bindTag = att.bind_from ? '<br><span style="font-size:10px;color:#1ABB9C;"><i class="fa fa-link"></i> '+bindFromText(att.bind_from)+'</span>' : '';
     // 廠商：緊接在類別標籤旁（使用者指定的位置）；沒綁廠商的附件完全看不出差別
     var makerBadge = att.maker_no
         ? '<span style="font-size:10px;font-weight:600;background:#FFF3E2;color:#8a5a12;border:1px solid #E4D3BC;border-radius:3px;padding:0 5px;margin-right:4px;" title="廠商"><i class="fa fa-industry" style="margin-right:2px;"></i>'+escapeHtml(att.maker_name || att.maker_no)+'</span>'
@@ -2484,7 +2495,7 @@ function quoteHeadHtml(qno, qs, nested) {
             return '<span style="font-size:10px;font-weight:700;color:#fff;background:#1ABB9C;border-radius:3px;padding:0 5px;margin-right:3px;"><i class="fa fa-exchange"></i> ' + escapeHtml(o) + '</span>';
         }).join('') + '</div>';
     }
-    if (qs && qs.bind_from) html += '<div style="font-size:10px;color:#1ABB9C;margin-top:2px;"><i class="fa fa-link"></i> 來自綁定料號 ' + escapeHtml(qs.bind_from) + '</div>';
+    if (qs && qs.bind_from) html += '<div style="font-size:10px;color:#1ABB9C;margin-top:2px;"><i class="fa fa-link"></i> ' + bindFromText(qs.bind_from) + '</div>';
     if (qProcs.length) {
         html += '<div style="margin-top:2px;display:flex;flex-direction:column;gap:1px;">';
         qProcs.forEach(function(p) { html += '<span style="font-size:10px;font-weight:600;color:#1b5e20;background:#e8f5e9;border-radius:3px;padding:0 5px;line-height:1.7;align-self:flex-start;">' + p.label + '</span>'; });
@@ -2593,7 +2604,7 @@ function showQuoteDetail(qno) {
     var html = '<div style="width:100%;height:100%;overflow-y:auto;padding:16px;background:#fff;">';
     html += '<div style="margin-bottom:12px;">';
     html += '<div style="font-size:15px;font-weight:700;color:#8a4b0f;padding-bottom:8px;border-bottom:2px solid #e6c9a0;"><i class="fa fa-file-text-o" style="margin-right:6px;"></i>' + escapeHtml(qno === '__unknown__' ? '（未知報價單）' : qno) + '</div>';
-    if (qs && qs.bind_from) html += '<div style="font-size:11px;color:#1ABB9C;margin-top:4px;"><i class="fa fa-link"></i> 來自綁定料號 ' + escapeHtml(qs.bind_from) + '</div>';
+    if (qs && qs.bind_from) html += '<div style="font-size:11px;color:#1ABB9C;margin-top:4px;"><i class="fa fa-link"></i> ' + bindFromText(qs.bind_from) + '</div>';
     html += '</div>';
     if (!qs) {
         html += '<div style="color:#aaa;font-size:12px;">此報價單無明細資料（可能僅有附件）。</div>';

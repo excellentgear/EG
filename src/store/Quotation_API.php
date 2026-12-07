@@ -43,7 +43,7 @@ catch (PDOException $e) {
 $action = $_POST['action'] ?? $_GET['action'] ?? '';
 
 // 本單備註（不列印、可搜尋）：欄位不存在才補（SHOW COLUMNS 先查，MySQL 無 ADD COLUMN IF NOT EXISTS）
-if (in_array($action, ['get_list','get_list_all','get','save'], true)) {
+if (in_array($action, ['get_list','get_list_all','get_list_page','get','save'], true)) {
     try {
         if (!$pdo->query("SHOW COLUMNS FROM quotation_list LIKE 'internal_note'")->fetch()) {
             $pdo->exec("ALTER TABLE quotation_list ADD COLUMN internal_note VARCHAR(500) NULL COMMENT '本單備註(不列印,可搜尋)' AFTER note");
@@ -1044,6 +1044,78 @@ try {
             buildItemSummary($pdo, $rows);
             $response = ['success' => true, 'data' => $rows];
             break;
+
+        // 分頁清單：載入時只取一頁（預設 5 筆，依單號新→舊），篩選/翻頁才再向後端要；
+        // 舊的 get_list / get_list_all 保持不動（其他呼叫端不受影響）
+        case 'get_list_page': {
+            $yearRaw = $_GET['year'] ?? date('Y');
+            $per     = max(1, min(50, intval($_GET['per'] ?? 5)));
+            $page    = max(1, intval($_GET['page'] ?? 1));
+            $client  = trim((string)($_GET['client'] ?? ''));
+            $kw      = trim((string)($_GET['q'] ?? ''));
+            $mode    = (string)($_GET['mode'] ?? '');
+            $withMeta = !empty($_GET['meta']);
+
+            $yearSql = ''; $yearPar = [];
+            if ($yearRaw !== 'all') { $yearSql = ' AND YEAR(ql.quote_date) = ?'; $yearPar[] = intval($yearRaw); }
+            $base = ' FROM quotation_list ql WHERE ql.pending_review = 0' . $yearSql;
+
+            $where = ''; $par = [];
+            if ($mode === 'pending')   { $where .= " AND ql.approval_status IN ('pending','rejected')"; }
+            elseif ($mode === 'temp')  { $where .= " AND ql.is_temp_save = 1 AND ql.created_by = ?"; $par[] = $user_id; }
+            if ($client !== '') {
+                if ($client === '（無客戶）') $where .= " AND (ql.client_name IS NULL OR ql.client_name = '')";
+                else { $where .= " AND ql.client_name = ?"; $par[] = $client; }
+            }
+            if ($kw !== '') {
+                $like = '%' . str_replace(['\\','%','_'], ['\\\\','\\%','\\_'], $kw) . '%';
+                $where .= " AND (ql.quote_no LIKE ? OR ql.note LIKE ? OR ql.internal_note LIKE ?
+                    OR EXISTS (SELECT 1 FROM quotation_item qi WHERE qi.quote_id = ql.quote_id
+                               AND (qi.product_id LIKE ? OR qi.specification LIKE ?)))";
+                array_push($par, $like, $like, $like, $like, $like);
+            }
+
+            $cs = $pdo->prepare("SELECT COUNT(*) AS n, COALESCE(SUM(ql.total_amount),0) AS amt" . $base . $where);
+            $cs->execute(array_merge($yearPar, $par));
+            $agg = $cs->fetch(PDO::FETCH_ASSOC);
+            $total = (int)$agg['n'];
+            $pages = max(1, (int)ceil($total / $per));
+            if ($page > $pages) $page = $pages;
+            $off = ($page - 1) * $per;
+
+            $st = $pdo->prepare("
+                SELECT ql.*,
+                    COALESCE(u.user_cname, ql.created_by) AS created_by_name,
+                    src.quote_no AS source_quote_no,
+                    (SELECT COUNT(*) FROM quotation_attachments WHERE quote_no = ql.quote_no AND status = 'active') AS attach_count
+                FROM quotation_list ql
+                LEFT JOIN user u ON ql.created_by = u.id
+                LEFT JOIN quotation_list src ON ql.source_quote_id = src.quote_id
+                WHERE ql.pending_review = 0" . $yearSql . $where . "
+                ORDER BY ql.quote_no DESC
+                LIMIT $per OFFSET $off");
+            $st->execute(array_merge($yearPar, $par));
+            $response = ['success' => true, 'data' => $st->fetchAll(PDO::FETCH_ASSOC),
+                         'total' => $total, 'amount' => (float)$agg['amt'],
+                         'page' => $page, 'pages' => $pages, 'per' => $per];
+
+            // 徽章張數（待處理／自己的暫存）與客戶下拉選項：只在載入/重整時回傳（meta=1），翻頁不重算
+            $m = $pdo->prepare("SELECT
+                    SUM(ql.approval_status IN ('pending','rejected')) AS pending_n,
+                    SUM(ql.is_temp_save = 1 AND ql.created_by = ?) AS temp_n" . $base);
+            $m->execute(array_merge([$user_id], $yearPar));
+            $mr = $m->fetch(PDO::FETCH_ASSOC);
+            $response['pending_n'] = (int)($mr['pending_n'] ?? 0);
+            $response['temp_n']    = (int)($mr['temp_n'] ?? 0);
+            if ($withMeta) {
+                $c = $pdo->prepare("SELECT COALESCE(NULLIF(ql.client_name,''),'') AS nm,
+                        GROUP_CONCAT(DISTINCT NULLIF(ql.client_id,'') SEPARATOR '/') AS ids, COUNT(*) AS cnt" . $base . "
+                    GROUP BY nm");
+                $c->execute($yearPar);
+                $response['clients'] = $c->fetchAll(PDO::FETCH_ASSOC);
+            }
+            break;
+        }
 
         case 'get_list_all':
             $stmt = $pdo->prepare("

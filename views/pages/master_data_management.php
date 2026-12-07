@@ -2279,7 +2279,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                               . " OR EXISTS (SELECT 1 FROM d_setting_alias akw$ki WHERE akw$ki.d_id=d.d_id AND akw$ki.alias_code LIKE $kk)"
                               . " OR EXISTS (SELECT 1 FROM d_setting_bom bkw$ki JOIN d_setting pkw$ki ON pkw$ki.d_id=bkw$ki.parent_d_id"
                               . "   WHERE bkw$ki.child_d_id=d.d_id AND pkw$ki.Is_Assembly=1"
-                              . "   AND (pkw$ki.D_Setting_Id LIKE :kwp$ki OR pkw$ki.Drawing_No LIKE :kwp$ki OR pkw$ki.Spec_No LIKE :kwp$ki OR pkw$ki.Remark LIKE :kwp$ki)))";
+                              . "   AND (pkw$ki.D_Setting_Id LIKE :kwp$ki OR pkw$ki.Drawing_No LIKE :kwp$ki OR pkw$ki.Spec_No LIKE :kwp$ki OR pkw$ki.Remark LIKE :kwp$ki))"
+                              // 反向：自己是組合件（主件），且底下有子件命中關鍵字 → 主件也一併列出
+                              . " OR (d.Is_Assembly=1 AND EXISTS (SELECT 1 FROM d_setting_bom bkc$ki JOIN d_setting ckc$ki ON ckc$ki.d_id=bkc$ki.child_d_id"
+                              . "   WHERE bkc$ki.parent_d_id=d.d_id"
+                              . "   AND (ckc$ki.D_Setting_Id LIKE :kwc$ki OR ckc$ki.Drawing_No LIKE :kwc$ki OR ckc$ki.Spec_No LIKE :kwc$ki OR ckc$ki.Remark LIKE :kwc$ki))))";
+                    $params[":kwc$ki"] = "%$kw_i%";
                     $params[$kk] = "%$kw_i%";
                     $params[":kwp$ki"] = "%$kw_i%";
                     $kw_direct_ors[] = "(d.D_Setting_Id LIKE :kws$ki OR d.Drawing_No LIKE :kws$ki OR d.Spec_No LIKE :kws$ki OR d.Remark LIKE :kws$ki OR d.Customer_Id LIKE :kws$ki OR c.customer LIKE :kws$ki"
@@ -2733,11 +2738,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 case 'ship_count_desc': $order_sql = 'ORDER BY ship_cy_count DESC, d.D_Setting_Id ASC, d.d_id ASC'; break;
                 case 'ship_qty_asc':    $order_sql = 'ORDER BY ship_cy_qty ASC, d.D_Setting_Id ASC, d.d_id ASC'; break;
                 case 'ship_qty_desc':   $order_sql = 'ORDER BY ship_cy_qty DESC, d.D_Setting_Id ASC, d.d_id ASC'; break;
-                default:                $order_sql = 'ORDER BY d.D_Setting_Id ASC, d.d_id ASC'; break;
-            }
-            // 關鍵字搜尋＋預設排序時：直接命中的組合件置頂（使用者選了出貨排序則尊重其排序）
-            if (!empty($kws) && !in_array($sort_by, ['ship_count_asc','ship_count_desc','ship_qty_asc','ship_qty_desc'], true)) {
-                $order_sql = 'ORDER BY kw_exact DESC, (kw_direct=1 AND d.Is_Assembly=1) DESC, d.D_Setting_Id ASC, d.d_id ASC';
+                // 預設排序：客戶名稱 → 料號名稱 → 同料號依 ID 由小到大（含關鍵字搜尋時也一樣，
+                // 這樣主件與其子件、同客戶料號會排在一起）。出貨排序仍尊重使用者選擇。
+                default:                $order_sql = 'ORDER BY c.customer ASC, d.D_Setting_Id ASC, d.d_id ASC'; break;
             }
 
             // 建立巢狀 REPLACE 表達式，用於 display_template 套用
@@ -24641,6 +24644,11 @@ function _pavRenderList() {
                 if (cn && cn !== '作廢') tags += '<span style="font-size:12px;font-weight:600;background:#e8f4fd;color:#1a5276;border-radius:4px;padding:1px 7px;margin-right:2px;">'+escHtml(cn)+'</span>';
             });
         }
+        // 組合件主件／子件互看：標示「主件 料號」「子件 料號」（唯讀引用，不在這個料號底下）
+        if (f.asm_rel) {
+            tags = '<span style="font-size:12px;font-weight:700;background:#FBEEDC;color:#7A4A12;border:1px solid #E4B27A;border-radius:4px;padding:1px 7px;margin-right:2px;" title="這份附件屬於組合件的另一個料號，這裡只是唯讀引用">'
+                 + escHtml(f.asm_rel) + '</span>' + tags;
+        }
         // Encode file ref for onclick
         var asmComps = (_pavAsmMap && _pavAsmMap[String(f.id)]) ? _pavAsmMap[String(f.id)] : null;
         if (ext === 'iam') {
@@ -25131,7 +25139,7 @@ function pavSelectFile(idx) {
     $('#pav-3d-section-dual').prop('checked', false);
     _pav3dSectionOpts.axis2 = 'none';
     // 報價附件唯讀：隱藏刪除/編輯鈕
-    var isQuote = file.source === 'quote';
+    var isQuote = file.source === 'quote' || !!file.asm_rel;   // 組合件主/子件引用的附件也唯讀
     var btnDel  = document.getElementById('pav-btn-delete');
     var btnEdit = document.getElementById('pav-btn-edit');
     if (btnDel)  btnDel.style.display  = isQuote ? 'none' : '';

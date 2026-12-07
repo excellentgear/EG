@@ -47,7 +47,7 @@ if (!function_exists('eg_part_scope_resolve')) {
      *   bind_label_by_part_no array part_no => '料號／客戶'
      * }
      */
-    function eg_part_scope_resolve(PDO $db, $pk, string $partNo = ''): array {
+    function eg_part_scope_resolve(PDO $db, $pk, string $partNo = '', array $opt = []): array {
         require_once __DIR__ . '/part_alias_lib.php';
         $pk     = (int)$pk;
         $partNo = trim($partNo);
@@ -128,6 +128,33 @@ if (!function_exists('eg_part_scope_resolve')) {
                     }
                 }
             } catch (Exception $e) { /* 別名查不到不影響主流程 */ }
+        }
+
+        // ── 5. 組合件主件／子件互看（只有呼叫端明確要求 ['assembly'=>true] 才展開，其他頁面行為不變）──
+        //     選定的料號是子件 → 帶入它所屬的主件；是主件（Is_Assembly=1）→ 帶入它的子件。
+        //     標示文字一律「主件 料號」「子件 料號」，走 bind_label_by_did／by_part_no 這條既有的
+        //     「來自綁定料號」標示管道（畫面看到前綴是主件／子件就直接顯示，不加「來自綁定料號」）。
+        if (!empty($opt['assembly']) && $out['pk'] > 0) {
+            try {
+                $q = $db->prepare(
+                    "SELECT d.d_id, d.D_Setting_Id, '主件' AS role
+                       FROM d_setting_bom b JOIN d_setting d ON d.d_id = b.parent_d_id
+                      WHERE b.child_d_id = ? AND d.Is_Assembly = 1
+                     UNION
+                     SELECT d.d_id, d.D_Setting_Id, '子件' AS role
+                       FROM d_setting_bom b JOIN d_setting d ON d.d_id = b.child_d_id
+                      WHERE b.parent_d_id = ?");
+                $q->execute([$out['pk'], $out['pk']]);
+                foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                    $rid = (int)$r['d_id'];
+                    if ($rid === $out['pk'] || in_array($rid, $dids, true)) continue;
+                    $label = $r['role'] . ' ' . $r['D_Setting_Id'];
+                    $out['bind_label_by_did'][$rid] = $label;
+                    if (!isset($out['bind_label_by_part_no'][$r['D_Setting_Id']])) $out['bind_label_by_part_no'][$r['D_Setting_Id']] = $label;
+                    $dids[]    = $rid;
+                    $partNos[] = (string)$r['D_Setting_Id'];
+                }
+            } catch (Exception $e) { /* 組合件關聯查不到不影響主流程 */ }
         }
 
         $out['dids'] = array_values(array_unique(array_filter($dids)));

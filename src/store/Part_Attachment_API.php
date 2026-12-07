@@ -302,6 +302,42 @@ switch ($action) {
         $data = imgedit_strip_workfiles($data, $pdo);
         try { require_once __DIR__ . '/../common/attach_proc_lib.php'; $data = eg_apc_attach_sel($pdo, $data); } catch (Throwable $_ap) {}
 
+        // 1b. 組合件：主件看得到子件的料號附件、子件看得到主件的（唯讀，標示「主件 料號」「子件 料號」＋附件類型）
+        try {
+            $rq = $pdo->prepare("SELECT d.d_id, d.D_Setting_Id, '主件' AS role
+                                   FROM d_setting_bom b JOIN d_setting d ON d.d_id = b.parent_d_id
+                                  WHERE b.child_d_id = ? AND d.Is_Assembly = 1
+                                 UNION
+                                 SELECT d.d_id, d.D_Setting_Id, '子件' AS role
+                                   FROM d_setting_bom b JOIN d_setting d ON d.d_id = b.child_d_id
+                                  WHERE b.parent_d_id = ?");
+            $rq->execute([$dId, $dId]);
+            $relMap = [];
+            foreach ($rq->fetchAll(PDO::FETCH_ASSOC) as $rr) {
+                if ((int)$rr['d_id'] !== $dId) $relMap[(int)$rr['d_id']] = $rr['role'] . ' ' . $rr['D_Setting_Id'];
+            }
+            if ($relMap) {
+                $rph = implode(',', array_fill(0, count($relMap), '?'));
+                $rs = $pdo->prepare("SELECT pa.id,'part' AS source,pa.d_id,pa.filename,pa.original_name,pa.category_ids,pa.tag_var_values,pa.file_size,pa.note,pa.revision,pa.issue_stamp_date,pa.process_tag,NULL AS album_id,
+                    COALESCE(u.user_cname, pa.uploaded_by) AS uploaded_by, pa.uploaded_at, '' AS quote_no,
+                    '' AS bind_quote_no, COALESCE(pa.maker_no,'') AS maker_no,
+                    COALESCE(NULLIF(ml.maker_id,''), ml.maker_id_all, '') AS maker_name
+                    FROM part_attachments pa
+                    LEFT JOIN user u ON u.id = pa.uploaded_by_id
+                    LEFT JOIN maker_list ml ON ml.maker_id_no = pa.maker_no
+                    WHERE pa.d_id IN ($rph) AND pa.deleted_at IS NULL");
+                $rs->execute(array_keys($relMap));
+                $relRows = $rs->fetchAll(PDO::FETCH_ASSOC);
+                $relRows = imgedit_filter_attachment_rows($pdo, $relRows, $uploadedById, $dId);
+                $relRows = imgedit_strip_workfiles($relRows, $pdo);
+                try { $relRows = eg_apc_attach_sel($pdo, $relRows); } catch (Throwable $_ap2) {}
+                foreach ($relRows as $rw) {
+                    $rw['asm_rel'] = $relMap[(int)$rw['d_id']] ?? '';
+                    $data[] = $rw;
+                }
+            }
+        } catch (Throwable $_rel) { /* 組合件關聯查不到不影響主流程 */ }
+
         // 2. 報價單附件（明確 linked 或 linked_parts IS NULL 的「全部料號」附件）
         try {
             $dsStmt = $pdo->prepare("SELECT D_Setting_Id FROM d_setting WHERE d_id=?");

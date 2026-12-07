@@ -647,6 +647,12 @@ body { background:var(--bg); }
                         <span class="stat-chip-val" id="stat-amount" style="font-size:13px;">0</span>
                         <span class="stat-chip-lbl">總金額</span>
                     </div>
+                    <!-- 翻頁（列表右上角）：每頁 5 筆，翻頁/篩選時才向後端載入 -->
+                    <div id="listPager" style="margin-left:auto;display:flex;align-items:center;gap:4px;font-size:12px;color:#7a4b12;">
+                        <button type="button" class="btn btn-xs" id="pgPrev" onclick="listGoPage(listPage-1)" style="background:#F7E0BD;border:1px solid #e0c193;color:#7a4b12;padding:1px 8px;" title="上一頁">‹</button>
+                        <span id="pgInfo" style="min-width:48px;text-align:center;">1 / 1</span>
+                        <button type="button" class="btn btn-xs" id="pgNext" onclick="listGoPage(listPage+1)" style="background:#F7E0BD;border:1px solid #e0c193;color:#7a4b12;padding:1px 8px;" title="下一頁">›</button>
+                    </div>
                 </div>
                 <!-- 工具列：年份 + 全部年份 -->
                 <div class="list-toolbar">
@@ -683,7 +689,7 @@ body { background:var(--bg); }
                     </div>
                     <select id="clientFilterSel" class="form-control input-sm"
                         style="font-size:12px;"
-                        onchange="renderQuoteList(allQuotes, $('#listSearch').val().trim())">
+                        onchange="reloadList(1)">
                         <option value="">全部客戶</option>
                     </select>
                     <div id="clientFilterHint" style="display:none;font-size:10px;color:#96601f;margin-top:3px;"></div>
@@ -2062,8 +2068,11 @@ let allFileCategories = [];     // 全部啟用中的附件類別（跨頁共用
 let pageAttachCatIds = null;    // 本頁適用類別 ID 順序（QUOTATION/page_attach_cats；null=全部）
 let requiredAttachCats = [];    // 每個料號必備的附件類別 ID 清單
 let processTagTree = [];        // 製程標籤樹 [{group_id,group_name,sub_tags:[...]}]
-let allYearsData   = null;      // 全年份快取
+let allYearsData   = null;      // （舊）全年份快取；清單改分頁後不再使用，保留變數避免其他呼叫端出錯
 let isAllYearsMode = false;
+const LIST_PER = 5;             // 清單每頁筆數
+let listPage = 1, listPages = 1, listTotal = 0, _listReq = 0;
+let listMeta = { pending_n: 0, temp_n: 0 };   // 徽章張數（後端依整個年度算）
 let pendingFilterMode = false;  // 待處理單據篩選模式（每次進站預設 false＝全部顯示；篩選報價單本身待審/被駁回）
 let tempSaveFilterMode = false; // 暫存未完成篩選模式（只顯示自己暫存中尚未完成的報價單）
 let pendingAlertData  = { rejected: [], pending: [] }; // 進站提醒資料（補件被駁回/待審）
@@ -2197,12 +2206,15 @@ $(document).ready(function () {
 
     // 搜尋列表（雙擊清空＝同時解除此欄篩選）
     $('#listSearch')
-        .on('input', function () { renderQuoteList(allQuotes, $(this).val().trim()); })
+        .on('input', function () {            // 輸入暫停 350ms 才向後端查詢
+            clearTimeout(window._listSearchT);
+            window._listSearchT = setTimeout(function () { reloadList(1); }, 350);
+        })
         .on('focus', function () { if (this.value) this.select(); })
         .on('dblclick', function () {
             if (!this.value) return;
             this.value = '';
-            renderQuoteList(allQuotes, '');
+            reloadList(1);
         });
 
     // 客戶模糊篩選（代碼／名稱）→ 即時縮小客戶下拉選項
@@ -2214,7 +2226,7 @@ $(document).ready(function () {
             this.value = '';
             $('#clientFilterSel').val('');
             renderClientFilterOptions();
-            renderQuoteList(allQuotes, $('#listSearch').val().trim());
+            reloadList(1);
         })
         .on('keydown', function (e) {
             if (e.key === 'Enter' || e.key === 'ArrowDown') {   // Enter/↓ 跳到客戶下拉
@@ -4652,48 +4664,60 @@ function adjustLayout() {
 // ══════════════════════════════════════════════════════
 // 列表載入
 // ══════════════════════════════════════════════════════
-function loadQuoteList(year) {
+// 目前年份（或全部年份）；清單只載入一頁，篩選/翻頁才再向後端要
+let _listYear = <?= (int)$selectedYear ?>;
+function fetchListPage(page, withMeta) {
+    const req = ++_listReq;
     $('#quoteListBody').html('<div class="text-center text-muted" style="padding:30px;"><i class="fa fa-spinner fa-spin"></i></div>');
-    $.get(API_URL, { action: 'get_list', year }, res => {
-        if (res.success) {
-            allQuotes = res.data;
-            isAllYearsMode = false;
-            $('#allYearsIndicator').hide();
-            buildClientFilter(allQuotes);
+    const params = {
+        action: 'get_list_page',
+        year: isAllYearsMode ? 'all' : _listYear,
+        page: page, per: LIST_PER,
+        client: $('#clientFilterSel').val() || '',
+        q: $('#listSearch').val().trim(),
+        mode: pendingFilterMode ? 'pending' : (tempSaveFilterMode ? 'temp' : ''),
+        meta: withMeta ? 1 : 0
+    };
+    $.get(API_URL, params, res => {
+        if (req !== _listReq) return;          // 已有更新的請求，丟掉舊回應
+        if (!res.success) { $('#quoteListBody').html('<div class="text-center text-muted" style="padding:20px;font-size:12px;">載入失敗</div>'); return; }
+        allQuotes = res.data;
+        listPage = res.page; listPages = res.pages; listTotal = res.total;
+        listMeta = { pending_n: res.pending_n || 0, temp_n: res.temp_n || 0 };
+        if (res.clients) {
+            clientOptionList = res.clients.map(c => ({ name: c.nm || '（無客戶）', id: c.ids || '', count: +c.cnt }))
+                .sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant'));
+            renderClientFilterOptions(true);
             // 由網址帶進來的客戶篩選：選項建好之後才設得進去，且只套用一次
             if (window.PENDING_URL_CLIENT) {
                 var _pc = String(window.PENDING_URL_CLIENT);
-                // 用逐一比對而不是屬性選擇器：客戶名稱可能含引號等選擇器特殊字元
-                if ([].some.call(document.getElementById('clientFilterSel').options,
-                                 function (o) { return o.value === _pc; }))
-                    $('#clientFilterSel').val(_pc);
                 window.PENDING_URL_CLIENT = null;
+                // 用逐一比對而不是屬性選擇器：客戶名稱可能含引號等選擇器特殊字元
+                if ([].some.call(document.getElementById('clientFilterSel').options, function (o) { return o.value === _pc; })) {
+                    $('#clientFilterSel').val(_pc);
+                    fetchListPage(1, false);
+                    return;
+                }
             }
-            renderQuoteList(allQuotes, $('#listSearch').val().trim());
-            adjustLayout();  // 資料載入後重算高度
         }
-    });
+        $('#stat-count').text(res.total);
+        $('#stat-amount').text(formatNumber(res.amount));
+        renderQuoteList(allQuotes, '');
+        adjustLayout();
+    }, 'json');
+}
+function reloadList(page) { fetchListPage(page || 1, false); }
+function listGoPage(p) { if (p < 1 || p > listPages) return; fetchListPage(p, false); }
+function loadQuoteList(year) {
+    isAllYearsMode = false;
+    $('#allYearsIndicator').hide();
+    if (year) _listYear = year;
+    fetchListPage(1, true);
 }
 function loadAllYears() {
-    $('#quoteListBody').html('<div class="text-center text-muted" style="padding:30px;"><i class="fa fa-spinner fa-spin"></i></div>');
-    if (allYearsData) {
-        allQuotes = allYearsData;
-        isAllYearsMode = true;
-        $('#allYearsIndicator').show();
-        buildClientFilter(allQuotes);
-        renderQuoteList(allQuotes, $('#listSearch').val().trim());
-        return;
-    }
-    $.get(API_URL, { action: 'get_list_all' }, res => {
-        if (res.success) {
-            allYearsData = res.data;
-            allQuotes = allYearsData;
-            isAllYearsMode = true;
-            $('#allYearsIndicator').show();
-            buildClientFilter(allQuotes);
-            renderQuoteList(allQuotes, '');
-        }
-    });
+    isAllYearsMode = true;
+    $('#allYearsIndicator').show();
+    fetchListPage(1, true);
 }
 
 // ══════════════════════════════════════════════════════
@@ -4784,69 +4808,30 @@ function clearAllListFilters() {
     $('#clientFilterSel').val('');
     $('#listSearch').val('');
     renderClientFilterOptions();                 // 客戶下拉還原成完整清單
-    renderQuoteList(allQuotes, '');
+    reloadList(1);
 }
 
 // ══════════════════════════════════════════════════════
 // ★ 渲染清單（支援客戶篩選 + 依客戶分組）
 // ══════════════════════════════════════════════════════
-function renderQuoteList(quotes, filter) {
-    const f       = filter.toLowerCase();
-    const clientF = $('#clientFilterSel').val();
+// 只負責把「目前這一頁」畫出來；篩選（客戶／搜尋／待處理／暫存）與排序（單號新→舊）都由後端 get_list_page 處理
+function renderQuoteList(quotes) {
     refreshClearFilterBtn();
-
     $('#batchApproveBar').css('display', (pendingFilterMode && CAN_SIGN) ? 'flex' : 'none');
     setTimeout(batchUpdateCount, 0);   // 列表重繪後同步已選張數（批次核准列）
-    let filtered = quotes;
-    // 待處理單據＝報價單「本身」簽核狀態為待審核(pending)或被駁回(rejected)；已核准者不列入（補件待審另有專屬入口）
-    if (pendingFilterMode) filtered = filtered.filter(q => q.approval_status === 'pending' || q.approval_status === 'rejected');
-    // 暫存未完成＝自己建立、內容尚未填完仍先存檔的報價單（is_temp_save）
-    if (tempSaveFilterMode) filtered = filtered.filter(q => q.is_temp_save == 1 && Number(q.created_by) === CURRENT_UID);
-    if (clientF) filtered = filtered.filter(q => (q.client_name || '') === clientF);
     refreshPendingDocBadge();
     refreshTempSaveDocBadge();
-    if (f) filtered = filtered.filter(q =>
-        ((q.quote_no || '') + (q.note || '') + (q.internal_note || '') + (q.search_keywords || '')).toLowerCase().includes(f)
-    );
+    $('#pgInfo').text(listPage + ' / ' + listPages);
+    $('#pgPrev').prop('disabled', listPage <= 1);
+    $('#pgNext').prop('disabled', listPage >= listPages);
 
-    let total = 0;
-    filtered.forEach(q => total += parseFloat(q.total_amount) || 0);
-    $('#stat-count').text(filtered.length);
-    $('#stat-amount').text(formatNumber(total));
-
-    if (!filtered.length) {
+    if (!quotes.length) {
         $('#quoteListBody').html('<div class="text-center text-muted" style="padding:20px;font-size:12px;">無符合資料</div>');
         return;
     }
-
-    // ── 依客戶分組（無客戶篩選時才分組，有篩選時同一客戶不需分組）
+    // 依單號排序優先，不再依客戶分組（分組會打亂單號順序）；每張卡片自帶客戶名稱
     let html = '';
-    if (clientF) {
-        // 單一客戶：直接列出不加分組標頭
-        filtered.forEach(q => { html += buildQuoteCard(q); });
-    } else {
-        // 多客戶：按客戶名稱分組顯示
-        const groups = {};
-        filtered.forEach(q => {
-            const key = q.client_name || '（無客戶）';
-            if (!groups[key]) groups[key] = [];
-            groups[key].push(q);
-        });
-        Object.entries(groups).forEach(([client, list]) => {
-            const grpId = 'grp_' + client.replace(/\W/g, '_');
-            const sum   = list.reduce((acc, q) => acc + (parseFloat(q.total_amount) || 0), 0);
-            html += `<div class="qli-group-hdr" onclick="toggleGroup('${escapeHtml(grpId)}')">
-                <span><i class="fa fa-building-o" style="margin-right:5px;opacity:.6;"></i>${escapeHtml(client)}
-                    <span style="font-weight:400;color:#888;font-size:10px;margin-left:4px;">(${list.length})</span>
-                </span>
-                <span class="qg-toggle" id="toggle_${escapeHtml(grpId)}">▲</span>
-            </div>
-            <div class="qli-group-body" id="${escapeHtml(grpId)}">`;
-            list.forEach(q => { html += buildQuoteCard(q); });
-            html += `</div>`;
-        });
-    }
-
+    quotes.forEach(q => { html += buildQuoteCard(q); });
     $('#quoteListBody').html(html);
 }
 
@@ -6429,13 +6414,13 @@ function loadSupplementAlerts(showAlert) {
 }
 // 「待處理單據」按鈕徽章＝報價單本身待審/被駁回的張數（依 allQuotes 即時算）
 function refreshPendingDocBadge() {
-    const n = allQuotes.filter(q => q.approval_status === 'pending' || q.approval_status === 'rejected').length;
+    const n = listMeta.pending_n;
     const $b = $('#pendingDocBadge');
     if (n > 0) $b.text(n).show(); else $b.hide();
 }
 // 「暫存未完成」按鈕徽章＝自己建立、內容尚未填完仍先存檔的張數
 function refreshTempSaveDocBadge() {
-    const n = allQuotes.filter(q => q.is_temp_save == 1 && Number(q.created_by) === CURRENT_UID).length;
+    const n = listMeta.temp_n;
     const $b = $('#tempSaveDocBadge');
     if (n > 0) $b.text(n).show(); else $b.hide();
 }
@@ -6477,7 +6462,7 @@ function renderPendingAlertBody() {
 
 // 篩選：只顯示報價單本身「待審核/被駁回」的單（已核准者不列入）
 function applyPendingFilter() {
-    const n = allQuotes.filter(q => q.approval_status === 'pending' || q.approval_status === 'rejected').length;
+    const n = listMeta.pending_n;
     if (n === 0) {
         Swal.fire({ toast:true, position:'top-end', icon:'info', title:'目前沒有待處理（待審核/被駁回）的報價單', showConfirmButton:false, timer:2500 });
         return;
@@ -6485,12 +6470,12 @@ function applyPendingFilter() {
     tempSaveFilterMode = false;
     pendingFilterMode = true;
     $('#showAllDocBtn').show();   // 篩選中的狀態指示＝出現「顯示全部」鈕（按鈕本身樣式維持一致，不變色）
-    renderQuoteList(allQuotes, $('#listSearch').val().trim());
+    reloadList(1);
     Swal.fire({ toast:true, position:'top-end', icon:'success', title:'已篩選待處理單據（報價單待審核/被駁回），點「顯示全部」可還原', showConfirmButton:false, timer:2800 });
 }
 // 篩選：只顯示自己暫存中尚未完成的報價單
 function applyTempSaveFilter() {
-    const n = allQuotes.filter(q => q.is_temp_save == 1 && Number(q.created_by) === CURRENT_UID).length;
+    const n = listMeta.temp_n;
     if (n === 0) {
         Swal.fire({ toast:true, position:'top-end', icon:'info', title:'目前沒有暫存未完成的報價單', showConfirmButton:false, timer:2500 });
         return;
@@ -6498,7 +6483,7 @@ function applyTempSaveFilter() {
     pendingFilterMode = false;
     tempSaveFilterMode = true;
     $('#showAllDocBtn').show();
-    renderQuoteList(allQuotes, $('#listSearch').val().trim());
+    reloadList(1);
     Swal.fire({ toast:true, position:'top-end', icon:'success', title:'已篩選您暫存未完成的報價單，點「顯示全部」可還原', showConfirmButton:false, timer:2800 });
 }
 // 取消篩選，還原全部
@@ -6506,7 +6491,7 @@ function clearDocFilters() {
     pendingFilterMode = false;
     tempSaveFilterMode = false;
     $('#showAllDocBtn').hide();
-    renderQuoteList(allQuotes, $('#listSearch').val().trim());
+    reloadList(1);
 }
 // 篩選畫面下操作提醒（3 秒自動消失）
 function _pendingFilterHint() {
@@ -9249,6 +9234,14 @@ function renderFileTagPanel($wrap, f, quoteNo) {
         partsHtml += ` <button type="button" class="btn btn-xs file-part-btn ${linked ? 'active' : 'btn-default'}"
             data-part-id="${escapeHtml(pid)}">${escapeHtml(pid)}</button>`;
     });
+    // 組合件的子件：附件也可以連結到子件（子件的附件會出現在子件自己的料號附件裡，主件／子件在圖面查閱互看）
+    getQuoteChildParts().forEach(c => {
+        if (quoteParts.map(String).includes(String(c.part_no))) return;   // 子件本身也是報價項目時已有按鈕
+        const linked = !allLinked && linkedParts.map(String).includes(String(c.part_no));
+        partsHtml += ` <button type="button" class="btn btn-xs file-part-btn ${linked ? 'active' : 'btn-default'}"
+            data-part-id="${escapeHtml(c.part_no)}" title="組合件 ${escapeHtml(c.parent)} 的子件"
+            style="border-style:dashed;"><i class="fa fa-sitemap" style="opacity:.6;"></i> 子件 ${escapeHtml(c.part_no)}</button>`;
+    });
     if (!quoteParts.length) {
         partsHtml += ' <span class="text-muted" style="font-size:11px;">（尚未填寫料號）</span>';
     }
@@ -9426,6 +9419,22 @@ function saveAttachmentMeta(attachId, categoryIds, linkedParts, makerNo, $wrap, 
     }, 'json').fail(() => {
         Swal.fire({ toast: true, position: 'top-end', icon: 'warning', title: '標籤儲存失敗', showConfirmButton: false, timer: 2000 });
     });
+}
+
+// 目前報價單內「組合件」項目的子件（供附件連結料號用；不納入必備附件檢查，所以和 getQuoteParts 分開）
+function getQuoteChildParts() {
+    const out = [], seen = new Set();
+    $('#quoteItemsTable > tbody > tr.item-row').each(function () {
+        const info = $(this).data('bom-info');
+        if (!info || info.is_assembly != 1) return;
+        let parent = $(this).find('.product_id_hidden').val().trim();
+        if (!parent) parent = $(this).find('.part-search').val().trim();
+        (info.children || []).forEach(c => {
+            const pn = String(c.part_no || '').trim();
+            if (pn && !seen.has(pn)) { seen.add(pn); out.push({ part_no: pn, parent: parent }); }
+        });
+    });
+    return out;
 }
 
 // 取得目前報價單內的料號列表
