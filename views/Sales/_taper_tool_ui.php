@@ -150,12 +150,13 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
     }
     function f(v, n){ n = n == null ? 3 : n; var r = Number(v.toFixed(n)); if (Object.is(r,-0)) r = 0; return String(r); }
     function sf(v, n){ return (v >= 0 ? '+' : '') + f(v, n); }
-    // 單向公差標註：標稱值往上進位到 1 位小數（不行才 2、3 位），上限維持精確 → 公差全為正、範圍只會縮小不會放大
+    // 單向公差標註：標稱值往上進位到 0.05 的倍數（不行才 0.01），上限維持精確、公差無條件捨去到 0.01
+    // → 公差全為正、實際範圍只會縮小不會放大（不擅自放寬）
     function uni(lo, hi){
-        var nom = lo, k;
-        for (k = 1; k <= 3; k++) { var m = Math.pow(10, k); nom = Math.ceil(lo * m - 1e-9) / m; if (nom <= hi + 1e-9) break; }
-        if (nom > hi) nom = lo;
-        return { nom: nom, tol: Math.max(0, hi - nom) };
+        var nom = Math.round(Math.ceil(lo / 0.05 - 1e-9) * 0.05 * 100) / 100;
+        if (nom > hi + 1e-9) nom = Math.round(Math.ceil(lo * 100 - 1e-9)) / 100;
+        if (nom > hi + 1e-9) nom = lo;
+        return { nom: nom, tol: Math.max(0, Math.floor((hi - nom) * 100 + 1e-9) / 100) };
     }
     function z(v){ return v == null ? 0 : v; }   // 公差空白視為 0
     var DEG = 180 / Math.PI;
@@ -260,11 +261,8 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
                 var rn = inner ? '大徑' : '小徑';
                 var lo2 = Math.max(refLo, bandLo), up2 = Math.min(refUp, bandUp);
                 var okI = lo2 <= up2 + 1e-9;
-                var e1 = sg * (-refUp / (2 * t)), e2 = sg * (-refLo / (2 * t));
-                var sUp = Math.max(su, e1, e2), sLo2 = Math.min(sl, e1, e2);
-                r2 += '<span class="tp-badge tp-warn">⚠ ' + rn + '公差（' + sf(refUp) + '/' + sf(refLo) + '）與檢具距離公差（' + sf(su) + '/' + sf(sl) + '）對不上<br>'
-                    + '① 距離公差不動 → ' + rn + '公差限縮為 <b>' + (okI ? sf(up2, 3) + ' / ' + sf(lo2, 3) : sf(bandUp, 3) + ' / ' + sf(bandLo, 3)) + '</b><br>'
-                    + '② ' + rn + '公差不動 → 距離公差放寬為 <b>' + sf(sUp, 3) + ' / ' + sf(sLo2, 3) + '</b></span>';
+                r2 += '<span class="tp-badge tp-warn">⚠ ' + rn + '公差（' + sf(refUp) + ' / ' + sf(refLo) + '）與檢具距離公差（' + sf(su) + ' / ' + sf(sl) + '）對不上<br>'
+                    + (okI ? '→ ' + rn + '公差須限縮為 <b>' + sf(up2, 3) + ' / ' + sf(lo2, 3) + '</b>，兩邊才同時吻合' : '→ 兩者沒有重疊範圍，無法靠限縮吻合，請與客戶確認圖面') + '</span>';
             }
             if (rlN != null) {
                 var slN = sN + (refN - rlN) / (2 * t);
@@ -346,6 +344,7 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
         if (inner) {
             o += '<rect x="' + x0 + '" y="' + (cy - 86) + '" width="' + Lv + '" height="172" fill="' + fillW + '" stroke="#5a3a12" stroke-width="2"/>';
             o += '<polygon points="' + x0 + ',' + (cy - rL) + ' ' + (x0 + Lv) + ',' + (cy - rS) + ' ' + (x0 + Lv) + ',' + (cy + rS) + ' ' + x0 + ',' + (cy + rL) + '" fill="#fff" stroke="#5a3a12" stroke-width="2"/>';
+            if (ap > 0) o += '<rect x="' + (x0 - ap) + '" y="' + (cy - 86) + '" width="' + ap + '" height="172" fill="rgba(192,113,26,.14)" stroke="' + ora + '" stroke-width="1.6" stroke-dasharray="5 3"/>';
             if (stock != null) {
                 var rA = rL - off, rB = rA - slope * llx, rAf = rA + slope * ap;
                 o += '<polygon points="' + (x0 - ap) + ',' + (cy - rAf) + ' ' + (x0 + llx) + ',' + (cy - rB) + ' ' + (x0 + Lv) + ',' + (cy - rB) + ' ' + (x0 + Lv) + ',' + (cy + rB) + ' ' + (x0 + llx) + ',' + (cy + rB) + ' ' + (x0 - ap) + ',' + (cy + rAf) + '" fill="rgba(192,113,26,.12)" stroke="' + ora + '" stroke-width="1.6" stroke-dasharray="5 3"/>';
