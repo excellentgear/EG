@@ -15977,7 +15977,11 @@ $stats = [
                     showToast((res && res.message) || '此訂單目前沒有需要展開的子件（可能已展開或無子件）');
                     return;
                 }
-                maybePromptAssemblyExpand(orderId, function() { location.reload(); });
+                // 以 AJAX 重新整理清單（保留篩選／頁數／捲動），不整頁重載
+                maybePromptAssemblyExpand(orderId, function(promptShown) {
+                    refreshOrderTable();
+                    if (promptShown) otFlashRow(orderId);
+                });
             }, 'json').fail(function() { showToast('連線失敗，請稍後再試'); });
         }
         $(document).on('click', '#asm-expand-skip', function() {
