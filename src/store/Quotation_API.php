@@ -49,6 +49,13 @@ if (in_array($action, ['get_list','get_list_all','get','save'], true)) {
             $pdo->exec("ALTER TABLE quotation_list ADD COLUMN internal_note VARCHAR(500) NULL COMMENT '本單備註(不列印,可搜尋)' AFTER note");
         }
     } catch (Throwable $e) {}
+    // 備註(note)上限由 255 放寬到 500 字元（前端上限 400 中文字）；只放寬不縮短，既有資料不受影響
+    try {
+        $nc = $pdo->query("SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='quotation_list' AND COLUMN_NAME='note'")->fetchColumn();
+        if ($nc !== false && (int)$nc > 0 && (int)$nc < 500) {
+            $pdo->exec("ALTER TABLE quotation_list MODIFY COLUMN note VARCHAR(500) NULL");
+        }
+    } catch (Throwable $e) {}
 }
 
 // ──────────────────────────────────────────────────────────────

@@ -890,9 +890,9 @@ body { background:var(--bg); }
                                         style="font-size:11px;" title="依訂單內製程類型自動帶入備註">
                                         <i class="fa fa-magic"></i> 依製程帶入
                                     </button>
-                                    <small id="note-char-count" class="text-muted" style="margin-left:auto;font-size:11px;">0/200</small>
+                                    <small id="note-char-count" class="text-muted" style="margin-left:auto;font-size:11px;">0/400</small>
                                 </label>
-                                <textarea class="form-control" id="note" rows="1" maxlength="200"
+                                <textarea class="form-control" id="note" rows="1" maxlength="400"
                                     style="resize:none;overflow:hidden;min-height:34px;line-height:1.5;padding:6px 10px;"></textarea>
                                 <div id="note-tmpl-btns" style="margin-top:4px;line-height:1.9;"></div>
                             </div>
@@ -2191,7 +2191,7 @@ $(document).ready(function () {
     $(document).on('input', '#note', function() {
         this.style.height = 'auto';
         this.style.height = this.scrollHeight + 'px';
-        $('#note-char-count').text(this.value.length + '/200');
+        $('#note-char-count').text(this.value.length + '/400');
         syncNoteTemplateBtnStates();
     });
 
