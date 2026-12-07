@@ -114,8 +114,10 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
           <div class="tp-g"><span></span><span class="h">基本尺寸</span><span class="h">上偏差</span><span class="h">下偏差</span>
             <span class="k" id="tp-kLD">車床大徑 Ø</span><input class="tp-in" id="tp-LD" inputmode="decimal" autocomplete="off"><input class="tp-in" id="tp-LDu" inputmode="decimal" autocomplete="off"><input class="tp-in" id="tp-LDl" inputmode="decimal" autocomplete="off">
             <span class="k" id="tp-kLd">車床小徑 Ø</span><input class="tp-in" id="tp-Ld" inputmode="decimal" autocomplete="off"><input class="tp-in" id="tp-Ldu" inputmode="decimal" autocomplete="off"><input class="tp-in" id="tp-Ldl" inputmode="decimal" autocomplete="off">
+          
+            <span class="k" id="tp-kFA">大徑面預留</span><input class="tp-in" id="tp-FA" inputmode="decimal" autocomplete="off"><input class="tp-in" id="tp-FAu" inputmode="decimal" autocomplete="off"><input class="tp-in" id="tp-FAl" inputmode="decimal" autocomplete="off">
           </div>
-          <div class="tp-note">只需填<span class="tp-ref">紅字基準端</span>的車床尺寸即可；另一端不填時依成品錐度自動建議。內錐孔車床孔要比成品小、外錐車床要比成品粗（留研磨量）。</div>
+          <div class="tp-note">只需填<span class="tp-ref">紅字基準端</span>的車床尺寸即可；<b>平面預留</b>＝該端量檢具距離的那個面，車床多留的軸向長度（之後要車／磨掉，<b>會影響錐長與檢具距離</b>；沒有就留空）。車床徑指<b>成品平面位置</b>處的錐面直徑，預留面的直徑由系統另外算出；另一端不填時依成品錐度自動建議。內錐孔車床孔要比成品小、外錐車床要比成品粗（留研磨量）。</div>
         </div></div>
         <div class="tp-err" id="tp-err"></div>
       </div>
@@ -135,7 +137,7 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
     'use strict';
     var inited = false, ctxD = 0, ctxNo = '';
     var API = <?= json_encode($__tp_api) ?>;
-    var IDS = ['tp-D','tp-Du','tp-Dl','tp-d','tp-du','tp-dl','tp-L','tp-K','tp-A','tp-s','tp-su','tp-sl','tp-LD','tp-LDu','tp-LDl','tp-Ld','tp-Ldu','tp-Ldl'];
+    var IDS = ['tp-D','tp-Du','tp-Dl','tp-d','tp-du','tp-dl','tp-L','tp-K','tp-A','tp-s','tp-su','tp-sl','tp-LD','tp-LDu','tp-LDl','tp-Ld','tp-Ldu','tp-Ldl','tp-FA','tp-FAu','tp-FAl'];
     function $(id){ return document.getElementById(id); }
 
     // 讀數值：空白＝null、格式不對＝NaN（全形正負號容錯）
@@ -157,6 +159,7 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
         $('tp-kd').innerHTML = inner ? '小徑 Ø' : '<span class="tp-ref">★小徑 Ø</span>';
         $('tp-kLD').innerHTML = inner ? '<span class="tp-ref">★車床大徑 Ø</span>' : '車床大徑 Ø';
         $('tp-kLd').innerHTML = inner ? '車床小徑 Ø' : '<span class="tp-ref">★車床小徑 Ø</span>';
+        $('tp-kFA').textContent = inner ? '大徑面預留' : '小徑面預留';
         var sd = $('tp-sdir'), cur = sd.value || 'pos';
         sd.innerHTML = inner
           ? '<option value="pos">檢具端面伸出大徑面之外（s＞0）</option><option value="neg">檢具端面凹入大徑面之內（s＜0）</option>'
@@ -181,9 +184,10 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
         });
         if (v['tp-A'] != null && v['tp-A'] >= 89) { bad['tp-A'] = 1; errs.push('半錐角需小於 89°'); }
         // 偏差：下偏差不可大於上偏差
-        [['tp-Du','tp-Dl'],['tp-du','tp-dl'],['tp-su','tp-sl'],['tp-LDu','tp-LDl'],['tp-Ldu','tp-Ldl']].forEach(function(p){
+        [['tp-Du','tp-Dl'],['tp-du','tp-dl'],['tp-su','tp-sl'],['tp-LDu','tp-LDl'],['tp-Ldu','tp-Ldl'],['tp-FAu','tp-FAl']].forEach(function(p){
             if (v[p[0]] != null && v[p[1]] != null && v[p[1]] > v[p[0]]) { bad[p[1]] = 1; errs.push('下偏差不能大於上偏差（下偏差通常填負值）'); }
         });
+        if (v['tp-FA'] != null && v['tp-FA'] < 0) { bad['tp-FA'] = 1; errs.push('平面預留不可為負值'); }
         IDS.forEach(function(id){ mark(id, bad[id]); });
 
         var D = v['tp-D'], d = v['tp-d'], L = v['tp-L'], K = v['tp-K'], A = v['tp-A'];
@@ -253,9 +257,15 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
                 var slN = sN + (refN - rlN) / (2 * t);
                 var slA = sN + (refN - (rlN + rlLo)) / (2 * t);   // 車床徑最小
                 var slB = sN + (refN - (rlN + rlUp)) / (2 * t);   // 車床徑最大
-                var sgn = slN >= 0 ? 1 : -1;
-                var dN = sgn * slN, dA = sgn * slA, dB = sgn * slB;
-                var dLo = Math.min(dA, dB), dHi = Math.max(dA, dB);
+                // 平面預留 a：量檢具距離的面比成品面再多出 a（內孔往外、外錐往小徑端外），
+                // 內孔量到的距離＝s − a、外錐＝s + a（沒填＝0）
+                var fa = v['tp-FA'] != null ? v['tp-FA'] : 0, faMin = fa + z(v['tp-FAl']), faMax = fa + z(v['tp-FAu']);
+                var fm = inner ? -1 : 1;
+                var slM = slN + fm * fa;
+                var mv = [slA + fm * faMin, slA + fm * faMax, slB + fm * faMin, slB + fm * faMax];
+                var sgn = slM >= 0 ? 1 : -1;
+                var dN = sgn * slM;
+                var dLo = Math.min.apply(null, mv.map(function(x){ return sgn * x; })), dHi = Math.max.apply(null, mv.map(function(x){ return sgn * x; }));
                 var pos = inner ? (sgn > 0 ? '檢具端面在大徑面外（伸出）' : '檢具端面在大徑面內（凹入）')
                                 : (sgn > 0 ? '工件小徑面伸出檢具外' : '工件小徑面凹入檢具內');
                 var stN, stMin, stMax;
@@ -267,6 +277,8 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
                   + '<tr><td class="k">位置</td><td class="v" style="font-family:inherit;">' + pos + '</td></tr>'
                   + '<tr><td class="k">距離範圍</td><td class="v">' + f(dLo) + ' ～ ' + f(dHi) + '</td></tr>'
                   + (dHi - dLo > 1e-9 ? '<tr><td class="k">取中間值標註</td><td class="v">' + f((dLo + dHi) / 2) + ' ±' + f((dHi - dLo) / 2) + '</td></tr>' : '')
+                  + (fa > 0 ? '<tr><td class="k">' + (inner ? '大' : '小') + '徑面預留</td><td class="v">' + f(fa) + ' ' + sf(z(v['tp-FAu'])) + ' / ' + sf(z(v['tp-FAl'])) + '</td></tr>'
+                      + '<tr><td class="k">預留面處車床徑 Ø</td><td class="v">' + f(rlN + (inner ? 1 : -1) * 2 * t * fa, 3) + '</td></tr>' : '')
                   + '<tr><td class="k">車床錐面軸向位移</td><td class="v">' + sf(slN - sN) + '（相對成品錐面）</td></tr>'
                   + '<tr><td class="k">單邊研磨量（徑向）</td><td class="v">' + f(stN, 4) + '（最小 ' + f(stMin, 4) + ' ／ 最大 ' + f(stMax, 4) + '）</td></tr></table>';
                 if (stMin <= 0) r2 += '<span class="tp-badge tp-ng">✖ 車床尺寸' + (stN <= 0 ? '沒有留研磨量（' + (inner ? '車床孔應比成品小' : '車床外徑應比成品粗') + '）' : '加上公差後可能沒有研磨量') + '</span>';
@@ -282,11 +294,12 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
                 var othL = lthEnt != null ? lthEnt : (othN != null ? othN + (rlN - refN) : null);
                 var Ll = othL != null ? Math.abs(rlN - othL) / (2 * t) : null;
                 if (Ll != null) {
-                    r2 += '<div class="tp-note">車床錐長 <b>' + f(Ll, 3) + '</b>' + (Lv != null ? '（成品錐長 ' + f(Lv, 3) + '，差 ' + sf(Ll - Lv, 3) + '）' : '')
+                    if (fa > 0) r2 += '<div class="tp-note">含' + (inner ? '大' : '小') + '徑面預留，<b>從車床平面起算的錐長 ' + f(Ll + fa, 3) + '</b>（' + f(Ll, 3) + ' ＋ 預留 ' + f(fa, 3) + (faMax > faMin ? '，預留公差使錐長在 ' + f(Ll + faMin, 3) + ' ～ ' + f(Ll + faMax, 3) + '）' : '）') + '</div>';
+                    r2 += '<div class="tp-note">車床錐長（成品平面起算） <b>' + f(Ll, 3) + '</b>' + (Lv != null ? '（成品錐長 ' + f(Lv, 3) + '，差 ' + sf(Ll - Lv, 3) + '）' : '')
                         + (Lv != null && Ll < Lv - 0.0005 ? '；其餘 ' + f(Lv - Ll, 3) + ' 為' + (inner ? '直孔' : '直圓') : '')
                         + (Lv != null && Ll > Lv + 0.0005 ? '；⚠ 車床錐長超過成品錐長' : '') + '（依' + (lthEnt != null ? '你填的' : '建議的') + '另一端車床徑 Ø' + f(othL, 3) + '）</div>';
                 }
-                res = { dN: dN, up: dHi - dN, lo: dLo - dN, pos: pos, rlN: rlN, slN: slN, stN: stN, Ll: Ll, sug: othN != null ? sug : null };
+                res = { fa: fa, slM: slM, dN: dN, up: dHi - dN, lo: dLo - dN, pos: pos, rlN: rlN, slN: slN, stN: stN, Ll: Ll, sug: othN != null ? sug : null };
                 calcOK = true;
             } else {
                 r2 += '<div class="tp-note">填入<b>' + (inner ? '車床大徑' : '車床小徑') + '</b>即可算出車床尺寸合進去的檢具距離。</div>';
@@ -322,14 +335,16 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
         var stock = R.stN != null ? R.stN : null;
         var off = stock != null ? Math.max(5, Math.min(14, Math.abs(stock) * 40)) * (stock >= 0 ? 1 : -1) : 0;
         var llx = (R.Ll != null && m.L > 0) ? Math.max(0, Math.min(Lv, R.Ll / m.L * Lv)) : Lv;
+        var ap = (R.fa > 0) ? Math.max(8, Math.min(26, R.fa * scale)) : 0;
         var sLbl = function(n, v){ return n + (v != null ? '＝' + f(Math.abs(v)) : ''); };
         if (inner) {
             o += '<rect x="' + x0 + '" y="' + (cy - 86) + '" width="' + Lv + '" height="172" fill="' + fillW + '" stroke="#5a3a12" stroke-width="2"/>';
             o += '<polygon points="' + x0 + ',' + (cy - rL) + ' ' + (x0 + Lv) + ',' + (cy - rS) + ' ' + (x0 + Lv) + ',' + (cy + rS) + ' ' + x0 + ',' + (cy + rL) + '" fill="#fff" stroke="#5a3a12" stroke-width="2"/>';
             if (stock != null) {
-                var rA = rL - off, rB = rA - slope * llx;
-                o += '<polygon points="' + x0 + ',' + (cy - rA) + ' ' + (x0 + llx) + ',' + (cy - rB) + ' ' + (x0 + Lv) + ',' + (cy - rB) + ' ' + (x0 + Lv) + ',' + (cy + rB) + ' ' + (x0 + llx) + ',' + (cy + rB) + ' ' + x0 + ',' + (cy + rA) + '" fill="rgba(192,113,26,.12)" stroke="' + ora + '" stroke-width="1.6" stroke-dasharray="5 3"/>';
+                var rA = rL - off, rB = rA - slope * llx, rAf = rA + slope * ap;
+                o += '<polygon points="' + (x0 - ap) + ',' + (cy - rAf) + ' ' + (x0 + llx) + ',' + (cy - rB) + ' ' + (x0 + Lv) + ',' + (cy - rB) + ' ' + (x0 + Lv) + ',' + (cy + rB) + ' ' + (x0 + llx) + ',' + (cy + rB) + ' ' + (x0 - ap) + ',' + (cy + rAf) + '" fill="rgba(192,113,26,.12)" stroke="' + ora + '" stroke-width="1.6" stroke-dasharray="5 3"/>';
                 if (llx < Lv - 1) o += T(x0 + (llx + Lv) / 2, cy + 4, '直孔', 'middle', ora);
+                if (ap > 0) o += T(x0 - ap - 2, cy + rAf + 14, '預留' + f(R.fa), 'end', ora);
                 o += EXT(x0 + llx, cy - rB, cy - rB - 10, ora);
             }
             var xg = x0 - sv, rg = rL + (x0 - xg) * slope;
@@ -342,11 +357,11 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
             if (Math.abs(x0 - xg) > 1) o += DIM(xg, yTop, x0, yTop, red, 'tpA');
             o += T((xg + x0) / 2, yTop - 5, sLbl('成品 s', m.s), 'middle', red);
             if (svl != null) {
-                var xl = x0 - svl, y2 = yTop - 22;
+                var xl = x0 - svl, y2 = yTop - 22, xf = x0 - ap;
                 o += '<line x1="' + xl + '" y1="' + (cy - rg - fl - 2) + '" x2="' + xl + '" y2="' + (y2 - 2) + '" stroke="' + ora + '" stroke-width="1.6" stroke-dasharray="5 3"/>';
-                o += EXT(x0, yTop - 2, y2 - 2, ora);
-                if (Math.abs(x0 - xl) > 1) o += DIM(xl, y2, x0, y2, ora, 'tpB');
-                o += T((xl + x0) / 2, y2 - 5, '車床 s′＝' + f(Math.abs(R.slN)), 'middle', ora);
+                o += EXT(xf, yTop - 2, y2 - 2, ora);
+                if (Math.abs(xf - xl) > 1) o += DIM(xl, y2, xf, y2, ora, 'tpB');
+                o += T((xl + xf) / 2, y2 - 5, '車床 s′＝' + f(Math.abs(R.slM)), 'middle', ora);
             }
             o += T(x0 + 4, cy + rL + 16, '大徑 Ø' + (m.D != null ? f(m.D) : '?') + ' ★', 'start', red);
             o += T(x0 + Lv - 4, cy + rS + 16, '小徑 Ø' + (m.d != null ? f(m.d) : '?'), 'end');
@@ -355,9 +370,10 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
             var rSm = rL * ratio * 0.9, rLm = rL * 0.95, sl2 = (rLm - rSm) / Lv, x1 = x0 + 10;
             o += '<polygon points="' + x1 + ',' + (cy - rSm) + ' ' + (x1 + Lv) + ',' + (cy - rLm) + ' ' + (x1 + Lv) + ',' + (cy + rLm) + ' ' + x1 + ',' + (cy + rSm) + '" fill="' + fillW + '" stroke="#5a3a12" stroke-width="2"/>';
             if (stock != null) {
-                var rA2 = rSm + off, rB2 = rA2 + sl2 * llx;
-                o += '<polygon points="' + x1 + ',' + (cy - rA2) + ' ' + (x1 + llx) + ',' + (cy - rB2) + ' ' + (x1 + Lv) + ',' + (cy - rB2) + ' ' + (x1 + Lv) + ',' + (cy + rB2) + ' ' + (x1 + llx) + ',' + (cy + rB2) + ' ' + x1 + ',' + (cy + rA2) + '" fill="rgba(192,113,26,.12)" stroke="' + ora + '" stroke-width="1.6" stroke-dasharray="5 3"/>';
+                var rA2 = rSm + off, rB2 = rA2 + sl2 * llx, rA2f = rA2 - sl2 * ap;
+                o += '<polygon points="' + (x1 - ap) + ',' + (cy - rA2f) + ' ' + (x1 + llx) + ',' + (cy - rB2) + ' ' + (x1 + Lv) + ',' + (cy - rB2) + ' ' + (x1 + Lv) + ',' + (cy + rB2) + ' ' + (x1 + llx) + ',' + (cy + rB2) + ' ' + (x1 - ap) + ',' + (cy + rA2f) + '" fill="rgba(192,113,26,.12)" stroke="' + ora + '" stroke-width="1.6" stroke-dasharray="5 3"/>';
                 if (llx < Lv - 1) o += T(x1 + (llx + Lv) / 2, cy + 4, '直圓', 'middle', ora);
+                if (ap > 0) o += T(x1 - ap / 2, cy + rA2 + 30, '預留' + f(R.fa), 'middle', ora);
                 o += EXT(x1 + llx, cy - rB2, cy - rB2 - 10, ora);
             }
             var xg2 = x1 + sv, rr = rSm + (xg2 - x1) * sl2, rw = 30;
@@ -369,11 +385,11 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
             if (Math.abs(xg2 - x1) > 1) o += DIM(x1, yTop2, xg2, yTop2, red, 'tpA');
             o += T((x1 + xg2) / 2, yTop2 - 5, sLbl('成品 s', m.s), 'middle', red);
             if (svl != null) {
-                var xl2 = x1 + svl, y22 = yTop2 - 22;
+                var xl2 = x1 + svl, y22 = yTop2 - 22, xf2 = x1 - ap;
                 o += '<line x1="' + xl2 + '" y1="' + (cy - rr - rw - 2) + '" x2="' + xl2 + '" y2="' + (y22 - 2) + '" stroke="' + ora + '" stroke-width="1.6" stroke-dasharray="5 3"/>';
-                o += EXT(x1, yTop2 - 2, y22 - 2, ora);
-                if (Math.abs(xl2 - x1) > 1) o += DIM(x1, y22, xl2, y22, ora, 'tpB');
-                o += T((x1 + xl2) / 2, y22 - 5, '車床 s′＝' + f(Math.abs(R.slN)), 'middle', ora);
+                o += EXT(xf2, yTop2 - 2, y22 - 2, ora);
+                if (Math.abs(xl2 - xf2) > 1) o += DIM(xf2, y22, xl2, y22, ora, 'tpB');
+                o += T((xf2 + xl2) / 2, y22 - 5, '車床 s′＝' + f(Math.abs(R.slM)), 'middle', ora);
             }
             o += T(x1 - 4, cy + rSm + 16, '小徑 Ø' + (m.d != null ? f(m.d) : '?') + ' ★', 'end', red);
             o += T(x1 + Lv - 2, cy + rLm + 16, '大徑 Ø' + (m.D != null ? f(m.D) : '?'), 'end');

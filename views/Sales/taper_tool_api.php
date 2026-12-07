@@ -29,7 +29,7 @@ if ($dId <= 0) { echo json_encode(['success'=>false,'message'=>'缺少料號']);
 $st = $pdo->prepare("SELECT 1 FROM d_setting WHERE d_id=?"); $st->execute([$dId]);
 if (!$st->fetch()) { echo json_encode(['success'=>false,'message'=>'料號主檔不存在']); exit; }
 
-$FIELDS = ['tp-D','tp-Du','tp-Dl','tp-d','tp-du','tp-dl','tp-L','tp-K','tp-A','tp-s','tp-su','tp-sl','tp-LD','tp-LDu','tp-LDl','tp-Ld','tp-Ldu','tp-Ldl'];
+$FIELDS = ['tp-D','tp-Du','tp-Dl','tp-d','tp-du','tp-dl','tp-L','tp-K','tp-A','tp-s','tp-su','tp-sl','tp-LD','tp-LDu','tp-LDl','tp-Ld','tp-Ldu','tp-Ldl','tp-FA','tp-FAu','tp-FAl'];
 
 if ($action === 'get') {
     $st = $pdo->prepare("SELECT data_json, updated_by, updated_at FROM part_taper_spec WHERE d_id=?"); $st->execute([$dId]);
