@@ -25151,10 +25151,11 @@ function pavSelectFile(idx) {
     _pavCleanupImgZoom();
     var _zc = document.getElementById('pav-zoom-controls');
     if (_zc) _zc.style.display = 'none';
-    if (imgExts.indexOf(ext) >= 0) {
+    var _pavIsTif = (ext === 'tif' || ext === 'tiff');   // 瀏覽器讀不懂 TIFF，預覽改走伺服器轉出的 PNG（原檔與下載不變）
+    if (imgExts.indexOf(ext) >= 0 || _pavIsTif) {
         _pavZoom.scale = 1; _pavZoom.tx = 0; _pavZoom.ty = 0;
         preview.style.overflow = 'hidden';
-        preview.innerHTML = '<img id="pav-preview-img" src="'+escHtml(file.url)+'" style="max-width:100%;max-height:100%;object-fit:contain;display:block;user-select:none;-webkit-user-drag:none;">';
+        preview.innerHTML = '<img id="pav-preview-img" src="'+escHtml(_pavIsTif ? file.url.replace('action=download','action=preview_tif') : file.url)+'" style="max-width:100%;max-height:100%;object-fit:contain;display:block;user-select:none;-webkit-user-drag:none;">';
         if (_zc) _zc.style.display = 'inline-flex';
         setTimeout(_pavInitImgZoom, 30);
     } else if (ext === 'pdf') {

@@ -1208,6 +1208,48 @@ switch ($action) {
         readfile($pdfFp);
         exit;
 
+    // ── TIF/TIFF 預覽（瀏覽器讀不懂 TIFF，伺服器用 Imagick 轉成 PNG 內嵌；原檔不動）──
+    case 'preview_tif':
+        $id = intval($_GET['id'] ?? 0);
+        if (!$id) { http_response_code(404); exit; }
+        $row = $pdo->prepare("SELECT filename, d_id FROM part_attachments WHERE id=?");
+        $row->execute([$id]);
+        $rec = $row->fetch(PDO::FETCH_ASSOC);
+        if (!$rec) { http_response_code(404); exit; }
+        $base = getPartAttachBase($pdo);
+        $fp   = rtrim($base,'/\\') . DIRECTORY_SEPARATOR . $rec['d_id'] . DIRECTORY_SEPARATOR . $rec['filename'];
+        $extT = strtolower(pathinfo($fp, PATHINFO_EXTENSION));
+        if (!is_file($fp) || !in_array($extT, ['tif','tiff'], true)) { http_response_code(404); exit; }
+        if (!class_exists('Imagick')) { http_response_code(503); echo 'TIF 預覽暫時無法使用'; exit; }
+        if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
+        require_once __DIR__ . '/../common/photo_album_lib.php';
+        $cacheT = pa_thumb_cache_dir() . DIRECTORY_SEPARATOR . 'tifprev_' . md5($fp . '|' . (int)@filemtime($fp)) . '.png';
+        if (!is_file($cacheT) || filesize($cacheT) < 1) {
+            try {
+                $im = new Imagick();
+                $im->setResourceLimit(Imagick::RESOURCETYPE_MEMORY, 512 * 1024 * 1024);
+                $im->readImage($fp . '[0]');          // 多頁 TIFF 只取第一頁
+                $im->setImageBackgroundColor('white');
+                $im->setImageAlphaChannel(Imagick::ALPHACHANNEL_REMOVE);
+                $im->mergeImageLayers(Imagick::LAYERMETHOD_FLATTEN);
+                if (max($im->getImageWidth(), $im->getImageHeight()) > 5000) {
+                    $im->resizeImage(5000, 5000, Imagick::FILTER_LANCZOS, 1, true);
+                }
+                $im->setImageFormat('png');
+                $tmpT = $cacheT . '.' . getmypid() . '.tmp';
+                $im->writeImage($tmpT);
+                $im->clear();
+                @rename($tmpT, $cacheT);
+            } catch (Throwable $e) { http_response_code(503); echo 'TIF 轉檔失敗'; exit; }
+        }
+        header('Content-Type: image/png');
+        header('Cache-Control: private, max-age=300');
+        header('Content-Length: ' . filesize($cacheT));
+        @ini_set('zlib.output_compression', '0');
+        while (ob_get_level() > 0) { @ob_end_clean(); }
+        readfile($cacheT);
+        exit;
+
     // ── IPT/X_T 預覽（轉成 STEP 給既有 3D 檢視器用，唯一轉檔實作見 inventor_preview_lib）─
     case 'preview_3d':
         $id = intval($_GET['id'] ?? 0);
