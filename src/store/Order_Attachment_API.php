@@ -486,7 +486,13 @@ switch ($action) {
         $reqIds = eg_oa_require_part_cat_ids($pdo);
         if (!$parts && eg_oa_cats_need_part(implode(',', $catIds), $reqIds)) {
             $sib = oaSiblingParts($pdo, $attId);
-            if (count($sib) > 1) {
+            // 已掛在某張訂單上的附件，沒指定料號時一律視為「這張訂單自己的料號」（不連動到同訂單編號的其他料號，
+            // 見 _NewOrder_Track.php 同步規則⑵），所以不再擋；要分給別的料號再用「頁面對應」或「對應料號」鈕。
+            // 還在暫存批次（order_id=0，OP轉訂單多料號）的附件沒有「自己的料號」可認，維持原本一定要指定。
+            $own = $pdo->prepare("SELECT order_id FROM order_attachments WHERE id=?");
+            $own->execute([$attId]);
+            $hasOwnOrder = ((int)$own->fetchColumn() > 0);
+            if (count($sib) > 1 && !$hasOwnOrder) {
                 echo json_encode(['success'=>false,'message'=>'這個標籤已設定為「需綁定料號」，必須指定對應料號，不可設為共用（全部）。']);
                 break;
             }

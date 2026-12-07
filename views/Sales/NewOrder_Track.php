@@ -14855,12 +14855,15 @@ $stats = [
             // 綁好料號的附件在存檔時也不會再自動連動到相同訂單編號的其他料號訂單（_NewOrder_Track.php）。
             var reqIds = (cats || []).filter(function(c) { return c.required; }).map(function(c) { return String(c.id); });
             var hasReq = checkedIds.some(function(id) { return reqIds.indexOf(id) !== -1; });
-            var needPick = hasReq && !bound.length;
+            // 已存檔、掛在訂單上的附件：沒指定料號（也沒做頁面對應）就自動認定為本料號，不再標紅要求挑料號；
+            // 暫存批次（OP轉訂單多料號）仍維持必須指定。
+            var autoOwn = hasReq && !bound.length && f.status === 'active';
+            var needPick = hasReq && !bound.length && !autoOwn;
             // 料號可複選（2026-09-11）：客戶常把好幾個料號的資料放在同一份檔案裡，只能綁一個會逼人重複上傳。
             // 顯示成一顆鈕，點下去開共用的挑選跳窗（裡面有「全部料號」一鍵）。
             var boundTxt = bound.length
                 ? (parts.length && bound.length >= parts.length ? '全部料號（' + bound.length + '）' : bound.join('、'))
-                : '共用（全部）';
+                : (autoOwn ? '本料號（自動）' : '共用（全部）');
             // 何時要給那顆鈕：①批次裡真的有多個料號 ②這份檔案已經被連動到多張訂單（is_shared）
             // ③已經綁了料號（要讓人看得到、改得掉）。單一料號又沒連動的情況沒有歧義，維持純文字不加干擾。
             var canPick = parts.length > 1 || !!f.is_shared || bound.length > 0;
@@ -14869,8 +14872,10 @@ $stats = [
                     ? '<button type="button" class="btn btn-xs oa-part-btn" style="font-size:10px;padding:0 5px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:baseline;'
                         + (needPick ? 'border-color:#DD5138;color:#DD5138;' : 'border-color:#E4D3BC;color:#8a5a2b;background:#FFFDF9;') + '" title="點擊選擇對應料號（可複選）">'
                         + '<i class="fa fa-cubes"></i> ' + escapeHtml(needPick ? '請選擇料號…' : boundTxt) + '</button>'
-                      + (hasReq ? ' <span style="font-size:9px;color:#DD5138;" title="此標籤設定為「需綁定料號」：不可設為共用，須指定料號（可複選）">*必選料號</span>' : '')
-                    : '<span style="font-size:10px;color:#999;">' + (bound.length ? ('料號：' + escapeHtml(bound.join('、'))) : '共用（全部）') + '</span>')
+                      + (hasReq ? (autoOwn
+                          ? ' <span style="font-size:9px;color:#8a5a2b;" title="此標籤屬於「需綁定料號」：未指定料號、也沒做頁面對應時，自動視為本料號的附件；要分給其他料號請按左邊的鈕或用「頁面對應」">未指定＝本料號</span>'
+                          : ' <span style="font-size:9px;color:#DD5138;" title="此標籤設定為「需綁定料號」：不可設為共用，須指定料號（可複選）">*必選料號</span>') : '')
+                    : '<span style="font-size:10px;color:#999;">' + (bound.length ? ('料號：' + escapeHtml(bound.join('、'))) : (autoOwn ? '本料號（自動）' : '共用（全部）')) + '</span>')
                 : '';
             // 刪除鈕：只有上傳者本人／管理員／被指派 ot_attach_delete 才顯示（後端 delete_file 同規則再擋一次，不可只靠前端隱藏）
             var canDel = oaCanDeleteOthers || (!!f.uploaded_by && String(f.uploaded_by) === String(oaCurrentUid));
@@ -15338,10 +15343,11 @@ $stats = [
             var hasReq = (ids || []).some(function(id) { return reqIds.indexOf(String(id)) !== -1; });
             var f = oaFindCachedFile($row.data('id')) || {};
             var bound = (f.linked_parts && f.linked_parts.length) ? f.linked_parts : (f.linked_part_no ? [f.linked_part_no] : []);
-            var needPick = hasReq && !bound.length;
+            var autoOwn = hasReq && !bound.length && f.status === 'active';
+            var needPick = hasReq && !bound.length && !autoOwn;
             var txt = bound.length
                 ? (parts.length && bound.length >= parts.length ? '全部料號（' + bound.length + '）' : bound.join('、'))
-                : '共用（全部）';
+                : (autoOwn ? '本料號（自動）' : '共用（全部）');
             $btn.html('<i class="fa fa-cubes"></i> ' + escapeHtml(needPick ? '請選擇料號…' : txt));
             $btn.css({
                 'border-color': needPick ? '#DD5138' : '#E4D3BC',
@@ -15349,7 +15355,9 @@ $stats = [
                 'background':   needPick ? '' : '#FFFDF9'
             });
             $row.find('.oa-part-required-hint').remove();
-            if (hasReq) $btn.after(' <span class="oa-part-required-hint" style="font-size:9px;color:#DD5138;" title="此標籤設定為「需綁定料號」：不可設為共用，須指定料號（可複選）">*必選料號</span>');
+            if (hasReq) $btn.after(autoOwn
+                ? ' <span class="oa-part-required-hint" style="font-size:9px;color:#8a5a2b;" title="未指定料號、也沒做頁面對應時，自動視為本料號的附件">未指定＝本料號</span>'
+                : ' <span class="oa-part-required-hint" style="font-size:9px;color:#DD5138;" title="此標籤設定為「需綁定料號」：不可設為共用，須指定料號（可複選）">*必選料號</span>');
         }
 
         // ── 事件委派（訂單附件／OP附件共用；一次綁定即可）──────────────────
