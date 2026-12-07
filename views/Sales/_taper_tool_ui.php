@@ -38,7 +38,7 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
 ?>
 <?php if ($can_taper_calc): ?>
 <style>
-    #tp-win { position:fixed; z-index:10420; display:none; width:960px; max-width:96vw; top:8px; left:50%; transform:translateX(-50%);
+    #tp-win { position:fixed; z-index:10420; display:none; width:780px; max-width:96vw; top:8px; left:50%; transform:translateX(-50%);
         background:#fff; color:#333; border-radius:8px; box-shadow:0 12px 40px rgba(0,0,0,.35); border:1px solid #e0b27a;
         font-family:"Microsoft JhengHei","PingFang TC",sans-serif; font-size:12px; line-height:1.4; box-sizing:border-box; max-height:97vh; overflow:auto; }
     #tp-win * { box-sizing:border-box; }
@@ -48,15 +48,15 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
     #tp-hdr button:hover { background:rgba(255,255,255,.32); }
     #tp-body { padding:8px 12px 10px; }
     #tp-cols { display:flex; gap:12px; align-items:flex-start; }
-    #tp-left { width:430px; flex-shrink:0; }
+    #tp-left { width:340px; flex-shrink:0; }
     #tp-right { flex:1; min-width:0; }
     #tp-win .tp-card { border:1px solid #e3d3b8; border-radius:6px; margin-bottom:7px; overflow:hidden; }
     #tp-win .tp-ch { background:#F7E0BD; color:#5a3a12; font-weight:700; padding:3px 8px; font-size:11.5px; }
     #tp-win .tp-cb { padding:6px 8px; }
-    #tp-win .tp-g { display:grid; grid-template-columns:78px 1fr 1fr 1fr; gap:4px 6px; align-items:center; }
+    #tp-win .tp-g { display:grid; grid-template-columns:70px 1fr 1fr 1fr; gap:4px 4px; align-items:center; }
     #tp-win .tp-g .h { font-size:10.5px; color:#8a6a3f; text-align:center; }
     #tp-win .tp-g .k { color:#6b4423; font-weight:600; font-size:11.5px; }
-    #tp-win .tp-in { width:100%; padding:3px 5px; border:1px solid #c9b79c; border-radius:4px; background:#f3f3f3; font-size:12px; font-family:Consolas,monospace; color:#333; }
+    #tp-win .tp-in { width:100%; min-width:0; padding:3px 4px; border:1px solid #c9b79c; border-radius:4px; background:#f3f3f3; font-size:12px; font-family:Consolas,monospace; color:#333; }
     #tp-win .tp-in:focus { outline:none; border-color:#c0711a; background:#fff; }
     #tp-win .tp-in.tp-bad { border-color:#DD5138; background:#fdeeea; }
     #tp-win select.tp-in { font-family:inherit; background:#fff; }
@@ -75,7 +75,7 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
     #tp-win .tp-btn { padding:3px 9px; border:1px solid #e0b27a; background:#fff; color:#b85c0d; border-radius:4px; font-size:11px; font-weight:600; cursor:pointer; }
     #tp-win .tp-btn:hover { background:#FBF1E1; }
     #tp-win svg { display:block; background:#fffdf9; border:1px solid #e3d3b8; border-radius:6px; width:100%; height:auto; margin-bottom:7px; }
-    @media (max-width: 900px) { #tp-cols { flex-direction:column; } #tp-left { width:100%; } }
+    @media (max-width: 720px) { #tp-cols { flex-direction:column; } #tp-left { width:100%; } }
 </style>
 
 <template id="tp-tpl"><div id="tp-win">
@@ -86,7 +86,7 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
     <div id="tp-cols">
       <div id="tp-left">
         <div class="tp-card"><div class="tp-ch">① 型式與成品錐度（圖面標示）</div><div class="tp-cb">
-          <div class="tp-g" style="grid-template-columns:78px 1fr;">
+          <div class="tp-g" style="grid-template-columns:70px 1fr;">
             <span class="k">型式</span>
             <select class="tp-in" id="tp-type"><option value="inner">內錐孔（檢具從大徑進去）</option><option value="outer">外錐（檢具從小徑進去）</option></select>
           </div>
@@ -94,7 +94,7 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
             <span class="k" id="tp-kD">大徑 Ø</span><input class="tp-in" id="tp-D" inputmode="decimal" autocomplete="off"><input class="tp-in" id="tp-Du" inputmode="decimal" autocomplete="off"><input class="tp-in" id="tp-Dl" inputmode="decimal" autocomplete="off">
             <span class="k" id="tp-kd">小徑 Ø</span><input class="tp-in" id="tp-d" inputmode="decimal" autocomplete="off"><input class="tp-in" id="tp-du" inputmode="decimal" autocomplete="off"><input class="tp-in" id="tp-dl" inputmode="decimal" autocomplete="off">
           </div>
-          <div class="tp-g" style="margin-top:6px;grid-template-columns:78px 1fr 1fr 1fr;">
+          <div class="tp-g" style="margin-top:6px;grid-template-columns:70px 1fr 1fr 1fr;">
             <span class="k">錐長 L</span><input class="tp-in" id="tp-L" inputmode="decimal" autocomplete="off"><span></span><span></span>
             <span class="k">錐度 1 :</span><input class="tp-in" id="tp-K" inputmode="decimal" autocomplete="off"><span class="h" style="text-align:left;grid-column:span 2;">例 10 ＝ 1:10</span>
             <span class="k">半錐角 °</span><input class="tp-in" id="tp-A" inputmode="decimal" autocomplete="off"><span class="h" style="text-align:left;grid-column:span 2;">例 2.862</span>
@@ -103,7 +103,7 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
         </div></div>
 
         <div class="tp-card"><div class="tp-ch">② 合檢具的成品尺寸（圖面要求的檢具距離）</div><div class="tp-cb">
-          <div class="tp-g" style="grid-template-columns:78px 1fr;"><span class="k">檢具位置</span><select class="tp-in" id="tp-sdir"></select></div>
+          <div class="tp-g" style="grid-template-columns:70px 1fr;"><span class="k">檢具位置</span><select class="tp-in" id="tp-sdir"></select></div>
           <div class="tp-g" style="margin-top:6px;"><span></span><span class="h">距離 s</span><span class="h">上偏差</span><span class="h">下偏差</span>
             <span class="k">成品距離</span><input class="tp-in" id="tp-s" inputmode="decimal" autocomplete="off"><input class="tp-in" id="tp-su" inputmode="decimal" autocomplete="off"><input class="tp-in" id="tp-sl" inputmode="decimal" autocomplete="off">
           </div>
@@ -117,7 +117,7 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
           
             <span class="k" id="tp-kFA">大徑面預留</span><input class="tp-in" id="tp-FA" inputmode="decimal" autocomplete="off"><input class="tp-in" id="tp-FAu" inputmode="decimal" autocomplete="off"><input class="tp-in" id="tp-FAl" inputmode="decimal" autocomplete="off">
           </div>
-          <div class="tp-note">只需填<span class="tp-ref">紅字基準端</span>的車床尺寸即可；<b>平面預留</b>＝該端量檢具距離的那個面，車床多留的軸向長度（之後要車／磨掉，<b>會影響錐長與檢具距離</b>；沒有就留空）。車床徑<b>不必考慮面預留</b>（照成品平面位置填），系統會自動把預留算進<b>車床大／小徑、車床檢具距離與車床錐長</b>；另一端不填時依成品錐度自動建議。內錐孔車床孔要比成品小、外錐車床要比成品粗（留研磨量）。</div>
+          <div class="tp-note">只填<span class="tp-ref">紅字基準端</span>；<b>平面預留</b>＝量檢具距離那個面多留的軸向長度（沒有就留空）。車床徑照成品平面填，預留由系統計入。</div>
         </div></div>
         <div class="tp-err" id="tp-err"></div>
       </div>
@@ -150,6 +150,13 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
     }
     function f(v, n){ n = n == null ? 3 : n; var r = Number(v.toFixed(n)); if (Object.is(r,-0)) r = 0; return String(r); }
     function sf(v, n){ return (v >= 0 ? '+' : '') + f(v, n); }
+    // 單向公差標註：標稱值往上進位到 1 位小數（不行才 2、3 位），上限維持精確 → 公差全為正、範圍只會縮小不會放大
+    function uni(lo, hi){
+        var nom = lo, k;
+        for (k = 1; k <= 3; k++) { var m = Math.pow(10, k); nom = Math.ceil(lo * m - 1e-9) / m; if (nom <= hi + 1e-9) break; }
+        if (nom > hi) nom = lo;
+        return { nom: nom, tol: Math.max(0, hi - nom) };
+    }
     function z(v){ return v == null ? 0 : v; }   // 公差空白視為 0
     var DEG = 180 / Math.PI;
 
@@ -231,7 +238,7 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
         var s = v['tp-s'], su = z(v['tp-su']), sl = z(v['tp-sl']);
         var rlN = inner ? v['tp-LD'] : v['tp-Ld'];
         var rlUp = z(inner ? v['tp-LDu'] : v['tp-Ldu']), rlLo = z(inner ? v['tp-LDl'] : v['tp-Ldl']);
-        var r2 = '', calcOK = false, res = {};
+        var r2 = '', calcOK = false, res = {}, uDist = null;
         if (!(t > 0)) {
             r2 = '<div class="tp-note">先在左側填好成品錐度。</div>';
         } else if (refN == null) {
@@ -249,10 +256,16 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
             var bandUp = -2 * t * (sLo - sN), bandLo = -2 * t * (sHi - sN);
             var inBand = refUp <= bandUp + 1e-9 && refLo >= bandLo - 1e-9;
             r2 += '<tr><td class="k">距離公差容許的' + (inner ? '大' : '小') + '徑偏差</td><td class="v">' + sf(bandUp, 4) + ' / ' + sf(bandLo, 4) + '</td></tr></table>';
-            r2 += '<span class="tp-badge ' + (inBand ? 'tp-ok' : 'tp-warn') + '">'
-               + (inBand ? '✔ 圖面' + (inner ? '大' : '小') + '徑公差（' + sf(refUp) + ' / ' + sf(refLo) + '）在檢具距離公差容許範圍內'
-                         : '⚠ 圖面' + (inner ? '大' : '小') + '徑公差（' + sf(refUp) + ' / ' + sf(refLo) + '）比檢具距離公差容許的更寬，距離公差可能無法保證') + '</span>';
-
+            if (!inBand) {
+                var rn = inner ? '大徑' : '小徑';
+                var lo2 = Math.max(refLo, bandLo), up2 = Math.min(refUp, bandUp);
+                var okI = lo2 <= up2 + 1e-9;
+                var e1 = sg * (-refUp / (2 * t)), e2 = sg * (-refLo / (2 * t));
+                var sUp = Math.max(su, e1, e2), sLo2 = Math.min(sl, e1, e2);
+                r2 += '<span class="tp-badge tp-warn">⚠ ' + rn + '公差（' + sf(refUp) + '/' + sf(refLo) + '）與檢具距離公差（' + sf(su) + '/' + sf(sl) + '）對不上<br>'
+                    + '① 距離公差不動 → ' + rn + '公差限縮為 <b>' + (okI ? sf(up2, 3) + ' / ' + sf(lo2, 3) : sf(bandUp, 3) + ' / ' + sf(bandLo, 3)) + '</b><br>'
+                    + '② ' + rn + '公差不動 → 距離公差放寬為 <b>' + sf(sUp, 3) + ' / ' + sf(sLo2, 3) + '</b></span>';
+            }
             if (rlN != null) {
                 var slN = sN + (refN - rlN) / (2 * t);
                 var slA = sN + (refN - (rlN + rlLo)) / (2 * t);   // 車床徑最小
@@ -278,20 +291,21 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
                 var Ll = othL != null ? Math.abs(rlN - othL) / (2 * t) : null;
                 r2 += '<hr style="margin:6px 0;border-top:1px dashed #e3d3b8">'
                   + '<table class="tp-t">'
-                  + '<tr><td class="k">車床檢具距離（單向公差）</td><td class="v tp-big">' + f(dLo) + ' +' + f(dHi - dLo) + ' / 0</td></tr>'
+                  + (function(){ var u = uni(dLo, dHi); uDist = u; return '<tr><td class="k">車床檢具距離</td><td class="v tp-big">' + f(u.nom) + ' +' + f(u.tol) + ' / 0</td></tr>'; })()
                   + (fa > 0 ? (function(){
                         // 平面預留一律計入：預留面處的車床徑、錐長都比成品平面處多（內錐大徑變大、外錐小徑變小）
                         var e = inner ? 1 : -1, tt = 2 * t;
                         var d1 = rlN + rlLo + e * tt * faMin, d2 = rlN + rlUp + e * tt * faMax, dd = Math.min(d1, d2), dh = Math.max(d1, d2);
                         var l1 = Ll != null ? Ll + faMin : null, l2 = Ll != null ? Ll + faMax : null;
-                        return '<tr><td class="k">車床' + (inner ? '大' : '小') + '徑 Ø（含面預留）</td><td class="v">' + f(dd, 3) + ' +' + f(dh - dd, 3) + ' / 0</td></tr>'
-                          + (l1 != null ? '<tr><td class="k">車床錐長（含面預留）</td><td class="v">' + f(l1, 3) + ' +' + f(l2 - l1, 3) + ' / 0</td></tr>' : '');
+                        var ud = uni(dd, dh), ul = l1 != null ? uni(l1, l2) : null;
+                        return '<tr><td class="k">車床' + (inner ? '大' : '小') + '徑 Ø（含面預留）</td><td class="v">' + f(ud.nom) + ' +' + f(ud.tol) + ' / 0</td></tr>'
+                          + (ul ? '<tr><td class="k">車床錐長（含面預留）</td><td class="v">' + f(ul.nom) + ' +' + f(ul.tol) + ' / 0</td></tr>' : '');
                     })() : '')
                   + (sgn < 0 ? '<tr><td class="k">位置</td><td class="v" style="font-family:inherit;">' + pos + '</td></tr>' : '')
                   + '</table>';
                 if (stMin <= 0) r2 += '<span class="tp-badge tp-ng">✖ 車床尺寸' + (stN <= 0 ? '沒有留研磨量（' + (inner ? '車床孔應比成品小' : '車床外徑應比成品粗') + '）' : '加上公差後可能沒有研磨量') + '</span>';
                 if (Ll != null && Lv != null && Ll > Lv + 0.0005) r2 += '<span class="tp-badge tp-warn">⚠ 車床錐長（' + f(Ll, 3) + '）超過成品錐長（' + f(Lv, 3) + '）</span>';
-                res = { fa: fa, slM: slM, dN: dLo, up: dHi - dLo, lo: 0, pos: pos, rlN: rlN, slN: slN, stN: stN, Ll: Ll, sug: sug };
+                res = { fa: fa, slM: slM, dN: uDist ? uDist.nom : dLo, up: uDist ? uDist.tol : dHi - dLo, lo: 0, pos: pos, rlN: rlN, slN: slN, stN: stN, Ll: Ll, sug: sug };
                 calcOK = true;
             } else {
                 r2 += '<div class="tp-note">填入<b>' + (inner ? '車床大徑' : '車床小徑') + '</b>即可算出車床尺寸合進去的檢具距離。</div>';
