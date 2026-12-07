@@ -117,7 +117,7 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
           
             <span class="k" id="tp-kFA">大徑面預留</span><input class="tp-in" id="tp-FA" inputmode="decimal" autocomplete="off"><input class="tp-in" id="tp-FAu" inputmode="decimal" autocomplete="off"><input class="tp-in" id="tp-FAl" inputmode="decimal" autocomplete="off">
           </div>
-          <div class="tp-note">只需填<span class="tp-ref">紅字基準端</span>的車床尺寸即可；<b>平面預留</b>＝該端量檢具距離的那個面，車床多留的軸向長度（之後要車／磨掉，<b>會影響錐長與檢具距離</b>；沒有就留空）。車床徑指<b>成品平面位置</b>處的錐面直徑，預留面的直徑由系統另外算出；另一端不填時依成品錐度自動建議。內錐孔車床孔要比成品小、外錐車床要比成品粗（留研磨量）。</div>
+          <div class="tp-note">只需填<span class="tp-ref">紅字基準端</span>的車床尺寸即可；<b>平面預留</b>＝該端量檢具距離的那個面，車床多留的軸向長度（之後要車／磨掉，<b>會影響錐長與檢具距離</b>；沒有就留空）。車床徑<b>不必考慮面預留</b>（照成品平面位置填），系統會自動把預留算進<b>車床大／小徑、車床檢具距離與車床錐長</b>；另一端不填時依成品錐度自動建議。內錐孔車床孔要比成品小、外錐車床要比成品粗（留研磨量）。</div>
         </div></div>
         <div class="tp-err" id="tp-err"></div>
       </div>
@@ -271,17 +271,25 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
                 var stN, stMin, stMax;
                 if (inner) { stN = (refN - rlN) / 2; stMin = ((refN + refLo) - (rlN + rlUp)) / 2; stMax = ((refN + refUp) - (rlN + rlLo)) / 2; }
                 else       { stN = (rlN - refN) / 2; stMin = ((rlN + rlLo) - (refN + refUp)) / 2; stMax = ((rlN + rlUp) - (refN + refLo)) / 2; }
-                r2 += '<hr style="margin:6px 0;border-top:1px dashed #e3d3b8">'
-                  + '<table class="tp-t">'
-                  + '<tr><td class="k">車床檢具距離（單向公差）</td><td class="v tp-big">' + f(dLo) + ' +' + f(dHi - dLo) + ' / 0</td></tr>'
-                  + (sgn < 0 ? '<tr><td class="k">位置</td><td class="v" style="font-family:inherit;">' + pos + '</td></tr>' : '')
-                  + '</table>';
-                if (stMin <= 0) r2 += '<span class="tp-badge tp-ng">✖ 車床尺寸' + (stN <= 0 ? '沒有留研磨量（' + (inner ? '車床孔應比成品小' : '車床外徑應比成品粗') + '）' : '加上公差後可能沒有研磨量') + '</span>';
                 var othN = inner ? dv : Dv;
                 var lthEnt = inner ? v['tp-Ld'] : v['tp-LD'];
                 var sug = othN != null ? othN + (rlN - refN) : null;
                 var othL = lthEnt != null ? lthEnt : sug;
                 var Ll = othL != null ? Math.abs(rlN - othL) / (2 * t) : null;
+                r2 += '<hr style="margin:6px 0;border-top:1px dashed #e3d3b8">'
+                  + '<table class="tp-t">'
+                  + '<tr><td class="k">車床檢具距離（單向公差）</td><td class="v tp-big">' + f(dLo) + ' +' + f(dHi - dLo) + ' / 0</td></tr>'
+                  + (fa > 0 ? (function(){
+                        // 平面預留一律計入：預留面處的車床徑、錐長都比成品平面處多（內錐大徑變大、外錐小徑變小）
+                        var e = inner ? 1 : -1, tt = 2 * t;
+                        var d1 = rlN + rlLo + e * tt * faMin, d2 = rlN + rlUp + e * tt * faMax, dd = Math.min(d1, d2), dh = Math.max(d1, d2);
+                        var l1 = Ll != null ? Ll + faMin : null, l2 = Ll != null ? Ll + faMax : null;
+                        return '<tr><td class="k">車床' + (inner ? '大' : '小') + '徑 Ø（含面預留）</td><td class="v">' + f(dd, 3) + ' +' + f(dh - dd, 3) + ' / 0</td></tr>'
+                          + (l1 != null ? '<tr><td class="k">車床錐長（含面預留）</td><td class="v">' + f(l1, 3) + ' +' + f(l2 - l1, 3) + ' / 0</td></tr>' : '');
+                    })() : '')
+                  + (sgn < 0 ? '<tr><td class="k">位置</td><td class="v" style="font-family:inherit;">' + pos + '</td></tr>' : '')
+                  + '</table>';
+                if (stMin <= 0) r2 += '<span class="tp-badge tp-ng">✖ 車床尺寸' + (stN <= 0 ? '沒有留研磨量（' + (inner ? '車床孔應比成品小' : '車床外徑應比成品粗') + '）' : '加上公差後可能沒有研磨量') + '</span>';
                 if (Ll != null && Lv != null && Ll > Lv + 0.0005) r2 += '<span class="tp-badge tp-warn">⚠ 車床錐長（' + f(Ll, 3) + '）超過成品錐長（' + f(Lv, 3) + '）</span>';
                 res = { fa: fa, slM: slM, dN: dLo, up: dHi - dLo, lo: 0, pos: pos, rlN: rlN, slN: slN, stN: stN, Ll: Ll, sug: sug };
                 calcOK = true;
@@ -381,7 +389,7 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
         }
         var lx0 = inner ? x0 : x0 + 10;
         o += '<line x1="' + lx0 + '" y1="' + (cy + 98) + '" x2="' + (lx0 + Lv) + '" y2="' + (cy + 98) + '" stroke="#5a3a12" stroke-width="1.2" marker-start="url(#tpA)" marker-end="url(#tpA)"/>';
-        o += T(lx0 + Lv / 2, cy + 112, '成品錐長 L＝' + (m.L != null ? f(m.L) : '?') + (R.Ll != null ? '　車床錐長＝' + f(R.Ll) : ''));
+        o += T(lx0 + Lv / 2, cy + 112, '成品錐長 L＝' + (m.L != null ? f(m.L) : '?') + (R.Ll != null ? '　車床錐長＝' + f(R.Ll + (R.fa || 0)) : ''));
         o += T(10, 16, m.t > 0 ? ('錐度 1:' + f(1 / (2 * m.t), 3) + '　半錐角 ' + f(m.ang, 3) + '°　全錐角 2α ' + f(m.ang * 2, 4) + '°') : '（請填錐度）', 'start');
         o += T(10, 32, (inner ? '內錐孔剖面' : '外錐剖面') + '（示意，比例已誇張；虛線＝車床尺寸）', 'start', '#8a6a3f');
         svg.innerHTML = o;
