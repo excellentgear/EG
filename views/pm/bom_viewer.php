@@ -1481,6 +1481,11 @@ function showFile(path, type, name, canDl) {
             $('#bom-3d-loading').hide();
             $('#bom-3d-viewer').html('<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#888;font-size:13px;">3D 檢視器尚未載入，請稍後再試</div>');
         }
+    } else if ((_currentType === 'tif' || _currentType === 'tiff') && viewPath.indexOf('Part_Attachment_API.php?action=download') !== -1) {
+        // TIFF 瀏覽器讀不懂：預覽走伺服器轉出的 PNG（原檔與「儲存」下載不變）；旋轉會動到原檔，TIF 不提供
+        $('#bom-zoom-img').attr('src', viewPath.replace('action=download', 'action=preview_tif'));
+        $('#img-zoom-wrap').css('display', 'flex');
+        $('#btn-zoom-in, #btn-zoom-out, #btn-zoom-reset, #btn-save').show();
     } else if (_isImg) {
         $('#bom-zoom-img').attr('src', viewPath);
         $('#img-zoom-wrap').css('display', 'flex');

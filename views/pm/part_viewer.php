@@ -633,6 +633,11 @@ function showFile(path, type, name, canDl) {
     if (_currentType === 'pdf') {
         $('#bom-pdf-frame').attr('src', _src).show();
         $('#btn-save, #btn-print').show();
+    } else if ((_currentType === 'tif' || _currentType === 'tiff') && _src.indexOf('Part_Attachment_API.php?action=download') !== -1) {
+        // TIFF 瀏覽器讀不懂：預覽走伺服器轉出的 PNG（原檔與「儲存」下載不變）
+        $('#bom-zoom-img').attr('src', _src.replace('action=download', 'action=preview_tif'));
+        $('#img-zoom-wrap').css('display', 'flex');
+        $('#btn-zoom-in, #btn-zoom-out, #btn-zoom-reset, #btn-save').show();
     } else if (_isImg) {
         $('#bom-zoom-img').attr('src', _src);
         $('#img-zoom-wrap').css('display', 'flex');
