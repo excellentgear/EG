@@ -289,7 +289,7 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
                 var Ll = othL != null ? Math.abs(rlN - othL) / (2 * t) : null;
                 r2 += '<hr style="margin:6px 0;border-top:1px dashed #e3d3b8">'
                   + '<table class="tp-t">'
-                  + (function(){ var u = uni(dLo, dHi); uDist = u; return '<tr><td class="k">車床檢具距離</td><td class="v tp-big">' + f(u.nom) + ' +' + f(u.tol) + ' / 0</td></tr>'; })()
+                  + (function(){ var u = uni(dLo, dHi); uDist = u; return '<tr><td class="k">車床檢具距離' + (fa > 0 ? '（含面預留）' : '') + '</td><td class="v tp-big">' + f(u.nom) + ' +' + f(u.tol) + ' / 0</td></tr>'; })()
                   + (fa > 0 ? (function(){
                         // 平面預留一律計入：預留面處的車床徑、錐長都比成品平面處多（內錐大徑變大、外錐小徑變小）
                         var e = inner ? 1 : -1, tt = 2 * t;
