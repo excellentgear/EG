@@ -83,6 +83,24 @@ function oaSiblingParts(PDO $pdo, int $attId, string $ooFallback = ''): array {
     } catch (Exception $e) { return []; }
 }
 
+// 需綁定料號的標籤、沒指定料號時：回傳「這張訂單自己的料號」當綁定值。
+// 這份檔案在該訂單編號底下已有任何頁面對應（原圖頁／標籤頁）＝使用者在分給各料號，回空陣列不自動綁。
+function oaAutoOwnParts(PDO $pdo, int $attId): array {
+    try {
+        $q = $pdo->prepare("SELECT a.filename, ot.Order_oo, ot.d_id FROM order_attachments a
+                            JOIN order_track ot ON ot.Order_id=a.order_id WHERE a.id=?");
+        $q->execute([$attId]);
+        $r = $q->fetch(PDO::FETCH_ASSOC);
+        if (!$r || trim((string)$r['d_id']) === '') return [];
+        foreach (['order_attachment_pages', 'order_attachment_tag_pages'] as $t) {
+            $c = $pdo->prepare("SELECT 1 FROM $t WHERE filename=? AND order_oo=? LIMIT 1");
+            $c->execute([$r['filename'], $r['Order_oo']]);
+            if ($c->fetchColumn()) return [];
+        }
+        return [(string)$r['d_id']];
+    } catch (Exception $e) { return []; }
+}
+
 // 新增訂單階段（訂單還沒存檔）的暫存附件，頁面對應先記在暫存鍵 'TMP#附件ID' 底下；
 // 訂單存檔時由 _NewOrder_Track.php 的 eg_order_attach_promote_maps() 改掛成正式訂單編號。
 // 沒存檔就關閉＝discard_batch／附件過期清除會一併刪掉這些對應與檔案，不留孤兒。
@@ -353,6 +371,12 @@ switch ($action) {
             $pdo->prepare("INSERT INTO order_attachments (order_id, linked_part_no, category_ids, filename, original_name, file_size, uploaded_by, status, dl_is_customer)
                            VALUES (?,?,?,?,?,?,?,'active',?)")
                 ->execute([$orderId, $linkPart, $catStr, $fname, $orig, $sizeStr, $uid, $upDlCust]);
+            // 上傳當下就勾了「需綁定料號」標籤（如原圖）又沒指定料號：自動綁本料號
+            if ($linkPart === null && $catStr !== null && eg_oa_cats_need_part($catStr, eg_oa_require_part_cat_ids($pdo))) {
+                $newId = (int)$pdo->lastInsertId();
+                $own = oaAutoOwnParts($pdo, $newId);
+                if ($own) $pdo->prepare("UPDATE order_attachments SET linked_part_no=? WHERE id=?")->execute([eg_oa_parts_encode($own), $newId]);
+            }
         } else {
             $pdo->prepare("INSERT INTO order_attachments (order_id, batch_key, linked_part_no, category_ids, filename, original_name, file_size, uploaded_by, status, expire_at, dl_is_customer)
                            VALUES (0,?,?,?,?,?,?,?,'temp', DATE_ADD(NOW(), INTERVAL 3 DAY),?)")
@@ -495,6 +519,10 @@ switch ($action) {
             if (count($sib) > 1 && !$hasOwnOrder) {
                 echo json_encode(['success'=>false,'message'=>'這個標籤已設定為「需綁定料號」，必須指定對應料號，不可設為共用（全部）。']);
                 break;
+            }
+            // 真的把「本料號」寫進附件（圖面查閱等依 linked_part_no 歸戶）；有做頁面對應者不動（那是逐頁分給各料號）
+            if ($hasOwnOrder) {
+                $parts = oaAutoOwnParts($pdo, $attId);
             }
         }
         $catStr = implode(',', $catIds);
