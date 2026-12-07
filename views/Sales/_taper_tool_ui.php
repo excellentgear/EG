@@ -165,8 +165,9 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
         var inner = type === 'inner';
         $('tp-kD').innerHTML = inner ? '<span class="tp-ref">★大徑 Ø</span>' : '大徑 Ø';
         $('tp-kd').innerHTML = inner ? '小徑 Ø' : '<span class="tp-ref">★小徑 Ø</span>';
-        $('tp-kLD').innerHTML = inner ? '<span class="tp-ref">★車床大徑 Ø</span>' : '車床大徑 Ø';
-        $('tp-kLd').innerHTML = inner ? '車床小徑 Ø' : '<span class="tp-ref">★車床小徑 Ø</span>';
+        var smx = '<br><small style="font-weight:400;color:#8a6a3f;font-size:10px;">不含面預留</small>';
+        $('tp-kLD').innerHTML = inner ? '<span class="tp-ref">★車床大徑 Ø</span>' + smx : '車床大徑 Ø';
+        $('tp-kLd').innerHTML = inner ? '車床小徑 Ø' : '<span class="tp-ref">★車床小徑 Ø</span>' + smx;
         $('tp-kFA').textContent = inner ? '大徑面預留' : '小徑面預留';
         var sd = $('tp-sdir'), cur = sd.value || 'pos';
         sd.innerHTML = inner
