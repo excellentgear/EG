@@ -997,7 +997,7 @@ function autoLines(){
     if(o && o.memo!=null){ l.memo=o.memo; }
     if(o && (o.side==='D'||o.side==='C') && !(l.code==='4103000' && l.sysmemo)){ if(o.side!==l.side) l.sideEdited=1; l.side=o.side; }
     if(o && Number(o.amt)>0){ l.amount=Math.round(Number(o.amt)*100)/100; l.amtEdited=1; }   // 所有自動帶出的列都可手改金額（借貸須自行平衡）
-    if(o && l.man && o.del) l.del=1; });
+    if(o && o.del && !(l.code==='4103000' && l.sysmemo)) l.del=1; });
   recvIx=recvIx.filter(function(i){ return !L[i].del; });
   // 訂單預收自動沖抵（與後端同一規則）：應收帳款減少、借預收貨款 2251000
   if(side==='ar' && PP_AVAIL>0 && recvIx.length){
@@ -1098,7 +1098,7 @@ function journalRender(){
     h+='<tr'+(l.del?' style="opacity:.45;text-decoration:line-through;"':'')+'><td>'+(l.auto&&CAN_EDIT&&!lock&&!l.del?'<input type="text" class="j-acode" list="dlAcct" data-ai="'+l.ai+'" value="'+esc(l.code)+'" maxlength="40" autocomplete="off" data-eg-skip title="可直接改：輸入科目代號或名稱，從清單選擇" style="width:100%;box-sizing:border-box;'+(l.edited?'background:#FFF3D1;':'')+'">':esc(l.code))+'</td><td class="l" style="'+(l.side==='C'?'padding-left:26px;':'')+'">'+esc(l.name)+(lock?' <span class="lk">🔒</span>':'')+(l.auto?((CAN_EDIT&&!lock&&!l.pp&&!l.del)?' <select class="j-aside" data-ai="'+l.ai+'" data-eg-skip title="借貸方向，可更改（改了須自行維持借貸平衡）" style="font-size:12px;'+(l.sideEdited?'background:#FFF3D1;':'')+'"><option value="D"'+(l.side==='D'?' selected':'')+'>借</option><option value="C"'+(l.side==='C'?' selected':'')+'>貸</option></select>':''):' <span class="lk">（追加）</span> <select class="jxside" data-i="'+l.ix+'" title="借貸方向，可更改" style="font-size:12px;"><option value="D"'+(l.side==='D'?' selected':'')+'>借</option><option value="C"'+(l.side==='C'?' selected':'')+'>貸</option></select>'+($('#vSide').val()==='ap'?' <label style="font-weight:400;cursor:pointer;white-space:nowrap;"><input type="checkbox" class="jxtax" data-i="'+l.ix+'"'+(l.tax?' checked':'')+'> 計稅</label>':''))+'</td>'
       +'<td>'+memoCell+'</td>'
       +'<td class="r">'+(l.side==='D'?(amtIn||nf2(l.amount)):'')+'</td><td class="r">'+(l.side==='C'?(amtIn||nf2(l.amount)):'')+'</td>'
-      +'<td>'+(l.auto?(l.man&&CAN_EDIT?(l.del?'<button class="btn-mini j-aundo" data-ai="'+l.ai+'">還原</button>':'<button class="btn-mini j-adel" data-ai="'+l.ai+'" title="無單據發票通常不是一般銷貨收入，不需要的列可刪除">刪除</button>'):''):'<button class="btn-mini j-del" data-i="'+l.ix+'">移除</button>')+'</td></tr>';
+      +'<td>'+(l.auto?(CAN_EDIT&&!lock?(l.del?'<button class="btn-mini j-aundo" data-ai="'+l.ai+'">還原</button>':'<button class="btn-mini j-adel" data-ai="'+l.ai+'" title="刪除這一列自動帶入的分錄（借貸須自行平衡）">刪除</button>'):''):'<button class="btn-mini j-del" data-i="'+l.ix+'">移除</button>')+'</td></tr>';
   });
   $('#jBody').html(h); d=Math.round(d*100)/100; c=Math.round(c*100)/100;
   $('#jDsum').text(nf2(d)); $('#jCsum').text(nf2(c));
@@ -1668,7 +1668,7 @@ function evLineRow(l){
     +'<td>'+memoCell+'</td>'
     +'<td><input type="number" step="0.01" class="ev-d" style="width:120px;text-align:right;" value="'+(l.side==='C'?'':(l.amount!=null?l.amount:''))+'"></td>'
     +'<td><input type="number" step="0.01" class="ev-c" style="width:120px;text-align:right;" value="'+(l.side==='C'?(l.amount!=null?l.amount:''):'')+'"></td>'
-    +'<td>'+(auto?'':'<button class="ev-del" title="刪除此列">×</button>')+'</td></tr>';
+    +'<td><button class="ev-del" title="刪除此列">×</button></td></tr>';
 }
 /* 一列的借貸方向與金額：折扣列用隱藏欄位，其餘依借方／貸方哪一欄有填 */
 function evSA($t){

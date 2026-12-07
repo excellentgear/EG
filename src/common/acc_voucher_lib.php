@@ -596,6 +596,10 @@ function acc_voucher_create(PDO $db, string $side, string $partyId, string $bm, 
         $oside = is_array($ocode) && in_array($ocode['side'] ?? '', ['D', 'C'], true) ? $ocode['side'] : null;
         if (is_array($ocode)) { $omemo = $ocode['memo'] ?? null; $oamt = $ocode['amt'] ?? null; $odel = !empty($ocode['del']); $ocode = $ocode['code'] ?? ''; }
         // 無單據發票的分錄列：可改金額、可刪列（通常不是一般銷貨收入，要自己調整；借貸仍須平衡）
+        // 任何自動帶入的列都可刪除（客戶折扣列除外；借貸須自行平衡）
+        if ($odel && isset($autoLines[(int)$ai]) && !($autoLines[(int)$ai]['code'] === '4103000' && $discAmt > 0)) {
+            $autoLines[(int)$ai]['_del'] = 1; continue;
+        }
         if (isset($autoLines[(int)$ai]) && !empty($autoLines[(int)$ai]['man'])) {
             if ($odel) $autoLines[(int)$ai]['_del'] = 1;
             elseif ($oamt !== null && $oamt !== '') {
@@ -871,11 +875,12 @@ function acc_voucher_update(PDO $db, int $id, ?string $no, string $date, string 
         // 客戶折扣（銷貨折讓）自動列：科目、借貸、金額鎖定，「?%折扣」摘要不可刪；其他自動列照舊可改
         foreach ($v['lines'] as $i => $o) {
             if (empty($o['is_auto']) || $o['code'] !== '4103000') continue;
-            $n = $i + 1; $nl = $newLines[$i] ?? null;
-            if (!$nl || $nl['code'] !== '4103000' || $nl['side'] !== $o['side'] || abs($nl['amount'] - (float)$o['amount']) > 0.004)
-                return ['success' => false, 'message' => "分錄第 {$n} 列為客戶折扣（銷貨折讓），科目與金額已鎖定"];
-            $sysM = (string)($o['memo'] ?? '');
-            if ($sysM !== '' && mb_strpos($nl['memo'], $sysM) !== 0) return ['success' => false, 'message' => "分錄第 {$n} 列摘要「{$sysM}」為系統帶出，不可刪除"];
+            // 其他自動列可刪除，列序會位移，故以內容找回這一列
+            $n = $i + 1; $nl = null; $sysM = (string)($o['memo'] ?? '');
+            foreach ($newLines as $cand) {
+                if ($cand['code'] === '4103000' && $cand['side'] === $o['side'] && abs($cand['amount'] - (float)$o['amount']) <= 0.004 && ($sysM === '' || mb_strpos($cand['memo'], $sysM) === 0)) { $nl = $cand; break; }
+            }
+            if (!$nl) return ['success' => false, 'message' => "分錄第 {$n} 列為客戶折扣（銷貨折讓），科目、金額與「{$sysM}」摘要已鎖定，不可修改或刪除"];
         }
         [$dSum, $cSum] = acc_vch_lines_balance($newLines);
         if (abs($dSum - $cSum) > 0.009) return ['success' => false, 'message' => '借貸不平衡：借方 ' . number_format($dSum, 2) . '、貸方 ' . number_format($cSum, 2)];
