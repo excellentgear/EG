@@ -274,33 +274,16 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
                 r2 += '<hr style="margin:6px 0;border-top:1px dashed #e3d3b8">'
                   + '<table class="tp-t">'
                   + '<tr><td class="k">車床檢具距離（單向公差）</td><td class="v tp-big">' + f(dLo) + ' +' + f(dHi - dLo) + ' / 0</td></tr>'
-                  + '<tr><td class="k">另一種標法</td><td class="v">' + f(dHi) + ' 0 / −' + f(dHi - dLo) + '</td></tr>'
-                  + '<tr><td class="k">位置</td><td class="v" style="font-family:inherit;">' + pos + '</td></tr>'
-                  + '<tr><td class="k">距離範圍</td><td class="v">' + f(dLo) + ' ～ ' + f(dHi) + '</td></tr>'
-                  + (dHi - dLo > 1e-9 ? '<tr><td class="k">取中間值標註</td><td class="v">' + f((dLo + dHi) / 2) + ' ±' + f((dHi - dLo) / 2) + '</td></tr>' : '')
-                  + (fa > 0 ? '<tr><td class="k">' + (inner ? '大' : '小') + '徑面預留</td><td class="v">' + f(fa) + ' ' + sf(z(v['tp-FAu'])) + ' / ' + sf(z(v['tp-FAl'])) + '</td></tr>'
-                      + '<tr><td class="k">預留面處車床徑 Ø</td><td class="v">' + f(rlN + (inner ? 1 : -1) * 2 * t * fa, 3) + '</td></tr>' : '')
-                  + '<tr><td class="k">車床錐面軸向位移</td><td class="v">' + sf(slN - sN) + '（相對成品錐面）</td></tr>'
-                  + '<tr><td class="k">單邊研磨量（徑向）</td><td class="v">' + f(stN, 4) + '（最小 ' + f(stMin, 4) + ' ／ 最大 ' + f(stMax, 4) + '）</td></tr></table>';
+                  + (sgn < 0 ? '<tr><td class="k">位置</td><td class="v" style="font-family:inherit;">' + pos + '</td></tr>' : '')
+                  + '</table>';
                 if (stMin <= 0) r2 += '<span class="tp-badge tp-ng">✖ 車床尺寸' + (stN <= 0 ? '沒有留研磨量（' + (inner ? '車床孔應比成品小' : '車床外徑應比成品粗') + '）' : '加上公差後可能沒有研磨量') + '</span>';
-                else r2 += '<span class="tp-badge tp-ok">✔ 車床尺寸含公差後仍有研磨量（最小單邊 ' + f(stMin, 4) + '）</span>';
-                // 另一端車床尺寸
                 var othN = inner ? dv : Dv;
                 var lthEnt = inner ? v['tp-Ld'] : v['tp-LD'];
-                if (othN != null) {
-                    var sug = othN + (rlN - refN);
-                    r2 += '<div class="tp-note">另一端（' + (inner ? '小' : '大') + '徑）依成品錐度、兩端研磨量相同 → 建議車床尺寸 <b>Ø' + f(sug, 3) + '</b>'
-                        + (lthEnt != null ? '；你填的 Ø' + f(lthEnt, 3) + '，差 ' + sf(lthEnt - sug, 3) : '') + '</div>';
-                }
-                var othL = lthEnt != null ? lthEnt : (othN != null ? othN + (rlN - refN) : null);
+                var sug = othN != null ? othN + (rlN - refN) : null;
+                var othL = lthEnt != null ? lthEnt : sug;
                 var Ll = othL != null ? Math.abs(rlN - othL) / (2 * t) : null;
-                if (Ll != null) {
-                    if (fa > 0) r2 += '<div class="tp-note">含' + (inner ? '大' : '小') + '徑面預留，<b>從車床平面起算的錐長 ' + f(Ll + fa, 3) + '</b>（' + f(Ll, 3) + ' ＋ 預留 ' + f(fa, 3) + (faMax > faMin ? '，預留公差使錐長在 ' + f(Ll + faMin, 3) + ' ～ ' + f(Ll + faMax, 3) + '）' : '）') + '</div>';
-                    r2 += '<div class="tp-note">車床錐長（成品平面起算） <b>' + f(Ll, 3) + '</b>' + (Lv != null ? '（成品錐長 ' + f(Lv, 3) + '，差 ' + sf(Ll - Lv, 3) + '）' : '')
-                        + (Lv != null && Ll < Lv - 0.0005 ? '；其餘 ' + f(Lv - Ll, 3) + ' 為' + (inner ? '直孔' : '直圓') : '')
-                        + (Lv != null && Ll > Lv + 0.0005 ? '；⚠ 車床錐長超過成品錐長' : '') + '（依' + (lthEnt != null ? '你填的' : '建議的') + '另一端車床徑 Ø' + f(othL, 3) + '）</div>';
-                }
-                res = { fa: fa, slM: slM, dN: dLo, up: dHi - dLo, lo: 0, pos: pos, rlN: rlN, slN: slN, stN: stN, Ll: Ll, sug: othN != null ? sug : null };
+                if (Ll != null && Lv != null && Ll > Lv + 0.0005) r2 += '<span class="tp-badge tp-warn">⚠ 車床錐長（' + f(Ll, 3) + '）超過成品錐長（' + f(Lv, 3) + '）</span>';
+                res = { fa: fa, slM: slM, dN: dLo, up: dHi - dLo, lo: 0, pos: pos, rlN: rlN, slN: slN, stN: stN, Ll: Ll, sug: sug };
                 calcOK = true;
             } else {
                 r2 += '<div class="tp-note">填入<b>' + (inner ? '車床大徑' : '車床小徑') + '</b>即可算出車床尺寸合進去的檢具距離。</div>';
@@ -362,7 +345,7 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
                 o += '<line x1="' + xl + '" y1="' + (cy - rg - fl - 2) + '" x2="' + xl + '" y2="' + (y2 - 2) + '" stroke="' + ora + '" stroke-width="1.6" stroke-dasharray="5 3"/>';
                 o += EXT(xf, yTop - 2, y2 - 2, ora);
                 if (Math.abs(xf - xl) > 1) o += DIM(xl, y2, xf, y2, ora, 'tpB');
-                o += T((xl + xf) / 2, y2 - 5, '車床 s′＝' + f(Math.abs(R.slM)), 'middle', ora);
+                o += T((xl + xf) / 2, y2 - 5, '車床 s′＝' + f(R.dN) + ' +' + f(R.up) + ' / 0', 'middle', ora);
             }
             o += T(x0 + 4, cy + rL + 16, '大徑 Ø' + (m.D != null ? f(m.D) : '?') + ' ★', 'start', red);
             o += T(x0 + Lv - 4, cy + rS + 16, '小徑 Ø' + (m.d != null ? f(m.d) : '?'), 'end');
@@ -390,7 +373,7 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
                 o += '<line x1="' + xl2 + '" y1="' + (cy - rr - rw - 2) + '" x2="' + xl2 + '" y2="' + (y22 - 2) + '" stroke="' + ora + '" stroke-width="1.6" stroke-dasharray="5 3"/>';
                 o += EXT(xf2, yTop2 - 2, y22 - 2, ora);
                 if (Math.abs(xl2 - xf2) > 1) o += DIM(xf2, y22, xl2, y22, ora, 'tpB');
-                o += T((xf2 + xl2) / 2, y22 - 5, '車床 s′＝' + f(Math.abs(R.slM)), 'middle', ora);
+                o += T((xf2 + xl2) / 2, y22 - 5, '車床 s′＝' + f(R.dN) + ' +' + f(R.up) + ' / 0', 'middle', ora);
             }
             o += T(x1 - 4, cy + rSm + 16, '小徑 Ø' + (m.d != null ? f(m.d) : '?') + ' ★', 'end', red);
             o += T(x1 + Lv - 2, cy + rLm + 16, '大徑 Ø' + (m.D != null ? f(m.D) : '?'), 'end');
