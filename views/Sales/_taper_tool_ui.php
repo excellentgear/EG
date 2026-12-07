@@ -31,6 +31,10 @@ if (!isset($can_taper_calc)) {
         $can_taper_calc = $__tp_pdo ? gear_tool_can_use($__tp_pdo, intval($_SESSION['id'] ?? 0)) : false;
     }
 }
+// API 網址：由本檔所在資料夾對 DOCUMENT_ROOT 推導成網站絕對路徑（任何頁面 include 都指得到）
+$__tp_dir  = str_replace(chr(92), '/', __DIR__);
+$__tp_root = rtrim(str_replace(chr(92), '/', $_SERVER['DOCUMENT_ROOT'] ?? ''), '/');
+$__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__tp_root)) : '/EGsystem/views/Sales') . '/taper_tool_api.php';
 ?>
 <?php if ($can_taper_calc): ?>
 <style>
@@ -76,8 +80,9 @@ if (!isset($can_taper_calc)) {
 
 <template id="tp-tpl"><div id="tp-win">
   <div id="tp-hdr"><span class="tp-title"><i class="fa fa-cog"></i> 錐度計算（內錐孔／外錐　檢具深度與車床預留）</span>
-    <span><button type="button" id="tp-copy" title="把目前輸入與計算結果複製成文字，可貼到圖面備註或訂單備註">複製結果</button><button type="button" id="tp-clear">清除</button><button type="button" id="tp-close">✕ 關閉</button></span></div>
+    <span><button type="button" id="tp-save" title="把目前輸入的錐度基本資料記在這個料號上，下次開工具自動帶入" style="display:none">存入料號</button><button type="button" id="tp-copy" title="把目前輸入與計算結果複製成文字，可貼到圖面備註或訂單備註">複製結果</button><button type="button" id="tp-clear">清除</button><button type="button" id="tp-close">✕ 關閉</button></span></div>
   <div id="tp-body">
+    <div class="tp-note" id="tp-part" style="display:none;margin:0 0 6px;"></div>
     <div id="tp-cols">
       <div id="tp-left">
         <div class="tp-card"><div class="tp-ch">① 型式與成品錐度（圖面標示）</div><div class="tp-cb">
@@ -116,8 +121,8 @@ if (!isset($can_taper_calc)) {
       </div>
 
       <div id="tp-right">
-        <svg id="tp-svg" viewBox="0 0 460 282" aria-label="錐度示意圖"></svg>
-        <div class="tp-card"><div class="tp-ch">成品錐度</div><div class="tp-cb" id="tp-r1"></div></div>
+        <svg id="tp-svg" viewBox="0 0 460 310" aria-label="錐度示意圖"></svg>
+        <div class="tp-card"><div class="tp-ch">推算結果（沒填的由系統算出）</div><div class="tp-cb" id="tp-r1"></div></div>
         <div class="tp-card"><div class="tp-ch">車床尺寸合進去的檢具距離</div><div class="tp-cb" id="tp-r2"></div></div>
       </div>
     </div>
@@ -128,7 +133,8 @@ if (!isset($can_taper_calc)) {
 <script>
 (function(){
     'use strict';
-    var inited = false;
+    var inited = false, ctxD = 0, ctxNo = '';
+    var API = <?= json_encode($__tp_api) ?>;
     var IDS = ['tp-D','tp-Du','tp-Dl','tp-d','tp-du','tp-dl','tp-L','tp-K','tp-A','tp-s','tp-su','tp-sl','tp-LD','tp-LDu','tp-LDl','tp-Ld','tp-Ldu','tp-Ldl'];
     function $(id){ return document.getElementById(id); }
 
@@ -201,14 +207,14 @@ if (!isset($can_taper_calc)) {
         var ang = t > 0 ? Math.atan(t) * DEG : null;
         var r1 = '';
         if (t > 0) {
-            r1 += '<table class="tp-t">'
-              + '<tr><td class="k">錐度</td><td class="v tp-big">1 : ' + f(1/(2*t), 3) + '</td></tr>'
-              + '<tr><td class="k">半錐角 α</td><td class="v">' + f(ang, 4) + '°（' + f(Math.floor(ang)) + '° ' + f(((ang - Math.floor(ang)) * 60), 2) + '′）</td></tr>'
-              + '<tr><td class="k">全錐角 2α</td><td class="v">' + f(ang * 2, 4) + '°</td></tr>'
-              + '<tr><td class="k">大徑 Ø</td><td class="v">' + (Dv != null ? f(Dv) : '—') + (D == null && Dv != null ? ' <span style="color:#8a6a3f;font-weight:400">（推算）</span>' : '') + '</td></tr>'
-              + '<tr><td class="k">小徑 Ø</td><td class="v">' + (dv != null ? f(dv) : '—') + (d == null && dv != null ? ' <span style="color:#8a6a3f;font-weight:400">（推算）</span>' : '') + '</td></tr>'
-              + '<tr><td class="k">錐長 L</td><td class="v">' + (Lv != null ? f(Lv) : '—') + (L == null && Lv != null ? ' <span style="color:#8a6a3f;font-weight:400">（推算）</span>' : '') + '</td></tr>'
-              + '<tr><td class="k">徑向每 1mm 軸向變化</td><td class="v">' + f(2 * t, 5) + ' mm（直徑）</td></tr></table>';
+            var inf = '';
+            if (D == null && Dv != null) inf += '<tr><td class="k">大徑 Ø（推算）</td><td class="v">' + f(Dv) + '</td></tr>';
+            if (d == null && dv != null) inf += '<tr><td class="k">小徑 Ø（推算）</td><td class="v">' + f(dv) + '</td></tr>';
+            if (L == null && Lv != null) inf += '<tr><td class="k">錐長 L（推算）</td><td class="v">' + f(Lv) + '</td></tr>';
+            if (K == null) inf += '<tr><td class="k">錐度（推算）</td><td class="v">1 : ' + f(1/(2*t), 3) + '</td></tr>';
+            if (A == null) inf += '<tr><td class="k">半錐角（推算）</td><td class="v">' + f(ang, 4) + '°（' + f(Math.floor(ang)) + '° ' + f(((ang - Math.floor(ang)) * 60), 2) + '′）</td></tr>';
+            inf += '<tr><td class="k">全錐角 2α</td><td class="v">' + f(ang * 2, 4) + '°</td></tr>';
+            r1 = '<table class="tp-t">' + inf + '</table>';
         } else {
             r1 = '<div class="tp-note">請至少填：錐度 1:K、半錐角，或 大徑＋小徑＋錐長。</div>';
         }
@@ -260,7 +266,7 @@ if (!isset($can_taper_calc)) {
                   + '<tr><td class="k">車床檢具距離</td><td class="v tp-big">' + f(dN) + ' ' + sf(dHi - dN) + ' / ' + sf(dLo - dN) + '</td></tr>'
                   + '<tr><td class="k">位置</td><td class="v" style="font-family:inherit;">' + pos + '</td></tr>'
                   + '<tr><td class="k">距離範圍</td><td class="v">' + f(dLo) + ' ～ ' + f(dHi) + '</td></tr>'
-                  + '<tr><td class="k">與成品距離差</td><td class="v">' + sf(slN - sN) + '</td></tr>'
+                  + '<tr><td class="k">車床錐面軸向位移</td><td class="v">' + sf(slN - sN) + '（相對成品錐面）</td></tr>'
                   + '<tr><td class="k">單邊研磨量（徑向）</td><td class="v">' + f(stN, 4) + '（最小 ' + f(stMin, 4) + ' ／ 最大 ' + f(stMax, 4) + '）</td></tr></table>';
                 if (stMin <= 0) r2 += '<span class="tp-badge tp-ng">✖ 車床尺寸' + (stN <= 0 ? '沒有留研磨量（' + (inner ? '車床孔應比成品小' : '車床外徑應比成品粗') + '）' : '加上公差後可能沒有研磨量') + '</span>';
                 else r2 += '<span class="tp-badge tp-ok">✔ 車床尺寸含公差後仍有研磨量（最小單邊 ' + f(stMin, 4) + '）</span>';
@@ -272,7 +278,14 @@ if (!isset($can_taper_calc)) {
                     r2 += '<div class="tp-note">另一端（' + (inner ? '小' : '大') + '徑）依成品錐度、兩端研磨量相同 → 建議車床尺寸 <b>Ø' + f(sug, 3) + '</b>'
                         + (lthEnt != null ? '；你填的 Ø' + f(lthEnt, 3) + '，差 ' + sf(lthEnt - sug, 3) : '') + '</div>';
                 }
-                res = { dN: dN, up: dHi - dN, lo: dLo - dN, pos: pos, rlN: rlN, sug: othN != null ? sug : null };
+                var othL = lthEnt != null ? lthEnt : (othN != null ? othN + (rlN - refN) : null);
+                var Ll = othL != null ? Math.abs(rlN - othL) / (2 * t) : null;
+                if (Ll != null) {
+                    r2 += '<div class="tp-note">車床錐長 <b>' + f(Ll, 3) + '</b>' + (Lv != null ? '（成品錐長 ' + f(Lv, 3) + '，差 ' + sf(Ll - Lv, 3) + '）' : '')
+                        + (Lv != null && Ll < Lv - 0.0005 ? '；其餘 ' + f(Lv - Ll, 3) + ' 為' + (inner ? '直孔' : '直圓') : '')
+                        + (Lv != null && Ll > Lv + 0.0005 ? '；⚠ 車床錐長超過成品錐長' : '') + '（依' + (lthEnt != null ? '你填的' : '建議的') + '另一端車床徑 Ø' + f(othL, 3) + '）</div>';
+                }
+                res = { dN: dN, up: dHi - dN, lo: dLo - dN, pos: pos, rlN: rlN, slN: slN, stN: stN, Ll: Ll, sug: othN != null ? sug : null };
                 calcOK = true;
             } else {
                 r2 += '<div class="tp-note">填入<b>' + (inner ? '車床大徑' : '車床小徑') + '</b>即可算出車床尺寸合進去的檢具距離。</div>';
@@ -290,52 +303,86 @@ if (!isset($can_taper_calc)) {
     // ── 示意圖：依目前尺寸比例（有誇張限制）畫剖面 ──
     function draw(m){
         var svg = $('tp-svg'); if (!svg) return;
-        var inner = m.inner, cy = 150, x0 = 160, Lv = 180, rL = 56;
+        var inner = m.inner, cy = 170, x0 = 160, Lv = 180, rL = 56, R = m.res || {};
         var ratio = (m.D > 0 && m.d > 0) ? Math.min(0.92, Math.max(0.45, m.d / m.D)) : 0.75;
         var rS = rL * ratio, slope = (rL - rS) / Lv;
         var scale = m.L > 0 ? Lv / m.L : 3;
-        var sv = 0;
-        if (m.sN != null) { sv = m.sN * scale; if (sv !== 0) sv = Math.max(-46, Math.min(70, sv)); if (Math.abs(sv) < 14 && sv !== 0) sv = sv < 0 ? -14 : 14; }
-        else sv = 30;
-        var c = '#b85c0d', fillG = '#F7E0BD', fillW = '#EBD8B8', red = '#DD5138', tx = '#5a3a12';
-        var o = '<defs><marker id="tpA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 Z" fill="' + red + '"/></marker></defs>';
-        o += '<line x1="20" y1="' + cy + '" x2="440" y2="' + cy + '" stroke="#999" stroke-dasharray="10 3 2 3"/>';
+        function px(v0){ if (v0 == null) return 30; var v = v0 * scale; if (v !== 0) v = Math.max(-46, Math.min(90, v)); if (Math.abs(v) < 14 && v !== 0) v = v < 0 ? -14 : 14; return v; }
+        var sv = m.sN != null ? px(m.sN) : 30;
+        var svl = R.slN != null ? px(R.slN) : null;
+        var c = '#b85c0d', fillG = '#F7E0BD', fillW = '#EBD8B8', red = '#DD5138', tx = '#5a3a12', ora = '#c0711a';
+        var o = '<defs><marker id="tpA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 Z" fill="' + red + '"/></marker>'
+              + '<marker id="tpB" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 Z" fill="' + ora + '"/></marker></defs>';
+        o += '<line x1="20" y1="' + cy + '" x2="450" y2="' + cy + '" stroke="#999" stroke-dasharray="10 3 2 3"/>';
         function T(x, y, s, a, col){ return '<text x="' + x + '" y="' + y + '" font-size="11" font-weight="700" fill="' + (col || tx) + '" text-anchor="' + (a || 'middle') + '" font-family="Microsoft JhengHei,sans-serif">' + s + '</text>'; }
-        function DIM(x1, y1, x2, y2){ return '<line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" stroke="' + red + '" stroke-width="1.6" marker-start="url(#tpA)" marker-end="url(#tpA)"/>'; }
+        function DIM(x1, y1, x2, y2, col, mk){ return '<line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" stroke="' + col + '" stroke-width="1.6" marker-start="url(#' + mk + ')" marker-end="url(#' + mk + ')"/>'; }
+        function EXT(x, y1, y2, col){ return '<line x1="' + x + '" y1="' + y1 + '" x2="' + x + '" y2="' + y2 + '" stroke="' + col + '" stroke-dasharray="3 2"/>'; }
+        // 車床面：與成品錐面平行、徑向偏移 off（內孔往內縮、外錐往外加粗），示意偏移放大成 5~14px
+        var stock = R.stN != null ? R.stN : null;
+        var off = stock != null ? Math.max(5, Math.min(14, Math.abs(stock) * 40)) * (stock >= 0 ? 1 : -1) : 0;
+        var llx = (R.Ll != null && m.L > 0) ? Math.max(0, Math.min(Lv, R.Ll / m.L * Lv)) : Lv;
+        var sLbl = function(n, v){ return n + (v != null ? '＝' + f(Math.abs(v)) : ''); };
         if (inner) {
             o += '<rect x="' + x0 + '" y="' + (cy - 86) + '" width="' + Lv + '" height="172" fill="' + fillW + '" stroke="#5a3a12" stroke-width="2"/>';
             o += '<polygon points="' + x0 + ',' + (cy - rL) + ' ' + (x0 + Lv) + ',' + (cy - rS) + ' ' + (x0 + Lv) + ',' + (cy + rS) + ' ' + x0 + ',' + (cy + rL) + '" fill="#fff" stroke="#5a3a12" stroke-width="2"/>';
+            if (stock != null) {
+                var rA = rL - off, rB = rA - slope * llx;
+                o += '<polygon points="' + x0 + ',' + (cy - rA) + ' ' + (x0 + llx) + ',' + (cy - rB) + ' ' + (x0 + Lv) + ',' + (cy - rB) + ' ' + (x0 + Lv) + ',' + (cy + rB) + ' ' + (x0 + llx) + ',' + (cy + rB) + ' ' + x0 + ',' + (cy + rA) + '" fill="rgba(192,113,26,.12)" stroke="' + ora + '" stroke-width="1.6" stroke-dasharray="5 3"/>';
+                if (llx < Lv - 1) o += T(x0 + (llx + Lv) / 2, cy + 4, '直孔', 'middle', ora);
+                o += EXT(x0 + llx, cy - rB, cy - rB - 10, ora);
+            }
             var xg = x0 - sv, rg = rL + (x0 - xg) * slope;
-            o += '<polygon points="' + xg + ',' + (cy - rg) + ' ' + (x0 + Lv) + ',' + (cy - rS) + ' ' + (x0 + Lv) + ',' + (cy + rS) + ' ' + xg + ',' + (cy + rg) + '" fill="' + fillG + '" stroke="' + c + '" stroke-width="2"/>';
+            o += '<polygon points="' + xg + ',' + (cy - rg) + ' ' + (x0 + Lv) + ',' + (cy - rS) + ' ' + (x0 + Lv) + ',' + (cy + rS) + ' ' + xg + ',' + (cy + rg) + '" fill="' + fillG + '" fill-opacity=".85" stroke="' + c + '" stroke-width="2"/>';
+            var fl = sv >= 0 ? 12 : 0;   // 檢具外徑要比孔大（伸出時）才好量；凹入時才會比孔小
             o += '<rect x="' + (xg - 62) + '" y="' + (cy - 22) + '" width="62" height="44" fill="' + fillG + '" stroke="' + c + '" stroke-width="2"/>';
-            o += '<line x1="' + xg + '" y1="' + (cy - rg - 6) + '" x2="' + xg + '" y2="' + (cy + rg + 6) + '" stroke="' + c + '" stroke-width="1.2" stroke-dasharray="4 2"/>';
-            o += '<line x1="' + x0 + '" y1="' + (cy - 86) + '" x2="' + x0 + '" y2="' + (cy - rg - 22) + '" stroke="' + red + '" stroke-dasharray="3 2"/>';
-            o += '<line x1="' + xg + '" y1="' + (cy - rg - 6) + '" x2="' + xg + '" y2="' + (cy - rg - 22) + '" stroke="' + red + '" stroke-dasharray="3 2"/>';
-            if (Math.abs(x0 - xg) > 1) o += DIM(xg, cy - rg - 20, x0, cy - rg - 20);
-            o += T((xg + x0) / 2, cy - rg - 26, 's' + (m.s != null ? '＝' + f(m.s) : ''), 'middle', red);
+            o += '<rect x="' + (xg - 10) + '" y="' + (cy - rg - fl) + '" width="10" height="' + (2 * (rg + fl)) + '" fill="' + fillG + '" stroke="' + c + '" stroke-width="2"/>';
+            var yTop = cy - rg - fl - 12;
+            o += EXT(x0, cy - 86, yTop - 2, red) + EXT(xg, cy - rg - fl, yTop - 2, red);
+            if (Math.abs(x0 - xg) > 1) o += DIM(xg, yTop, x0, yTop, red, 'tpA');
+            o += T((xg + x0) / 2, yTop - 5, sLbl('成品 s', m.s), 'middle', red);
+            if (svl != null) {
+                var xl = x0 - svl, y2 = yTop - 22;
+                o += '<line x1="' + xl + '" y1="' + (cy - rg - fl - 2) + '" x2="' + xl + '" y2="' + (y2 - 2) + '" stroke="' + ora + '" stroke-width="1.6" stroke-dasharray="5 3"/>';
+                o += EXT(x0, yTop - 2, y2 - 2, ora);
+                if (Math.abs(x0 - xl) > 1) o += DIM(xl, y2, x0, y2, ora, 'tpB');
+                o += T((xl + x0) / 2, y2 - 5, '車床 s′＝' + f(Math.abs(R.slN)), 'middle', ora);
+            }
             o += T(x0 + 4, cy + rL + 16, '大徑 Ø' + (m.D != null ? f(m.D) : '?') + ' ★', 'start', red);
             o += T(x0 + Lv - 4, cy + rS + 16, '小徑 Ø' + (m.d != null ? f(m.d) : '?'), 'end');
             o += T(xg - 31, cy + 4, '檢具', 'middle');
         } else {
             var rSm = rL * ratio * 0.9, rLm = rL * 0.95, sl2 = (rLm - rSm) / Lv, x1 = x0 + 10;
             o += '<polygon points="' + x1 + ',' + (cy - rSm) + ' ' + (x1 + Lv) + ',' + (cy - rLm) + ' ' + (x1 + Lv) + ',' + (cy + rLm) + ' ' + x1 + ',' + (cy + rSm) + '" fill="' + fillW + '" stroke="#5a3a12" stroke-width="2"/>';
+            if (stock != null) {
+                var rA2 = rSm + off, rB2 = rA2 + sl2 * llx;
+                o += '<polygon points="' + x1 + ',' + (cy - rA2) + ' ' + (x1 + llx) + ',' + (cy - rB2) + ' ' + (x1 + Lv) + ',' + (cy - rB2) + ' ' + (x1 + Lv) + ',' + (cy + rB2) + ' ' + (x1 + llx) + ',' + (cy + rB2) + ' ' + x1 + ',' + (cy + rA2) + '" fill="rgba(192,113,26,.12)" stroke="' + ora + '" stroke-width="1.6" stroke-dasharray="5 3"/>';
+                if (llx < Lv - 1) o += T(x1 + (llx + Lv) / 2, cy + 4, '直圓', 'middle', ora);
+                o += EXT(x1 + llx, cy - rB2, cy - rB2 - 10, ora);
+            }
             var xg2 = x1 + sv, rr = rSm + (xg2 - x1) * sl2, rw = 30;
             var xe = Math.min(x1 + Lv + 8, xg2 + 84), re = rSm + (xe - x1) * sl2;
             o += '<polygon points="' + xg2 + ',' + (cy - rr - rw) + ' ' + xe + ',' + (cy - re - rw) + ' ' + xe + ',' + (cy - re) + ' ' + xg2 + ',' + (cy - rr) + '" fill="' + fillG + '" stroke="' + c + '" stroke-width="2"/>';
             o += '<polygon points="' + xg2 + ',' + (cy + rr + rw) + ' ' + xe + ',' + (cy + re + rw) + ' ' + xe + ',' + (cy + re) + ' ' + xg2 + ',' + (cy + rr) + '" fill="' + fillG + '" stroke="' + c + '" stroke-width="2"/>';
-            o += '<line x1="' + x1 + '" y1="' + (cy - rSm - 6) + '" x2="' + x1 + '" y2="' + (cy - rr - rw - 14) + '" stroke="' + red + '" stroke-dasharray="3 2"/>';
-            o += '<line x1="' + xg2 + '" y1="' + (cy - rr - rw) + '" x2="' + xg2 + '" y2="' + (cy - rr - rw - 14) + '" stroke="' + red + '" stroke-dasharray="3 2"/>';
-            if (Math.abs(xg2 - x1) > 1) o += DIM(x1, cy - rr - rw - 12, xg2, cy - rr - rw - 12);
-            o += T((x1 + xg2) / 2, cy - rr - rw - 18, 's' + (m.s != null ? '＝' + f(m.s) : ''), 'middle', red);
+            var yTop2 = cy - rr - rw - 12;
+            o += EXT(x1, cy - rSm - 6, yTop2 - 2, red) + EXT(xg2, cy - rr - rw, yTop2 - 2, red);
+            if (Math.abs(xg2 - x1) > 1) o += DIM(x1, yTop2, xg2, yTop2, red, 'tpA');
+            o += T((x1 + xg2) / 2, yTop2 - 5, sLbl('成品 s', m.s), 'middle', red);
+            if (svl != null) {
+                var xl2 = x1 + svl, y22 = yTop2 - 22;
+                o += '<line x1="' + xl2 + '" y1="' + (cy - rr - rw - 2) + '" x2="' + xl2 + '" y2="' + (y22 - 2) + '" stroke="' + ora + '" stroke-width="1.6" stroke-dasharray="5 3"/>';
+                o += EXT(x1, yTop2 - 2, y22 - 2, ora);
+                if (Math.abs(xl2 - x1) > 1) o += DIM(x1, y22, xl2, y22, ora, 'tpB');
+                o += T((x1 + xl2) / 2, y22 - 5, '車床 s′＝' + f(Math.abs(R.slN)), 'middle', ora);
+            }
             o += T(x1 - 4, cy + rSm + 16, '小徑 Ø' + (m.d != null ? f(m.d) : '?') + ' ★', 'end', red);
             o += T(x1 + Lv - 2, cy + rLm + 16, '大徑 Ø' + (m.D != null ? f(m.D) : '?'), 'end');
             o += T(xg2 + 40, cy - rr - 10, '檢具', 'middle');
         }
         var lx0 = inner ? x0 : x0 + 10;
         o += '<line x1="' + lx0 + '" y1="' + (cy + 98) + '" x2="' + (lx0 + Lv) + '" y2="' + (cy + 98) + '" stroke="#5a3a12" stroke-width="1.2" marker-start="url(#tpA)" marker-end="url(#tpA)"/>';
-        o += T(lx0 + Lv / 2, cy + 112, '錐長 L＝' + (m.L != null ? f(m.L) : '?'));
+        o += T(lx0 + Lv / 2, cy + 112, '成品錐長 L＝' + (m.L != null ? f(m.L) : '?') + (R.Ll != null ? '　車床錐長＝' + f(R.Ll) : ''));
         o += T(10, 16, m.t > 0 ? ('錐度 1:' + f(1 / (2 * m.t), 3) + '　半錐角 ' + f(m.ang, 3) + '°') : '（請填錐度）', 'start');
-        o += T(10, 32, inner ? '內錐孔剖面（示意，比例已誇張）' : '外錐剖面（示意，比例已誇張）', 'start', '#8a6a3f');
+        o += T(10, 32, (inner ? '內錐孔剖面' : '外錐剖面') + '（示意，比例已誇張；虛線＝車床尺寸）', 'start', '#8a6a3f');
         svg.innerHTML = o;
     }
 
@@ -408,11 +455,39 @@ if (!isset($can_taper_calc)) {
         $('tp-clear').addEventListener('click', clearAll);
         $('tp-close').addEventListener('click', function(){ win.style.display = 'none'; });
         $('tp-copy').addEventListener('click', copyText);
+        $('tp-save').addEventListener('click', savePart);
         wireKeys(win); drag(); calc();
     }
 
-    window.openTaperTool = function(){
+    // ── 料號記憶：呼叫端用 openTaperTool({dId, partNo}) 帶入料號主檔 id，才會出現「存入料號」並自動載入 ──
+    function partMsg(t, bad){ var n = $('tp-part'); if (!n) return; n.style.display = t ? '' : 'none'; n.textContent = t || ''; n.style.color = bad ? '#DD5138' : ''; }
+    function loadPart(){
+        if (!ctxD) { partMsg(''); $('tp-save').style.display = 'none'; return; }
+        $('tp-save').style.display = '';
+        partMsg('料號 ' + (ctxNo || ('#' + ctxD)) + '：讀取已記憶的錐度資料…');
+        fetch(API + '?action=get&d_id=' + ctxD, { credentials: 'same-origin' }).then(function(r){ return r.json(); }).then(function(j){
+            if (!j.success) { partMsg(j.message || '讀取失敗', 1); return; }
+            if (!j.found) { partMsg('料號 ' + (ctxNo || ('#' + ctxD)) + '：尚未記憶錐度資料，填好後按右上「存入料號」即可記住。'); return; }
+            IDS.forEach(function(id){ var el = $(id); if (el) el.value = j.data[id] || ''; });
+            if (j.data.type) $('tp-type').value = j.data.type;
+            calc(); if (j.data.sdir) { $('tp-sdir').value = j.data.sdir; calc(); }
+            partMsg('料號 ' + (ctxNo || ('#' + ctxD)) + '：已帶入記憶的錐度資料（' + (j.updated_by || '') + ' ' + (j.updated_at || '') + '）。');
+        }).catch(function(){ partMsg('讀取失敗，請稍後再試', 1); });
+    }
+    function savePart(){
+        if (!ctxD) return;
+        var d = { type: $('tp-type').value, sdir: $('tp-sdir').value };
+        IDS.forEach(function(id){ d[id] = ($(id).value || '').trim(); });
+        var fd = new FormData(); fd.append('action', 'save'); fd.append('d_id', ctxD); fd.append('data', JSON.stringify(d));
+        fetch(API, { method: 'POST', body: fd, credentials: 'same-origin' }).then(function(r){ return r.json(); }).then(function(j){
+            partMsg(j.success ? '料號 ' + (ctxNo || ('#' + ctxD)) + '：已記憶，下次開啟自動帶入。' : (j.message || '儲存失敗'), !j.success);
+        }).catch(function(){ partMsg('儲存失敗，請稍後再試', 1); });
+    }
+
+    window.openTaperTool = function(opt){
         ensure();
+        var nd = (opt && opt.dId) ? parseInt(opt.dId, 10) || 0 : 0;
+        if (opt !== undefined || ctxD) { var changed = nd !== ctxD; ctxD = nd; ctxNo = (opt && opt.partNo) || ''; if (changed || nd) loadPart(); }
         var w = $('tp-win'); if (w) w.style.display = 'block';
         setTimeout(function(){ var el = $('tp-D'); if (el) el.focus(); }, 60);
     };
