@@ -219,11 +219,16 @@ body { background:var(--bg); }
 
 /* ── 報價單卡片 ── */
 .qli-card {
-    padding:9px 12px; border-bottom:1px solid var(--border);
+    padding:5px 12px; border-bottom:1px solid var(--border);
     cursor:pointer; transition:background .1s;
 }
 .qli-card:hover { background:#f0f7ff; }
 .qli-card.active { background:#e8f0ff; border-left:3px solid var(--primary); padding-left:9px; }
+/* 第二行＝客戶／日期／金額同一行，每張卡片兩行高，一頁 5 張不必出現捲軸 */
+.qli-sub { display:flex; align-items:baseline; gap:8px; margin-top:1px; font-size:11px; line-height:1.4; }
+.qli-sub .qli-client { flex:1; min-width:0; margin-top:0; }
+.qli-sub .qli-date { flex-shrink:0; }
+.qli-sub .qli-amt { flex-shrink:0; margin-left:auto; }
 .qli-no { font-weight:700; font-size:13px; color:var(--primary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .qli-client { font-size:11px; color:#666; margin-top:1px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .qli-foot { display:flex; justify-content:space-between; margin-top:3px; font-size:11px; }
@@ -4859,8 +4864,8 @@ function buildQuoteCard(q) {
         : '';
     return `<div class="qli-card ${isActive ? 'active' : ''}" onclick="openEditor(${q.quote_id})">
         <div class="qli-no">${batchChk}${escapeHtml(q.quote_no)}${negoBadge}${draftBadge}${tempBadge}${approvalBadgeHtml(q)}${srcBadge}${attachBadge}${noteStar}</div>
-        ${clientRow}
-        <div class="qli-foot">
+        <div class="qli-sub">
+            ${clientRow || '<span style="flex:1;"></span>'}
             <span class="qli-date">${escapeHtml(String(q.quote_date||'').replace(/-/g,'.'))}</span>
             <span class="qli-amt">${formatNumber(q.total_amount)}</span>
         </div>
