@@ -6206,6 +6206,14 @@ $stats = [
                         </button>
                         <?php endif; ?>
                         <?php if ($show_gear_tool): ?>
+                        <button type="button" id="btn-open-taper-tool"
+                            onclick="openTaperTool()"
+                            title="錐度計算（內錐孔／外錐：合檢具距離與車床預留；權限同齒輪計算）"
+                            style="margin:0;padding:4px 10px;font-size:12px;background:linear-gradient(135deg,#4a2c0a,#c0711a);color:#fff;border:none;border-radius:4px;cursor:pointer;font-weight:600;display:inline-flex;align-items:center;gap:5px;">
+                            <i class="fa fa-calculator" style="font-size:13px;"></i><span class="fb-txt"> 錐度</span>
+                        </button>
+                        <?php endif; ?>
+                        <?php if ($show_gear_tool): ?>
                         <button type="button" id="btn-open-ingear-tool"
                             onclick="openInGearTool()"
                             title="內齒計算（跨銷距、標準跨銷徑、客戶銷徑換算；權限同齒輪計算）"
@@ -19141,6 +19149,9 @@ include __DIR__ . '/_keyway_tool_ui.php';
 // 內齒計算工具（2026-10-21 新增，獨立外掛檔、純前端；權限同齒輪計算＝$show_gear_tool）
 $INGEAR_TOOL_PDO = $pdo ?? null;
 include __DIR__ . '/_ingear_tool_ui.php';
+// 錐度計算工具（2026-12-07 新增，獨立外掛檔、純前端；權限同齒輪計算＝$show_gear_tool）
+$TAPER_TOOL_PDO = $pdo ?? null;
+include __DIR__ . '/_taper_tool_ui.php';
 ?>
 
 <?php if ($IS_OT_RBAC_ADMIN): ?>
