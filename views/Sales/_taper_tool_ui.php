@@ -273,7 +273,8 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
                 else       { stN = (rlN - refN) / 2; stMin = ((rlN + rlLo) - (refN + refUp)) / 2; stMax = ((rlN + rlUp) - (refN + refLo)) / 2; }
                 r2 += '<hr style="margin:6px 0;border-top:1px dashed #e3d3b8">'
                   + '<table class="tp-t">'
-                  + '<tr><td class="k">車床檢具距離</td><td class="v tp-big">' + f(dN) + ' ' + sf(dHi - dN) + ' / ' + sf(dLo - dN) + '</td></tr>'
+                  + '<tr><td class="k">車床檢具距離（單向公差）</td><td class="v tp-big">' + f(dLo) + ' +' + f(dHi - dLo) + ' / 0</td></tr>'
+                  + '<tr><td class="k">另一種標法</td><td class="v">' + f(dHi) + ' 0 / −' + f(dHi - dLo) + '</td></tr>'
                   + '<tr><td class="k">位置</td><td class="v" style="font-family:inherit;">' + pos + '</td></tr>'
                   + '<tr><td class="k">距離範圍</td><td class="v">' + f(dLo) + ' ～ ' + f(dHi) + '</td></tr>'
                   + (dHi - dLo > 1e-9 ? '<tr><td class="k">取中間值標註</td><td class="v">' + f((dLo + dHi) / 2) + ' ±' + f((dHi - dLo) / 2) + '</td></tr>' : '')
@@ -299,7 +300,7 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
                         + (Lv != null && Ll < Lv - 0.0005 ? '；其餘 ' + f(Lv - Ll, 3) + ' 為' + (inner ? '直孔' : '直圓') : '')
                         + (Lv != null && Ll > Lv + 0.0005 ? '；⚠ 車床錐長超過成品錐長' : '') + '（依' + (lthEnt != null ? '你填的' : '建議的') + '另一端車床徑 Ø' + f(othL, 3) + '）</div>';
                 }
-                res = { fa: fa, slM: slM, dN: dN, up: dHi - dN, lo: dLo - dN, pos: pos, rlN: rlN, slN: slN, stN: stN, Ll: Ll, sug: othN != null ? sug : null };
+                res = { fa: fa, slM: slM, dN: dLo, up: dHi - dLo, lo: 0, pos: pos, rlN: rlN, slN: slN, stN: stN, Ll: Ll, sug: othN != null ? sug : null };
                 calcOK = true;
             } else {
                 r2 += '<div class="tp-note">填入<b>' + (inner ? '車床大徑' : '車床小徑') + '</b>即可算出車床尺寸合進去的檢具距離。</div>';
