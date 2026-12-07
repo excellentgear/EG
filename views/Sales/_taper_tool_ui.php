@@ -124,7 +124,7 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
 
       <div id="tp-right">
         <svg id="tp-svg" viewBox="0 0 460 310" aria-label="錐度示意圖"></svg>
-        <div class="tp-card"><div class="tp-ch">推算結果（沒填的由系統算出）</div><div class="tp-cb" id="tp-r1"></div></div>
+        <div id="tp-r1" style="display:none"></div>
         <div class="tp-card"><div class="tp-ch">車床尺寸合進去的檢具距離</div><div class="tp-cb" id="tp-r2"></div></div>
       </div>
     </div>
@@ -398,7 +398,7 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
         var lx0 = inner ? x0 : x0 + 10;
         o += '<line x1="' + lx0 + '" y1="' + (cy + 98) + '" x2="' + (lx0 + Lv) + '" y2="' + (cy + 98) + '" stroke="#5a3a12" stroke-width="1.2" marker-start="url(#tpA)" marker-end="url(#tpA)"/>';
         o += T(lx0 + Lv / 2, cy + 112, '成品錐長 L＝' + (m.L != null ? f(m.L) : '?') + (R.Ll != null ? '　車床錐長＝' + f(R.Ll) : ''));
-        o += T(10, 16, m.t > 0 ? ('錐度 1:' + f(1 / (2 * m.t), 3) + '　半錐角 ' + f(m.ang, 3) + '°') : '（請填錐度）', 'start');
+        o += T(10, 16, m.t > 0 ? ('錐度 1:' + f(1 / (2 * m.t), 3) + '　半錐角 ' + f(m.ang, 3) + '°　全錐角 2α ' + f(m.ang * 2, 4) + '°') : '（請填錐度）', 'start');
         o += T(10, 32, (inner ? '內錐孔剖面' : '外錐剖面') + '（示意，比例已誇張；虛線＝車床尺寸）', 'start', '#8a6a3f');
         svg.innerHTML = o;
     }
