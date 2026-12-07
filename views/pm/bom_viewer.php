@@ -356,7 +356,11 @@ if (isset($_POST['action']) && $_POST['action'] === 'get_attachments_by_did') {
                     }
                 } catch (Exception $_pe) {}
                 $seenOA = [];
+                require_once __DIR__ . '/../../src/common/order_attach_cat_lib.php';
+                $oaBound = eg_oa_bound_map($pdo2);
                 foreach ($oStmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                    // 附件已綁定到別的料號（例：GT3045 的原圖）就不出現在這個料號頁面
+                    if (!eg_oa_visible_for_part($oaBound, (string)$r['Order_oo'], (string)$r['filename'], (string)($r['part_text'] ?? ''))) continue;
                     // 同訂單編號底下共用附件可能掛在多列（複製），同一份實體檔案只列一次
                     $dk = $r['Order_oo'] . '|' . $r['filename'];
                     if (isset($seenOA[$dk])) continue;
@@ -673,6 +677,12 @@ if (isset($_POST['action']) && $_POST['action'] === 'get_order_attachments_by_di
             $tq = $pdo2->query("SELECT filename, order_oo, category_id, part_no, pages FROM order_attachment_tag_pages");
             foreach ($tq->fetchAll(PDO::FETCH_ASSOC) as $tr) { $tagPageMap[$tr['order_oo'] . '|' . $tr['filename']][(int)$tr['category_id']][$tr['part_no']] = $tr['pages']; }
         } catch (Exception $_e) {}
+        // 已綁定到別的料號的附件，不出現在這個料號的頁面（綁定值唯一判定 order_attach_cat_lib）
+        require_once __DIR__ . '/../../src/common/order_attach_cat_lib.php';
+        $oaBound = eg_oa_bound_map($pdo2);
+        $rows = array_values(array_filter($rows, function ($r) use ($oaBound) {
+            return eg_oa_visible_for_part($oaBound, (string)$r['Order_oo'], (string)$r['filename'], (string)$r['d_id']);
+        }));
         $partsOfGroup = [];
         foreach ($rows as $r) { $partsOfGroup[$r['Order_oo'] . '|' . $r['filename']][$r['d_id']] = true; }
         foreach ($rows as $r) {

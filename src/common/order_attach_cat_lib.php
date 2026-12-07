@@ -97,6 +97,36 @@ if (!function_exists('eg_oa_parts_decode')) {
     }
 }
 
+if (!function_exists('eg_oa_bound_map')) {
+    /**
+     * 「訂單編號|檔名」→ 這份檔案綁定的料號清單（同一份實體檔的各列聯集；沒有任何綁定的不會出現在結果裡＝共用）。
+     * 圖面查閱類頁面是用「同訂單編號底下的每個料號」撈附件，必須用它濾掉「綁給別的料號」的檔案。
+     */
+    function eg_oa_bound_map(PDO $pdo): array {
+        static $cache = null;
+        if ($cache !== null) return $cache;
+        $cache = [];
+        try {
+            $q = $pdo->query("SELECT ot.Order_oo, a.filename, a.linked_part_no FROM order_attachments a
+                              JOIN order_track ot ON ot.Order_id = a.order_id
+                              WHERE a.status='active' AND a.linked_part_no IS NOT NULL AND a.linked_part_no<>''");
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $k = $r['Order_oo'] . '|' . $r['filename'];
+                $cache[$k] = array_values(array_unique(array_merge($cache[$k] ?? [], eg_oa_parts_decode($r['linked_part_no']))));
+            }
+        } catch (Exception $e) {}
+        return $cache;
+    }
+}
+if (!function_exists('eg_oa_visible_for_part')) {
+    /** 這份訂單附件要不要出現在料號 $part 的頁面上（沒綁料號＝共用＝要；有綁就必須包含該料號） */
+    function eg_oa_visible_for_part(array $boundMap, string $oo, string $filename, string $part): bool {
+        $b = $boundMap[$oo . '|' . $filename] ?? null;
+        if (!$b) return true;
+        return in_array(trim($part), $b, true);
+    }
+}
+
 if (!function_exists('eg_oa_parts_encode')) {
     /** 料號陣列 → linked_part_no 欄位值（null／單一字串／JSON 陣列） */
     function eg_oa_parts_encode(array $parts): ?string {
