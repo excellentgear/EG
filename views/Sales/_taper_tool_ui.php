@@ -266,6 +266,7 @@ $__tp_api  = (strpos($__tp_dir, $__tp_root) === 0 ? substr($__tp_dir, strlen($__
                   + '<tr><td class="k">車床檢具距離</td><td class="v tp-big">' + f(dN) + ' ' + sf(dHi - dN) + ' / ' + sf(dLo - dN) + '</td></tr>'
                   + '<tr><td class="k">位置</td><td class="v" style="font-family:inherit;">' + pos + '</td></tr>'
                   + '<tr><td class="k">距離範圍</td><td class="v">' + f(dLo) + ' ～ ' + f(dHi) + '</td></tr>'
+                  + (dHi - dLo > 1e-9 ? '<tr><td class="k">取中間值標註</td><td class="v">' + f((dLo + dHi) / 2) + ' ±' + f((dHi - dLo) / 2) + '</td></tr>' : '')
                   + '<tr><td class="k">車床錐面軸向位移</td><td class="v">' + sf(slN - sN) + '（相對成品錐面）</td></tr>'
                   + '<tr><td class="k">單邊研磨量（徑向）</td><td class="v">' + f(stN, 4) + '（最小 ' + f(stMin, 4) + ' ／ 最大 ' + f(stMax, 4) + '）</td></tr></table>';
                 if (stMin <= 0) r2 += '<span class="tp-badge tp-ng">✖ 車床尺寸' + (stN <= 0 ? '沒有留研磨量（' + (inner ? '車床孔應比成品小' : '車床外徑應比成品粗') + '）' : '加上公差後可能沒有研磨量') + '</span>';
