@@ -27,6 +27,11 @@ if (!function_exists('transferErpBatchId')) {
     }
 }
 
+if (!function_exists('transferErpIsJNo')) {
+    /** J- 開頭的移轉單號才以單號判定（同單號更新為最新、不存在才新增）；其他單號（如 I- 加工單號，分批時會重複）仍用原規則 */
+    function transferErpIsJNo($no) { return preg_match('/^J-/i', trim((string)$no)) === 1; }
+}
+
 if (!function_exists('transferErpPlanBatch')) {
     /**
      * 【新規則】逐列判定：回傳與 $rows 同順序（已依發包日、異動時間排序）的陣列，每列多三個欄位
@@ -41,17 +46,17 @@ if (!function_exists('transferErpPlanBatch')) {
             return [$a['bom'], $a['bom_sn'], $a['move_date'], $a['changed_ts']]
                <=> [$b['bom'], $b['bom_sn'], $b['move_date'], $b['changed_ts']];
         });
-        // 有移轉單號者以單號為準（2026-12-08 使用者定案）：同檔案內同 BOM+SN+單號只留異動時間最新一列
+        // J- 開頭移轉單號以單號為準（2026-12-08 使用者定案）：同檔案內同 BOM+SN+單號只留異動時間最新一列
         $lastByNo = [];
         foreach ($rows as $i => $r) {
             $tn = trim((string)($r['transfer_no'] ?? ''));
-            if ($tn === '') continue;
+            if (!transferErpIsJNo($tn)) continue;
             $k = $r['bom'] . '|' . (int)$r['bom_sn'] . '|' . $tn;
             if (!isset($lastByNo[$k]) || $r['changed_ts'] >= $rows[$lastByNo[$k]]['changed_ts']) $lastByNo[$k] = $i;
         }
         foreach ($rows as $i => $r) {
             $tn = trim((string)($r['transfer_no'] ?? ''));
-            if ($tn !== '' && $lastByNo[$r['bom'] . '|' . (int)$r['bom_sn'] . '|' . $tn] !== $i) unset($rows[$i]);
+            if (transferErpIsJNo($tn) && $lastByNo[$r['bom'] . '|' . (int)$r['bom_sn'] . '|' . $tn] !== $i) unset($rows[$i]);
         }
         $rows = array_values($rows);
         $st = $db->prepare("SELECT bom_ing_fid, maker_id_no, sqty, processing_state, outsource_date,
@@ -70,7 +75,7 @@ if (!function_exists('transferErpPlanBatch')) {
 
             // 移轉單號已存在（同 BOM+SN）→ 以單號判定：檔案較新就更新該列（不新增一批），不較新就視為重複
             $tn = trim((string)($r['transfer_no'] ?? ''));
-            if ($tn !== '') {
+            if (transferErpIsJNo($tn)) {
                 $hit = null;
                 foreach ($cache[$key] as $ex) {
                     if ((string)($ex['transfer_no'] ?? '') === $tn && (int)$ex['bom_ing_fid'] > 0 && ($hit === null || (int)$ex['bom_ing_fid'] > (int)$hit['bom_ing_fid'])) $hit = $ex;
