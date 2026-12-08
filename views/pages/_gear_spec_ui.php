@@ -415,7 +415,8 @@ function renderGearRows() {
         } else {
             modDisplay = g.Module ? String(g.Module).replace(/^[Mm]/,'') : '';
         }
-        html += '<input type="text" class="form-control input-sm gear-field" id="module-val-'+i+'" data-idx="'+i+'" data-field="Module" value="'+_gsEsc(modDisplay)+'" placeholder="2.5" onblur="formatModuleNew('+i+')" '+ro+'>';
+        // 不掛 gear-field：collectGearRows 會用輸入框原始文字（如 DP 的 "12/21"）蓋掉換算後的 Module
+        html += '<input type="text" class="form-control input-sm" id="module-val-'+i+'" data-idx="'+i+'" value="'+_gsEsc(modDisplay)+'" placeholder="2.5　或 DP 填 12/21" data-eg-hint="DP 可填 12/21（徑節／短齒徑節）" oninput="formatModuleNew('+i+')" onblur="formatModuleNew('+i+')" '+ro+'>';
         html += '</div>';
         html += '<div id="module-m-display-'+i+'" style="font-size:10px;color:#888;margin-top:2px;display:none;"></div>';
         html += '</div></div>';
@@ -700,25 +701,7 @@ function onModuleTypeChange(idx, mit) {
     var inp = document.getElementById('module-val-'+idx);
     var disp = document.getElementById('module-m-display-'+idx);
     if (!inp) return;
-    var v = parseFloat(inp.value);
-    if (!isNaN(v) && v > 0) {
-        var mVal;
-        if (mit==='M')  mVal = v;
-        else if (mit==='CP') mVal = v / Math.PI;
-        else if (mit==='DP') mVal = 25.4 / v;
-        gearRows[idx].module_display = mit + _gsTF(String(v));
-        if (disp) {
-            if (mit!=='M') {
-                var mStr = _gsTF(mVal.toFixed(6));
-                disp.textContent = '= M'+mStr;
-                disp.style.display = '';
-                gearRows[idx].Module = 'M'+mStr;
-            } else {
-                disp.style.display = 'none';
-                gearRows[idx].Module = 'M'+(inp.value||'');
-            }
-        }
-    }
+    formatModuleNew(idx);   // 換算規則只有一份（含 DP 的 12/21）
 }
 
 // 花鍵模數：M／CP／DP，DP 可填「20/40」（取斜線前的 20 換算成 M，顯示值保留 DP20/40）
@@ -751,8 +734,11 @@ function formatModuleNew(idx) {
     var inp    = document.getElementById('module-val-'+idx);
     var disp   = document.getElementById('module-m-display-'+idx);
     if (!inp) return;
+    if (!gearRows[idx]) return;
     var mit = mitSel ? mitSel.value : 'M';
-    var v   = parseFloat(inp.value);
+    // DP 可填「12/21」（取斜線前的 12 換算成 M，顯示值保留 DP12/21，與花鍵模數同規則）
+    var txt = String(inp.value || '').replace(/\s+/g,'');
+    var v   = parseFloat(txt.split('/')[0]);
     if (!isNaN(v) && v > 0) {
         var mVal;
         if (mit==='M')  mVal = v;
@@ -761,9 +747,12 @@ function formatModuleNew(idx) {
         var mStr = _gsTF(mVal.toPrecision(8));
         gearRows[idx].module_input_type = mit;
         gearRows[idx].Module = 'M'+mStr;
-        gearRows[idx].module_display = mit + _gsTF(String(v));
+        gearRows[idx].module_display = mit + (mit==='DP' ? txt : _gsTF(String(v)));
         if (disp && mit!=='M') { disp.textContent = '= M'+mStr; disp.style.display = ''; }
         else if (disp) { disp.style.display = 'none'; }
+    } else {
+        gearRows[idx].Module = ''; gearRows[idx].module_display = '';
+        if (disp) disp.style.display = 'none';
     }
 }
 
@@ -980,6 +969,8 @@ function collectGearRows() {
         row.querySelectorAll('.gear-field').forEach(function(el) {
             if (el.offsetParent !== null) g[el.dataset.field] = el.value;
         });
+        var _mv = document.getElementById('module-val-'+i);
+        if (_mv && _mv.offsetParent !== null) formatModuleNew(i);
         // Check if DMS mode active
         var dmsDiv = document.getElementById('helix-dms-'+i);
         if (dmsDiv && dmsDiv.style.display !== 'none') {
