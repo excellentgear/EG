@@ -236,8 +236,14 @@ if (!function_exists('ber_delete_batch')) {
             }
             $c = $db->prepare("SELECT COUNT(*) FROM bom_ing_outsource_batch WHERE bom_ing_fid=?");
             $c->execute([$fid]);
-            if ((int)$c->fetchColumn() <= 1) throw new Exception('這是這一站唯一的移送批次，要整站退回請使用「取消移轉」');
+            $isLastBatch = ((int)$c->fetchColumn() <= 1);
+            // 一般操作：唯一一批不可刪（要整站退回請用「取消移轉」）；管理員修正模式（$force）可刪，用來清掉多出來的錯誤發單
+            if ($isLastBatch && !$force) throw new Exception('這是這一站唯一的移送批次，要整站退回請使用「取消移轉」');
             $db->prepare("DELETE FROM bom_ing_outsource_batch WHERE batch_id=?")->execute([$batchId]);
+            if ($isLastBatch && $force) {
+                // 與補發單（N→ing 並補發包日）對稱：最後一批刪掉後，仍停在加工中的站退回未發包，免得留下沒有發單的「加工中」
+                $db->prepare("UPDATE bom_ing SET processing_state='N', outsource_date=NULL WHERE bom_ing_fid=? AND processing_state='ing'")->execute([$fid]);
+            }
             ber_log($db, $fid, 'send_delete', '刪除當天誤送批次#' . $batchId . '（移送 ' . (float)$b['send_qty'] . '，' . ($b['maker_id'] ?? '') . '）', $uid);
             $db->commit();
         } catch (Throwable $e) { if ($db->inTransaction()) $db->rollBack(); throw $e; }
