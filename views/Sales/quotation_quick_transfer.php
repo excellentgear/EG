@@ -2872,9 +2872,9 @@ function qaApply(maxIdx) {
         showQtToast('已' + verb + '標籤：' + res.data.items + ' 筆' +
                     (res.data.skipped ? ('（' + res.data.skipped + ' 筆本來就' + (mode === 'add' ? '有了' : '沒有這些標籤') + '，未變動）') : ''));
         qtItemsCache = {}; qtProcState = {};
-        // 套用完把條件與標籤一起清掉（使用者要求）：留著的話很容易接著又按一次套用，
-        // 用的卻是上一批的關鍵字與標籤。清完不重掃（沒有條件可掃），請重新輸入再按掃描。
-        qaReset('已' + verb + '標籤 ' + res.data.items + ' 筆。條件與標籤已清空，請重新輸入關鍵字再按「掃描」。');
+        // 套用後不清除條件、標籤與勾選（使用者要求），方便接著調整或再套用其他模式
+        qaSync();
+        $('#qaSummary').html('<span style="color:#8a5a2b;">' + escapeQt('已' + verb + '標籤 ' + res.data.items + ' 筆。條件、標籤與勾選均保留。') + '</span>');
         const keepPage = qtPage;
         loadPendingList(function(){ qtPage = keepPage; renderCards(); });
     });
