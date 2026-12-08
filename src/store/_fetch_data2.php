@@ -252,7 +252,8 @@ if (is_array($OreadyReply_list_base)) {
             $order_list_raw = $stmt_order_list->fetchAll(PDO::FETCH_ASSOC);
 
             foreach ($order_list_raw as $order) {
-                $order_list_map[$order['d_id']][] = $order;
+                // 鍵一律小寫：SQL 的 IN 不分大小寫，但 PHP 陣列鍵分（BOM 的 16900R318601 vs 訂單的 16900r318601）
+                $order_list_map[mb_strtolower(trim((string)$order['d_id']))][] = $order;
             }
         } catch (PDOException $e) {
             error_log("Error fetching order_list in _fetch_data2.php: " . $e->getMessage());
@@ -595,7 +596,7 @@ if (is_array($OreadyReply_list_base)) {
             // 只列同料號、同客戶的出貨（唯一實作 bom_ship_match_lib.php，與按需撈取同一套規則）
             require_once __DIR__ . '/../common/bom_ship_match_lib.php';
             $item['shipment_history']  = eg_bom_ship_filter($db, $shipment_history_map[$item['d_id']] ?? [], $item['d_setting_id'] ?? null, (string)($item['d_id'] ?? ''), (string)($item['Client_Name_Full'] ?? ($item['Client_Name'] ?? '')));
-            $item['OrderList']         = $order_list_map[$item['d_id']] ?? [];
+            $item['OrderList']         = $order_list_map[mb_strtolower(trim((string)$item['d_id']))] ?? [];
 
             // ✅【報工欄位計算】與主頁面邏輯一致
             $pm_latest_date         = null;
