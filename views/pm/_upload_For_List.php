@@ -2283,16 +2283,29 @@ if ($_GET['but'] == 'transfer_log_raw') {
         }
     }
 
-    if (!isset($_FILES['file']['name']) || $_FILES['file']['name'] === '') {
-        header("Location: Upload_List.php?message=oth&msg=" . urlencode("請上傳檔案"));
-        exit;
-    }
-
-    $file    = $_FILES['file']['tmp_name'];
-    $fileExt = strtolower(pathinfo($_FILES['file']['name'], PATHINFO_EXTENSION));
-    if (!in_array($fileExt, ['xls', 'xlsx'])) {
-        header("Location: Upload_List.php?message=oth&msg=" . urlencode("原始檔匯入只接受 .xls / .xlsx 檔案"));
-        exit;
+    require_once '../../src/common/transfer_gap_lib.php';
+    $gapToken = (string)($_POST['gap_token'] ?? '');
+    $gapDecision = $_POST['gap_decision'] ?? '';
+    if ($gapToken !== '') {
+        // 斷號確認後的第二次送出：沿用第一次暫存的檔案
+        $tk = $_SESSION['tlr_tokens'][$gapToken] ?? null;
+        if (!preg_match('/^[a-f0-9]{32}$/', $gapToken) || !$tk || !is_file($tk['path'])) {
+            header("Location: Upload_List.php?message=oth&msg=" . urlencode("確認逾時或檔案已不存在，請重新上傳"));
+            exit;
+        }
+        $file = $tk['path']; $fileExt = $tk['ext']; $importName = $tk['name'];
+    } else {
+        if (!isset($_FILES['file']['name']) || $_FILES['file']['name'] === '') {
+            header("Location: Upload_List.php?message=oth&msg=" . urlencode("請上傳檔案"));
+            exit;
+        }
+        $file    = $_FILES['file']['tmp_name'];
+        $importName = $_FILES['file']['name'];
+        $fileExt = strtolower(pathinfo($_FILES['file']['name'], PATHINFO_EXTENSION));
+        if (!in_array($fileExt, ['xls', 'xlsx'])) {
+            header("Location: Upload_List.php?message=oth&msg=" . urlencode("原始檔匯入只接受 .xls / .xlsx 檔案"));
+            exit;
+        }
     }
 
     try {
@@ -2323,6 +2336,7 @@ if ($_GET['but'] == 'transfer_log_raw') {
         $skippedNoBomSn = [];    // 缺製程序號被跳過的單號（與舊功能相同：跳過並警告）
         $skippedZeroPrice = 0;   // 單價 0/空白/負數的列（2026-11-10 起也匯入，只計數提示）
         $numFields = ['加工金額','稅金','Price','移轉數量','損耗量','付款數量'];
+        $fileNos = [];           // 檔案內所有單號（含被跳過的列），供斷號偵測
 
         for ($r = 1; $r < count($data); $r++) {
             $row = $data[$r];
@@ -2336,6 +2350,7 @@ if ($_GET['but'] == 'transfer_log_raw') {
 
             $transfer_no = $g('單號');
             if ($transfer_no === null) { $skippedNoTransferNo++; continue; }
+            $fileNos[] = $transfer_no;
 
             $bom_sn = $g('移轉類別');
             if ($bom_sn === null) { $skippedNoBomSn[] = $transfer_no; continue; }
@@ -2406,6 +2421,18 @@ if ($_GET['but'] == 'transfer_log_raw') {
         }
         if (empty($rows)) throw new Exception("沒有可匯入的資料列");
 
+        // 斷號偵測：前後 J- 單號都在檔案內、中間卻沒有 → 認定 ERP 已刪除，需使用者確認才刪
+        transferGapEnsure($db);
+        $gap = transferGapFind($db, $fileNos);
+        if ($gapDecision === '' && ($gap['del'] || $gap['skip'])) {
+            $tok = bin2hex(random_bytes(16));
+            $tmpPath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'eg_tlr_' . $tok . '.' . $fileExt;
+            if (!copy($file, $tmpPath)) throw new Exception('無法暫存上傳檔案，請重新上傳');
+            $_SESSION['tlr_tokens'][$tok] = ['path' => $tmpPath, 'ext' => $fileExt, 'name' => $importName];
+            transferGapConfirmPage($gap, $tok, $importName);
+            exit;
+        }
+
         // 帳款月份欄位先確認（ALTER TABLE 會隱式 commit，一定要在 beginTransaction 之前做）
         require_once '../../src/common/billing_month_lib.php';
         eg_bm_ensure_schema($db);
@@ -2440,7 +2467,9 @@ if ($_GET['but'] == 'transfer_log_raw') {
             (`bom`, `bom_sn`, `maker_from`, `maker_to`, `sqty`, `transfer_date`, `transfer_no`, `product_id`, `transfer_qty`, `loss_qty`, `price`, `process_amount`, `tax_amount`, `paid_qty`, `invoice_date`, `invoice_ym`, `note`, `note2`, `changed_by`, `created_at`, `modified_at`)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
         // 本次單價 0（尚未計價）時，不覆蓋原本已有的單價／金額／稅金／付款數量（避免 ERP 暫時回 0 把已計價的資料洗掉）
+        // 單號已存在＝以單號為唯一依據，除單號本身外全部更新（含製令、製程序號、移出／移入單位、料號 PRODUCTID；2026-12-08 使用者指示）
         $updateStmt = $db->prepare("UPDATE `bom_ing_transfer_log` SET
+            `bom` = ?, `bom_sn` = ?, `maker_from` = ?, `maker_to` = ?, `product_id` = ?,
             `sqty` = ?, `transfer_date` = IF(`edit_manual` = 1, `transfer_date`, ?), `transfer_qty` = ?, `loss_qty` = IF(`loss_manual` = 1, `loss_qty`, ?),
             `price` = IF(? > 0, ?, `price`),
             `process_amount` = IF(? > 0, ?, `process_amount`), `tax_amount` = IF(? > 0, ?, `tax_amount`), `paid_qty` = IF(? > 0, ?, `paid_qty`), `invoice_date` = ?,
@@ -2471,6 +2500,7 @@ if ($_GET['but'] == 'transfer_log_raw') {
                 $skippedLocked++;
             } elseif (isset($existingNos[$row['transfer_no']])) {
                 $updateStmt->execute([
+                    $row['bom'], $row['bom_sn'], $row['maker_from'], $row['maker_to'], $row['product_id'],
                     $row['sqty'], $row['transfer_date'], $row['transfer_qty'], $row['loss_qty'],
                     $row['price'], $row['price'],
                     $row['price'], $row['process_amount'], $row['price'], $row['tax_amount'], $row['price'], $row['paid_qty'],
@@ -2514,10 +2544,16 @@ if ($_GET['but'] == 'transfer_log_raw') {
         // 只算本次匯入的單號；**人工指定過（bill_ym_manual=1）的列一律不動**。
         $bmStat = eg_bm_fill($db, ['transfer_nos' => array_unique($allNos)]);
 
+        $gapDeleted = 0;
+        if ($gapDecision === 'delete' && !empty($gap['del'])) {
+            $gapDeleted = transferGapApply($db, $gap['del'], $_SESSION['userName'] ?? ($_SESSION['id'] ?? ''), $importName);
+        }
         recordUploadLog($db, 'upload_transfer_log_raw');
         $db->commit();
+        if ($gapToken !== '') { @unlink($file); unset($_SESSION['tlr_tokens'][$gapToken]); }
 
         $msg = "加工單價原始檔匯入完成：新增 {$insertCount} 筆，更新 {$updateCount} 筆。";
+        if ($gapDeleted > 0) $msg .= "\n🗑 斷號刪除：依確認刪除 {$gapDeleted} 張 ERP 已不存在的移轉單（刪除資訊已留存）。";
         $msg .= "
 帳款月份自動計算 {$bmStat['updated']} 筆"
               . ($bmStat['no_date'] > 0 ? "（{$bmStat['no_date']} 筆無法解析日期未計算）" : "") . "。";
