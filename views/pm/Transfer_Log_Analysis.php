@@ -943,6 +943,9 @@ try {
                 <h4 class="modal-title"><i class="fa fa-pencil"></i> 修改移轉資料　<small id="tlaEditNo"></small></h4></div>
             <div class="modal-body">
                 <div class="form-group"><label>日期</label><input type="date" id="tlaEditDate" class="form-control"></div>
+                <?php if ($bm_perms['canAdmin']): ?>
+                <div class="form-group"><label>NG數量（僅管理員可改，會留修改紀錄）</label><input type="number" id="tlaEditLoss" class="form-control" min="0" step="any"></div>
+                <?php endif; ?>
                 <div class="form-group"><label>備註</label><input type="text" id="tlaEditNote" class="form-control" maxlength="255"></div>
                 <div class="form-group"><label>備註二</label><input type="text" id="tlaEditNote2" class="form-control" maxlength="255"></div>
                 <div id="tlaEditLast" class="text-muted" style="font-size:12px;"></div>
@@ -1539,6 +1542,7 @@ try {
                 tlaEditId = row.transfer_id;
                 $('#tlaEditNo').text(row.transfer_no || '');
                 $('#tlaEditDate').val(row.transfer_date || '');
+                $('#tlaEditLoss').val(row.loss_qty != null ? parseFloat(row.loss_qty) : '');
                 $('#tlaEditNote').val(row.note || '');
                 $('#tlaEditNote2').val(row.note2 || '');
                 $('#tlaEditErr').text('');
@@ -1548,9 +1552,15 @@ try {
             $('#tlaEditSave').on('click', function() {
                 var d = $('#tlaEditDate').val();
                 if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) { $('#tlaEditErr').text('請填寫正確的日期'); return; }
+                var payload = { action: 'edit_fields', csrf: BM_CSRF, transfer_id: tlaEditId, transfer_date: d,
+                                note: $('#tlaEditNote').val(), note2: $('#tlaEditNote2').val() };
+                if (BM_CAN_ADMIN && $('#tlaEditLoss').length) {
+                    var lv = $.trim($('#tlaEditLoss').val());
+                    if (lv !== '' && (isNaN(lv) || parseFloat(lv) < 0)) { $('#tlaEditErr').text('NG數量要是 0 以上的數字'); return; }
+                    payload.loss_qty = lv;
+                }
                 var $b = $(this).prop('disabled', true);
-                $.post(BM_API, { action: 'edit_fields', csrf: BM_CSRF, transfer_id: tlaEditId, transfer_date: d,
-                                 note: $('#tlaEditNote').val(), note2: $('#tlaEditNote2').val() }, null, 'json')
+                $.post(BM_API, payload, null, 'json')
                     .done(function(res) {
                         if (!res || !res.ok) { $('#tlaEditErr').text((res && res.error) || '儲存失敗'); return; }
                         // 不重新載入整頁：就地更新這一列，篩選條件與頁數都保留

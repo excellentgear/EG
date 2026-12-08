@@ -1874,7 +1874,9 @@ if ($_GET['but'] == 'transfer_log') {
         $originalName = $_FILES['file']['name'];
         $fileExt = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
 
-        // 準備共用語句
+        // 準備共用語句（loss_manual 欄位要先確認存在，UPDATE 語法用到它）
+        require_once __DIR__ . '/../../src/common/billing_month_lib.php';
+        eg_bm_ensure_schema($db);
         // 重複判斷：transfer_no 單獨唯一
         $checkStmt = $db->prepare("SELECT COUNT(*) FROM `bom_ing_transfer_log` WHERE `transfer_no` = ?");
 
@@ -1885,7 +1887,7 @@ if ($_GET['but'] == 'transfer_log') {
 
         // 更新語法（transfer_no 為條件，依需求更新指定欄位）
         $updateStmt = $db->prepare("UPDATE `bom_ing_transfer_log` SET
-            `sqty` = ?, `transfer_date` = IF(`edit_manual` = 1, `transfer_date`, ?), `transfer_qty` = ?, `loss_qty` = ?, `price` = ?,
+            `sqty` = ?, `transfer_date` = IF(`edit_manual` = 1, `transfer_date`, ?), `transfer_qty` = ?, `loss_qty` = IF(`loss_manual` = 1, `loss_qty`, ?), `price` = ?,
             `process_amount` = ?, `tax_amount` = ?, `paid_qty` = ?, `invoice_date` = ?,
             `invoice_ym` = ?, `note` = IF(`edit_manual` = 1, `note`, ?), `note2` = IF(`edit_manual` = 1, `note2`, ?), `changed_by` = ?, `modified_at` = ?
             WHERE `transfer_no` = ?");
@@ -2439,7 +2441,7 @@ if ($_GET['but'] == 'transfer_log_raw') {
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
         // 本次單價 0（尚未計價）時，不覆蓋原本已有的單價／金額／稅金／付款數量（避免 ERP 暫時回 0 把已計價的資料洗掉）
         $updateStmt = $db->prepare("UPDATE `bom_ing_transfer_log` SET
-            `sqty` = ?, `transfer_date` = IF(`edit_manual` = 1, `transfer_date`, ?), `transfer_qty` = ?, `loss_qty` = ?,
+            `sqty` = ?, `transfer_date` = IF(`edit_manual` = 1, `transfer_date`, ?), `transfer_qty` = ?, `loss_qty` = IF(`loss_manual` = 1, `loss_qty`, ?),
             `price` = IF(? > 0, ?, `price`),
             `process_amount` = IF(? > 0, ?, `process_amount`), `tax_amount` = IF(? > 0, ?, `tax_amount`), `paid_qty` = IF(? > 0, ?, `paid_qty`), `invoice_date` = ?,
             `invoice_ym` = ?, `note` = IF(`edit_manual` = 1, `note`, ?), `note2` = IF(`edit_manual` = 1, `note2`, ?), `changed_by` = ?, `modified_at` = ?

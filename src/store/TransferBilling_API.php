@@ -77,7 +77,7 @@ try {
         if (!$pm['canEditData']) bmErr('沒有「修改移轉資料」功能權限，請洽管理者在角色設定勾選後指派', 403);
         $tid = (int)($_POST['transfer_id'] ?? 0);
         if ($tid <= 0) bmErr('缺少移轉資料 id');
-        $cur = $db->prepare("SELECT transfer_id, transfer_date, note, note2 FROM bom_ing_transfer_log WHERE transfer_id=?");
+        $cur = $db->prepare("SELECT transfer_id, transfer_date, note, note2, loss_qty FROM bom_ing_transfer_log WHERE transfer_id=?");
         $cur->execute([$tid]);
         $old = $cur->fetch(PDO::FETCH_ASSOC);
         if (!$old) bmErr('找不到這筆移轉資料');
@@ -92,16 +92,31 @@ try {
             $ov = (string)($old[$f] ?? '');
             if ($ov !== $nv) $chg[$f] = [$ov, $nv];
         }
+        // NG 數量：只有本站管理員／本業管理員（canAdmin）可改；沒送 loss_qty 欄位＝不動
+        $newLoss = null;
+        if (array_key_exists('loss_qty', $_POST)) {
+            $lq = trim((string)$_POST['loss_qty']);
+            $oldLoss = (string)($old['loss_qty'] ?? '');
+            if ($lq !== '' && (float)$lq !== (float)$oldLoss) {
+                if (!$pm['canAdmin']) bmErr('只有管理員可以修改 NG 數量', 403);
+                if (!is_numeric($lq) || (float)$lq < 0 || (float)$lq > 99999999) bmErr('NG 數量要是 0 以上的數字');
+                $newLoss = (float)$lq;
+                $chg['loss_qty'] = [$oldLoss, rtrim(rtrim(number_format($newLoss, 4, '.', ''), '0'), '.')];
+            }
+        }
         if (!$chg) bmOut(['ok' => true, 'msg' => '沒有任何變更。']);
         $db->beginTransaction();
         $db->prepare("UPDATE bom_ing_transfer_log SET note=?, note2=?, transfer_date=?, edit_manual=1, edit_by=?, edit_at=NOW() WHERE transfer_id=?")
            ->execute([$newNote !== '' ? $newNote : null, $newNote2 !== '' ? $newNote2 : null, $newDate, (int)$pm['uid'], $tid]);
+        if ($newLoss !== null) {
+            $db->prepare("UPDATE bom_ing_transfer_log SET loss_qty=?, loss_manual=1 WHERE transfer_id=?")->execute([$newLoss, $tid]);
+        }
         $lg = $db->prepare("INSERT INTO bom_ing_transfer_edit_log (transfer_id, field, old_value, new_value, edited_by) VALUES (?,?,?,?,?)");
         foreach ($chg as $f => $pair) $lg->execute([$tid, $f, $pair[0] !== '' ? $pair[0] : null, $pair[1] !== '' ? $pair[1] : null, (int)$pm['uid']]);
         $db->commit();
         $row = ['note' => $newNote, 'note2' => $newNote2, 'transfer_date' => $newDate, 'edit_manual' => 1,
-                'edit_by_name' => (string)$pm['name'], 'edit_at' => (string)$db->query("SELECT DATE_FORMAT(NOW(),'%Y-%m-%d %H:%i:%s')")->fetchColumn()];
-        bmOut(['ok' => true, 'row' => $row, 'msg' => '已修改（' . implode('、', array_map(function ($f) { return ['note' => '備註', 'note2' => '備註二', 'transfer_date' => '日期'][$f]; }, array_keys($chg))) . '），已記錄修改人員與時間。']);
+                'edit_by_name' => (string)$pm['name'], 'loss_qty' => $newLoss !== null ? $newLoss : ($old['loss_qty'] ?? null), 'edit_at' => (string)$db->query("SELECT DATE_FORMAT(NOW(),'%Y-%m-%d %H:%i:%s')")->fetchColumn()];
+        bmOut(['ok' => true, 'row' => $row, 'msg' => '已修改（' . implode('、', array_map(function ($f) { return ['note' => '備註', 'note2' => '備註二', 'transfer_date' => '日期', 'loss_qty' => 'NG數量'][$f]; }, array_keys($chg))) . '），已記錄修改人員與時間。']);
     }
 
     if ($action === 'set_month') {

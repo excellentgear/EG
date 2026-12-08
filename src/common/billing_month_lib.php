@@ -65,6 +65,8 @@ function eg_bm_ensure_schema(PDO $db): void
         "ALTER TABLE bom_ing_transfer_log ADD COLUMN edit_manual TINYINT(1) NOT NULL DEFAULT 0 COMMENT '備註/日期是否人工修改過（重新匯入不覆蓋）'",
         "ALTER TABLE bom_ing_transfer_log ADD COLUMN edit_by INT NULL COMMENT '最後人工修改備註/日期的 user.id'",
         "ALTER TABLE bom_ing_transfer_log ADD COLUMN edit_at DATETIME NULL COMMENT '最後人工修改備註/日期的時間'",
+        // 2026-12-08：管理員可人工修改 NG 數量（loss_qty）；loss_manual=1 的列 ERP 重新匯入不覆蓋 NG
+        "ALTER TABLE bom_ing_transfer_log ADD COLUMN loss_manual TINYINT(1) NOT NULL DEFAULT 0 COMMENT 'NG數量是否人工修改過（重新匯入不覆蓋）'",
     ] as $sql) {
         try { $db->exec($sql); } catch (Throwable $e) {}
     }
@@ -72,7 +74,7 @@ function eg_bm_ensure_schema(PDO $db): void
         $db->exec("CREATE TABLE IF NOT EXISTS bom_ing_transfer_edit_log (
             id INT AUTO_INCREMENT PRIMARY KEY,
             transfer_id INT NOT NULL,
-            field VARCHAR(20) NOT NULL COMMENT 'note / note2 / transfer_date',
+            field VARCHAR(20) NOT NULL COMMENT 'note / note2 / transfer_date / loss_qty',
             old_value VARCHAR(255) NULL,
             new_value VARCHAR(255) NULL,
             edited_by INT NULL,
