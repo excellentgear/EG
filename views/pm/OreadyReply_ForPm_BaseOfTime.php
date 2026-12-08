@@ -13148,7 +13148,9 @@ echo "</script>\n";
             if (!el || !b) return;
             var send = Number(b.send_qty) || 0, ret = Number(b.return_qty) || 0, scr = Number(b.scrap_qty) || 0, wd = Number(b.withdrawn_qty) || 0;
             var shq = Number(b.short_qty) || 0, bmq = Number(b.badmat_qty) || 0;
-            var out = Math.max(0, send - ret - scr - wd);
+            var outRaw = Math.max(0, send - ret - scr - wd);   // 按鈕（全數回廠／全部退回）實際送出的量，維持原算法
+            var upScr = _ormUpScrap(b);                         // 此製令已報廢、但發單量沒扣到的件數（只影響畫面顯示）
+            var out = Math.max(0, outRaw - upScr);
             function chip(label, val, hot) {
                 return '<div style="background:' + (hot ? '#FDE6C8' : '#FFF8EE') + ';border:1px solid ' + (hot ? '#F0A24B' : '#E4D3BC') + ';border-radius:6px;padding:3px 9px;text-align:left;min-width:0;">'
                     + '<div style="font-size:11px;color:#8a6a45;line-height:1.2;">' + label + '</div>'
@@ -13157,19 +13159,31 @@ echo "</script>\n";
             el.style.cssText = 'margin-bottom:10px;';
             el.innerHTML = (b.maker_id ? '<div style="font-size:12px;color:#6B4423;margin-bottom:4px;">廠商：<b>' + escapeHtml(egVP(b.maker_id)) + '</b>' + (b.status === 'closed' ? '　<span style="color:#2a7a2a;">✔ 已結清</span>' : '') + '</div>' : '')
                 + '<div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-start;">'
-                + chip('送出', _obNum(send)) + chip('已回廠', _obNum(ret)) + chip('已報廢', _obNum(scr - bmq)) + (bmq > 0 ? chip('發料不良', _obNum(bmq)) : '') + chip('已取回', _obNum(wd - shq)) + (shq > 0 ? chip('發單短少', _obNum(shq)) : '')
+                + chip('送出', _obNum(send)) + chip('已回廠', _obNum(ret)) + (upScr > 0 ? chip('製令已報廢', _obNum(upScr)) : '') + chip('已報廢', _obNum(scr - bmq)) + (bmq > 0 ? chip('發料不良', _obNum(bmq)) : '') + chip('已取回', _obNum(wd - shq)) + (shq > 0 ? chip('發單短少', _obNum(shq)) : '')
                 + chip('還在外', _obNum(out), true) + '</div>' + _ormStaleNote;
             var allBtn = document.getElementById('orm-all-return');
-            if (allBtn) { allBtn.style.display = out > 0 ? '' : 'none'; allBtn.textContent = '全數回廠（' + _obNum(out) + '）'; }
+            if (allBtn) { allBtn.style.display = outRaw > 0 ? '' : 'none'; allBtn.textContent = '全數回廠（' + _obNum(outRaw) + '）'; }
             var wdBtn = document.getElementById('orm-all-withdraw');
-            if (wdBtn) { wdBtn.style.display = out > 0 ? '' : 'none'; wdBtn.textContent = '全部退回不加工（' + _obNum(out) + '）'; }
+            if (wdBtn) { wdBtn.style.display = outRaw > 0 ? '' : 'none'; wdBtn.textContent = '全部退回不加工（' + _obNum(outRaw) + '）'; }
         }
         // 「直接修正報廢總數」與「本次回廠／報廢（累加）」是兩種互斥的操作：累加欄有改動或填寫時，修正區反灰不可用，
         // 避免同一次操作又累加又覆蓋；欄位回到原本的預設值（回廠量＝自動帶入值、其餘為 0）才恢復。
         var _ormInitRq = '0';
-        function _ormOutsideOf(b) { return b ? Math.max(0, (Number(b.send_qty) || 0) - (Number(b.return_qty) || 0) - (Number(b.scrap_qty) || 0) - (Number(b.withdrawn_qty) || 0)) : null; }
+        // 製令層級已報廢（QC檢驗標示報廢＋異常單確認報廢，與主畫面數量標頭同一算法）而發單量沒扣到的件數：
+        // 發單量超過「製令總數 − 報廢」的部分，就是這些已報廢的貨；只用於畫面顯示與預設值，不改任何資料、也不改送出時的上限檢查。
+        function _ormUpScrap(b) {
+            if (!b || !rowData) return 0;
+            var tot = parseInt(rowData.Qty, 10) || 0, sc = parseInt(rowData.scrap_qty, 10) || 0, qq = 0;
+            (Array.isArray(rowData.qq_details) ? rowData.qq_details : []).forEach(function (d) { if (d && /報廢/.test(String(d.QC_ps || ''))) qq += Number(d.QC_QQ_sqty) || 0; });
+            var all = Math.max(sc, qq);
+            if (!(all > 0 && tot > 0 && all < tot)) return 0;
+            var send = Number(b.send_qty) || 0, avail = tot - all;
+            return send > avail ? Math.min(all, send - avail) : 0;
+        }
+        function _ormOutsideOf(b) { return b ? Math.max(0, (Number(b.send_qty) || 0) - (Number(b.return_qty) || 0) - (Number(b.scrap_qty) || 0) - (Number(b.withdrawn_qty) || 0) - _ormUpScrap(b)) : null; }
         function _ormDefaultHint(b, d) {
-            return '<i class="fa fa-info-circle"></i> 已帶入還在外面的 <b>' + _obNum(d) + '</b> 件（送出 ' + _obNum(b.send_qty) + ' − 已回廠 ' + _obNum(b.return_qty) + ' − 已報廢 ' + _obNum(b.scrap_qty) + ' − 已取回 ' + _obNum(b.withdrawn_qty || 0) + '），可自行修改。';
+            var _u = _ormUpScrap(b);
+            return '<i class="fa fa-info-circle"></i> 已帶入還在外面的 <b>' + _obNum(d) + '</b> 件（送出 ' + _obNum(b.send_qty) + (_u > 0 ? ' − 製令已報廢 ' + _obNum(_u) : '') + ' − 已回廠 ' + _obNum(b.return_qty) + ' − 已報廢 ' + _obNum(b.scrap_qty) + ' − 已取回 ' + _obNum(b.withdrawn_qty || 0) + '），可自行修改。';
         }
         function _ormGet(id) { var e = document.getElementById(id); return e ? (parseFloat(e.value) || 0) : 0; }
         function _ormExtra() { return _ormGet('orm-short-qty') + _ormGet('orm-badmat-qty'); }   // 發單短少＋發料不良（兩者都要從本次回廠數量扣掉）
