@@ -1749,6 +1749,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         exit;
     }
     try {
+        // 製程本身的大類不在 process_type（如「孔平外研」掛 911）時，排程頁是靠「大類對應廠商」設定
+        // 把它列進某個分頁；補加工搜尋也要同樣認得，否則這類製程永遠搜不到（只放寬，不影響原本結果）
+        $boundMakers = [];
+        $mkToType = [];
+        $tmJson = $pdo->query("SELECT param_value FROM system_parameters WHERE param_group = 'PROCESS_SCHEDULE' AND param_key = 'type_makers'")->fetchColumn();
+        $tmMap = $tmJson ? json_decode($tmJson, true) : [];
+        if (is_array($tmMap)) {
+            foreach ($tmMap as $btid => $bmakers) {
+                if (!is_array($bmakers)) continue;
+                foreach ($bmakers as $mk) {
+                    $mk = (string)$mk;
+                    if ($mk === '') continue;
+                    $boundMakers[$mk] = true;
+                    if (!isset($mkToType[$mk])) $mkToType[$mk] = $btid;
+                }
+            }
+        }
+        $boundMakers = array_keys($boundMakers);
+        $makerCond = '';
+        $params = [];
+        $like = "%$term%";
+        array_push($params, $like, $like, $like);
+        if ($boundMakers) {
+            $makerCond = ' OR bi.maker_id_no IN (' . implode(',', array_fill(0, count($boundMakers), '?')) . ')';
+            foreach ($boundMakers as $mk) $params[] = $mk;
+        }
         $sql = "
             SELECT bi.*, b.d_id, b.Client_Name, pn.ProcessName, pn.process_type_id, ml.maker_id as maker_name
             FROM bom_ing bi
@@ -1756,13 +1782,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             LEFT JOIN process_no pn ON bi.process_no = pn.ProcessNo
             LEFT JOIN maker_list ml ON bi.maker_id_no = ml.maker_id_no
             WHERE (bi.bom LIKE ? OR b.d_id LIKE ? OR b.Client_Name LIKE ?)
-            AND pn.process_type_id IN (SELECT process_type_id FROM process_type)
+            AND (pn.process_type_id IN (SELECT process_type_id FROM process_type)" . ($makerCond ? " $makerCond" : '') . ")
             ORDER BY bi.Modified_At DESC LIMIT 100
         ";
         $stmt = $pdo->prepare($sql);
-        $like = "%$term%";
-        $stmt->execute([$like, $like, $like]);
+        $stmt->execute($params);
         $results = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        // 大類不存在的，改用廠商對應的大類，讓選取後能帶出對應機台
+        $validTypes = array_map('strval', $pdo->query("SELECT process_type_id FROM process_type")->fetchAll(PDO::FETCH_COLUMN));
+        foreach ($results as &$r0) {
+            if (!in_array((string)$r0['process_type_id'], $validTypes, true)) {
+                $mk = (string)($r0['maker_id_no'] ?? '');
+                if ($mk !== '' && isset($mkToType[$mk])) $r0['process_type_id'] = $mkToType[$mk];
+            }
+        }
+        unset($r0);
 
         // 補充統計資料 (與 search_finished_tasks 相同邏輯)
         foreach ($results as &$row) {
