@@ -260,6 +260,10 @@ try {
                         title="不受年份／客戶篩選影響，把目前尚待確認的報價單中「料號ID與製程都已補齊」的全部一次轉入正式報價單">
                     <i class="fa fa-check-square"></i> 轉入全部已補齊 <span class="cnt">(0)</span>
                 </button>
+                <button class="btn btn-default btn-sm" id="btnTransferNoProc" style="border-color:#d9822b;color:#a85a14;"
+                        title="不管製程標籤有沒有設定，把目前所有「料號ID已綁齊」的待確認報價單全部轉入正式報價單">
+                    <i class="fa fa-share"></i> 全部轉入（不套用製程標籤） <span class="cnt">(0)</span>
+                </button>
                 <span class="qt-bar-sep"></span>
                 <!-- 只有真的存在「有客戶名稱但沒有客戶代碼」的單時才出現。放在建立料號按鈕前面，
                      因為它是那顆的前置條件：沒有客戶代碼就會被整張跳過並回報「尚未設定客戶」。 -->
@@ -3010,7 +3014,36 @@ function updateReadyCount() {
     $('#qtReadyCnt').text('(' + n + ')');
     if (all > n) $('#btnTransferReadyAll').show().find('.cnt').text('(' + all + ')');
     else         $('#btnTransferReadyAll').hide();
+    $('#btnTransferNoProc .cnt').text('(' + readyNoProcQuotes().length + ')');
 }
+
+// 略過製程標籤：只要求每筆項目都已綁料號ID
+function readyNoProcQuotes() {
+    return qtData.filter(function(r) {
+        return Number(r.items_no_dsetting) === 0 && Number(r.item_count) > 0;
+    });
+}
+
+$('#btnTransferNoProc').on('click', function() {
+    const rows = readyNoProcQuotes();
+    if (!rows.length) { qtNotify('目前沒有「料號ID已綁齊」的待確認報價單。', 'warn'); return; }
+    const items = rows.reduce(function(a, r){ return a + Number(r.item_count); }, 0);
+    const noProc = rows.filter(function(r){ return Number(r.items_no_process) > 0; }).length;
+    if (!confirm('將把【全部】料號ID已綁齊的 ' + rows.length + ' 張報價單（共 ' + items + ' 筆項目）轉入正式報價單，不要求製程標籤。\n\n' +
+                 '※ 其中 ' + noProc + ' 張仍有項目沒有製程標籤，轉入後不會再出現在本頁，只能改用「依單號搜尋修改」補標籤。\n' +
+                 '※ 範圍不受年份／客戶篩選影響。\n\n確定要執行嗎？')) return;
+    const $btn = $(this), html = $btn.html();
+    $btn.prop('disabled', true).html('<i class="fa fa-spinner fa-spin"></i> 轉入中…');
+    $.post(API_URL, { action: 'quick_confirm_transfer', skip_process: 1,
+                      quote_ids: JSON.stringify(rows.map(function(r){ return Number(r.quote_id); })) }, function(res) {
+        $btn.prop('disabled', false).html(html);
+        if (!res.success) { qtNotify('轉入失敗：' + res.message, 'err'); return; }
+        showQtToast('已轉入 ' + res.updated + ' 張報價單');
+        qtItemsCache = {}; qtProcState = {};
+        const keepPage = qtPage;
+        loadPendingList(function(){ qtPage = keepPage; renderCards(); });
+    });
+});
 
 // 轉入的實際動作兩顆共用，差別只在「要送哪一批」與確認文字（規則走鐘的唯一防法是只有一份實作）
 function doTransferQuotes(rows, $btn, btnHtml) {

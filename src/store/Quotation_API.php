@@ -2804,7 +2804,7 @@ try {
                 JOIN quotation_list ql ON ql.quote_id = qi.quote_id
                 WHERE qi.quote_id IN ($ph) AND ql.pending_review = 1
                 GROUP BY qi.quote_id, ql.quote_no
-                HAVING miss_ds > 0 OR miss_pc > 0
+                HAVING miss_ds > 0 " . (!empty($_POST['skip_process']) ? '' : 'OR miss_pc > 0') . "
                 ORDER BY ql.quote_no
             ");
             $missChk->execute($ids);
