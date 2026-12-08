@@ -12043,6 +12043,13 @@ echo "</script>\n";
                 _qtyAvail = { stage_qty: Number(r.stage_qty), sent: Number(r.sent), prev_qty: Number(r.prev_qty), prev_source: r.prev_source, prev_label: r.prev_label };
                 // 預設帶入：未發量與「上一關良品可領量（已扣報廢）」取小者，不會帶出超過實際良品的數字
                 var _def = unsent;
+                // 製令已報廢的件數不會再有料可發（與主畫面「尚有 N pcs 未發」同一算法：製令總數 − 報廢 − 已發）
+                (function () {
+                    var _t = parseInt(rowData.Qty, 10) || 0, _s = parseInt(rowData.scrap_qty, 10) || 0, _q = 0;
+                    (Array.isArray(rowData.qq_details) ? rowData.qq_details : []).forEach(function (d) { if (d && /報廢/.test(String(d.QC_ps || ''))) _q += Number(d.QC_QQ_sqty) || 0; });
+                    var _a = Math.max(_s, _q);
+                    if (_a > 0 && _t > 0 && _a < _t) { var _c = _t - _a - _qtyAvail.sent; if (_c > 0 && _c < _def) _def = _c; }
+                })();
                 if (_qtyAvail.prev_source !== 'fallback') { var _cap0 = _qtyAvail.prev_qty - _qtyAvail.sent; if (_cap0 > 0 && _cap0 < unsent) _def = _cap0; }
                 qIn.value = nn(_def);
                 qRow.style.display = '';
