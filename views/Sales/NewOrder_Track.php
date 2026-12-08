@@ -16994,16 +16994,20 @@ $stats = [
                                     bomBadge = ' <span style="background:#95a5a6;color:#fff;border-radius:3px;padding:0 4px;font-size:10px;">子件</span>';
                                 }
                                 itemsHtml += `<div class="suggestion-item" data-pk="${safePk}" data-display-id="${safeDisplayId}" data-spec="${safeSpec}" data-client-id="${safeClientId}" data-client-name="${safeClientName}" data-drawing-no="${safeDrawingNo}">${safeDisplayId}${drawingNoBadge}${bomBadge} (${item.Spec_No || '無規格'}) - ${item.Client_Name || '無客戶'}</div>`;
-                                if (item.D_Setting_Id.toLowerCase() === term.toLowerCase()) {
-                                    $('#selected_part_pk').val(item.d_id);
-                                    // ※ 2026-09-04：綁定料號後不再把「料號規格 Spec_No」帶入製程欄（使用者指出這是錯的）。
-                                    //    製程一律由使用者手動輸入，或從右側 OP單（報價單）項目帶入該項目的製程。
-                                    // 綁定料號後客戶由料號決定：一律以料號客戶覆蓋，避免與後端資料不符
-                                    $('#client_name_input').val(item.Client_Name || '');
-                                    $('#selected_customer_pk').val(item.Customer_Id || '');
-                                    exactMatchFound = true;
-                                }
                             });
+                            // 完全相同的料號文字只有「唯一一筆」才自動綁定。
+                            // 同一料號文字常分屬不同客戶（不同 d_id）：沒選客戶時自動挑其中一筆，
+                            // 會綁到別家客戶並把客戶欄一起覆蓋，之後相關報價單／出貨紀錄全是錯的 → 必須由使用者從清單挑。
+                            const exactItems = res.data.filter(function(it) { return String(it.D_Setting_Id).toLowerCase() === term.toLowerCase(); });
+                            if (exactItems.length === 1) {
+                                const item = exactItems[0];
+                                $('#selected_part_pk').val(item.d_id);
+                                // ※ 2026-09-04：綁定料號後不再把「料號規格 Spec_No」帶入製程欄。製程由使用者手動輸入或從右側 OP單帶入。
+                                // 綁定料號後客戶由料號決定：一律以料號客戶覆蓋，避免與後端資料不符
+                                $('#client_name_input').val(item.Client_Name || '');
+                                $('#selected_customer_pk').val(item.Customer_Id || '');
+                                exactMatchFound = true;
+                            }
                         }
                         $suggestions.html(itemsHtml).show();
                     } else {
