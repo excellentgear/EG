@@ -9115,6 +9115,7 @@ $stats = [
 
             // 報價單查詢
             $.post('', { action: 'get_quotes_by_part', part_text: partText, d_id_id: $('#selected_part_pk').val() || 0 }, function(res) {
+                if (partText !== _lastLoadedPart) return;   // 逾時才回來的舊查詢（使用者已改料號）不可蓋掉新結果
                 var $ql = $('#quote-list').empty();
                 if (res.success && res.data.length > 0) {
                     res.data.forEach(function(q) {
@@ -9167,6 +9168,7 @@ $stats = [
 
             // 出貨歷史查詢
             $.post('', { action: 'get_shipment_history', part_text: partText, d_id_id: $('#selected_part_pk').val() || 0 }, function(res) {
+                if (partText !== _lastLoadedPart) return;
                 var $sl = $('#shipment-history-list').empty();
                 if (res.success && res.data.length > 0) {
                     var html = '<table style="width:100%;font-size:10px;border-collapse:collapse;">';
