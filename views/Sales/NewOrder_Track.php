@@ -8773,7 +8773,7 @@ $stats = [
                 } else {
                     $('#part-drawing-no-badge').hide();
                 }
-                var _partChanged = (partTxt !== _lastLoadedPart);
+                var _partChanged = (partTxt !== _lastLoadedPart || String($('#selected_part_pk').val() || '') !== _lastLoadedPk);
                 loadQuotesAndHistory(partTxt);
                 if (_partChanged) loadPartStock(partTxt, partPk);   // 料號沒變就不重載（避免點欄位時庫存面板一直重畫跳動）
             } else if (partTxt !== '') {
@@ -8782,7 +8782,7 @@ $stats = [
                 $('#part-id-missing').show();
                 $('#btn-quick-add-part').show();
                 $('#part-drawing-no-badge').hide();
-                var _partChanged = (partTxt !== _lastLoadedPart);
+                var _partChanged = (partTxt !== _lastLoadedPart || String($('#selected_part_pk').val() || '') !== _lastLoadedPk);
                 loadQuotesAndHistory(partTxt);
                 if (_partChanged) loadPartStock(partTxt);   // 料號沒變就不重載（避免點欄位時庫存面板一直重畫跳動）
             } else {
@@ -9103,9 +9103,12 @@ $stats = [
 
         // ── 載入報價單 & 出貨歷史 ───────────────────────────────────────────
         var _lastLoadedPart = '';
+        var _lastLoadedPk = '';   // 同一個料號文字常分屬不同客戶（不同 d_id）：料號文字沒變但 d_id 變了也要重查
         function loadQuotesAndHistory(partText) {
-            if (!partText || partText === _lastLoadedPart) return;
+            var _pkNow = String($('#selected_part_pk').val() || '');
+            if (!partText || (partText === _lastLoadedPart && _pkNow === _lastLoadedPk)) return;
             _lastLoadedPart = partText;
+            _lastLoadedPk = _pkNow;
 
             // 顯示右側面板
             $('#panel-quotes-placeholder').hide();
