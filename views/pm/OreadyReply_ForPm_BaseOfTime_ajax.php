@@ -525,11 +525,16 @@ else if (isset($_POST['action']) && $_POST['action'] === 'transfer_process') {
         }
         if (!isset($_POST['send_qty']) || trim((string)$_POST['send_qty']) === '') {
             require_once '../../src/common/bom_outsource_lib.php';
-            $_sq = $db->prepare("SELECT bom, bom_sn, sqty FROM bom_ing WHERE bom_ing_fid = ?");
+            $_sq = $db->prepare("SELECT bom, bom_sn, sqty, processing_state FROM bom_ing WHERE bom_ing_fid = ?");
             $_sq->execute([(int)$bom_ing_fid]);
             if ($_sr = $_sq->fetch(PDO::FETCH_ASSOC)) {
                 $_pv = eg_bom_outsource_prev_station_qty($db, (string)$_sr['bom'], (int)$_sr['bom_sn']);
-                if (($_pv['source'] ?? 'fallback') !== 'fallback' && (float)$_sr['sqty'] > (float)$_pv['qty'] + 1e-9 && empty($_POST['over_ok'])) {
+                // 畫面只有「待發單／加工中且還有未發量」才會出現「發單數量」欄位；欄位不出現時（例如這站已發完、已回廠待驗）
+                // 這個檢查叫人去填一個看不到的欄位，等於卡死，故此時不擋（沒有新的發單量要核對）。
+                $_sentSt = $db->prepare("SELECT COALESCE(SUM(send_qty),0) FROM bom_ing_outsource_batch WHERE bom_ing_fid = ? AND rework_order_id IS NULL");
+                $_sentSt->execute([(int)$bom_ing_fid]);
+                $_canQtyField = in_array((string)$_sr['processing_state'], ['N', 'ing'], true) && ((float)$_sr['sqty'] - (float)$_sentSt->fetchColumn()) > 1e-9;
+                if ($_canQtyField && ($_pv['source'] ?? 'fallback') !== 'fallback' && (float)$_sr['sqty'] > (float)$_pv['qty'] + 1e-9 && empty($_POST['over_ok'])) {
                     $response['message'] = '發單數 ' . (float)$_sr['sqty'] . ' 超過上一關目前可領的良品數 ' . (float)$_pv['qty'] . '（' . $_pv['label'] . '）。請在「發單數量」填入不超過上一關的數量，分批發單。';
                     $response['code'] = 'QTY_OVER';
                     echo json_encode($response, JSON_UNESCAPED_UNICODE);
