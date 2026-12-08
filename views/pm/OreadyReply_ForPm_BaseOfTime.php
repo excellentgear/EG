@@ -1791,6 +1791,9 @@ try {
 } catch (Throwable $_bchkE) { error_log('bom_check init: ' . $_bchkE->getMessage()); }
 echo "    window.EG_BOM_CHECK = " . json_encode($_bchk, JSON_UNESCAPED_UNICODE) . "; // BOM檢核\n";
 echo "    window.oreadyIsAdmin = " . json_encode($permission_code === 'A') . "; // 目前權限=A者可開啟角色功能設定\n";
+$_oreadyAdminFix = ($permission_code === 'A');
+if (!$_oreadyAdminFix) { try { require_once '../../src/common/bom_return_edit_lib.php'; $_oreadyAdminFix = ber_can_admin_fix($db, (int)$id); } catch (Throwable $_afE) { error_log('admin_fix flag: ' . $_afE->getMessage()); } }
+echo "    window.oreadyAdminFix = " . json_encode((bool)$_oreadyAdminFix) . "; // 可用「管理員修正」（管理員或角色功能 oready_admin_fix）\n";
 echo "    window.globalWorkdaysList = " . json_encode($js_workdays_list_php) . "; // Workday list for JS\n";
 echo "    window.initialLightSettings = " . json_encode($light_settings_php) . ";\n";
 echo "    window.bufferModeEnabled = " . json_encode((bool)$light_settings_php['buffer_mode']) . ";\n";
@@ -14565,11 +14568,10 @@ echo "</script>\n";
         // 新右欄 - 動態製程列表
         // 2026-10-07 使用者交辦：管理員（permission A）可開啟「測試模式」直接改製程的整體狀態
         // (processing_state) 方便測試，不必真的跑完整個移轉/報工/QC流程；只有管理員看得到這顆鈕。
-        const _tmBtnHtml = window.oreadyIsAdmin
-            ? `<button type="button" id="oready-tm-toggle" class="btn btn-xs" style="margin-left:10px;"></button><button type="button" id="oready-af-btn" class="btn btn-xs btn-warning" style="margin-left:6px;" title="管理員修正：列出這個BOM的發單／回廠／QC檢驗／移轉憑單／異常單，可直接修改數量與日期（需操作確認密碼）">管理員修正</button>`
-            : '';
+        const _tmBtnHtml = (window.oreadyIsAdmin ? `<button type="button" id="oready-tm-toggle" class="btn btn-xs" style="margin-left:10px;"></button>` : '')
+            + (window.oreadyAdminFix ? `<button type="button" id="oready-af-btn" class="btn btn-xs btn-warning" style="margin-left:6px;" title="管理員修正：列出這個BOM的發單／回廠／QC檢驗／移轉憑單／異常單，可直接修改數量與日期（需操作確認密碼）">管理員修正</button>` : '');
         rightColProcesses.innerHTML += `<h5 style="margin-top:15px; margin-bottom:10px;display:flex;align-items:center;flex-wrap:wrap;">BOM 製程列表<small style="color: #777;"> (SN 製程編號 製程)</small>${_tmBtnHtml}</h5>`;
-        if (window.oreadyIsAdmin) {
+        if (window.oreadyIsAdmin || window.oreadyAdminFix) {
             setTimeout(function(){ oreadyRenderTestModeBtn(rowData.bom, rowData.bom_sn);
                 var _afb = document.getElementById('oready-af-btn');
                 if (_afb) _afb.onclick = function(){ if (window.EGBomAdminFix) window.EGBomAdminFix.open(rowData.bom, rowData.bom_sn); };
@@ -19683,6 +19685,7 @@ echo "</script>\n";
             {code:'oready_process_settings',   label:'製程設定 / 內製製程例外設定'},
             {code:'oready_edit_qty',           label:'修改發單數（更新視窗內鎖頭＋本人密碼；已有報工／移轉單時改少僅管理員可）'},
             {code:'oready_edit_return',        label:'修改／刪除移送與回廠紀錄（BOM製程列表回廠鈕右側的修改圖示；回廠數量不可低於已報工／QC通報數量；僅當天建立的可刪除）'},
+            {code:'oready_admin_fix',          label:'管理員修正（BOM製程列表的「管理員修正」面板與回廠修正模式；需輸入操作確認密碼；不含其他管理員功能）'},
             {code:'oready_bom_check',          label:'BOM檢核（可標示有問題的 BOM、解決異常、維護問題種類；被標示的 BOM 所有人都看得到並可回報）'}
         ];
         var OREADY_CODES = OREADY_FEATURES.map(function(f){ return f.code; });

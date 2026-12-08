@@ -16,6 +16,17 @@ if (!function_exists('ber_is_admin')) {
     }
 }
 
+if (!function_exists('ber_can_admin_fix')) {
+    /** 可否使用「管理員修正」（面板＋回廠修正模式）：管理員，或持有 oready_admin_fix 且不是唯讀角色。只開放這一項，不含其他管理員功能。 */
+    function ber_can_admin_fix(PDO $db, int $uid): bool {
+        if ($uid <= 0) return false;
+        $f = rf_load_user_features($db, $uid);
+        if (in_array('oready_readonly', $f, true)) return false;
+        if (ber_is_admin($db, $uid)) return true;
+        return in_array('oready_admin_fix', $f, true); // 不用 rf_has_feature：'all' 角色已由 ber_is_admin 涵蓋
+    }
+}
+
 if (!function_exists('ber_can_edit')) {
     function ber_can_edit(PDO $db, int $uid): bool {
         if ($uid <= 0) return false;
@@ -23,6 +34,7 @@ if (!function_exists('ber_can_edit')) {
         // 唯讀要角色明確勾選才算（不可用 rf_has_feature，它把 'all' 當成符合一切）
         if (in_array('oready_readonly', $f, true)) return false;
         if (ber_is_admin($db, $uid)) return true;
+        if (in_array('oready_admin_fix', $f, true)) return true;
         return rf_has_feature($f, 'oready_edit_return');
     }
 }

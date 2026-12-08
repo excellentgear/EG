@@ -11,7 +11,7 @@
     if (!isset($db) && class_exists('DBConnection')) { $c = new DBConnection(); $db = $c->getPDO(); }
     $uid = (int)($_SESSION['id'] ?? 0);
     if (!$uid) { echo json_encode(['success'=>false,'message'=>'未登入']); exit; }
-    if (!ber_is_admin($db, $uid)) { echo json_encode(['success'=>false,'message'=>'只有管理員可以使用管理員修正']); exit; }
+    if (!ber_can_admin_fix($db, $uid)) { echo json_encode(['success'=>false,'message'=>'只有管理員可以使用管理員修正']); exit; }
     $act = $_POST['action'];
     try {
         if ($act === 'baf_check') { // 只讀：管理員在修改視窗的發單數下方看總數異常提示，不需解鎖

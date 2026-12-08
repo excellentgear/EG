@@ -2767,7 +2767,7 @@ else if (isset($_POST['action']) && in_array($_POST['action'], ['ber_list','ber_
         if (!$fid) { echo json_encode(['success'=>false,'message'=>'缺少fid']); exit; }
         $act = $_POST['action'];
         // 管理員修正模式：略過「當天才可刪」「不可低於已通報」限制，並可直接修正QC檢驗量；只有管理員、且前端明確帶 force=1 才生效
-        $isAdm = ber_is_admin($db, $uid);
+        $isAdm = ber_can_admin_fix($db, $uid);
         $force = $isAdm && (string)($_POST['force'] ?? '') === '1';
         if (in_array($act, ['ber_admin_batch_meta','ber_qc_save'], true) && !$isAdm) { echo json_encode(['success'=>false,'message'=>'此功能僅管理員可用']); exit; }
         if ($act === 'ber_list') {
