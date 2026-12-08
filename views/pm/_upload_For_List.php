@@ -3352,7 +3352,7 @@ if (isset($_GET['but']) && $_GET['but'] === 'Transfer_ERP_Preview') {
         foreach ($rows as $row) {
             $action = $row['action'];
             if ($action === 'insert')       { $insertCount++; if ($row['state'] === 'E') $histCount++; }
-            elseif ($action === 'write' || $action === 'update')    $writeCount++;
+            elseif ($action === 'write')    $writeCount++;
             elseif ($action === 'skip_dup') $skipDupCount++;
             elseif ($action === 'skip_stale')  { $skipStaleCount++;  if (count($staleSamples) < 5) $staleSamples[] = $row['bom'] . '-' . $row['bom_sn']; }
             elseif ($action === 'skip_manual') { $skipManualCount++; if (count($staleSamples) < 5) $staleSamples[] = $row['bom'] . '-' . $row['bom_sn'] . '（人工異動保護）'; }
@@ -3390,7 +3390,7 @@ if (isset($_GET['but']) && $_GET['but'] === 'Transfer_ERP_Preview') {
         if (!empty($missingBoms))          $warnings[] = 'BOM 主檔不存在（' . implode('、', $missingBoms) . '），製程列仍會建立，建議先執行 BOM ERP匯入';
 
         $previewRows = [];
-        $actionLabel = ['insert' => '新增一批', 'write' => '寫入／覆蓋', 'update' => '移轉單號已存在→更新', 'skip_dup' => '重複跳過', 'skip_stale' => '舊檔跳過', 'skip_manual' => '人工異動保護跳過'];
+        $actionLabel = ['insert' => '新增一批', 'write' => '寫入／覆蓋', 'skip_dup' => '重複跳過', 'skip_stale' => '舊檔跳過', 'skip_manual' => '人工異動保護跳過'];
         foreach (array_slice($rows, 0, 10) as $row) {
             $previewRows[] = [
                 'bom'         => $row['bom'],
@@ -3468,8 +3468,6 @@ if (isset($_GET['but']) && $_GET['but'] === 'Transfer_ERP_Commit') {
                 transfer_no = ?, transfer_changed_at = ?,
                 Created_By = ?, Created_At = ?, Modified_By = NULL, Modified_At = NULL
                 WHERE bom_ing_fid = ? AND processing_state = 'N' AND transfer_no IS NULL AND outsource_date IS NULL");
-        $updVchStmt = $db->prepare("UPDATE bom_ing SET process_no = ?, maker_id_no = ?, maker_id = ?, sqty = IF(COALESCE(?,0) > 0, ?, sqty),
-                ps = ?, outsource_date = ?, transfer_changed_at = ?, Created_At = ? WHERE bom_ing_fid = ?");
         // 舊 BOM（不套分批規則）：維持原本的覆蓋做法
         $updLegacyStmt = $db->prepare("UPDATE bom_ing SET
                 machine_id = NULL, process_no = ?, maker_id_no = ?, maker_id = ?, sqty = IF(COALESCE(?,0) > 0, ?, sqty),
@@ -3526,17 +3524,6 @@ if (isset($_GET['but']) && $_GET['but'] === 'Transfer_ERP_Commit') {
                     $hasB = $db->prepare("SELECT COUNT(*) FROM bom_ing_outsource_batch WHERE bom_ing_fid = ?"); $hasB->execute([$row['target_fid']]);
                     if ((int)$hasB->fetchColumn() === 0) { $effQ = $db->prepare('SELECT sqty FROM bom_ing WHERE bom_ing_fid = ?'); $effQ->execute([$row['target_fid']]); eg_bom_outsource_open_batch($db, (int)$row['target_fid'], $row['maker_id_no'], $makerId, (float)$effQ->fetchColumn(), substr($row['move_date'], 0, 10), null, 'ERP移轉匯入', $userId); }
                 }
-            } elseif ($row['action'] === 'update') {
-                // 移轉單號已存在：只更新發單資料為最新匯入值，不動狀態／回廠／QC 進度
-                $updVchStmt->execute([
-                    $row['process_no'], $row['maker_id_no'], $makerId, $row['sqty'], $row['sqty'],
-                    $row['ps'], $row['move_date'], $row['changed_ts'], $row['move_date'], $row['target_fid'],
-                ]);
-                $bq = $db->prepare("UPDATE bom_ing_outsource_batch SET maker_id_no=?, maker_id=?, send_qty=IF(COALESCE(?,0)>0,?,send_qty), send_date=?, updated_at=NOW()
-                                    WHERE bom_ing_fid=? AND status='open' AND return_qty=0 AND scrap_qty=0 AND withdrawn_qty=0
-                                      AND (SELECT COUNT(*) FROM (SELECT batch_id FROM bom_ing_outsource_batch WHERE bom_ing_fid=?) t)=1");
-                $bq->execute([$row['maker_id_no'], $makerId, $row['sqty'], $row['sqty'], substr($row['move_date'], 0, 10), $row['target_fid'], $row['target_fid']]);
-                $written++;
             } elseif ($row['action'] === 'skip_stale') {
                 $skippedStale++;
             } elseif ($row['action'] === 'skip_manual') {

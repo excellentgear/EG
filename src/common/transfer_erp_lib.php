@@ -41,19 +41,6 @@ if (!function_exists('transferErpPlanBatch')) {
             return [$a['bom'], $a['bom_sn'], $a['move_date'], $a['changed_ts']]
                <=> [$b['bom'], $b['bom_sn'], $b['move_date'], $b['changed_ts']];
         });
-        // 有移轉單號者以單號為準（2026-12-08 使用者定案）：同檔案內同 BOM+SN+單號只留異動時間最新一列
-        $lastByNo = [];
-        foreach ($rows as $i => $r) {
-            $tn = trim((string)($r['transfer_no'] ?? ''));
-            if ($tn === '') continue;
-            $k = $r['bom'] . '|' . (int)$r['bom_sn'] . '|' . $tn;
-            if (!isset($lastByNo[$k]) || $r['changed_ts'] >= $rows[$lastByNo[$k]]['changed_ts']) $lastByNo[$k] = $i;
-        }
-        foreach ($rows as $i => $r) {
-            $tn = trim((string)($r['transfer_no'] ?? ''));
-            if ($tn !== '' && $lastByNo[$r['bom'] . '|' . (int)$r['bom_sn'] . '|' . $tn] !== $i) unset($rows[$i]);
-        }
-        $rows = array_values($rows);
         $st = $db->prepare("SELECT bom_ing_fid, maker_id_no, sqty, processing_state, outsource_date,
                                    transfer_no, transfer_changed_at, is_consumed, is_schedule_split
                             FROM bom_ing WHERE bom = ? AND bom_sn = ? ORDER BY bom_ing_fid");
@@ -67,21 +54,6 @@ if (!function_exists('transferErpPlanBatch')) {
             $maker  = (string)$r['maker_id_no'];
             $mdate  = substr($r['move_date'], 0, 10);
             $action = null; $target = null; $latest = null;
-
-            // 移轉單號已存在（同 BOM+SN）→ 以單號判定：檔案較新就更新該列（不新增一批），不較新就視為重複
-            $tn = trim((string)($r['transfer_no'] ?? ''));
-            if ($tn !== '') {
-                $hit = null;
-                foreach ($cache[$key] as $ex) {
-                    if ((string)($ex['transfer_no'] ?? '') === $tn && (int)$ex['bom_ing_fid'] > 0 && ($hit === null || (int)$ex['bom_ing_fid'] > (int)$hit['bom_ing_fid'])) $hit = $ex;
-                }
-                if ($hit !== null) {
-                    $exChg = $hit['transfer_changed_at'] ?? null;
-                    if ($exChg !== null && $r['changed_ts'] <= $exChg) { $r['action'] = 'skip_dup'; $r['target_fid'] = null; $r['state'] = 'ing'; continue; }
-                    $r['action'] = 'update'; $r['target_fid'] = (int)$hit['bom_ing_fid']; $r['state'] = $hit['processing_state'];
-                    continue;
-                }
-            }
 
             foreach ($cache[$key] as $ex) {
                 $exMaker = (string)($ex['maker_id_no'] ?? '');
