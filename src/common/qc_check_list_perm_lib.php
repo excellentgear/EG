@@ -19,6 +19,7 @@ if (!function_exists('qcl_features')) {
             ['group' => '頁面存取', 'code' => 'qcl_view',      'label' => '開啟本頁（沒有這項＝進不來）'],
             ['group' => '頁面存取', 'code' => 'qcl_stats',     'label' => '統計（開啟統計視窗）'],
             ['group' => '頁面存取', 'code' => 'qcl_done_view', 'label' => 'QC完工紀錄（查詢已完工）'],
+            ['group' => '檢驗判定', 'code' => 'qcl_inspect',   'label' => '檢驗：看得到並可按列上的【檢驗】按鈕（開啟檢驗結果輸入）'],
             ['group' => '檢驗判定', 'code' => 'qcl_judge',     'label' => '判定：異常／允收／特採／驗退，及新增報工（未在列表上）'],
             ['group' => '檢驗判定', 'code' => 'qcl_revert',    'label' => '改回待驗（撤銷已做的判定）'],
             ['group' => '檢驗判定', 'code' => 'qcl_complete',  'label' => '按【完成】（QC完工、含一鍵完成）'],
@@ -33,7 +34,7 @@ if (!function_exists('qcl_codes')) {
 if (!function_exists('qcl_default_roles')) {
     /** 預設角色（role_code => [名稱, 說明, 功能碼]） */
     function qcl_default_roles(): array {
-        $qc = ['qcl_view', 'qcl_stats', 'qcl_done_view', 'qcl_judge', 'qcl_complete'];
+        $qc = ['qcl_view', 'qcl_stats', 'qcl_done_view', 'qcl_inspect', 'qcl_judge', 'qcl_complete'];
         return [
             'qcl_page_admin' => ['QC待驗 本頁管理員', '本頁全部功能（全站管理員另由系統角色「管理員」涵蓋）', qcl_codes()],
             'qcl_qc'         => ['QC待驗 品管', '開啟、統計、完工紀錄、判定、按完成', $qc],
@@ -83,6 +84,27 @@ if (!function_exists('qcl_role_features')) {
             } catch (Throwable $e) { $res = null; }
         }
         return $cache[$uid] = $res;
+    }
+}
+
+if (!function_exists('qcl_role_names')) {
+    /** 登入者目前的 QC待驗 模組角色名稱（個人指派優先，沒有才看部門＋職稱；與 rf_resolve_features 同一規則）。 */
+    function qcl_role_names(PDO $pdo, int $uid): array {
+        if ($uid <= 0) return [];
+        try {
+            $q = function ($sql) use ($pdo, $uid) {
+                $st = $pdo->prepare($sql); $st->execute([$uid, QCL_MODULE]);
+                return array_column($st->fetchAll(PDO::FETCH_ASSOC), 'role_name');
+            };
+            $names = $q("SELECT DISTINCT r.role_name FROM user_roles ur JOIN roles r ON r.role_id=ur.role_id WHERE ur.user_id=? AND r.module=?");
+            if (!$names) {
+                require_once __DIR__ . '/role_features_helper.php';
+                $names = $q("SELECT DISTINCT r.role_name FROM user_department_position_map m
+                             JOIN position_roles pr ON pr.position_id=m.position_id AND " . RF_PR_DEPT_COND . "
+                             JOIN roles r ON r.role_id=pr.role_id WHERE m.user_id=? AND r.module=?");
+            }
+            return array_values($names);
+        } catch (Throwable $e) { return []; }
     }
 }
 

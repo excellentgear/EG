@@ -713,6 +713,7 @@ if ($reply_id != "") {
     // 依角色隱藏沒有權限的按鈕（後端端點另有同規則把關；沒被指派本模組角色者不隱藏任何東西）
     $qclCss = '';
     if (!$qclCan('qcl_judge')) $qclCss .= '#btn-add-custom,a[href*="adhoc=1"],.qc-action-group .btn-warning,.qc-action-group .btn-success{display:none !important}';
+    if (!$qclCan('qcl_inspect')) $qclCss .= '.btn-option-inspect,.btn-row-inspect{display:none !important}';
     if (!$qclCan('qcl_stats')) $qclCss .= '.btn-qc-stats{display:none !important}';
     if (!$qclCan('qcl_done_view')) $qclCss .= '.btn-qc-completed-search{display:none !important}';
     if (!$qclCan('qcl_complete')) $qclCss .= '.cc-set-done,.btn-confirm-completion{display:none !important}';
@@ -778,6 +779,11 @@ if ($reply_id != "") {
                                     <div class="qc-toolbar-left">
                                         <span class="qc-title">QC 待驗清單</span>
                                         <span class="qc-count-badge" id="qc-count-badge">載入中...</span>
+                                        <?php
+                                        $qclRoleLabel = $qclIsGlobalAdmin ? '系統管理員' : implode('、', qcl_role_names($db, (int)$id));
+                                        if ($qclRoleLabel === '') $qclRoleLabel = '未指派角色（維持原權限）';
+                                        ?>
+                                        <span title="目前登入者在「QC待驗」模組的角色" style="display:inline-block;margin-left:8px;padding:2px 10px;border:1px solid #E4D3B8;border-radius:12px;background:#FFF6E8;color:#8A5A2B;font-size:12px;line-height:20px;vertical-align:middle;"><i class="fa fa-user"></i> 角色：<?= htmlspecialchars($qclRoleLabel) ?></span>
                                         <button type="button" id="btn-add-custom"
                                                 class="btn-qc-add"
                                                 data-toggle="modal"
@@ -2398,7 +2404,7 @@ if ($reply_id != "") {
 
                     // 操作按鈕（異常單改從 QQ modal 內開立）
                     var optionsHtml = `<div class="qc-action-group">
-            <button type="button" class="btn btn-primary btn-xs" onclick="openInspectionEntry('${he(item.bom_ing_fid)}')" title="開啟檢驗結果輸入（設定+輸入合一）">檢驗</button>
+            <button type="button" class="btn btn-primary btn-xs btn-row-inspect" onclick="openInspectionEntry('${he(item.bom_ing_fid)}')" title="開啟檢驗結果輸入（設定+輸入合一）">檢驗</button>
             <button type="button" class="btn btn-warning btn-xs" onclick="openQCModal('qq','${he(item.bom_ing_fid)}')" title="記錄異常">異常</button>
             <button type="button" class="btn btn-success btn-xs" onclick="openQCModal('ok','${he(item.bom_ing_fid)}')" title="允收">允收</button>
             </div>`;
