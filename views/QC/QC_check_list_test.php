@@ -5945,15 +5945,22 @@ if ($reply_id != "") {
                 + '<span style="background:' + col + ';color:#fff;border-radius:3px;padding:0 5px;font-size:10px;">' + (closed ? '已結案' : '進行中') + '</span></div>';
         }
         var tags = (typeof qabTagsHtml === 'function') ? qabTagsHtml(r.qab_tags) : '';
-        return '<div class="qc-completed-card"><div class="cc-head"><div class="cc-line" style="flex:1;min-width:0;">'
-            + '<span style="color:#555;font-weight:600;min-width:' + (_statsDetailMulti ? '78' : '40') + 'px;">' + _he(_statsDetailMulti ? String(r.qc_check_at||'').substr(5) : String(r.qc_check_at||'').substr(11)) + '</span>'
-            + '<span class="cc-bom">' + _he(r.bom) + '</span>'
-            + '<span class="cc-meta" style="margin:0;">' + _he(r.Client_Name) + ' <a href="../pm/bom_viewer.php?bom=' + encodeURIComponent(r.bom||'') + '&d_id=' + encodeURIComponent(r.d_id||'') + '" target="_blank" rel="noopener" title="開啟圖面" style="color:#2E6DA4;font-weight:600;text-decoration:underline;">' + _he(r.d_id) + '</a>' + (r.ProcessName ? ' ' + _he(r.ProcessName) : '')
-            + (r.maker_id ? ' ' + _he(r.maker_id) : '') + ' ×' + _he(r.sqty) + '</span>'
-            + '<span>' + q + '</span>' + (ps ? '<span style="color:#666;font-size:11px;"><i class="fa fa-comment-o"></i> ' + _he(r.biqc_ps) + '</span>' : '') + tags + ncr + '</div>'
+        var col = function(w, html, extra) { return '<span style="display:inline-block;width:' + w + 'px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle;' + (extra||'') + '">' + html + '</span>'; };
+        var tm = _statsDetailMulti ? String(r.qc_check_at||'').substr(5) : String(r.qc_check_at||'').substr(11);
+        var link = '<a href="../pm/bom_viewer.php?bom=' + encodeURIComponent(r.bom||'') + '&d_id=' + encodeURIComponent(r.d_id||'') + '" target="_blank" rel="noopener" title="開啟圖面" style="color:#2E6DA4;font-weight:600;text-decoration:underline;">' + _he(r.d_id) + '</a>';
+        return '<div class="qc-completed-card"><div class="cc-head"><div class="cc-line" style="flex:1;min-width:0;column-gap:8px;">'
+            + col(_statsDetailMulti ? 76 : 40, _he(tm), 'color:#555;font-weight:600;')
+            + col(98, _he(r.bom), 'font-weight:700;color:var(--qc-primary);')
+            + col(44, _he(r.Client_Name), 'color:#555;')
+            + col(110, link)
+            + col(56, _he(r.ProcessName || ''), 'color:#555;')
+            + col(84, _he(r.maker_id || ''), 'color:#555;')
+            + col(52, '×' + _he(r.sqty), 'color:#555;')
+            + col(92, q)
+            + (ps ? '<span style="color:#666;font-size:11px;"><i class="fa fa-comment-o"></i> ' + _he(r.biqc_ps) + '</span>' : '') + tags + ncr + '</div>'
             + '<div class="cc-time" style="text-align:right;flex-shrink:0;margin-left:8px;">'
-            + (+r.is_done === 1 ? '<span style="color:#8A5A2B;">已完工</span> ' : '<span style="color:#E8A33D;">未按完工</span> ')
-            + '<span style="color:#27AE60;font-weight:600;">' + _he(r.inspectors || '-') + '</span></div></div></div>';
+            + col(58, (+r.is_done === 1 ? '<span style="color:#8A5A2B;">已完工</span>' : '<span style="color:#E8A33D;">未按完工</span>'), 'text-align:left;')
+            + col(52, '<span style="color:#27AE60;font-weight:600;">' + _he(r.inspectors || '-') + '</span>', 'text-align:left;') + '</div></div></div>';
     }
 
     function renderTrendBars(trendData) {
