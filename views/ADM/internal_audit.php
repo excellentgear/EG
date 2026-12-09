@@ -1128,6 +1128,7 @@ $roleLabel = ia_role_label($perms);
         <!-- 完成＝這張通知單填好了，之後不可修改；要改回去得輸入操作確認密碼（2026-09-18 使用者要求） -->
         <button id="btnCaseComplete" class="btn-warm" style="display:none;"><i class="fa fa-check-circle"></i> 完成</button>
         <button id="btnCaseReopen" style="display:none;"><i class="fa fa-unlock"></i> 取消完成</button>
+        <button id="btnCaseRedate" class="btn-warm" style="display:none;"><i class="fa fa-calendar"></i> 改稽核日期</button>
         <!-- 結案＝這一次稽核整個收尾了（2026-09-22 使用者問「稽核通知單要怎麼結案」：
              原本畫面上根本沒有這一步，狀態只能停在已發出／執行中） -->
         <button id="btnCaseClose" class="btn-warm" style="display:none;"><i class="fa fa-flag-checkered"></i> 結案</button>
@@ -1150,6 +1151,25 @@ $roleLabel = ia_role_label($perms);
         </div>
     </div>
     <div class="ia-mfoot"><button data-close>取消</button><button id="btnCaseReopenGo" class="btn-warm">確認取消完成</button></div>
+</div></div>
+
+<!-- ============================ 已完成的通知單：改稽核日期 ============================ -->
+<div class="ia-mask" id="caseRedateMask"><div class="ia-modal" style="max-width:520px;">
+    <div class="ia-mhead"><h4><i class="fa fa-calendar"></i> 改稽核日期</h4><span class="x" data-close>&times;</span></div>
+    <div class="ia-mbody">
+        <div class="ia-hint">不必取消完成，核准／審查的章與件號都不動。<b>儲存後會自動重發通知給稽核員／陪檢員（舊通知收掉），並重建行事曆上的稽核事件</b>；
+            尚未送出的事前／結束會議紀錄日期也一併更新。</div>
+        <div class="ia-form">
+            <label>稽核起日<span style="color:#DD5138;">*</span></label>
+            <div><input type="date" id="rdFrom"></div>
+            <label>稽核迄日</label>
+            <div><input type="date" id="rdTo"></div>
+            <label>連動平移</label>
+            <div><label style="font-weight:normal;"><input type="checkbox" id="rdShift" checked> 各受稽單位的受稽日期、事前／結束會議日期隨起日平移相同天數</label>
+                 <div class="err-msg" id="errRedate"></div></div>
+        </div>
+    </div>
+    <div class="ia-mfoot"><button data-close>取消</button><button id="btnCaseRedateGo" class="btn-warm">確認改期並重發通知</button></div>
 </div></div>
 
 <!-- ============================ 建立查檢表 ============================ -->
@@ -2696,6 +2716,7 @@ function applyCaseLock(c){
     var endDone = !!((c||{}).end_meeting && String(c.end_meeting.status) === 'done');
     $('#btnCaseClose').toggle(!!CASE_ID && (cSt === 'issued' || cSt === 'executing') && endDone);
     $('#btnCaseUnclose').toggle(!!CASE_ID && cSt === 'closed');
+    $('#btnCaseRedate').toggle(!!CASE_ID && (cSt === 'issued' || cSt === 'executing'));
     var $noPw = $('#caseReopenNoPw');
     if (!$noPw.length) $noPw = $('<span id="caseReopenNoPw" style="font-size:12px;color:#a08356;margin-left:8px;"></span>')
                                  .insertBefore($('#btnCaseReopen'));
@@ -2787,6 +2808,25 @@ $('#btnCaseUnclose').on('click', function(){
         iaToast('已取消結案，退回執行中');
         loadCases(function(){ openCase(CASE_ID); });
     }, 'json');
+});
+$('#btnCaseRedate').on('click', function(){
+    $('#rdFrom').val($('#cFrom').val() || ''); $('#rdTo').val($('#cTo').val() || '');
+    $('#rdShift').prop('checked', true); clearErrs($('#caseRedateMask')); openMask('caseRedateMask');
+});
+$('#btnCaseRedateGo').on('click', function(){
+    var f = $('#rdFrom').val(), t = $('#rdTo').val();
+    if (!f) { $('#errRedate').addClass('on').text('請填新的稽核起日'); return; }
+    if (t && t < f) { $('#errRedate').addClass('on').text('稽核迄日不可早於起日'); return; }
+    var $b = $(this).prop('disabled', true);
+    $.post(API, {action:'case_redate', case_id:CASE_ID, audit_from:f, audit_to:t, shift:$('#rdShift').is(':checked') ? 1 : 0}, function(res){
+        $b.prop('disabled', false);
+        if (!res.ok) { $('#errRedate').addClass('on').text(res.error||'改期失敗'); return; }
+        closeMask('caseRedateMask');
+        alert('已改期：' + dispDate(res.audit_from) + (res.audit_to && res.audit_to !== res.audit_from ? ' ～ ' + dispDate(res.audit_to) : '')
+            + '\n已重發通知 ' + (res.notified||0) + ' 位（收掉舊通知 ' + (res.closed_old||0) + ' 則），行事曆重建 ' + (res.cal_events||0) + ' 筆事件。'
+            + ((res.conflicts||[]).length ? '\n\n⚠ 下列人員在新時段有請假或公出，請確認：\n' + res.conflicts.join('\n') : ''));
+        loadCases(function(){ openCase(CASE_ID); });
+    }, 'json').fail(function(){ $b.prop('disabled', false); $('#errRedate').addClass('on').text('改期失敗，請重試'); });
 });
 $('#btnCaseReopen').on('click', function(){
     $('#caseReopenPw').val(''); clearErrs($('#caseReopenMask')); openMask('caseReopenMask');

@@ -2664,7 +2664,11 @@ function ia_case_calendar_sync(PDO $db, array $c, array $slots): int
             $ins->execute([$title, $start, $end, $remark]);
             $eid = (int)$db->lastInsertId();
             $made[] = $eid;
-            foreach (array_unique(array_map('intval', $uids)) as $u) if ($u > 0) $act->execute([$eid, $u]);
+            foreach (array_unique(array_map('intval', $uids)) as $u) {
+                if ($u <= 0) continue;
+                // 單一人員寫入失敗（例如帳號已被刪除）不可讓整批事件變成沒有記錄的孤兒
+                try { $act->execute([$eid, $u]); } catch (Throwable $e) { error_log('ia_case_calendar_sync actor ' . $u . ': ' . $e->getMessage()); }
+            }
         };
         foreach ($slots as $s) {
             $t = $s['time'] !== '' ? $s['time'] : '09:00';
@@ -2753,13 +2757,13 @@ function ia_case_notice_refresh(PDO $db): int
 }
 
 /** 通知單完成後：站內通知＋推播給每一位稽核員／陪檢員（內容只列他自己的場次） */
-function ia_case_notify_people(PDO $db, array $c, array $slots, int $fromUid): int
+function ia_case_notify_people(PDO $db, array $c, array $slots, int $fromUid, string $titleSuffix = '已發出，請確認您的稽核時間'): int
 {
     [$per, $hdr, $tail] = ia_case_notice_build($c, $slots);
     $n = 0;
     try {
         $no = (string)($c['case_no'] ?? '');
-        $title = '稽核通知單 ' . $no . ' 已發出，請確認您的稽核時間';
+        $title = '稽核通知單 ' . $no . ' ' . $titleSuffix;
         $insE = $db->prepare("INSERT INTO live_event (eventdate, enddate, title, content, status, created_by, source, show_status_to_others, ref_type, ref_id)
                               VALUES (CURDATE(), DATE_ADD(CURDATE(), INTERVAL 30 DAY), ?, ?, 0, ?, '內部稽核通知單', 1, 'IA_CASE_NOTICE', ?)");
         $insT = $db->prepare("INSERT INTO live_event_target (live_event_id, target_type, target_id, mode) VALUES (?, 'user', ?, 'read')");
@@ -2940,6 +2944,89 @@ function ia_case_complete(PDO $db, int $caseId, int $uid, string $uname, string 
     return ['status' => 'issued', 'cal_events' => $calN, 'notified' => $notN, 'auto_signed' => $auto ? 1 : 0,
             'approver' => $auto ? (string)($ap['name'] ?? '') : '',
             'reviewer' => $auto ? (string)($rv['name'] ?? '') : ''];
+}
+
+/**
+ * 已完成（已發出／執行中）的通知單改稽核日期（2026-12-09 使用者要求）。
+ * 不需取消完成：核准／審查章與件號都不動，只改日期，並**重發通知、重建行事曆**。
+ *
+ * @param bool $shift true＝各受稽單位的受稽日期、事前／結束會議日期隨稽核起日一起平移相同天數；
+ *                    false＝只改稽核期間（原受稽日期必須仍落在新期間內）
+ * @return array ['audit_from','audit_to','cal_events','notified','closed_old']
+ */
+function ia_case_redate(PDO $db, int $caseId, int $uid, string $newFrom, string $newTo, bool $shift): array
+{
+    $st = $db->prepare("SELECT * FROM ia_case WHERE case_id=? AND COALESCE(is_deleted,0)=0");
+    $st->execute([$caseId]);
+    $c = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$c) throw new RuntimeException('找不到這張稽核通知單');
+    if (!in_array((string)$c['status'], ['issued', 'executing'], true)) {
+        throw new RuntimeException('只有已發出或執行中的通知單可以改期（草稿請直接修改、已結案不可改）');
+    }
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $newFrom)) throw new RuntimeException('請填新的稽核起日');
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $newTo)) $newTo = $newFrom;
+    if ($newTo < $newFrom) throw new RuntimeException('稽核結束日期不可早於開始日期');
+    $oldFrom = (string)($c['audit_from'] ?: $c['notify_date']);
+    if ($newFrom === $oldFrom && $newTo === (string)($c['audit_to'] ?: $oldFrom)) {
+        throw new RuntimeException('日期沒有變更');
+    }
+    $delta = (int)round((strtotime($newFrom) - strtotime($oldFrom)) / 86400);
+    $mv = function (?string $d) use ($shift, $delta): ?string {
+        if (!$d || !$shift || $delta === 0) return $d ?: null;
+        return date('Y-m-d', strtotime($d . ($delta >= 0 ? ' +' : ' ') . $delta . ' days'));
+    };
+
+    $rows = $db->prepare("SELECT cd_id, audited_date FROM ia_case_dept WHERE case_id=?");
+    $rows->execute([$caseId]);
+    $depts = $rows->fetchAll(PDO::FETCH_ASSOC);
+    foreach ($depts as $r) {
+        $nd = $mv((string)$r['audited_date']);
+        if ($nd && ($nd < $newFrom || $nd > $newTo)) {
+            throw new RuntimeException('受稽日期 ' . eg_fmt_date($nd) . ' 不在新的稽核期間內（'
+                . eg_fmt_date($newFrom) . ' ～ ' . eg_fmt_date($newTo) . '），請勾選「受稽日期與會議一併平移」或調整期間');
+        }
+    }
+    $pre = $mv((string)($c['pre_meet_date'] ?? ''));
+    $end = $mv((string)($c['end_meet_date'] ?? ''));
+
+    $db->beginTransaction();
+    try {
+        $db->prepare("UPDATE ia_case SET audit_from=?, audit_to=?, pre_meet_date=?, end_meet_date=?, updated_at=NOW() WHERE case_id=?")
+           ->execute([$newFrom, $newTo, $pre, $end, $caseId]);
+        if ($shift && $delta !== 0) {
+            $u = $db->prepare("UPDATE ia_case_dept SET audited_date=? WHERE cd_id=?");
+            foreach ($depts as $r) if ($r['audited_date']) $u->execute([$mv((string)$r['audited_date']), (int)$r['cd_id']]);
+        }
+        if ((string)$c['status'] === 'executing' && (string)($c['executed_date'] ?? '') === $oldFrom) {
+            $db->prepare("UPDATE ia_case SET executed_date=? WHERE case_id=?")->execute([$newFrom, $caseId]);
+        }
+        $db->commit();
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) $db->rollBack();
+        throw new RuntimeException('改期失敗：' . $e->getMessage());
+    }
+
+    $c2 = $db->prepare("SELECT * FROM ia_case WHERE case_id=?"); $c2->execute([$caseId]);
+    $cc = $c2->fetch(PDO::FETCH_ASSOC) ?: $c;
+    $slots = ia_case_slots($db, $cc);
+    $conf = ia_case_people_conflicts($db, $slots);
+
+    try { ia_case_meetings_sync($db, $caseId); } catch (Throwable $e) { error_log('redate meetings: ' . $e->getMessage()); }
+    $calN = ia_case_calendar_sync($db, $cc, $slots);      // 內部會先清掉舊事件再重建
+
+    // 舊通知收掉（不留兩份日期不同的通知在鈴鐺裡），再發新的
+    $closed = 0;
+    try {
+        $s = $db->prepare("UPDATE live_event SET enddate=DATE_SUB(CURDATE(), INTERVAL 1 DAY)
+                            WHERE ref_type='IA_CASE_NOTICE' AND ref_id=? AND enddate>=CURDATE()");
+        $s->execute([$caseId]);
+        $closed = $s->rowCount();
+    } catch (Throwable $e) {}
+    $notN = ia_case_notify_people($db, $cc, $slots, $uid,
+        '日期異動（' . eg_fmt_date($oldFrom) . ' → ' . eg_fmt_date($newFrom) . '），請重新確認您的稽核時間');
+
+    return ['audit_from' => $newFrom, 'audit_to' => $newTo, 'cal_events' => $calN, 'notified' => $notN,
+            'closed_old' => $closed, 'conflicts' => $conf];
 }
 
 /**

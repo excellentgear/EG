@@ -938,6 +938,17 @@ case 'case_complete': {
     jout($r);
 }
 
+/* 已完成的通知單改稽核日期：不需取消完成，改完自動重發通知、重建行事曆 */
+case 'case_redate': {
+    iaReqAdmin($perms);
+    $cid = (int)($_POST['case_id'] ?? 0);
+    try {
+        $r = ia_case_redate($db, $cid, $uid, iaDate($_POST['audit_from'] ?? '') ?: '', iaDate($_POST['audit_to'] ?? '') ?: '',
+                            !empty($_POST['shift']));
+    } catch (Throwable $e) { jerr($e->getMessage()); }
+    jout($r);
+}
+
 /* 取消完成（改回草稿）：**只有內稽管理員、而且要輸入操作確認密碼**（使用者指定）。
    自動簽核寫進去的章會一併清掉——單據要回去改，那兩個章就不成立了。 */
 case 'case_reopen': {
