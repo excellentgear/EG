@@ -5890,13 +5890,12 @@ if ($reply_id != "") {
         }).fail(function() { $('#stats-detail-box').html('<div style="color:#E74C3C;font-size:12px;">網路錯誤，請重試</div>'); });
     }
 
-    // 上午 08:00~13:00／下午 13:00~17:00／加班 17:00~隔日08:00（早上8點前算前一天的加班）
+    // 只依當天時間分段：上午（含 08:00 前）／下午 13:00~17:00／加班 17:00~24:00
     function _shiftOf(at) {
-        var d = String(at||'').substr(0,10), hm = String(at||'').substr(11,5), hh = parseInt(hm.substr(0,2)) || 0;
-        if (hh < 8) return { key: 'ot|' + _addDays(d, -1), date: _addDays(d, -1), label: '加班（17:00 ~ 隔日 08:00）', color: '#8A5A2B' };
-        if (hh < 13) return { key: 'am|' + d, date: d, label: '上午（08:00 ~ 13:00）', color: '#E8A33D' };
+        var d = String(at||'').substr(0,10), hh = parseInt(String(at||'').substr(11,2)) || 0;
+        if (hh < 13) return { key: 'am|' + d, date: d, label: '上午（08:00 ~ 13:00，含 08:00 前）', color: '#E8A33D' };
         if (hh < 17) return { key: 'pm|' + d, date: d, label: '下午（13:00 ~ 17:00）', color: '#D35400' };
-        return { key: 'ot|' + d, date: d, label: '加班（17:00 ~ 隔日 08:00）', color: '#8A5A2B' };
+        return { key: 'ot|' + d, date: d, label: '加班（17:00 ~ 24:00）', color: '#8A5A2B' };
     }
 
     function _rowInspectors(r) { return r.inspectors ? String(r.inspectors).split(',') : []; }
