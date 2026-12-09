@@ -47,6 +47,24 @@ try {
         exit;
     }
 
+    if ($mode === 'person_trend') {
+        $df = trim($_GET['date_from'] ?? ''); $dt = trim($_GET['date_to'] ?? '');
+        if (!$isYmd($df) || !$isYmd($dt)) { echo json_encode(['success' => false, 'message' => '日期格式錯誤']); exit; }
+        $st = $db->prepare("
+            SELECT DATE_FORMAT(q.QC_check_date,'%Y-%m-%d') AS day,
+                   COALESCE(u.user_cname, '未記錄') AS person,
+                   COUNT(*) AS cnt
+            FROM qc_check q
+            LEFT JOIN user u ON u.id = q.created_by
+            WHERE q.QC_check_date >= ? AND q.QC_check_date < DATE_ADD(?, INTERVAL 1 DAY)
+            GROUP BY day, person
+            ORDER BY day ASC
+        ");
+        $st->execute([$df, $dt]);
+        echo json_encode(['success' => true, 'data' => $st->fetchAll(PDO::FETCH_ASSOC)]);
+        exit;
+    }
+
     if ($mode === 'detail') {
         $day = trim($_GET['day'] ?? '');
         if (!$isYmd($day)) { echo json_encode(['success' => false, 'message' => '日期格式錯誤']); exit; }
