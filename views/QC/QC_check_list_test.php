@@ -5963,7 +5963,7 @@ if ($reply_id != "") {
         var link = '<a href="../pm/bom_viewer.php?bom=' + encodeURIComponent(r.bom||'') + '&d_id=' + encodeURIComponent(r.d_id||'') + '" target="_blank" rel="noopener" title="開啟圖面" style="color:#2E6DA4;font-weight:600;text-decoration:underline;">' + _he(r.d_id) + '</a>';
         return '<div class="qc-completed-card"><div class="cc-head"><div class="cc-line" style="flex:1;min-width:0;column-gap:8px;">'
             + col(_statsDetailMulti ? 76 : 40, _he(tm), 'color:#555;font-weight:600;')
-            + col(98, _he(r.bom), 'font-weight:700;color:var(--qc-primary);')
+            + col(108, _he(r.bom), 'font-weight:700;color:var(--qc-primary);')
             + col(44, _he(r.Client_Name), 'color:#555;')
             + col(110, link)
             + col(56, _he(r.ProcessName || ''), 'color:#555;')
@@ -6062,6 +6062,35 @@ if ($reply_id != "") {
             + '</div>';
     }
 
+    // 列印用：各檢驗人員的筆數（單日報告另分上午／下午／加班）與允收數量
+    function _printPersonSummary() {
+        var rows = _statsDetailRows || [];
+        if (!rows.length) return '';
+        var single = !_statsDetailMulti, per = {}, tot = { am: 0, pm: 0, ot: 0, all: rows.length, ok: 0 };
+        rows.forEach(function(r) {
+            var k = _shiftOf(r.qc_check_at).key.substr(0,2), ok = parseInt(r.QC_ok_sqty) || 0;
+            tot[k]++; tot.ok += ok;
+            var names = _rowInspectors(r); if (!names.length) names = ['（未記錄）'];
+            names.forEach(function(n) {
+                var o = per[n] = per[n] || { am: 0, pm: 0, ot: 0, all: 0, ok: 0 };
+                o[k]++; o.all++; o.ok += ok;
+            });
+        });
+        var th = 'padding:4px 8px;text-align:center;border-bottom:2px solid #ccc;background:#F5F7FA;font-size:12px;';
+        var td = 'padding:4px 8px;text-align:center;border-bottom:1px solid #eee;font-size:12px;';
+        var h = '<p class="stats-section-title" style="margin-top:14px;">檢驗人員產出彙總</p><table style="width:100%;border-collapse:collapse;margin-bottom:12px;"><thead><tr>'
+            + '<th style="' + th + 'text-align:left;">檢驗人員</th>'
+            + (single ? '<th style="' + th + '">上午</th><th style="' + th + '">下午</th><th style="' + th + '">加班</th>' : '')
+            + '<th style="' + th + '">檢驗筆數</th><th style="' + th + '">允收數量</th></tr></thead><tbody>';
+        var line = function(name, o, bold) {
+            return '<tr' + (bold ? ' style="font-weight:700;background:#FAFAFA;"' : '') + '><td style="' + td + 'text-align:left;">' + _he(name) + '</td>'
+                + (single ? '<td style="' + td + '">' + o.am + '</td><td style="' + td + '">' + o.pm + '</td><td style="' + td + '">' + o.ot + '</td>' : '')
+                + '<td style="' + td + '">' + o.all + '</td><td style="' + td + '">' + o.ok + '</td></tr>';
+        };
+        Object.keys(per).sort(function(a, b) { return per[b].all - per[a].all; }).forEach(function(n) { h += line(n, per[n], false); });
+        return h + line('合計', tot, true) + '</tbody></table>';
+    }
+
     function printStats() {
         if (!_statsCache) { alert('請先載入統計資料'); return; }
         var body = document.getElementById('stats-modal-body');
@@ -6074,6 +6103,9 @@ if ($reply_id != "") {
         // 人員篩選鈕：列印改成文字（目前篩選誰），不印按鈕
         var inspNote = _statsInspector ? ('　檢驗人員：' + _statsInspector) : '';
         $c.find('.stats-insp-btn').parent().remove();
+        $c.find('.fa-comment-o').parent().remove();        // 列印不顯示箱數
+        var sumHtml = _printPersonSummary();
+        if (sumHtml) $c.find('#stats-detail-box').prev('p').before(sumHtml);
         $c.find('.stats-list-scroll').css({ 'max-height': 'none', 'overflow': 'visible' });
         var now = new Date();
         var printDate = now.getFullYear() + '/' + (now.getMonth()+1) + '/' + now.getDate() + ' ' + now.getHours() + ':' + String(now.getMinutes()).padStart(2,'0');
