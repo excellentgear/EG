@@ -5919,7 +5919,7 @@ if ($reply_id != "") {
         var tags = (typeof qabTagsHtml === 'function') ? qabTagsHtml(r.qab_tags) : '';
         return '<div class="qc-completed-card"><div class="cc-head"><div class="cc-line" style="flex:1;min-width:0;">'
             + '<span class="cc-bom">' + _he(r.bom) + '</span>'
-            + '<span class="cc-meta" style="margin:0;">' + _he(r.Client_Name) + ' ' + _he(r.d_id) + (r.ProcessName ? ' ' + _he(r.ProcessName) : '')
+            + '<span class="cc-meta" style="margin:0;">' + _he(r.Client_Name) + ' <a href="../pm/bom_viewer.php?bom=' + encodeURIComponent(r.bom||'') + '&d_id=' + encodeURIComponent(r.d_id||'') + '" target="_blank" rel="noopener" title="開啟圖面" style="color:#2E6DA4;font-weight:600;text-decoration:underline;">' + _he(r.d_id) + '</a>' + (r.ProcessName ? ' ' + _he(r.ProcessName) : '')
             + (r.maker_id ? ' ' + _he(r.maker_id) : '') + ' ×' + _he(r.sqty) + '</span>'
             + '<span>' + q + '</span>' + (ps ? '<span style="color:#666;font-size:11px;"><i class="fa fa-comment-o"></i> ' + _he(r.biqc_ps) + '</span>' : '') + tags + ncr + '</div>'
             + '<div class="cc-time" style="text-align:right;flex-shrink:0;margin-left:8px;">' + _he(String(r.qc_check_at||'').substr(11)) + ' '
