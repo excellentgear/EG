@@ -5776,9 +5776,10 @@ if ($reply_id != "") {
         var tw = (viewMode === 'single') ? [_addDays(dateFrom, -29), dateFrom] : [dateFrom, dateTo];
         _trendWin = { from: tw[0], to: tw[1] };
         var trendHtml = '<p class="stats-section-title">' + trendTitleText
+            + ' <span class="stats-fold" title="收合／展開趨勢圖" style="cursor:pointer;color:#2E6DA4;margin-left:6px;user-select:none;">' + (_trendFolded ? '▸' : '▾') + '</span>'
             + ' <span style="margin-left:10px;font-weight:400;"><button type="button" class="stats-sw on" data-m="all" style="border-radius:12px 0 0 12px;">整體</button>'
             + '<button type="button" class="stats-sw" data-m="person" style="border-radius:0 12px 12px 0;margin-left:-1px;">依人員</button></span></p>'
-            + '<div id="stats-trend-box">' + renderTrendBars(trendData) + '</div>';
+            + '<div id="stats-trend-box"' + (_trendFolded ? ' style="display:none;"' : '') + '>' + renderTrendBars(trendData) + '</div>';
 
         var extraHtml = '';
         if (viewMode === 'range') {
@@ -5792,13 +5793,19 @@ if ($reply_id != "") {
         if (viewMode) loadStatsDetail(dateFrom, dateTo || dateFrom);
     }
 
-    var _trendBase = null, _trendMode = 'all', _trendWin = null, _trendPersonCache = {};
+    var _trendFolded = false, _trendBase = null, _trendMode = 'all', _trendWin = null, _trendPersonCache = {};
     var _PERSON_COLORS = ['#2E6DA4','#E8A33D','#27AE60','#C0392B','#8E44AD','#16A085','#D35400','#7F8C8D','#C2185B','#5D4037','#00838F','#9E9D24'];
 
     function _addDays(ymd, n) {
         var d = new Date(ymd + 'T00:00:00'); d.setDate(d.getDate() + n);
         return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
     }
+
+    $(document).on('click', '.stats-fold', function() {
+        _trendFolded = !_trendFolded;
+        $('#stats-trend-box').toggle(!_trendFolded);
+        $(this).text(_trendFolded ? '▸' : '▾');
+    });
 
     $(document).on('click', '.stats-sw', function() {
         _trendMode = String($(this).data('m'));
@@ -6057,17 +6064,42 @@ if ($reply_id != "") {
 
     function printStats() {
         if (!_statsCache) { alert('請先載入統計資料'); return; }
-        updatePrintArea(_statsCache);
-        var content = document.getElementById('stats-print-area').innerHTML;
+        var body = document.getElementById('stats-modal-body');
+        if (!body || !body.children.length) { alert('目前沒有可列印的統計內容'); return; }
+        var $c = $('<div></div>').html(body.innerHTML);
+        $c.find('.stats-sw').parent().remove();            // 整體／依人員切換鈕
+        $c.find('.stats-fold').remove();                   // 收合箭頭
+        $c.find('#stats-trend-box').show();                // 收合時列印仍要完整顯示
+        $c.find('.stats-insp-btn').not('.on').each(function() {});
+        // 人員篩選鈕：列印改成文字（目前篩選誰），不印按鈕
+        var inspNote = _statsInspector ? ('　檢驗人員：' + _statsInspector) : '';
+        $c.find('.stats-insp-btn').parent().remove();
+        $c.find('.stats-list-scroll').css({ 'max-height': 'none', 'overflow': 'visible' });
+        var now = new Date();
+        var printDate = now.getFullYear() + '/' + (now.getMonth()+1) + '/' + now.getDate() + ' ' + now.getHours() + ':' + String(now.getMinutes()).padStart(2,'0');
+        var tabLabels = { today:'今天', week:'本週', month:'本月', custom:'自訂區間' };
+        var rangeLabel = (_statsTab === 'custom' && _statsCustomDF && _statsCustomDT) ? (_statsCustomDF + ' ~ ' + _statsCustomDT)
+            : (_statsTab === 'today' && _selectedDay ? _selectedDay : (tabLabels[_statsTab] || ''));
+        var css = '';
+        try {
+            Array.prototype.forEach.call(document.styleSheets, function(sh) {
+                var rules; try { rules = sh.cssRules; } catch (e) { return; }
+                if (!rules) return;
+                Array.prototype.forEach.call(rules, function(ru) {
+                    if (ru.type === 1 && /(stats-|\.sc-|trend-|process-|qc-completed-card|cc-|:root)/.test(ru.selectorText || '')) css += ru.cssText + '\n';
+                });
+            });
+        } catch (e) {}
+        var html = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>QC 檢驗統計</title><style>'
+            + 'body{font-family:sans-serif;margin:0;padding:16px;color:#333;-webkit-print-color-adjust:exact;print-color-adjust:exact;}'
+            + css
+            + '.qc-completed-card{page-break-inside:avoid;} .process-table tr{page-break-inside:avoid;}'
+            + '@media print{@page{margin:1cm;}}</style></head><body onload="window.print()">'
+            + '<h2 style="margin:0 0 4px;font-size:18px;">QC 檢驗統計報告</h2>'
+            + '<p style="color:#888;font-size:12px;margin:0 0 12px;">統計區間：' + _he(rangeLabel) + _he(inspNote) + '　　列印日期：' + printDate + '</p><hr style="margin:0 0 14px;">'
+            + $c.html() + '</body></html>';
         var win = window.open('', '_blank', 'width=960,height=700');
-        win.document.write(
-            '<!DOCTYPE html><html><head><meta charset="utf-8"><title>QC 檢驗統計</title>'
-            + '<style>body{font-family:sans-serif;margin:0;padding:0;}'
-            + '@media print{@page{margin:1cm;}}</style>'
-            + '</head><body onload="window.print()">'
-            + content
-            + '</body></html>'
-        );
+        win.document.write(html);
         win.document.close();
     }
     </script>
