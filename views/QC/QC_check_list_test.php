@@ -6094,7 +6094,7 @@ if ($reply_id != "") {
             + 'body{font-family:sans-serif;margin:0;padding:16px;color:#333;-webkit-print-color-adjust:exact;print-color-adjust:exact;}'
             + css
             + '.qc-completed-card{page-break-inside:avoid;} .process-table tr{page-break-inside:avoid;}'
-            + '@media print{@page{margin:1cm;}}</style></head><body onload="window.print()">'
+            + '@page{size:A4 portrait;margin:1cm;}</style></head><body onload="window.print()">'
             + '<h2 style="margin:0 0 4px;font-size:18px;">QC 檢驗統計報告</h2>'
             + '<p style="color:#888;font-size:12px;margin:0 0 12px;">統計區間：' + _he(rangeLabel) + _he(inspNote) + '　　列印日期：' + printDate + '</p><hr style="margin:0 0 14px;">'
             + $c.html() + '</body></html>';
