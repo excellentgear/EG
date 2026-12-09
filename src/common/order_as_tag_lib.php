@@ -1070,7 +1070,9 @@ function ot_astag_backfill_where(array $f, array &$params): string
     // 預設只處理「還沒有標籤」的；要改已經綁定好的（使用者 2026-10-02 要求）
     // 才帶 include_tagged，而且寫入那邊還要再帶一次 overwrite 才真的會覆蓋——
     // 兩個旗標分開，光是「看得到」不會不小心改到東西。
-    if (empty($f['include_tagged'])) $w[] = "ot.as_tag_id IS NULL";
+    if (empty($f['include_tagged']) && empty($f['blank_proc'])) $w[] = "ot.as_tag_id IS NULL";
+    // 只列「製程內容空白」的（不論標籤有沒有設定；2026-12-09：已設標籤的舊訂單也要能補製程文字）
+    if (!empty($f['blank_proc'])) $w[] = "TRIM(COALESCE(ot.Processing_items,''))=''";
     // 只看某一個標籤（'tagid:scope'），管理員要改「被設成⑨⑨的那些單」時用
     $onlyTag = trim((string)($f['only_tag'] ?? ''));
     if ($onlyTag !== '' && preg_match('/^(\d+):(single|full|none|multi)$/', $onlyTag, $m)) {

@@ -180,6 +180,7 @@ switch ($action) {
             // 要改已經綁定好的時才帶（2026-10-02）；只是「看得到」，要真的改還要再帶 overwrite
             'include_tagged'    => !empty($_POST['include_tagged']) ? 1 : 0,
             'only_tag'          => (string)($_POST['only_tag'] ?? ''),
+            'blank_proc'        => !empty($_POST['blank_proc']) ? 1 : 0,
         ];
         if (isset($_POST['pi_exact'])) $f['pi_exact'] = (string)$_POST['pi_exact'];
         $r = ot_astag_backfill_orders($pdo, $f, (int)($_POST['page'] ?? 1), (int)($_POST['per'] ?? 20));
@@ -219,6 +220,32 @@ switch ($action) {
         $r = ot_astag_clear_tag($pdo, (int)($_POST['tag_id'] ?? 0), (string)($_POST['scope'] ?? ''), $uid, $uname);
         oatReply(['success' => (bool)$r['ok'], 'cleared' => $r['cleared'], 'message' => $r['msg'],
                   'usage' => ot_astag_usage($pdo), 'summary' => ot_astag_backfill_summary($pdo)]);
+    }
+
+    // ── 管理員修正已結案／暫停訂單的單價與數量（2026-12-09 使用者要求：舊資料與實際不符）──
+    // 只改這兩個欄位，不碰 Modified_At／其他欄位；舊值寫進 audit_log。僅系統管理員（all）。
+    case 'order_fix_price_qty': {
+        if (!ot_is_admin($pdo, $uid)) oatDeny('只有管理員可以修正已結案訂單的單價與數量');
+        $oid = (int)($_POST['order_id'] ?? 0);
+        $qty = (string)($_POST['qty'] ?? '');
+        $pr  = trim((string)($_POST['unit_price'] ?? ''));
+        if ($oid <= 0) oatReply(['success' => false, 'message' => '缺少訂單編號']);
+        if (!ctype_digit($qty) || (int)$qty < 1) oatReply(['success' => false, 'message' => '數量須為大於 0 的整數']);
+        if ($pr !== '' && (!is_numeric($pr) || (float)$pr < 0)) oatReply(['success' => false, 'message' => '單價格式不正確']);
+        $q = $pdo->prepare("SELECT Qty, unit_price FROM order_track WHERE Order_id = ?");
+        $q->execute([$oid]);
+        $old = $q->fetch(PDO::FETCH_ASSOC);
+        if (!$old) oatReply(['success' => false, 'message' => '找不到這張訂單']);
+        $newPr = $pr === '' ? null : (float)$pr;
+        $pdo->prepare("UPDATE order_track SET Qty=?, unit_price=? WHERE Order_id=?")->execute([(int)$qty, $newPr, $oid]);
+        try {
+            $pdo->prepare("INSERT INTO audit_log (action_type, target_type, target_id, target_name, changes, user_id, operator, created_at)
+                           VALUES ('update','order_fix_price_qty',?,?,?,?,?,NOW())")
+                ->execute([(string)$oid, '管理員修正訂單單價／數量',
+                           json_encode(['old' => $old, 'new' => ['Qty' => (int)$qty, 'unit_price' => $newPr]], JSON_UNESCAPED_UNICODE),
+                           $uid ?: null, $uname]);
+        } catch (Throwable $e) { /* 稽核寫不進去不擋主要作業 */ }
+        oatReply(['success' => true, 'message' => '已更新單價與數量']);
     }
 
     // ── 單張訂單只改標籤（已結案／暫停取消的訂單表單鎖定，仍可修正標籤；2026-11-27 使用者要求）──

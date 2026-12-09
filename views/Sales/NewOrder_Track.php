@@ -6695,7 +6695,8 @@ $stats = [
                     </button>
                     <button type="button" class="btn btn-default btn-sm" data-dismiss="modal">關閉</button>
                     <?php if ($can_create || $can_update): ?>
-                        <button type="button" id="btn-save-astag" class="btn btn-warning btn-sm" style="display:none;" onclick="saveAsTagOnly()" title="已結案／暫停取消的訂單其他欄位鎖定，但仍可修正上方的稽核製程標籤">儲存標籤</button>
+                        <button type="button" id="btn-fix-pq" class="btn btn-danger btn-sm" style="display:none;" onclick="adminFixPriceQty()" title="管理員專用：已結案／暫停訂單只修正單價與數量，會留稽核紀錄">管理員修正單價/數量</button>
+                        <button type="button" id="btn-save-astag"class="btn btn-warning btn-sm" style="display:none;" onclick="saveAsTagOnly()" title="已結案／暫停取消的訂單其他欄位鎖定，但仍可修正上方的稽核製程標籤">儲存標籤</button>
                         <button type="button" id="btn-save-copy" class="btn btn-success btn-sm" onclick="submitNewOrder(true)">新增並複製</button>
                         <button type="button" id="btn-save" class="btn btn-primary btn-sm" onclick="submitNewOrder(false)">確認新增</button>
                     <?php endif; ?>
@@ -9993,6 +9994,10 @@ $stats = [
             var $form = $('#newOrderForm');
             $form.find('input[type="text"], input[type="number"], input[type="date"], textarea, select').prop('readonly', isLocked).prop('disabled', isLocked);
             $('#unit_price_input').prop('readonly', isLocked);
+            // 管理員：已結案／暫停的訂單仍可修正單價與數量（只改這兩欄，走專用按鈕）
+            var adminFix = isLocked && !!window.OT_IS_ADMIN && !!$('#hidden_Order_id').val();
+            if (adminFix) $('#qty_input, #unit_price_input').prop('readonly', false).prop('disabled', false);
+            $('#btn-fix-pq').toggle(adminFix);
             $('#btn-save, #btn-save-copy').prop('disabled', isLocked);
             // 鎖定的訂單（已結案／暫停取消）仍可修正稽核製程標籤：只送標籤，不動其他欄位
             $('#btn-save-astag').toggle(isLocked && !!$('#hidden_Order_id').val());
@@ -10019,6 +10024,25 @@ $stats = [
             } else {
                 $('#btn-toggle-closed').hide();
             }
+        }
+
+        function adminFixPriceQty() {
+            var orderId = $('#hidden_Order_id').val();
+            if (!orderId) return;
+            var qty = $.trim($('#qty_input').val() || ''), pr = $.trim($('#unit_price_input').val() || '').replace(/,/g, '');
+            if (!/^[1-9]\d*$/.test(qty)) { alert('數量須為大於 0 的整數'); $('#qty_input').focus(); return; }
+            if (pr !== '' && (isNaN(pr) || parseFloat(pr) < 0)) { alert('單價格式不正確'); $('#unit_price_input').focus(); return; }
+            if (!confirm('只更新這張訂單的數量為 ' + qty + '、單價為 ' + (pr === '' ? '（空白）' : pr) + '，並留下稽核紀錄。確定？')) return;
+            var $b = $('#btn-fix-pq').prop('disabled', true);
+            $.post(astagApiBase(), { action: 'order_fix_price_qty', order_id: orderId, qty: qty, unit_price: pr }, function (res) {
+                $b.prop('disabled', false);
+                if (res && res.success) { showToast('已更新單價與數量'); fetchTableData(currentPage); }
+                else alert((res && res.message) || '更新失敗');
+            }, 'json').fail(function (xhr) {
+                $b.prop('disabled', false);
+                var m = ''; try { m = JSON.parse(xhr.responseText).message; } catch (e) {}
+                alert(m || '更新失敗（HTTP ' + xhr.status + '）');
+            });
         }
 
         function saveAsTagOnly() {
@@ -14092,6 +14116,8 @@ $stats = [
                 f.include_tagged = 1;
                 var ot = $('#bf-only-tag').val() || '';
                 if (ot) f.only_tag = ot;
+            } else if ($('#bf-show').val() === 'noproc') {
+                f.blank_proc = 1;   // 只列製程內容空白的（含已設定標籤）；不帶 include_tagged，標籤不會被覆蓋
             }
             return f;
         }
@@ -18140,6 +18166,7 @@ $stats = [
                 <select id="bf-show" class="form-control input-sm" style="width:160px;display:inline-block;" onchange="astagBfShowChange()">
                   <option value="untagged">只列尚未設定的</option>
                   <option value="all">全部（含已設定，可篩選/改綁定）</option>
+                  <option value="noproc">只列製程內容空白的（含已設定標籤）</option>
                 </select>
               </label>
               <label style="font-weight:400;font-size:12px;margin:0;" id="bf-onlytag-wrap" style="display:none;">只看標籤
