@@ -5961,16 +5961,17 @@ if ($reply_id != "") {
         var col = function(w, html, extra) { return '<span style="display:inline-block;width:' + w + 'px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle;' + (extra||'') + '">' + html + '</span>'; };
         var tm = _statsDetailMulti ? String(r.qc_check_at||'').substr(5) : String(r.qc_check_at||'').substr(11);
         var link = '<a href="../pm/bom_viewer.php?bom=' + encodeURIComponent(r.bom||'') + '&d_id=' + encodeURIComponent(r.d_id||'') + '" target="_blank" rel="noopener" title="開啟圖面" style="color:#2E6DA4;font-weight:600;text-decoration:underline;">' + _he(r.d_id) + '</a>';
-        return '<div class="qc-completed-card"><div class="cc-head"><div class="cc-line" style="flex:1;min-width:0;column-gap:8px;">'
+        return '<div class="qc-completed-card"><div class="cc-head"><div class="cc-line" style="flex:1;min-width:0;column-gap:6px;">'
             + col(_statsDetailMulti ? 76 : 40, _he(tm), 'color:#555;font-weight:600;')
             + col(108, _he(r.bom), 'font-weight:700;color:var(--qc-primary);')
-            + col(44, _he(r.Client_Name), 'color:#555;')
-            + col(110, link)
+            + col(40, _he(r.Client_Name), 'color:#555;')
+            + col(100, link)
             + col(56, _he(r.ProcessName || ''), 'color:#555;')
-            + col(84, _he(r.maker_id || ''), 'color:#555;')
+            + col(76, _he(r.maker_id || ''), 'color:#555;')
             + col(52, '×' + _he(r.sqty), 'color:#555;')
-            + col(92, q)
-            + (ps ? '<span style="color:#666;font-size:11px;"><i class="fa fa-comment-o"></i> ' + _he(r.biqc_ps) + '</span>' : '') + tags + ncr + '</div>'
+            + col(84, q)
+            + col(48, r.biqc_ps ? '<span style="color:#666;font-size:11px;"><i class="fa fa-comment-o"></i> ' + _he(r.biqc_ps) + '</span>' : '')
+            + tags + ncr + '</div>'
             + '<div class="cc-time" style="text-align:right;flex-shrink:0;margin-left:8px;">'
             + col(58, (+r.is_done === 1 ? '<span style="color:#8A5A2B;">已完工</span>' : '<span style="color:#E8A33D;">未按完工</span>'), 'text-align:left;')
             + col(52, '<span style="color:#27AE60;font-weight:600;">' + _he(r.inspectors || '-') + '</span>', 'text-align:left;') + '</div></div></div>';
@@ -6081,11 +6082,11 @@ if ($reply_id != "") {
         var h = '<p class="stats-section-title" style="margin-top:14px;">檢驗人員產出彙總</p><table style="width:100%;border-collapse:collapse;margin-bottom:12px;"><thead><tr>'
             + '<th style="' + th + 'text-align:left;">檢驗人員</th>'
             + (single ? '<th style="' + th + '">上午</th><th style="' + th + '">下午</th><th style="' + th + '">加班</th>' : '')
-            + '<th style="' + th + '">檢驗筆數</th><th style="' + th + '">允收數量</th></tr></thead><tbody>';
+            + '<th style="' + th + '">檢驗筆數</th></tr></thead><tbody>';
         var line = function(name, o, bold) {
             return '<tr' + (bold ? ' style="font-weight:700;background:#FAFAFA;"' : '') + '><td style="' + td + 'text-align:left;">' + _he(name) + '</td>'
                 + (single ? '<td style="' + td + '">' + o.am + '</td><td style="' + td + '">' + o.pm + '</td><td style="' + td + '">' + o.ot + '</td>' : '')
-                + '<td style="' + td + '">' + o.all + '</td><td style="' + td + '">' + o.ok + '</td></tr>';
+                + '<td style="' + td + '">' + o.all + '</td></tr>';
         };
         Object.keys(per).sort(function(a, b) { return per[b].all - per[a].all; }).forEach(function(n) { h += line(n, per[n], false); });
         return h + line('合計', tot, true) + '</tbody></table>';
