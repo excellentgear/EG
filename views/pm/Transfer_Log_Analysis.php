@@ -80,6 +80,11 @@ if ($start_date_param === '' && $end_date_param === '') {
     $start_date = $start_date_param ?: date('Y-m-01');
     $end_date = $end_date_param ?: date('Y-m-d');
 }
+// 防呆：日期格式不合法或離譜（例如 2389 年）一律夾回合理範圍，避免撈出整張表而記憶體耗盡
+$__tlaMin = '2015-01-01'; $__tlaMax = (date('Y') + 1) . '-12-31';
+if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $start_date) || $start_date < $__tlaMin) $start_date = $__tlaMin;
+if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $end_date) || $end_date > $__tlaMax) $end_date = $__tlaMax;
+if ($start_date > $end_date) $start_date = $end_date;
 
 /* ── 帳款月份（2026-08-27 新增）────────────────────────────────────────────
  * 計算規則、權限與批次修改的唯一實作都在 src/common/billing_month_lib.php。

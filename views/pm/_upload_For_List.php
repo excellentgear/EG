@@ -4,6 +4,7 @@ session_start();
 include '../../src/common/DBConnection.php';
 include '../../src/common/_config.php';
 require_once '../../src/common/upload_list_perm_lib.php';
+require_once '../../src/common/transfer_date_fix_lib.php'; // J-單號年份防呆
 
 // 依 ?but= 對應到功能，沒權限一律擋下（2026-11-26：全站／本站管理員、生管／業務／品管可逐項設定；沒登錄的舊匯入＝只有管理員）
 if (isset($_GET['but']) && isset($db)) {
@@ -2031,7 +2032,7 @@ if ($_GET['but'] == 'transfer_log') {
                         }
                     }
 
-                    $transfer_date_val = convertDateFormat($cleanVals[5]);
+                    $transfer_date_val = eg_transfer_fix_date($transfer_no, convertDateFormat($cleanVals[5]));
                     $inv_date_val      = convertDateFormat($cleanVals[14]);
                     $c_at_val          = convertDateFormat($cleanVals[19]);
                     $m_at_val          = convertDateFormat($cleanVals[20]);
@@ -2124,7 +2125,7 @@ if ($_GET['but'] == 'transfer_log') {
                         }
                     }
 
-                    $transfer_date_val = convertDateFormat(quoteValue($row[6]));
+                    $transfer_date_val = eg_transfer_fix_date($transfer_no, convertDateFormat(quoteValue($row[6])));
 
                     $checkStmt->execute([$transfer_no]);
                     if ($checkStmt->fetchColumn() > 0) {
@@ -2367,7 +2368,7 @@ if ($_GET['but'] == 'transfer_log_raw') {
                 }
             }
 
-            $transfer_date = rocDateTimeConvert($g('日期'));
+            $transfer_date = eg_transfer_fix_date($transfer_no, rocDateTimeConvert($g('日期')));
             if ($g('日期') !== null && $transfer_date === null) {
                 $rowErrors[] = "第{$rowNo}列 {$transfer_no}：日期格式無法解析 [" . $g('日期') . "]";
                 continue;
