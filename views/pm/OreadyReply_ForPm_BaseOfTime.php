@@ -1759,6 +1759,10 @@ echo "    window.featSeePrice = " . json_encode((bool)$oready_feat_view_price) .
 $_oready_can_edit_qty = false;
 try { require_once '../../src/common/bom_qty_edit_lib.php'; $_oready_can_edit_qty = bqe_can_edit($db, (int)$id); } catch (Throwable $e) { $_oready_can_edit_qty = false; }
 echo "    window.featEditQty = " . json_encode((bool)$_oready_can_edit_qty) . "; // 功能碼 oready_edit_qty\n";
+// 功能碼 oready_rebind_part（更改 BOM 綁定的料號）：管理員或持有該碼者；唯讀角色一律 false。後端 bom_part_* 動作會再驗一次
+$_oready_can_rebind = false;
+try { require_once '../../src/common/bom_part_rebind_lib.php'; $_oready_can_rebind = bpr_can_edit($db, (int)$id); } catch (Throwable $e) { $_oready_can_rebind = false; }
+echo "    window.featRebindPart = " . json_encode((bool)$_oready_can_rebind) . "; // 功能碼 oready_rebind_part\n";
 // 功能碼 oready_edit_return（修改／刪除移送與回廠紀錄）：管理員或持有該碼者；唯讀角色一律 false。後端 ber_* 動作會再驗一次
 $_oready_can_edit_return = false;
 try { require_once '../../src/common/bom_return_edit_lib.php'; $_oready_can_edit_return = ber_can_edit($db, (int)$id); } catch (Throwable $e) { $_oready_can_edit_return = false; }
@@ -14271,10 +14275,27 @@ echo "</script>\n";
             var _dDisp = rowData.d_display || rowData.d_id || '';
             didText.textContent = _dDisp || '（未設定）';
             didText.style.color = _dDisp ? '' : '#dc3545';
+            didText.id = 'bpr-text';
             didVal.appendChild(didText);
             // 已有 d_setting_id 綁定者不顯示放大鏡
             var _updateHasBound = !!(rowData.d_setting_id && String(rowData.d_setting_id).trim() !== '');
             // [已移除] 放大鏡按鈕功能已停用
+            // 已綁定料號者：有權限才顯示鎖頭，輸入本人密碼後可改綁其他料號（後端 bom_part_* 再驗一次）
+            var _bprPanel = null;
+            if (window.featRebindPart && _updateHasBound) {
+                var _bprBtn = document.createElement('button');
+                _bprBtn.type = 'button'; _bprBtn.id = 'bpr-lock';
+                _bprBtn.className = 'btn btn-xs btn-default';
+                _bprBtn.style.cssText = 'padding:0 6px;';
+                _bprBtn.title = '更改綁定的料號（需輸入本人密碼）';
+                _bprBtn.innerHTML = '<i class="fa fa-lock"></i>';
+                didVal.appendChild(_bprBtn);
+                _bprPanel = document.createElement('div');
+                _bprPanel.id = 'bpr-panel';
+                _bprPanel.style.cssText = 'flex-basis:100%;font-size:12px;';
+            }
+            if (_bprPanel) didVal.style.flexWrap = 'wrap';
+            if (_bprPanel) didVal.appendChild(_bprPanel);
             didDiv.appendChild(didVal);
             leftCol.appendChild(didDiv);
         })();
@@ -14290,6 +14311,8 @@ echo "</script>\n";
             </div>`;
         leftAndCenterPaneWrapper.appendChild(leftCol);
         try { if (window.bqeInit) window.bqeInit(leftCol, rowData); } catch (e) { console.error('bqeInit', e); }
+        // 上面 leftCol.innerHTML += 會重建子元素，所以改料號鎖頭一定要在這之後才綁事件
+        try { if (window.bprInit) window.bprInit(leftCol, rowData); } catch (e) { console.error('bprInit', e); }
 
         // 中間欄 (原右欄部分內容)
         const centerCol = document.createElement('div');
@@ -19562,6 +19585,108 @@ echo "</script>\n";
     </script>
 
     <script>
+    // ══ 更改 BOM 綁定的料號（鎖頭＋本人密碼＋搜尋挑選）：後端規則見 src/common/bom_part_rebind_lib.php ══
+    window.bprInit = function (root, row) {
+        var panel = root.querySelector('#bpr-panel');
+        var lockBtn = root.querySelector('#bpr-lock');
+        var textEl = root.querySelector('#bpr-text');
+        if (!panel || !lockBtn) return;
+        var busy = false, unlocked = false, timer = null, seq = 0;
+        function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+        function post(data, cb) {
+            data.bom = row.bom;
+            $.ajax({ url: '', type: 'POST', data: data, dataType: 'json' })
+             .done(function (r) { cb(r || {success:false, message:'回應格式錯誤'}); })
+             .fail(function () { cb({success:false, message:'與伺服器通訊失敗，請稍後再試'}); });
+        }
+        function setMsg(el, txt, ok) { el.textContent = txt; el.style.color = ok ? '#2e7d32' : '#b8431f'; }
+        function closeForm() { panel.innerHTML = ''; }
+        function showPw() {
+            panel.innerHTML = '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:4px;">' +
+                '<span>請輸入本人登入密碼：</span><input type="text" class="form-control input-sm" id="bpr-pw" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other" style="width:150px;display:inline-block;-webkit-text-security:disc;">' +
+                '<button type="button" class="btn btn-xs btn-warning" id="bpr-pw-ok">解鎖</button>' +
+                '<button type="button" class="btn btn-xs btn-default" id="bpr-pw-cancel">取消</button></div><div id="bpr-pw-msg" style="margin-top:3px;"></div>';
+            var pw = panel.querySelector('#bpr-pw'), msg = panel.querySelector('#bpr-pw-msg');
+            function go() {
+                if (busy) return;
+                if (!pw.value) { setMsg(msg, '請輸入本人登入密碼', false); return; }
+                busy = true;
+                post({ action: 'bom_part_unlock', password: pw.value }, function (r) {
+                    busy = false;
+                    if (!r.success) { setMsg(msg, r.message || '解鎖失敗', false); pw.select(); return; }
+                    unlocked = true; showSearch();
+                });
+            }
+            panel.querySelector('#bpr-pw-ok').onclick = go;
+            panel.querySelector('#bpr-pw-cancel').onclick = closeForm;
+            pw.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); go(); } });
+            pw.focus();
+        }
+        function showSearch() {
+            panel.innerHTML = '<div style="margin-top:4px;color:#8a6d3b;">改綁其他料號：輸入料號／圖號／品名搜尋，再點選要綁定的那一筆（同料號不同客戶會分開列出）。</div>' +
+                '<div style="display:flex;gap:6px;align-items:center;margin-top:4px;"><input type="text" class="form-control input-sm" id="bpr-q" autocomplete="off" placeholder="輸入料號搜尋" style="width:220px;">' +
+                '<button type="button" class="btn btn-xs btn-default" id="bpr-cancel">取消</button></div>' +
+                '<div id="bpr-list" style="margin-top:4px;max-height:220px;overflow:auto;border:1px solid #e5d5b8;border-radius:3px;display:none;background:#fff;"></div><div id="bpr-msg" style="margin-top:3px;"></div>';
+            var q = panel.querySelector('#bpr-q'), list = panel.querySelector('#bpr-list'), msg = panel.querySelector('#bpr-msg');
+            panel.querySelector('#bpr-cancel').onclick = closeForm;
+            function pick(it, confirmClient) {
+                if (busy) return; busy = true;
+                var d = { action: 'bom_part_rebind', d_setting_id: it.d_id };
+                if (confirmClient) d.confirm_client = 1;
+                post(d, function (r) {
+                    busy = false;
+                    if (r.success) {
+                        if (textEl) { textEl.textContent = r.display_id; textEl.style.color = ''; }
+                        var cn = root.querySelector('#edit-client-name'); if (cn) cn.value = r.customer_name || cn.value;
+                        row.d_setting_id = r.d_setting_id; row.d_display = r.display_id; row.d_id = r.display_id;
+                        row.Client_Name = r.customer_name; row.client_name_display = r.customer_name; row.Client_Name_Full = r.customer_name;
+                        try { if (typeof fullDataset !== 'undefined') { fullDataset.forEach(function (x) { if (x.bom === row.bom) { x.d_setting_id = r.d_setting_id; x.d_display = r.display_id; x.d_id = r.display_id; x.Client_Name = r.customer_name; x.client_name_display = r.customer_name; x.Client_Name_Full = r.customer_name; } }); if (typeof processAndRenderData === 'function') processAndRenderData(); } } catch (e) {}
+                        closeForm();
+                        if (typeof showTemporaryMessage === 'function') showTemporaryMessage('已改綁料號：' + r.display_id + '（' + (r.customer_name || '') + '）', true);
+                        return;
+                    }
+                    if (r.code === 'NEED_CONFIRM') { if (confirm(r.message + '\n\n確定要改綁嗎？')) pick(it, true); return; }
+                    if (r.code === 'LOCKED') { showPw(); return; }
+                    setMsg(msg, r.message || '改綁失敗', false);
+                });
+            }
+            function search() {
+                var term = q.value.trim(); var my = ++seq;
+                if (!term) { list.style.display = 'none'; return; }
+                $.ajax({ url: '', type: 'POST', dataType: 'json', data: { action: 'search_d_setting', term: term, client: '', d_setting_id: '' } })
+                 .done(function (r) {
+                    if (my !== seq) return;
+                    var rows = (r && r.results) || [];
+                    if (!rows.length) { list.innerHTML = '<div style="padding:6px;color:#888;">查無符合的料號</div>'; list.style.display = 'block'; return; }
+                    list.innerHTML = rows.map(function (it, i) {
+                        var cur = String(it.d_id) === String(row.d_setting_id);
+                        return '<div class="bpr-item" data-i="' + i + '" style="padding:4px 8px;cursor:' + (cur ? 'default' : 'pointer') + ';border-bottom:1px solid #f3e8d2;' + (cur ? 'background:#f5f5f5;color:#999;' : '') + '">' +
+                            '<b>' + esc(it.display_id) + '</b>　客戶：' + esc(it.customer_name || '（未綁客戶）') + '　<span style="color:#888;">#' + esc(it.d_id) + (it.spec_no ? '　' + esc(it.spec_no) : '') + '</span>' + (cur ? '　（目前綁定）' : '') + '</div>';
+                    }).join('') + (r.truncated ? '<div style="padding:4px 8px;color:#b8431f;">符合筆數超過 ' + esc(r.limit) + '，請輸入更完整的料號縮小範圍</div>' : '');
+                    list.style.display = 'block';
+                    $(list).find('.bpr-item').on('click', function () {
+                        var it = rows[parseInt(this.getAttribute('data-i'), 10)];
+                        if (String(it.d_id) === String(row.d_setting_id)) return;
+                        pick(it, false);
+                    });
+                 });
+            }
+            q.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(search, 300); });
+            q.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); clearTimeout(timer); search(); } });
+            q.focus();
+        }
+        lockBtn.onclick = function (e) {
+            e.preventDefault();
+            if (panel.innerHTML) { closeForm(); return; }
+            post({ action: 'bom_part_info' }, function (r) {
+                if (r.success && r.unlocked) showSearch(); else if (r.success) showPw();
+                else if (typeof showTemporaryMessage === 'function') showTemporaryMessage(r.message || '無法使用', false);
+            });
+        };
+    };
+    </script>
+
+    <script>
     // ══ 修改發單數（鎖頭＋本人密碼）：後端規則見 src/common/bom_qty_edit_lib.php ══
     window.bqeInit = function (root, row) {
         var panel = root.querySelector('#bqe-panel');
@@ -19684,6 +19809,7 @@ echo "</script>\n";
             {code:'oready_view_price',         label:'查看加工單價'},
             {code:'oready_process_settings',   label:'製程設定 / 內製製程例外設定'},
             {code:'oready_edit_qty',           label:'修改發單數（更新視窗內鎖頭＋本人密碼；已有報工／移轉單時改少僅管理員可）'},
+            {code:'oready_rebind_part',         label:'更改 BOM 綁定的料號（更新視窗內料號右側鎖頭＋本人密碼；可改綁其他客戶的料號，會先確認並留稽核紀錄）'},
             {code:'oready_edit_return',        label:'修改／刪除移送與回廠紀錄（BOM製程列表回廠鈕右側的修改圖示；回廠數量不可低於已報工／QC通報數量；僅當天建立的可刪除）'},
             {code:'oready_admin_fix',          label:'管理員修正（BOM製程列表的「管理員修正」面板與回廠修正模式；需輸入操作確認密碼；不含其他管理員功能）'},
             {code:'oready_bom_check',          label:'BOM檢核（可標示有問題的 BOM、解決異常、維護問題種類；被標示的 BOM 所有人都看得到並可回報）'}

@@ -136,6 +136,82 @@ if (isset($_POST['action']) && $_POST['action'] === 'update_bom_info') {
     exit;
 }
 
+// ── 更改 BOM 綁定的料號：本人密碼解鎖／改綁。規則與實作見 src/common/bom_part_rebind_lib.php ──
+else if (isset($_POST['action']) && in_array($_POST['action'], ['bom_part_info', 'bom_part_unlock', 'bom_part_rebind'], true)) {
+    include_once '../../src/common/DBConnection.php';
+    include_once '../../src/common/_config.php';
+    require_once '../../src/common/bom_part_rebind_lib.php';
+    header('Content-Type: application/json; charset=utf-8');
+    if (!isset($db) && class_exists('DBConnection')) { $c = new DBConnection(); $db = $c->getPDO(); }
+    $uid = (int)($_SESSION['id'] ?? 0);
+    $bomNo = trim((string)($_POST['bom'] ?? ''));
+    if (!$uid) { echo json_encode(['success'=>false,'message'=>'未登入']); exit; }
+    if ($bomNo === '') { echo json_encode(['success'=>false,'message'=>'缺少 BOM']); exit; }
+    $pAct = $_POST['action'];
+    try {
+        if (!bpr_can_edit($db, $uid)) { echo json_encode(['success'=>false,'message'=>'沒有更改料號的權限，請聯絡管理員在角色功能設定勾選「更改 BOM 綁定的料號」']); exit; }
+
+        if ($pAct === 'bom_part_info') {
+            echo json_encode(['success'=>true,'unlocked'=>bpr_unlock_valid($uid, $bomNo)]); exit;
+        }
+        if ($pAct === 'bom_part_unlock') {
+            $g = eg_own_password_gate($db, $uid, (string)($_POST['password'] ?? ''), 'bom_part_rebind');
+            if (!$g['ok']) { echo json_encode(['success'=>false,'message'=>$g['msg']]); exit; }
+            bpr_unlock_mark($uid, $bomNo);
+            echo json_encode(['success'=>true]); exit;
+        }
+
+        // bom_part_rebind
+        if (!bpr_unlock_valid($uid, $bomNo)) { echo json_encode(['success'=>false,'code'=>'LOCKED','message'=>'請先按鎖頭並輸入本人密碼解鎖（解鎖已逾時請重新解鎖）']); exit; }
+        $newDid = trim((string)($_POST['d_setting_id'] ?? ''));
+        if (!preg_match('/^[0-9]+$/', $newDid)) { echo json_encode(['success'=>false,'message'=>'請先從搜尋結果挑選要改綁的料號']); exit; }
+        $st = $db->prepare("SELECT b.d_setting_id, b.d_id, b.Client_Name, COALESCE(ocl.customer,'') AS old_cust
+                            FROM bom b LEFT JOIN d_setting ods ON ods.d_id=b.d_setting_id
+                            LEFT JOIN customer_list ocl ON ocl.customer_id=ods.Customer_Id WHERE b.bom=?");
+        $st->execute([$bomNo]);
+        $old = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$old) { echo json_encode(['success'=>false,'message'=>'找不到這張 BOM']); exit; }
+        $s = $db->prepare("SELECT ds.d_id, COALESCE(ds.D_Setting_Id, CAST(ds.d_id AS CHAR),'') AS display_id, COALESCE(ds.Customer_Id,'') AS customer_id, COALESCE(cl.customer,'') AS customer_name
+                           FROM d_setting ds LEFT JOIN customer_list cl ON cl.customer_id=ds.Customer_Id WHERE ds.d_id=? LIMIT 1");
+        $s->execute([$newDid]);
+        $ds = $s->fetch(PDO::FETCH_ASSOC);
+        if (!$ds) { echo json_encode(['success'=>false,'message'=>'找不到料號設定 d_setting_id='.$newDid]); exit; }
+        if ((string)$old['d_setting_id'] === (string)$ds['d_id']) { echo json_encode(['success'=>false,'message'=>'新料號與目前綁定的相同，沒有變動']); exit; }
+        $oldCust = trim((string)($old['old_cust'] !== '' ? $old['old_cust'] : $old['Client_Name']));
+        $newCust = trim((string)$ds['customer_name']);
+        if ($newCust !== '' && $oldCust !== '' && $newCust !== $oldCust && empty($_POST['confirm_client'])) {
+            $oc = 0;
+            try { $q = $db->prepare("SELECT COUNT(*) FROM bom_order_process_map WHERE bom=?"); $q->execute([$bomNo]); $oc = (int)$q->fetchColumn(); } catch (Throwable $e) {}
+            $msg = "要把這張 BOM 改綁到「不同客戶」的料號：\n客戶：{$oldCust} → {$newCust}\n料號：{$old['d_id']} → {$ds['display_id']}";
+            if ($oc > 0) $msg .= "\n\n這張 BOM 已綁定 {$oc} 筆訂單，改綁後訂單不會跟著改，請事後確認訂單是否也要重新綁定。";
+            echo json_encode(['success'=>false,'code'=>'NEED_CONFIRM','message'=>$msg], JSON_UNESCAPED_UNICODE); exit;
+        }
+        $nm = (string)($_SESSION['user_cname'] ?? ($_SESSION['userName'] ?? $uid));
+        $db->beginTransaction();
+        if ($newCust !== '') {
+            $db->prepare("UPDATE bom SET d_setting_id=?, d_id=?, Client_Name=?, Modified_By=?, Modified_At=NOW() WHERE bom=?")
+               ->execute([$ds['d_id'], $ds['display_id'], $newCust, $uid, $bomNo]);
+        } else {
+            $db->prepare("UPDATE bom SET d_setting_id=?, d_id=?, Modified_By=?, Modified_At=NOW() WHERE bom=?")
+               ->execute([$ds['d_id'], $ds['display_id'], $uid, $bomNo]);
+        }
+        $chg = json_encode([
+            ['field'=>'d_setting_id','old'=>$old['d_setting_id'],'new'=>$ds['d_id']],
+            ['field'=>'d_id','old'=>$old['d_id'],'new'=>$ds['display_id']],
+            ['field'=>'Client_Name','old'=>$oldCust,'new'=>$newCust !== '' ? $newCust : $oldCust],
+        ], JSON_UNESCAPED_UNICODE);
+        $db->prepare("INSERT INTO audit_log (action_type, target_type, target_id, target_name, changes, user_id, operator, created_at)
+                      VALUES ('update','bom_part_rebind',?,?,?,?,?,NOW())")->execute([$bomNo, $bomNo, $chg, $uid, $nm]);
+        $db->commit();
+        bpr_unlock_clear($uid, $bomNo);
+        echo json_encode(['success'=>true,'d_setting_id'=>$ds['d_id'],'display_id'=>$ds['display_id'],'customer_id'=>$ds['customer_id'],'customer_name'=>$newCust !== '' ? $newCust : $oldCust], JSON_UNESCAPED_UNICODE);
+    } catch (Throwable $e) {
+        if (isset($db) && $db->inTransaction()) $db->rollBack();
+        echo json_encode(['success'=>false,'message'=>'處理失敗：' . $e->getMessage()], JSON_UNESCAPED_UNICODE);
+    }
+    exit;
+}
+
 // ── 修改發單數（bom.sqty）：資訊／本人密碼解鎖／儲存。規則與實作見 src/common/bom_qty_edit_lib.php ──
 else if (isset($_POST['action']) && in_array($_POST['action'], ['bom_qty_info', 'bom_qty_unlock', 'bom_qty_save'], true)) {
     include_once '../../src/common/DBConnection.php';
