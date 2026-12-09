@@ -5877,6 +5877,15 @@ if ($reply_id != "") {
         }).fail(function() { $('#stats-detail-box').html('<div style="color:#E74C3C;font-size:12px;">網路錯誤，請重試</div>'); });
     }
 
+    // 上午 08:00~13:00／下午 13:00~17:00／加班 17:00~隔日08:00（早上8點前算前一天的加班）
+    function _shiftOf(at) {
+        var d = String(at||'').substr(0,10), hm = String(at||'').substr(11,5), hh = parseInt(hm.substr(0,2)) || 0;
+        if (hh < 8) return { key: 'ot|' + _addDays(d, -1), date: _addDays(d, -1), label: '加班（17:00 ~ 隔日 08:00）', color: '#8A5A2B' };
+        if (hh < 13) return { key: 'am|' + d, date: d, label: '上午（08:00 ~ 13:00）', color: '#E8A33D' };
+        if (hh < 17) return { key: 'pm|' + d, date: d, label: '下午（13:00 ~ 17:00）', color: '#D35400' };
+        return { key: 'ot|' + d, date: d, label: '加班（17:00 ~ 隔日 08:00）', color: '#8A5A2B' };
+    }
+
     function _rowInspectors(r) { return r.inspectors ? String(r.inspectors).split(',') : []; }
 
     function renderStatsDetail() {
@@ -5894,7 +5903,24 @@ if ($reply_id != "") {
         h += '</div>';
         var list = rows.filter(function(r) { return !_statsInspector || _rowInspectors(r).indexOf(_statsInspector) >= 0; });
         h += '<div class="stats-list-scroll">';
-        list.forEach(function(r) { h += _statsDetailCard(r); });
+        var _rank = { am: 1, pm: 2, ot: 3 };
+        list = list.slice().sort(function(a, b) {
+            var x = _shiftOf(a.qc_check_at), y = _shiftOf(b.qc_check_at);
+            if (x.date !== y.date) return x.date < y.date ? 1 : -1;
+            var rx = _rank[x.key.substr(0,2)], ry = _rank[y.key.substr(0,2)];
+            if (rx !== ry) return ry - rx;
+            return String(a.qc_check_at) < String(b.qc_check_at) ? 1 : -1;
+        });
+        var prevKey = null;
+        list.forEach(function(r) {
+            var pk = _shiftOf(r.qc_check_at);
+            if (pk.key !== prevKey) {
+                prevKey = pk.key;
+                h += '<div style="display:flex;align-items:center;margin:6px 0 3px;font-size:12px;font-weight:700;color:' + pk.color + ';"><span>'
+                    + _he((_statsDetailMulti ? pk.date.substr(5) + ' ' : '') + pk.label) + '</span><span style="flex:1;border-top:2px solid ' + pk.color + ';margin-left:8px;"></span></div>';
+            }
+            h += _statsDetailCard(r);
+        });
         $('#stats-detail-box').html(h + '</div>');
     }
 
@@ -5920,11 +5946,12 @@ if ($reply_id != "") {
         }
         var tags = (typeof qabTagsHtml === 'function') ? qabTagsHtml(r.qab_tags) : '';
         return '<div class="qc-completed-card"><div class="cc-head"><div class="cc-line" style="flex:1;min-width:0;">'
+            + '<span style="color:#555;font-weight:600;min-width:' + (_statsDetailMulti ? '78' : '40') + 'px;">' + _he(_statsDetailMulti ? String(r.qc_check_at||'').substr(5) : String(r.qc_check_at||'').substr(11)) + '</span>'
             + '<span class="cc-bom">' + _he(r.bom) + '</span>'
             + '<span class="cc-meta" style="margin:0;">' + _he(r.Client_Name) + ' <a href="../pm/bom_viewer.php?bom=' + encodeURIComponent(r.bom||'') + '&d_id=' + encodeURIComponent(r.d_id||'') + '" target="_blank" rel="noopener" title="開啟圖面" style="color:#2E6DA4;font-weight:600;text-decoration:underline;">' + _he(r.d_id) + '</a>' + (r.ProcessName ? ' ' + _he(r.ProcessName) : '')
             + (r.maker_id ? ' ' + _he(r.maker_id) : '') + ' ×' + _he(r.sqty) + '</span>'
             + '<span>' + q + '</span>' + (ps ? '<span style="color:#666;font-size:11px;"><i class="fa fa-comment-o"></i> ' + _he(r.biqc_ps) + '</span>' : '') + tags + ncr + '</div>'
-            + '<div class="cc-time" style="text-align:right;flex-shrink:0;margin-left:8px;">' + _he(_statsDetailMulti ? String(r.qc_check_at||'').substr(5) : String(r.qc_check_at||'').substr(11)) + ' '
+            + '<div class="cc-time" style="text-align:right;flex-shrink:0;margin-left:8px;">'
             + (+r.is_done === 1 ? '<span style="color:#8A5A2B;">已完工</span> ' : '<span style="color:#E8A33D;">未按完工</span> ')
             + '<span style="color:#27AE60;font-weight:600;">' + _he(r.inspectors || '-') + '</span></div></div></div>';
     }
