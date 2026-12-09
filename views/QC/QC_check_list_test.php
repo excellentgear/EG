@@ -6094,7 +6094,14 @@ if ($reply_id != "") {
             + 'body{font-family:sans-serif;margin:0;padding:16px;color:#333;-webkit-print-color-adjust:exact;print-color-adjust:exact;}'
             + css
             + '.qc-completed-card{page-break-inside:avoid;} .process-table tr{page-break-inside:avoid;}'
-            + '@page{size:A4 portrait;margin:1cm;}</style></head><body onload="window.print()">'
+            + '#stats-detail-box .qc-completed-card{overflow:hidden;} #stats-detail-box .cc-head,#stats-detail-box .cc-line{flex-wrap:nowrap !important;white-space:nowrap;}'
+            + '.trend-chart-wrap{overflow:visible;}'
+            + '@page{size:A4 portrait;margin:1cm;}</style>'
+            + '<scr' + 'ipt>function fitPrint(){var box=document.getElementById("stats-detail-box");if(!box)return;'
+            + 'var cards=box.querySelectorAll(".qc-completed-card"),need=0;'
+            + 'for(var i=0;i<cards.length;i++){var h=cards[i].querySelector(".cc-head");var w=h?h.scrollWidth+24:0;if(w>need)need=w;}'
+            + 'var avail=box.clientWidth;if(need>avail){var z=Math.max(0.5,avail/need);box.style.zoom=z;}}</scr' + 'ipt>'
+            + '</head><body onload="fitPrint();window.print()">'
             + '<h2 style="margin:0 0 4px;font-size:18px;">QC 檢驗統計報告</h2>'
             + '<p style="color:#888;font-size:12px;margin:0 0 12px;">統計區間：' + _he(rangeLabel) + _he(inspNote) + '　　列印日期：' + printDate + '</p><hr style="margin:0 0 14px;">'
             + $c.html() + '</body></html>';
