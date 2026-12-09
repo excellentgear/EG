@@ -14608,6 +14608,7 @@ $stats = [
                     $i.data('orig', v).css({ borderColor: '#27ae60', background: '#EAF7EE' });
                     ASTAGCFG.bfDirty = true;
                     $('#bf-order-msg').css('color', '#27ae60').text('已存製程：' + v);
+                    if (typeof refreshOrderTable === 'function') refreshOrderTable();
                 } else {
                     $i.val(orig).css({ borderColor: '#DD5138' });
                     $('#bf-order-msg').css('color', '#DD5138').text(res.success ? '未寫入（訂單已取消／結案不改製程）' : (res.message || '儲存失敗'));
@@ -14694,7 +14695,11 @@ $stats = [
                     $('#btn-bf-batch').prop('disabled', false);
                     $m.css('color', res.success ? '#27ae60' : '#DD5138').text(res.message || (res.success ? '完成' : '失敗'));
                     if (typeof showToast === 'function') showToast(res.message || '完成');
-                    if ((res.tag_applied || 0) + (res.process_applied || 0) > 0) { ASTAGCFG.bfDirty = true; astagBfOrders(ASTAGCFG.bfPage, true); }
+                    if ((res.tag_applied || 0) + (res.process_applied || 0) > 0) {
+                        ASTAGCFG.bfDirty = true; astagBfOrders(ASTAGCFG.bfPage, true);
+                        // 跳窗還開著時背後的主清單也要立刻更新，否則看起來像「沒存進去」
+                        if (typeof refreshOrderTable === 'function') refreshOrderTable();
+                    }
                 });
         }
         /** 工具列「批次標籤」：直接開補設定跳窗並切到逐筆勾選分頁 */
