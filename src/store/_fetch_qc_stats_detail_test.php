@@ -67,7 +67,9 @@ try {
 
     if ($mode === 'detail') {
         $day = trim($_GET['day'] ?? '');
-        if (!$isYmd($day)) { echo json_encode(['success' => false, 'message' => '日期格式錯誤']); exit; }
+        $dFrom = $day !== '' ? $day : trim($_GET['date_from'] ?? '');
+        $dTo   = $day !== '' ? $day : trim($_GET['date_to'] ?? '');
+        if (!$isYmd($dFrom) || !$isYmd($dTo)) { echo json_encode(['success' => false, 'message' => '日期格式錯誤']); exit; }
         $st = $db->prepare("
             SELECT bi.bom_ing_fid, bi.bom, b.d_id, b.Client_Name,
                    pn.ProcessName, bi.maker_id, bi.sqty, bi.QC_ps AS biqc_ps,
@@ -100,7 +102,7 @@ try {
             ORDER BY qc.last_at DESC
             LIMIT 500
         ");
-        $st->execute([$day, $day]);
+        $st->execute([$dFrom, $dTo]);
         $rows = $st->fetchAll(PDO::FETCH_ASSOC);
         try {
             require_once __DIR__ . '/../common/qa_abnormal_lib.php';

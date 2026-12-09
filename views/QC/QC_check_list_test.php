@@ -5777,12 +5777,13 @@ if ($reply_id != "") {
         var extraHtml = '';
         if (viewMode === 'range') {
             extraHtml = '<p class="stats-section-title" style="margin-top:16px;">區間各製程（前10）</p><div id="stats-proc-box"><div style="color:#8A9BB0;font-size:12px;">載入中...</div></div>';
-        } else if (viewMode === 'single') {
-            extraHtml = '<p class="stats-section-title" style="margin-top:16px;">檢驗明細（' + _he(dateFrom) + '）</p><div id="stats-detail-box"><div style="color:#8A9BB0;font-size:12px;">載入中...</div></div>';
+        }
+        if (viewMode) {
+            extraHtml += '<p class="stats-section-title" style="margin-top:16px;">檢驗明細（' + _he(dateFrom) + (dateTo && dateTo !== dateFrom ? ' ~ ' + _he(dateTo) : '') + '）</p><div id="stats-detail-box"><div style="color:#8A9BB0;font-size:12px;">載入中...</div></div>';
         }
         $('#stats-modal-body').html(mainCard + trendHtml + extraHtml);
         if (viewMode === 'range') loadStatsProcess(dateFrom, dateTo);
-        else if (viewMode === 'single') loadStatsDetail(dateFrom);
+        if (viewMode) loadStatsDetail(dateFrom, dateTo || dateFrom);
     }
 
     var _trendBase = null, _trendMode = 'all', _trendWin = null, _trendPersonCache = {};
@@ -5840,12 +5841,12 @@ if ($reply_id != "") {
         $('#stats-trend-box').html(h + '</div></div>');
     }
 
-    var _statsDetailRows = [], _statsInspector = '', _statsDetailSeq = 0;
+    var _statsProcSeq = 0, _statsDetailMulti = false, _statsDetailRows = [], _statsInspector = '', _statsDetailSeq = 0;
 
     function loadStatsProcess(df, dt) {
-        var seq = ++_statsDetailSeq;
+        var seq = ++_statsProcSeq;
         $.getJSON('../../src/store/_fetch_qc_stats_detail_test.php', { mode: 'process', date_from: df, date_to: dt }, function(res) {
-            if (seq !== _statsDetailSeq) return;
+            if (seq !== _statsProcSeq) return;
             var $b = $('#stats-proc-box');
             if (!res.success) { $b.html('<div style="color:#E74C3C;font-size:12px;">載入失敗：' + _he(res.message||'') + '</div>'); return; }
             if (!res.data.length) { $b.html('<div style="color:#8A9BB0;font-size:12px;">無資料</div>'); return; }
@@ -5864,10 +5865,11 @@ if ($reply_id != "") {
         }).fail(function() { $('#stats-proc-box').html('<div style="color:#E74C3C;font-size:12px;">網路錯誤，請重試</div>'); });
     }
 
-    function loadStatsDetail(day) {
+    function loadStatsDetail(df, dt) {
+        _statsDetailMulti = (df !== dt);
         var seq = ++_statsDetailSeq;
         _statsInspector = '';
-        $.getJSON('../../src/store/_fetch_qc_stats_detail_test.php', { mode: 'detail', day: day }, function(res) {
+        $.getJSON('../../src/store/_fetch_qc_stats_detail_test.php', { mode: 'detail', date_from: df, date_to: dt }, function(res) {
             if (seq !== _statsDetailSeq) return;
             if (!res.success) { $('#stats-detail-box').html('<div style="color:#E74C3C;font-size:12px;">載入失敗：' + _he(res.message||'') + '</div>'); return; }
             _statsDetailRows = res.data || [];
@@ -5879,7 +5881,7 @@ if ($reply_id != "") {
 
     function renderStatsDetail() {
         var rows = _statsDetailRows;
-        if (!rows.length) { $('#stats-detail-box').html('<div style="color:#8A9BB0;font-size:12px;">該日沒有檢驗紀錄</div>'); return; }
+        if (!rows.length) { $('#stats-detail-box').html('<div style="color:#8A9BB0;font-size:12px;">此期間沒有檢驗紀錄</div>'); return; }
         var cnt = {};
         rows.forEach(function(r) { _rowInspectors(r).forEach(function(n) { cnt[n] = (cnt[n]||0) + 1; }); });
         var btn = function(name, label, n) {
@@ -5922,7 +5924,7 @@ if ($reply_id != "") {
             + '<span class="cc-meta" style="margin:0;">' + _he(r.Client_Name) + ' <a href="../pm/bom_viewer.php?bom=' + encodeURIComponent(r.bom||'') + '&d_id=' + encodeURIComponent(r.d_id||'') + '" target="_blank" rel="noopener" title="開啟圖面" style="color:#2E6DA4;font-weight:600;text-decoration:underline;">' + _he(r.d_id) + '</a>' + (r.ProcessName ? ' ' + _he(r.ProcessName) : '')
             + (r.maker_id ? ' ' + _he(r.maker_id) : '') + ' ×' + _he(r.sqty) + '</span>'
             + '<span>' + q + '</span>' + (ps ? '<span style="color:#666;font-size:11px;"><i class="fa fa-comment-o"></i> ' + _he(r.biqc_ps) + '</span>' : '') + tags + ncr + '</div>'
-            + '<div class="cc-time" style="text-align:right;flex-shrink:0;margin-left:8px;">' + _he(String(r.qc_check_at||'').substr(11)) + ' '
+            + '<div class="cc-time" style="text-align:right;flex-shrink:0;margin-left:8px;">' + _he(_statsDetailMulti ? String(r.qc_check_at||'').substr(5) : String(r.qc_check_at||'').substr(11)) + ' '
             + (+r.is_done === 1 ? '<span style="color:#8A5A2B;">已完工</span> ' : '<span style="color:#E8A33D;">未按完工</span> ')
             + '<span style="color:#27AE60;font-weight:600;">' + _he(r.inspectors || '-') + '</span></div></div></div>';
     }
