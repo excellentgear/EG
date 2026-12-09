@@ -5908,8 +5908,8 @@ if ($reply_id != "") {
             var x = _shiftOf(a.qc_check_at), y = _shiftOf(b.qc_check_at);
             if (x.date !== y.date) return x.date < y.date ? 1 : -1;
             var rx = _rank[x.key.substr(0,2)], ry = _rank[y.key.substr(0,2)];
-            if (rx !== ry) return ry - rx;
-            return String(a.qc_check_at) < String(b.qc_check_at) ? 1 : -1;
+            if (rx !== ry) return rx - ry;
+            return String(a.qc_check_at) < String(b.qc_check_at) ? -1 : 1;
         });
         var prevKey = null;
         list.forEach(function(r) {
