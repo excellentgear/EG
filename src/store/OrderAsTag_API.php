@@ -294,7 +294,8 @@ switch ($action) {
         if ($proc !== '') {
             try {
                 $in = implode(',', $ids);
-                $cond = "Order_id IN ($in) AND (Order_status IS NULL OR Order_status NOT IN (6,9))";
+                // 已結案(9)也可補（2026-12-09 使用者要求）；暫停／取消(6)仍須明確勾「含已暫停／取消」
+                $cond = "Order_id IN ($in) AND (Order_status IS NULL OR Order_status " . ($inclCan ? "NOT IN (-1)" : "<> 6") . ")";
                 if (!$ovProc) $cond .= " AND TRIM(COALESCE(Processing_items,''))=''";
                 $q = $pdo->query("SELECT Order_id, Processing_items FROM order_track WHERE $cond");
                 $old = $q->fetchAll(PDO::FETCH_ASSOC) ?: [];
@@ -320,7 +321,7 @@ switch ($action) {
                     $procApplied = count($targets);
                 }
                 $procSkipped = count($ids) - count($targets);
-                $msgs[] = '製程內容：已設定 ' . $procApplied . ' 張' . ($procSkipped > 0 ? '，略過 ' . $procSkipped . ' 張（已有內容、已取消／結案或內容相同）' : '');
+                $msgs[] = '製程內容：已設定 ' . $procApplied . ' 張' . ($procSkipped > 0 ? '，略過 ' . $procSkipped . ' 張（已有內容、已暫停／取消或內容相同）' : '');
             } catch (Throwable $e) {
                 if ($pdo->inTransaction()) $pdo->rollBack();
                 $ok = false; $msgs[] = '製程內容寫入失敗：' . $e->getMessage();

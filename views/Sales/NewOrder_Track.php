@@ -18281,7 +18281,7 @@ $stats = [
                   <button type="button" id="btn-bf-batch" class="btn btn-sm btn-primary" onclick="astagBfBatchSet()"><i class="fa fa-check"></i> 套用到勾選的訂單</button>
                   <span id="bf-batch-msg" style="font-size:12px;"></span>
                 </div>
-                <div style="font-size:11px;color:#999;margin-top:4px;">已暫停／取消、已結案的訂單不會改製程內容；每次異動都會留稽核紀錄。</div>
+                <div style="font-size:11px;color:#999;margin-top:4px;">已結案的訂單也可補；已暫停／取消的需勾「含已暫停／取消的訂單」才會改。每次異動都會留稽核紀錄。</div>
               </div>
             </div>
           </div>
