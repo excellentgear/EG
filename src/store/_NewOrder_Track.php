@@ -1062,7 +1062,7 @@ try {
                 }
 
                 $qi = $db->prepare("SELECT qi.item_id, qi.quote_id, qi.product_id, qi.d_setting_d_id, qi.specification,
-                                            qi.quantity, qi.unit_price, qi.process_notes, qi.is_tiered,
+                                            qi.quantity, qi.unit, qi.unit_price, qi.process_notes, qi.is_tiered,
                                             ql.quote_no, ql.client_name AS quote_client_name, ql.client_id AS quote_client_id,
                                             ds.D_Setting_Id, ds.Is_Assembly, ds.Customer_Id AS part_customer_id,
                                             c.customer AS part_customer_name
@@ -1123,6 +1123,18 @@ try {
                         $ordPrice = null;
                         $qtyOver  = 1;
                     }
+                }
+
+                // ── 報價「1 批」：前端改輸入本次製作數量，單價＝批價÷製作數量，業務備註自動加「報價 1批」──
+                // 只在非階梯、單位=批、報價數量=1 且前端有送 qty 時生效；其餘情況（含舊呼叫端沒送 qty）完全維持原行為
+                if ((int)$src['is_tiered'] !== 1 && trim((string)($src['unit'] ?? '')) === '批'
+                    && (float)$src['quantity'] == 1.0 && (int)($row['qty'] ?? 0) > 0) {
+                    $batchQty = (int)$row['qty'];
+                    $ordQty   = $batchQty;
+                    if ($src['unit_price'] !== null && $src['unit_price'] !== '') {
+                        $ordPrice = round((float)$src['unit_price'] / $batchQty, 4);
+                    }
+                    $orderPs = trim($orderPs . ($orderPs !== '' ? ' ' : '') . '報價 1批');
                 }
 
                 // 客戶：料號已綁定客戶則以料號客戶為準，否則沿用報價單客戶（比照新增訂單既有規則）

@@ -892,7 +892,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             if (!$quote) throw new Exception('找不到報價單');
 
             $stmt = $pdo->prepare("SELECT qi.item_id, qi.product_id, qi.d_setting_d_id, qi.specification,
-                                           qi.quantity, qi.unit_price, qi.process_notes, qi.is_tiered,
+                                           qi.quantity, qi.unit, qi.unit_price, qi.process_notes, qi.is_tiered,
                                            ds.D_Setting_Id, ds.Is_Assembly,
                                            (SELECT COUNT(*) FROM order_track ot2 WHERE ot2.quote_item_id = qi.item_id) AS converted_count,
                                            (SELECT GROUP_CONCAT(ot2.Order_oo ORDER BY ot2.Order_id ASC SEPARATOR '、') FROM order_track ot2 WHERE ot2.quote_item_id = qi.item_id) AS converted_order_oo
@@ -16192,10 +16192,19 @@ $stats = [
             return best;
         }
         function opIsTieredItem(it) { return parseInt(it.is_tiered) === 1 && (it.tiers || []).length > 0; }
+        // 報價「1 批」（非階梯、單位=批、數量=1）：改由使用者輸入本次製作數量，單價＝批價÷數量
+        function opIsBatchItem(it) {
+            return !opIsTieredItem(it) && String(it.unit || '').trim() === '批' && parseFloat(it.quantity) === 1;
+        }
         // 依輸入數量與對價模式更新該列單價顯示
         function opUpdateTierPrice($tr) {
             var it  = $tr.data('item');
             var qty = parseInt($tr.find('.op-f-qty').val()) || 0;
+            if (opIsBatchItem(it)) {
+                var bp = parseFloat(it.unit_price) || 0;
+                $tr.find('.op-f-price-display').html(qty && bp > 0 ? formatPrice(Math.round(bp / qty * 10000) / 10000) : '-');
+                return;
+            }
             var useTol = $tr.find('.op-f-tolmatch').is(':checked');
             var $disp  = $tr.find('.op-f-price-display');
             if (!qty) { $disp.html('-'); $tr.data('op-match', null); return; }
@@ -16261,6 +16270,12 @@ $stats = [
                     $priceTd.append('<label style="font-weight:400;font-size:10px;display:flex;align-items:center;gap:3px;justify-content:flex-end;cursor:pointer;margin:2px 0 0;white-space:nowrap;" title="數量落在容差後區間內也視為對應該區間取價">' +
                         '<input type="checkbox" class="op-f-tolmatch" style="margin:0;">容差區間對價</label>');
                     $tr.append($priceTd);
+                } else if (opIsBatchItem(it)) {
+                    var $bq = $('<td style="text-align:right;min-width:110px;"></td>');
+                    $bq.append($('<input type="number" class="form-control input-sm op-f-qty" placeholder="本次製作數量" min="1" step="1">'));
+                    $bq.append('<div style="font-size:10px;color:#a06a1f;text-align:left;margin-top:2px;">報價 1批（批價 ' + (parseFloat(it.unit_price) > 0 ? formatPrice(parseFloat(it.unit_price)) : '-') + '）</div>');
+                    $tr.append($bq);
+                    $tr.append('<td style="text-align:right;min-width:80px;"><div class="op-f-price-display" style="font-weight:600;">-</div></td>');
                 } else {
                     $tr.append('<td style="text-align:right;">' + (parseInt(it.quantity)||0) + '</td>');
                     $tr.append('<td style="text-align:right;">' + (parseFloat(it.unit_price) > 0 ? formatPrice(parseFloat(it.unit_price)) : '-') + '</td>');
@@ -16540,6 +16555,11 @@ $stats = [
                 if (it.converted_order_oo) {
                     payload.repeat_confirm = 1;
                     repeatLabels.push(label + '（先前：' + it.converted_order_oo + '）');
+                }
+                if (opIsBatchItem(it)) {
+                    var bQty = parseInt($tr.find('.op-f-qty').val()) || 0;
+                    if (bQty <= 0) { errMsg = '料號 ' + label + ' 報價為 1 批，請輸入本次製作數量。'; return; }
+                    payload.qty = bQty;
                 }
                 if (opIsTieredItem(it)) {
                     var qtyIn  = parseInt($tr.find('.op-f-qty').val()) || 0;
