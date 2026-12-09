@@ -19,6 +19,10 @@ require_once '../common/packing_process_lib.php';   // 包裝製程不列入線�
 $conn = new DBConnection();
 $db   = $conn->getPDO();
 
+// 角色限制（只有被指派 QC待驗 模組角色者才受限；其他人不變）
+require_once __DIR__ . '/../common/qc_check_list_perm_lib.php';
+qcl_guard_json($db, 'qcl_view', '開啟QC待驗清單');
+
 // 被設定為「包裝製程」的 process_no（包裝排程頁「包裝製程設定」），這裡查一次全部查詢共用；
 // 沒有設定任何包裝製程時回傳空陣列，下面的 NOT IN 條件對空陣列一律成立（不影響既有清單）。
 $packingNos = pk_packing_process_nos($db);

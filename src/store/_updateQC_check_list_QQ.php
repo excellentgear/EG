@@ -58,6 +58,10 @@ if (isset($_GET['action']) && $_GET['action'] === 'fetch_qq_details' && isset($_
 header('Content-Type: application/json');
 $response = ['success' => false, 'message' => 'An error occurred.'];
 
+// 角色限制（只有被指派 QC待驗 模組角色者才受限；其他人不變）
+require_once __DIR__ . '/../common/qc_check_list_perm_lib.php';
+qcl_guard_json($db, 'qcl_judge', '檢驗判定');
+
 if (!isset($_GET['bi']) || !isset($_GET['id'])) {
     $response['message'] = 'Missing parameters.';
     echo json_encode($response);

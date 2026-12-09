@@ -52,6 +52,17 @@ require_once '../../src/common/qc_container_lib.php'; // 容器選項唯一來�
 
 @$conn = new DBConnection();
 
+// ── 角色權限（QC待驗模組角色）：沒被指派本模組角色的人完全不受影響 ──────────────────
+require_once '../../src/common/qc_check_list_perm_lib.php';
+$qclFeat = qcl_role_features($db, (int)$id);       // null＝不受限
+$qclIsGlobalAdmin = qcl_is_global_admin($db, (int)$id);
+$qclCan = function ($c) use ($qclFeat) { return $qclFeat === null || in_array($c, $qclFeat, true); };
+if (!$qclCan('qcl_view')) {
+    http_response_code(403);
+    echo '<!DOCTYPE html><meta charset="utf-8"><body style="font-family:sans-serif;padding:40px;color:#5a4632;"><h3>沒有權限</h3><p>您的角色沒有開啟「QC待驗清單」的權限，請洽管理員。</p>';
+    exit;
+}
+
 // NG原因（供 Modal 使用）
 @$ng_txt_list  = $conn->getAll("SELECT ng_id,ng_txt FROM `ng_txt` ORDER BY ng_txt");
 @$ng_txt_list2 = $conn->getAll("SELECT ng_id,ng_txt FROM `ng_txt` ORDER BY ng_txt");
@@ -692,6 +703,15 @@ if ($reply_id != "") {
     <!-- <link href="../../resource/css/responsive.bootstrap.css" rel="stylesheet"> -->
     <!-- 日期選單用 -->
     <link rel="stylesheet" href="https://code.jquery.com/ui/1.11.4/themes/smoothness/jquery-ui.css">
+    <?php
+    // 依角色隱藏沒有權限的按鈕（後端端點另有同規則把關；沒被指派本模組角色者不隱藏任何東西）
+    $qclCss = '';
+    if (!$qclCan('qcl_judge')) $qclCss .= '#btn-add-custom,a[href*="adhoc=1"],.qc-action-group .btn-warning,.qc-action-group .btn-success{display:none !important}';
+    if (!$qclCan('qcl_stats')) $qclCss .= '.btn-qc-stats{display:none !important}';
+    if (!$qclCan('qcl_done_view')) $qclCss .= '.btn-qc-completed-search{display:none !important}';
+    if (!$qclCan('qcl_complete')) $qclCss .= '.cc-set-done,.btn-confirm-completion{display:none !important}';
+    if ($qclCss) echo '<style>' . $qclCss . '</style>';
+    ?>
 
 </head>
 
@@ -772,6 +792,11 @@ if ($reply_id != "") {
                                         <button class="btn-qc-completed-search" onclick="openCompletedDrawer()">
                                             <i class="fa fa-check-circle" style="color:#27AE60;"></i> QC完工紀錄
                                         </button>
+                                        <?php if ($qclIsGlobalAdmin): ?>
+                                        <button class="btn-qc-completed-search" id="btnQclRoleSetting" title="設定本頁各角色可使用的功能（僅全站管理員）">
+                                            <i class="fa fa-user-secret" style="color:#B8741A;"></i> 角色權限設定
+                                        </button>
+                                        <?php endif; ?>
                                         <!-- 搜尋框 -->
                                         <div class="qc-search-wrap">
                                             <i class="fa fa-search qc-search-icon"></i>
@@ -5864,6 +5889,86 @@ if ($reply_id != "") {
         win.document.close();
     }
     </script>
+
+<?php if ($qclIsGlobalAdmin): ?>
+    <div class="modal fade" id="qclRoleModal" tabindex="-1" role="dialog"><div class="modal-dialog" style="width:860px;max-width:96%;" role="document"><div class="modal-content">
+        <div class="modal-header"><button type="button" class="close" data-dismiss="modal">&times;</button><h4 class="modal-title"><i class="fa fa-user-secret"></i> QC待驗 角色權限設定</h4></div>
+        <div class="modal-body" style="padding:0;">
+            <div style="display:flex;min-height:360px;max-height:70vh;">
+                <div style="width:220px;border-right:1px solid #ddd;overflow-y:auto;">
+                    <div id="qclRoleList" class="list-group" style="margin:0;"></div>
+                    <div style="padding:8px;border-top:1px solid #eee;"><button type="button" class="btn btn-default btn-sm btn-block" id="qclRoleNew"><i class="fa fa-plus"></i> 新增角色</button></div>
+                </div>
+                <div style="flex:1;display:flex;flex-direction:column;overflow:hidden;">
+                    <div id="qclRoleHead" style="padding:8px 14px;background:#f8f9fa;border-bottom:1px solid #ddd;font-weight:600;font-size:12px;color:#555;">← 請選擇角色</div>
+                    <div style="flex:1;overflow-y:auto;padding:10px 14px;">
+                        <?php $_qg = []; foreach (qcl_features() as $_f) $_qg[$_f['group']][] = $_f;
+                        foreach ($_qg as $_gn => $_items): ?>
+                        <div style="margin-bottom:12px;">
+                            <div style="font-weight:600;color:#8a5a2b;margin-bottom:6px;font-size:12px;border-bottom:1px dashed #e0d5c5;padding-bottom:3px;"><i class="fa fa-folder-o"></i> <?= htmlspecialchars($_gn) ?></div>
+                            <?php foreach ($_items as $_f): ?>
+                            <label style="font-weight:normal;cursor:pointer;display:block;margin:0 0 4px;"><input type="checkbox" class="qcl-feat" value="<?= htmlspecialchars($_f['code']) ?>"> <?= htmlspecialchars($_f['label']) ?></label>
+                            <?php endforeach; ?>
+                        </div>
+                        <?php endforeach; ?>
+                    </div>
+                    <div style="padding:8px 14px;border-top:1px solid #ddd;background:#f8f9fa;">
+                        <small class="text-muted" style="float:left;line-height:28px;">人員指派請到「人員權限設定」頁的「QC待驗」角色區塊；沒被指派角色的人維持原本權限。</small>
+                        <div style="text-align:right;"><button type="button" class="btn btn-default btn-sm" id="qclAllOn">全選</button> <button type="button" class="btn btn-default btn-sm" id="qclAllOff">取消全選</button> <button type="button" class="btn btn-primary btn-sm" id="qclRoleSave"><i class="fa fa-save"></i> 儲存角色設定</button></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div></div></div>
+    <script>
+    (function () {
+        var API = '../../src/store/Roles_API.php', MOD = 'qc_check_list', sel = 0;
+        function esc(t) { return $('<div>').text(t == null ? '' : t).html(); }
+        function loadRoles(keep) {
+            $.get(API, { action: 'get_roles', module: MOD }, function (res) {
+                var h = '';
+                (res.data || []).forEach(function (r) {
+                    if (parseInt(r.is_system) === 1) return;
+                    h += '<a href="#" class="list-group-item qcl-role" data-id="' + r.role_id + '" data-name="' + esc(r.role_name) + '">' + esc(r.role_name) + '</a>';
+                });
+                $('#qclRoleList').html(h || '<div class="list-group-item text-muted">尚無角色</div>');
+                if (keep) $('#qclRoleList .qcl-role[data-id="' + keep + '"]').trigger('click');
+            }, 'json');
+        }
+        $('#btnQclRoleSetting').on('click', function () { sel = 0; $('.qcl-feat').prop('checked', false); $('#qclRoleHead').text('← 請選擇角色'); $('#qclRoleModal').modal('show'); loadRoles(); });
+        $(document).on('click', '#qclRoleList .qcl-role', function (e) {
+            e.preventDefault();
+            sel = parseInt($(this).attr('data-id'));
+            $('#qclRoleList .qcl-role').removeClass('active'); $(this).addClass('active');
+            $('#qclRoleHead').html('角色：' + esc($(this).attr('data-name')) + ' <a href="#" id="qclRename" style="margin-left:10px;font-weight:normal;">改名</a>');
+            $('.qcl-feat').prop('checked', false);
+            $.get(API, { action: 'get_role_features', role_id: sel }, function (res) {
+                (res.data || []).forEach(function (c) { $('.qcl-feat[value="' + c + '"]').prop('checked', true); });
+            }, 'json');
+        });
+        $(document).on('click', '#qclRename', function (e) {
+            e.preventDefault();
+            var nm = prompt('新的角色名稱', $('#qclRoleList .qcl-role.active').attr('data-name') || '');
+            if (!nm) return;
+            $.post(API, { action: 'save_role', role_id: sel, role_name: nm }, function (res) { if (res.success) loadRoles(sel); else alert(res.message || '改名失敗'); }, 'json');
+        });
+        $('#qclRoleNew').on('click', function () {
+            var nm = prompt('新角色名稱'); if (!nm) return;
+            $.post(API, { action: 'save_role', role_name: nm, module: MOD }, function (res) { if (res.success) loadRoles(res.role_id); else alert(res.message || '新增失敗'); }, 'json');
+        });
+        $('#qclAllOn').on('click', function () { $('.qcl-feat').prop('checked', true); });
+        $('#qclAllOff').on('click', function () { $('.qcl-feat').prop('checked', false); });
+        $('#qclRoleSave').on('click', function () {
+            if (!sel) { alert('請先選擇角色'); return; }
+            var codes = []; $('.qcl-feat:checked').each(function () { codes.push($(this).val()); });
+            if (codes.indexOf('qcl_view') < 0 && codes.length && !confirm('沒有勾「開啟本頁」，持有此角色的人將進不了本頁，確定儲存？')) return;
+            $.post(API, { action: 'save_role_features', role_id: sel, features: JSON.stringify(codes) }, function (res) {
+                if (res.success) { if (window.showToast) showToast('角色設定已儲存'); else alert('角色設定已儲存'); } else alert(res.message || '儲存失敗');
+            }, 'json');
+        });
+    })();
+    </script>
+<?php endif; ?>
 
 </body>
 

@@ -78,6 +78,7 @@ if (!function_exists('eg_role_modules')) {
     'stock'               => ['prefix'=>'stk',     'label'=>'庫存管理',            'page'=>'stock.php'],
     'ir_track'            => ['prefix'=>'irt',     'label'=>'退貨追蹤',            'page'=>'IR_Track.php'],
     'emp_mgmt'            => ['prefix'=>'emp',     'label'=>'員工資料管理',        'page'=>'employee_management.php'],
+    'qc_check_list'         => ['prefix'=>'qcl',     'label'=>'QC待驗清單',          'page'=>'QC_check_list_test.php'],
     'inquiry'             => ['prefix'=>'inq',     'label'=>'詢價單',              'page'=>'inquiry_sheet.php'],
     'dash_leave'          => ['prefix'=>'dlv',     'label'=>'首頁特休顯示',        'page'=>''],   // 首頁小工具，沒有獨立頁面
         ];

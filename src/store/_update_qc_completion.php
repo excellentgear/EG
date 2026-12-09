@@ -20,6 +20,10 @@ $conn   = new DBConnection();
 $db     = $conn->getPDO();
 $userId = (int)($_SESSION['id'] ?? 0);
 
+// 角色限制（只有被指派 QC待驗 模組角色者才受限；其他人不變）
+require_once __DIR__ . '/../common/qc_check_list_perm_lib.php';
+qcl_guard_json($db, 'qcl_complete', '按完成');
+
 $bomIngFid = (int)($_POST['bom_ing_fid'] ?? 0);
 
 if (!$bomIngFid) {
