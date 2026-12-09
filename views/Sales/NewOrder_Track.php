@@ -3799,7 +3799,12 @@ if (isset($_POST['action']) && $_POST['action'] === 'load_page_data') {
                 $kidAdd = [];
                 foreach ($stmtKid->fetchAll(PDO::FETCH_ASSOC) as $kr) {
                     $pid = (int)$kr['pid'];
-                    if (isset($bomBindMap[$pid])) continue;
+                    if (isset($bomBindMap[$pid])) {
+                        // 2026-12-09：母單自己也有綁定時，子單的綁定量另記在 kid_sum（不動原 sum/boms），
+                        // 顯示時若 母單+子單 剛好不超過母單總數量才合併（母單Qty是拆批前總數）。
+                        $bomBindMap[$pid]['kid_sum'] = ($bomBindMap[$pid]['kid_sum'] ?? 0) + (int)$kr['allocated_qty'];
+                        continue;
+                    }
                     if (!isset($kidAdd[$pid])) $kidAdd[$pid] = ['sum' => 0, 'boms' => [], 'open_boms' => [], 'done_boms' => []];
                     $kidAdd[$pid]['sum'] += (int)$kr['allocated_qty'];
                     if (!in_array($kr['bom'], $kidAdd[$pid]['boms'], true)) {
@@ -4450,6 +4455,9 @@ if (isset($_POST['action']) && $_POST['action'] === 'load_page_data') {
             $_bomIconHtml = '';
             $_bomBindRow = $bomBindMap[intval($order['Order_id'])] ?? null;
             $_bomSumRow  = $_bomBindRow['sum'] ?? 0;
+            if (!empty($_bomBindRow['kid_sum']) && $_bomSumRow + $_bomBindRow['kid_sum'] <= intval($order['Qty'] ?? 0)) {
+                $_bomSumRow += $_bomBindRow['kid_sum'];
+            }
             if ($_bomSumRow > 0) {
                 $_bomQtyRow   = intval($order['Qty'] ?? 0);
                 $_bomFullRow  = ($_bomSumRow >= $_bomQtyRow);
