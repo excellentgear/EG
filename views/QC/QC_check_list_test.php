@@ -5706,21 +5706,22 @@ if ($reply_id != "") {
                 // 日期導航模式：顯示該日資料，趨勢用 trend_context（該日前30天）
                 var cv = { total: parseInt(data.custom.total)||0, ok: parseInt(data.custom.ok_cnt)||0, ng: parseInt(data.custom.ng_cnt)||0 };
                 var trend = (data.custom.trend_context && data.custom.trend_context.length) ? data.custom.trend_context : data.trend_30d;
-                renderSinglePeriod(data, _selectedDay, cv, _selectedDay, _selectedDay, trend, '近30天趨勢（至 ' + _selectedDay + '）');
+                renderSinglePeriod(data, _selectedDay, cv, _selectedDay, _selectedDay, trend, '近30天趨勢（至 ' + _selectedDay + '）', 'single');
             } else {
-                renderSinglePeriod(data, '今天', data.today, _today(), _today(), null, '近30天趨勢');
+                renderSinglePeriod(data, '今天', data.today, _today(), _today(), null, '近30天趨勢', 'single');
             }
         } else if (_statsTab === 'week') {
-            renderSinglePeriod(data, '本週', data.week, _weekStart(), _today(), data.trend_week, '本週趨勢');
+            renderSinglePeriod(data, '本週', data.week, _weekStart(), _today(), data.trend_week, '本週趨勢', 'other');
         } else if (_statsTab === 'month') {
-            renderSinglePeriod(data, '本月', data.month, _monthStart(), _today(), data.trend_month, '本月趨勢');
+            renderSinglePeriod(data, '本月', data.month, _monthStart(), _today(), data.trend_month, '本月趨勢', 'other');
         } else if (_statsTab === 'custom') {
             if (data.custom) {
                 var isSingleDay = (_statsCustomDF && _statsCustomDF === _statsCustomDT);
                 var lbl = isSingleDay ? _statsCustomDF : ((_statsCustomDF||'') + ' ~ ' + (_statsCustomDT||''));
                 var cv  = { total: parseInt(data.custom.total)||0, ok: parseInt(data.custom.ok_cnt)||0, ng: parseInt(data.custom.ng_cnt)||0 };
-                var tt  = isSingleDay ? ('日趨勢（' + _statsCustomDF + '）') : ('日趨勢（' + (_statsCustomDF||'') + ' ~ ' + (_statsCustomDT||'') + '）');
-                renderSinglePeriod(data, lbl, cv, _statsCustomDF, _statsCustomDT, data.custom.trend, tt);
+                var tt  = isSingleDay ? ('近30天趨勢（至 ' + _statsCustomDF + '）') : ('區間日趨勢（' + (_statsCustomDF||'') + ' ~ ' + (_statsCustomDT||'') + '）');
+                var ctr = (isSingleDay && data.custom.trend_context && data.custom.trend_context.length) ? data.custom.trend_context : data.custom.trend;
+                renderSinglePeriod(data, lbl, cv, _statsCustomDF, _statsCustomDT, ctr, tt, isSingleDay ? 'single' : 'range');
             } else {
                 $('#stats-modal-body').html('<div style="color:#8A9BB0;padding:20px;text-align:center;">請選擇日期後按查詢</div>');
             }
@@ -5728,7 +5729,7 @@ if ($reply_id != "") {
         updatePrintArea(data);
     }
 
-    function renderSinglePeriod(data, label, period, dateFrom, dateTo, customTrend, trendTitle) {
+    function renderSinglePeriod(data, label, period, dateFrom, dateTo, customTrend, trendTitle, viewMode) {
         var total = period.total||0, ok = period.ok||0, ng = period.ng||0;
 
         // 主卡片（大）
@@ -5761,30 +5762,101 @@ if ($reply_id != "") {
         var trendTitleText = trendTitle || '近30天趨勢';
         var trendHtml = '<p class="stats-section-title">' + trendTitleText + '</p>' + renderTrendBars(trendData);
 
-        // 製程明細
-        var processHtml = '';
-        if (data.by_process && data.by_process.length) {
-            processHtml = '<p class="stats-section-title" style="margin-top:16px;">本月各製程（前10）</p>';
-            processHtml += '<table class="process-table"><thead><tr><th>製程</th><th>總計</th><th>OK</th><th>NG</th><th>比例</th></tr></thead><tbody>';
-            data.by_process.forEach(function(row) {
-                var rt = parseInt(row.total)||0, rok = parseInt(row.ok_cnt)||0, rng = parseInt(row.ng_cnt)||0;
-                var rokPct = rt > 0 ? Math.round(rok/rt*100) : 0;
-                var rngPct = rt > 0 ? Math.round(rng/rt*100) : 0;
-                processHtml += '<tr>'
-                    + '<td style="font-weight:600;">' + _he(row.ProcessName||'未設定') + '</td>'
-                    + '<td style="color:#2E6DA4;font-weight:700;">' + rt + '</td>'
-                    + '<td style="color:#27AE60;font-weight:700;">' + rok + '</td>'
-                    + '<td style="color:#E74C3C;font-weight:700;">' + rng + '</td>'
-                    + '<td style="min-width:100px;"><div class="process-bar-wrap">'
-                    + '<span class="process-bar-ok" style="width:' + rokPct + '%;"></span>'
-                    + '<span class="process-bar-ng" style="width:' + rngPct + '%;"></span>'
-                    + '</div><small style="color:#8A9BB0;">' + rokPct + '% OK</small></td>'
-                    + '</tr>';
-            });
-            processHtml += '</tbody></table>';
+        var extraHtml = '';
+        if (viewMode === 'range') {
+            extraHtml = '<p class="stats-section-title" style="margin-top:16px;">區間各製程（前10）</p><div id="stats-proc-box"><div style="color:#8A9BB0;font-size:12px;">載入中...</div></div>';
+        } else if (viewMode === 'single') {
+            extraHtml = '<p class="stats-section-title" style="margin-top:16px;">檢驗明細（' + _he(dateFrom) + '）</p><div id="stats-detail-box"><div style="color:#8A9BB0;font-size:12px;">載入中...</div></div>';
         }
+        $('#stats-modal-body').html(mainCard + trendHtml + extraHtml);
+        if (viewMode === 'range') loadStatsProcess(dateFrom, dateTo);
+        else if (viewMode === 'single') loadStatsDetail(dateFrom);
+    }
 
-        $('#stats-modal-body').html(mainCard + trendHtml + processHtml);
+    var _statsDetailRows = [], _statsInspector = '', _statsDetailSeq = 0;
+
+    function loadStatsProcess(df, dt) {
+        var seq = ++_statsDetailSeq;
+        $.getJSON('../../src/store/_fetch_qc_stats_detail_test.php', { mode: 'process', date_from: df, date_to: dt }, function(res) {
+            if (seq !== _statsDetailSeq) return;
+            var $b = $('#stats-proc-box');
+            if (!res.success) { $b.html('<div style="color:#E74C3C;font-size:12px;">載入失敗：' + _he(res.message||'') + '</div>'); return; }
+            if (!res.data.length) { $b.html('<div style="color:#8A9BB0;font-size:12px;">無資料</div>'); return; }
+            var h = '<table class="process-table"><thead><tr><th>製程</th><th>總計</th><th>OK</th><th>NG</th><th>比例</th></tr></thead><tbody>';
+            res.data.forEach(function(row) {
+                var rt = parseInt(row.total)||0, rok = parseInt(row.ok_cnt)||0, rng = parseInt(row.ng_cnt)||0;
+                var rokPct = rt > 0 ? Math.round(rok/rt*100) : 0, rngPct = rt > 0 ? Math.round(rng/rt*100) : 0;
+                h += '<tr><td style="font-weight:600;">' + _he(row.ProcessName||'未設定') + '</td>'
+                  + '<td style="color:#2E6DA4;font-weight:700;">' + rt + '</td>'
+                  + '<td style="color:#27AE60;font-weight:700;">' + rok + '</td>'
+                  + '<td style="color:#E74C3C;font-weight:700;">' + rng + '</td>'
+                  + '<td style="min-width:100px;"><div class="process-bar-wrap"><span class="process-bar-ok" style="width:' + rokPct + '%;"></span>'
+                  + '<span class="process-bar-ng" style="width:' + rngPct + '%;"></span></div><small style="color:#8A9BB0;">' + rokPct + '% OK</small></td></tr>';
+            });
+            $b.html(h + '</tbody></table>');
+        }).fail(function() { $('#stats-proc-box').html('<div style="color:#E74C3C;font-size:12px;">網路錯誤，請重試</div>'); });
+    }
+
+    function loadStatsDetail(day) {
+        var seq = ++_statsDetailSeq;
+        _statsInspector = '';
+        $.getJSON('../../src/store/_fetch_qc_stats_detail_test.php', { mode: 'detail', day: day }, function(res) {
+            if (seq !== _statsDetailSeq) return;
+            if (!res.success) { $('#stats-detail-box').html('<div style="color:#E74C3C;font-size:12px;">載入失敗：' + _he(res.message||'') + '</div>'); return; }
+            _statsDetailRows = res.data || [];
+            renderStatsDetail();
+        }).fail(function() { $('#stats-detail-box').html('<div style="color:#E74C3C;font-size:12px;">網路錯誤，請重試</div>'); });
+    }
+
+    function _rowInspectors(r) { return r.inspectors ? String(r.inspectors).split(',') : []; }
+
+    function renderStatsDetail() {
+        var rows = _statsDetailRows;
+        if (!rows.length) { $('#stats-detail-box').html('<div style="color:#8A9BB0;font-size:12px;">該日沒有檢驗紀錄</div>'); return; }
+        var cnt = {};
+        rows.forEach(function(r) { _rowInspectors(r).forEach(function(n) { cnt[n] = (cnt[n]||0) + 1; }); });
+        var btn = function(name, label, n) {
+            var on = (_statsInspector === name);
+            return '<button type="button" class="stats-insp-btn" data-name="' + _he(name) + '" style="border:1px solid #2E6DA4;border-radius:14px;padding:2px 12px;margin:0 6px 6px 0;font-size:12px;cursor:pointer;'
+                + (on ? 'background:#2E6DA4;color:#fff;' : 'background:#fff;color:#2E6DA4;') + '">' + _he(label) + ' ' + n + '</button>';
+        };
+        var h = '<div style="margin-bottom:6px;">' + btn('', '全部', rows.length);
+        Object.keys(cnt).sort().forEach(function(n) { h += btn(n, n, cnt[n]); });
+        h += '</div>';
+        var list = rows.filter(function(r) { return !_statsInspector || _rowInspectors(r).indexOf(_statsInspector) >= 0; });
+        list.forEach(function(r) { h += _statsDetailCard(r); });
+        $('#stats-detail-box').html(h);
+    }
+
+    $(document).on('click', '.stats-insp-btn', function() {
+        var n = String($(this).data('name') || '');
+        _statsInspector = (_statsInspector === n) ? '' : n;
+        renderStatsDetail();
+    });
+
+    function _statsDetailCard(r) {
+        var q = '';
+        if (+r.QC_QQ_sqty > 0) q += '<span style="background:#FFF3CD;color:#856404;padding:1px 6px;border-radius:3px;font-size:11px;margin-right:3px;">異常 x' + _he(r.QC_QQ_sqty) + '</span>';
+        if (+r.QC_ok_sqty  > 0) q += '<span style="background:#D4EDDA;color:#155724;padding:1px 6px;border-radius:3px;font-size:11px;margin-right:3px;">允收 x' + _he(r.QC_ok_sqty) + '</span>';
+        if (+r.QC_ng_sqty  > 0) q += '<span style="background:#F8D7DA;color:#721C24;padding:1px 6px;border-radius:3px;font-size:11px;margin-right:3px;">驗退 x' + _he(r.QC_ng_sqty) + '</span>';
+        if (!q) q = '<span style="color:#aaa;font-size:11px;">無檢驗紀錄</span>';
+        var ps = r.biqc_ps ? '<div style="font-size:11px;color:#666;margin-top:3px;"><i class="fa fa-comment-o"></i> ' + _he(r.biqc_ps) + '</div>' : '';
+        var ncr = '';
+        if (r.abnormal_order_no) {
+            var closed = r.qa_is_closed == 1, col = closed ? '#6c757d' : '#C0392B';
+            ncr = '<div style="margin-top:4px;"><span style="background:#FFF0F0;border:1px solid #FFCCCC;border-radius:3px;padding:1px 6px;font-size:11px;color:' + col + ';"><i class="fa fa-file-text-o"></i> ' + _he(r.abnormal_order_no) + '</span> '
+                + '<span style="font-size:11px;color:#888;">' + _he(r.qa_responsible_unit||'') + '</span> '
+                + '<span style="background:' + col + ';color:#fff;border-radius:3px;padding:0 5px;font-size:10px;">' + (closed ? '已結案' : '進行中') + '</span></div>';
+        }
+        var tags = (typeof qabTagsHtml === 'function') ? qabTagsHtml(r.qab_tags) : '';
+        return '<div class="qc-completed-card"><div class="cc-head"><div style="flex:1;min-width:0;">'
+            + '<div class="cc-bom">' + _he(r.bom) + '</div>'
+            + '<div class="cc-meta">' + _he(r.Client_Name) + '　' + _he(r.d_id) + (r.ProcessName ? '　' + _he(r.ProcessName) : '')
+            + (r.maker_id ? '　廠商：' + _he(r.maker_id) : '') + '　數量：' + _he(r.sqty) + '</div>'
+            + '<div style="margin-top:4px;">' + q + '</div>' + ps + tags + ncr + '</div>'
+            + '<div class="cc-time" style="text-align:right;flex-shrink:0;margin-left:8px;">檢驗 ' + _he(r.qc_check_at) + '<br>'
+            + (+r.is_done === 1 ? '<span style="color:#8A5A2B;">已完工 ' + _he(r.qc_completed_at) + '</span><br>' : '<span style="color:#E8A33D;">未按完工</span><br>')
+            + '<span style="color:#27AE60;font-weight:600;">' + _he(r.inspectors || '-') + '</span></div></div></div>';
     }
 
     function renderTrendBars(trendData) {
