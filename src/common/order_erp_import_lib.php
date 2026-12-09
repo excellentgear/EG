@@ -389,6 +389,16 @@ function oei_convert_one(PDO $db, int $stageId, int $uid): array {
         $t = $db->prepare("SELECT Order_id, d_id, d_id_ID FROM order_track WHERE Order_id=? AND Order_oo=? FOR UPDATE");
         $t->execute([(int)$r['existing_order_id'], strtoupper(trim((string)$r['order_oo']))]);
         $tg = $t->fetch(PDO::FETCH_ASSOC);
+        if (!$tg || !((int)$tg['d_id_ID'] === (int)$r['d_id_id'] || (string)$tg['d_id'] === (string)$r['part_no'])) {
+            // 暫存列記的目標訂單與此料號不符（舊版比對把同單號第一筆當目標）：改依「同單號＋同料號」重新找，
+            // 優先挑尚未被其他暫存列覆蓋過的那一筆
+            $t2 = $db->prepare("SELECT ot.Order_id, ot.d_id, ot.d_id_ID FROM order_track ot
+                                WHERE ot.Order_oo=? AND (ot.d_id_ID=? OR ot.d_id=?)
+                                ORDER BY (SELECT COUNT(*) FROM order_erp_import_stage s2 WHERE s2.converted_order_id=ot.Order_id AND s2.state='converted') ASC, ot.Order_id ASC
+                                LIMIT 1 FOR UPDATE");
+            $t2->execute([strtoupper(trim((string)$r['order_oo'])), (int)$r['d_id_id'], (string)$r['part_no']]);
+            $tg = $t2->fetch(PDO::FETCH_ASSOC);
+        }
         if ($tg && ((int)$tg['d_id_ID'] === (int)$r['d_id_id'] || (string)$tg['d_id'] === (string)$r['part_no'])) {
             $db->prepare("UPDATE order_track SET Qty=?, Processing_items=COALESCE(NULLIF(?,''),Processing_items),
                           unit_price=COALESCE(?,unit_price), Modified_At=NOW(), Modified_By=? WHERE Order_id=?")
