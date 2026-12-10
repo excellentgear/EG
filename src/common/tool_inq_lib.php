@@ -654,7 +654,7 @@ function ti_save(PDO $db, array $P, array $perm, int $uid, string $uname): array
     $custText = '';   // 客戶一律由綁定的料號主檔即時帶出，不接受手填
     [$e, $qty] = ti_int($P['qty'] ?? null, 1, 99999999, '需求支數'); if ($e) return [false, $e, 0];
 
-    $io = in_array($P['gear_io'] ?? '', ['ext', 'int'], true) ? $P['gear_io'] : '';
+    $io = in_array($P['gear_io'] ?? '', ['ext', 'int', 'dia'], true) ? $P['gear_io'] : '';
     [$e, $spec] = ti_clean_spec(is_array($P['spec'] ?? null) ? $P['spec'] : []); if ($e) return [false, $e, 0];
     [$e, $type, $tool, $acc, $mat, $coat] = ti_clean_tool($db, (string)($P['tool_type'] ?? ''), is_array($P['tool'] ?? null) ? $P['tool'] : [], $set);
     if ($e) return [false, $e, 0];
