@@ -61,7 +61,7 @@ if ($TI_PART === 'style') { ?>
 .ti-tagpill { display:inline-block; font-size:12px; font-weight:bold; border-radius:10px; padding:1px 10px; line-height:1.5; }
 /* 刀種：滾刀＝琥珀橘、鉋齒刀＝赭紅；齒型：外齒＝淺砂（深棕字）、內齒＝深棕 */
 .ti-tag-hob { background:#D98A33; color:#fff; } .ti-tag-shaper { background:#A33F2A; color:#fff; }
-.ti-tag-ext { background:#F7E0BD; color:#5b3a1e; border:1px solid #D8BE93; } .ti-tag-int { background:#6B4423; color:#fff; } .ti-tag-dresser { background:#D9822B; color:#fff; }
+.ti-tag-ext { background:#F7E0BD; color:#5b3a1e; border:1px solid #D8BE93; } .ti-tag-int { background:#6B4423; color:#fff; } .ti-tag-dresser { background:#2E7D4F; color:#fff; }
 .ti-st { font-size:11px; border-radius:10px; padding:2px 10px; background:#F7E0BD; color:#5b3a1e; font-weight:bold; }
 .ti-st.waiting { background:#F7E0BD; } .ti-st.replied { background:#F0A24B; color:#fff; } .ti-st.ordered { background:#d98a33; color:#fff; } .ti-st.received { background:#8A5A2B; color:#fff; } .ti-st.closed, .ti-st.void, .ti-st.none { background:#e6dccb; color:#7a6446; }
 .ti-card-sum { padding:6px 12px; font-size:12.5px; color:#5b3a1e; }
