@@ -61,7 +61,7 @@ if ($TI_PART === 'style') { ?>
 .ti-tagpill { display:inline-block; font-size:12px; font-weight:bold; border-radius:10px; padding:1px 10px; line-height:1.5; }
 /* 刀種：滾刀＝琥珀橘、鉋齒刀＝赭紅；齒型：外齒＝淺砂（深棕字）、內齒＝深棕 */
 .ti-tag-hob { background:#D98A33; color:#fff; } .ti-tag-shaper { background:#A33F2A; color:#fff; }
-.ti-tag-ext { background:#F7E0BD; color:#5b3a1e; border:1px solid #D8BE93; } .ti-tag-int { background:#6B4423; color:#fff; } .ti-tag-dia { background:#D9822B; color:#fff; }
+.ti-tag-ext { background:#F7E0BD; color:#5b3a1e; border:1px solid #D8BE93; } .ti-tag-int { background:#6B4423; color:#fff; } .ti-tag-dresser { background:#D9822B; color:#fff; }
 .ti-st { font-size:11px; border-radius:10px; padding:2px 10px; background:#F7E0BD; color:#5b3a1e; font-weight:bold; }
 .ti-st.waiting { background:#F7E0BD; } .ti-st.replied { background:#F0A24B; color:#fff; } .ti-st.ordered { background:#d98a33; color:#fff; } .ti-st.received { background:#8A5A2B; color:#fff; } .ti-st.closed, .ti-st.void, .ti-st.none { background:#e6dccb; color:#7a6446; }
 .ti-card-sum { padding:6px 12px; font-size:12.5px; color:#5b3a1e; }
@@ -97,7 +97,7 @@ if ($TI_PART === 'pane') { ?>
     <div id="tMain">
     <div class="iq-toolbar">
         <label>年度</label><select id="tfYear"><option value="<?= date('Y') ?>" selected><?= date('Y') ?></option><option value="">全部</option></select>
-        <label>刀種</label><select id="tfType"><option value="">全部</option><option value="shaper">鉋齒刀</option><option value="hob">滾刀</option></select>
+        <label>刀種</label><select id="tfType"><option value="">全部</option><option value="shaper">鉋齒刀</option><option value="hob">滾刀</option><option value="dresser">鑽石修整輪</option></select>
         <label>狀態</label><select id="tfStatus"><option value="">全部</option><option value="waiting">等待報價</option><option value="replied">尚未下訂</option><option value="ordered">尚未到貨</option><option value="received">已到貨</option><option value="pending">到貨待處理（未入庫／出貨）</option><option value="closed">已結案</option></select>
         <input type="text" id="tfCust" placeholder="客戶" style="width:120px;" title="客戶名稱（簡稱或全名）"><input type="text" id="tfPart" placeholder="料號／圖號" style="width:140px;"><input type="text" id="tfVendor" placeholder="廠商編號／名稱" style="width:140px;"><input type="text" id="tfKw" placeholder="其他：單號／建單人／備註" style="width:180px;">
         <label>每頁</label><select id="tfPsize"><option>5</option><option selected>10</option><option>20</option><option>50</option></select>
@@ -133,7 +133,7 @@ if ($TI_PART === 'modals') { ?>
 
         <div class="ti-sec"><h5>工件規格 <small>有料號齒輪資料會自動帶入，皆可手動修改；齒頂徑～齒面寬可勾「已確認」或「標準」</small></h5>
             <div class="ti-row"><label>外齒輪 ／ 內齒輪<small>External / Internal Gear</small></label><div class="ti-cell">
-                <label class="ti-ck"><input type="radio" name="tiIo" value="ext" checked> <span class="ti-tagpill ti-tag-ext">外齒</span></label><label class="ti-ck"><input type="radio" name="tiIo" value="int"> <span class="ti-tagpill ti-tag-int">內齒</span></label><label class="ti-ck"><input type="radio" name="tiIo" value="dia"> <span class="ti-tagpill ti-tag-dia">鑽石修整輪</span></label></div></div>
+                <label class="ti-ck"><input type="radio" name="tiIo" value="ext" checked> <span class="ti-tagpill ti-tag-ext">外齒</span></label><label class="ti-ck"><input type="radio" name="tiIo" value="int"> <span class="ti-tagpill ti-tag-int">內齒</span></label></div></div>
             <div class="ti-row"><label>模數<small>Module</small></label><div class="ti-cell">
                 <select id="tiModT" class="w80" style="width:80px"><option value="M">M</option><option value="CP">CP</option><option value="DP">DP</option></select>
                 <input type="number" id="tiModV" class="w110" step="any" min="0"><span id="tiModStub" style="display:none;"> ／ <input type="number" id="tiModV2" class="w110" step="any" min="0" data-eg-hint="短齒的齒深，如 20/40 填 40（選填）" style="width:90px"></span><span class="ti-unit" id="tiModHint"></span><div class="ti-err" id="tiErrMod"></div></div></div>
@@ -152,7 +152,7 @@ if ($TI_PART === 'modals') { ?>
 
         <div class="ti-sec"><h5>刀具 <small>鉋齒刀或滾刀擇一（皆選填）</small></h5>
             <div class="ti-row"><label>刀具種類</label><div class="ti-cell">
-                <label class="ti-ck"><input type="radio" name="tiTt" value="shaper"> <span class="ti-tagpill ti-tag-shaper">鉋齒刀 Shaper</span></label><label class="ti-ck"><input type="radio" name="tiTt" value="hob"> <span class="ti-tagpill ti-tag-hob">滾刀 HOB</span></label>
+                <label class="ti-ck"><input type="radio" name="tiTt" value="shaper"> <span class="ti-tagpill ti-tag-shaper">鉋齒刀 Shaper</span></label><label class="ti-ck"><input type="radio" name="tiTt" value="hob"> <span class="ti-tagpill ti-tag-hob">滾刀 HOB</span></label><label class="ti-ck"><input type="radio" name="tiTt" value="dresser"> <span class="ti-tagpill ti-tag-dresser">鑽石修整輪 Diamond Dresser</span></label>
                 <button type="button" class="ti-mini" id="tiTtClr">清除選擇</button><span class="ti-unit" id="tiToolHint" style="color:#b5762a;"></span></div></div>
             <div id="tiToolWrap"></div>
         </div>
@@ -325,7 +325,7 @@ var CALC = {}, CALC_DEF = {
 };
 var STAGE = {waiting:'等待報價', replied:'尚未下訂', ordered:'尚未到貨', received:'已到貨', void:'不採用'};   // 已報價但未下訂＝尚未下訂；已下訂但未到貨＝尚未到貨
 var OVERALL = {none:'尚未選廠商', waiting:'等待報價', replied:'尚未下訂', ordered:'尚未到貨', received:'已到貨', void:'廠商皆不採用', closed:'已結案'};
-var TYPE_LB = {shaper:'鉋齒刀', hob:'滾刀'};
+var TYPE_LB = {shaper:'鉋齒刀', hob:'滾刀', dresser:'鑽石修整輪'};
 
 function tget(action, data, cb){
   $.getJSON(TAPI, $.extend({action:action}, data||{}), function(res){ if(!res.success){ alert(res.message||'操作失敗'); return; } cb && cb(res); }).fail(function(){ alert('連線失敗'); });
@@ -429,7 +429,7 @@ function renderList(rows, total){
     var od = (r.overdue||[]); var $c = $('<div class="ti-card'+(od.length?' overdue':'')+'"></div>');
     var hd = '<div class="ti-card-hd"><div><span class="no">'+esc(r.inq_no)+'</span><span class="dt">'+esc(dt(r.inq_date))+'</span></div>'
       + '<div><span class="part">'+esc(r.part_no)+'</span><br><span class="cust">'+esc(r.customer||'（未填客戶）')+'</span></div>'
-      + (r.gear_io?'<span class="ti-type ti-tag-'+(r.gear_io==='int'?'int':(r.gear_io==='dia'?'dia':'ext'))+'">'+(r.gear_io==='int'?'內齒':(r.gear_io==='dia'?'鑽石修整輪':'外齒'))+'</span>':'')
+      + (r.gear_io?'<span class="ti-type ti-tag-'+(r.gear_io==='int'?'int':'ext')+'">'+(r.gear_io==='int'?'內齒':'外齒')+'</span>':'')
       + (r.tool_type?'<span class="ti-type ti-tag-'+r.tool_type+'">'+TYPE_LB[r.tool_type]+'</span>':'')
       + (r.qty?'<span style="font-size:12px;">×'+r.qty+' 支</span>':'')
       + '<span style="font-size:12px;color:#8a6d45;">'+esc(r.created_by_name)+'</span>'
@@ -675,13 +675,15 @@ function buildTool(type, t, ids){
   t = t || {}; ids = ids || {}; var s = T.init.settings, h = '';
   if (!type) { $('#tiToolWrap').html('<div style="padding:8px 12px;color:#8a6d45;font-size:12.5px;">尚未選擇刀具種類（選填）</div>'); return; }
   var prof = '<option value="">— 不選 —</option>'; Object.keys(T.init.profiles).forEach(function(k){ prof += '<option value="'+k+'"'+(t.profile===k?' selected':'')+'>'+esc(T.init.profiles[k])+'</option>'; });
-  h += '<div class="ti-row"><label>齒型<small>六種擇一</small></label><div class="ti-cell"><select id="tiProfile" style="min-width:300px;">'+prof+'</select></div></div>';
+  if (type!=='dresser') h += '<div class="ti-row"><label>齒型<small>六種擇一</small></label><div class="ti-cell"><select id="tiProfile" style="min-width:300px;">'+prof+'</select></div></div>';
   if (type==='shaper') {
     h += '<div class="ti-row"><label>盤式 ／ 鐘式 ／ 帶柄式<small>Disk / Bell / Shank Type</small></label><div class="ti-cell"><select id="tiForm" class="w110"><option value="">—</option>'
        + [['disk','盤式 Disk'],['bell','鐘式 Bell'],['shank','帶柄式 Shank']].map(function(x){ return '<option value="'+x[0]+'"'+(t.form===x[0]?' selected':'')+'>'+x[1]+'</option>'; }).join('')+'</select></div></div>';
   }
   h += numRow('tiOd','外徑','Out. Dia.','mm',t.od) + numRow('tiLen','長度','Total length','mm',t.len) + numRow('tiBore','孔徑','Bore Dia.','mm',t.bore);
-  if (type==='shaper') {
+  if (type==='dresser') {
+    // 鑽石修整輪：只有外徑／長度／孔徑與精度、材質、鍍層，沒有齒數／槽數／牙口數
+  } else if (type==='shaper') {
     h += '<div class="ti-row"><label>齒數<small>No. of teeth</small></label><div class="ti-cell"><input type="number" id="tiShTeeth" class="w110" step="1" min="1" value="'+esc(nz(t.teeth))+'"><div class="ti-err" id="errtiShTeeth"></div></div></div>';
   } else {
     h += '<div class="ti-row"><label>槽數<small>No. of teeth（需 &gt;0 且 &lt;'+s.slots_max+'）</small></label><div class="ti-cell"><input type="number" id="tiSlots" class="w110" step="1" min="1" value="'+esc(nz(t.slots))+'"><div class="ti-err" id="errtiSlots"></div></div></div>'
@@ -701,7 +703,7 @@ function readTool(){
   if (!type) return {type:'', t:{}, ids:{}};
   t.profile = $('#tiProfile').val()||''; t.od=$('#tiOd').val(); t.len=$('#tiLen').val(); t.bore=$('#tiBore').val();
   if (type==='shaper') { t.form=$('#tiForm').val()||''; t.teeth=$('#tiShTeeth').val(); }
-  else { t.slots=$('#tiSlots').val(); t.starts=$('#tiStarts').val()||'1'; t.hand=$('#tiHand').val()||''; t.helix_text=$('#tiHelixText').val()||''; }
+  else if (type==='hob') { t.slots=$('#tiSlots').val(); t.starts=$('#tiStarts').val()||'1'; t.hand=$('#tiHand').val()||''; t.helix_text=$('#tiHelixText').val()||''; }
   t.accuracy_id=$('#tiAcc').val()||''; t.material_id=$('#tiMat').val()||''; t.coating_id=$('#tiCoat').val()||'';
   return {type:type, t:t, ids:{accuracy_id:parseInt(t.accuracy_id,10)||null, material_id:parseInt(t.material_id,10)||null, coating_id:parseInt(t.coating_id,10)||null}};
 }
@@ -1320,7 +1322,7 @@ function tpPage(res, v){
     // 工件規格（客戶名稱不印在給廠商的詢價單上，只印工件編號）
     + '<div class="sec">工件規格　Workpiece</div><table class="tp">'
     + full('工件編號<br>Workpiece No.', esc(i.part_no))
-    + pair('外齒／內齒<br>External / Internal', i.gear_io==='int'?'內齒 Internal':(i.gear_io==='dia'?'鑽石修整輪 Diamond Dresser':'外齒 External'), '模數<br>Module', sp.module_val?esc(sp.module_type+' '+sp.module_val+(sp.module_val2?'/'+sp.module_val2:'')):'')
+    + pair('外齒／內齒<br>External / Internal', i.gear_io==='int'?'內齒 Internal':'外齒 External', '模數<br>Module', sp.module_val?esc(sp.module_type+' '+sp.module_val+(sp.module_val2?'/'+sp.module_val2:'')):'')
     + pair('壓力角<br>Pressure angle', sp.pa?esc(sp.pa)+'°':'', '齒數<br>No. of teeth', esc(nz(sp.teeth)))
     + pair('螺旋角<br>Helix angle', hx, '齒面寬<br>Face width', esc(tpCalc(sp,'fw',false)))
     + pair('齒頂徑<br>Out. Dia.', esc(tpCalc(sp,'da',false)), '齒底徑<br>Root dia.', esc(tpCalc(sp,'df',false)))
@@ -1328,13 +1330,17 @@ function tpPage(res, v){
     + '</table>';
   // 刀具
   if (i.tool_type) {
-    h += '<div class="sec">'+(i.tool_type==='hob'?'滾刀　HOB':'鉋齒刀　Shaper')+'</div><table class="tp">'
-      + (tl.profile && prof[tl.profile] ? full('齒型<br>Tooth profile', esc(prof[tl.profile])) : '');   // 六種齒型只印使用者選的那一項
+    h += '<div class="sec">'+(i.tool_type==='hob'?'滾刀　HOB':(i.tool_type==='dresser'?'鑽石修整輪　Diamond Dresser':'鉋齒刀　Shaper'))+'</div><table class="tp">'
+      + (i.tool_type!=='dresser' && tl.profile && prof[tl.profile] ? full('齒型<br>Tooth profile', esc(prof[tl.profile])) : '');   // 六種齒型只印使用者選的那一項
     if (i.tool_type==='shaper') {
       var form = {disk:'盤式 Disk', bell:'鐘式 Bell', shank:'帶柄式 Shank'}[tl.form]||'';
       h += pair('盤式／鐘式／帶柄式<br>Disk / Bell / Shank', form, '外徑 Out. Dia.', tpMm(tl.od))
         + pair('長度 Total length', tpMm(tl.len), '孔徑 Bore Dia.', tpMm(tl.bore))
         + pair('齒數 No. of teeth', esc(nz(tl.teeth)), '精度 Class of accuracy', esc(i.accuracy_name))
+        + pair('材質 Material', esc(i.material_name), '鍍層 Coating', esc(i.coating_name));
+    } else if (i.tool_type==='dresser') {
+      h += pair('外徑 Out. Dia.', tpMm(tl.od), '長度 Total length', tpMm(tl.len))
+        + pair('孔徑 Bore Dia.', tpMm(tl.bore), '精度 Class of accuracy', esc(i.accuracy_name))
         + pair('材質 Material', esc(i.material_name), '鍍層 Coating', esc(i.coating_name));
     } else {
       h += pair('外徑 Out. Dia.', tpMm(tl.od), '長度 Total length', tpMm(tl.len))

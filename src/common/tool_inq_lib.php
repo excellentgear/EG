@@ -61,7 +61,7 @@ function ti_ensure_schema(PDO $db): void {
             qty INT NULL COMMENT '需求支數',
             gear_io VARCHAR(3) NULL COMMENT 'ext 外齒／int 內齒',
             spec_json MEDIUMTEXT NULL COMMENT '工件規格（含各計算欄狀態）',
-            tool_type VARCHAR(10) NULL COMMENT 'shaper 鉋齒刀／hob 滾刀',
+            tool_type VARCHAR(10) NULL COMMENT 'shaper 鉋齒刀／hob 滾刀／dresser 鑽石修整輪',
             tool_json TEXT NULL, special_json TEXT NULL,
             accuracy_id INT NULL, material_id INT NULL, coating_id INT NULL,
             remark TEXT NULL, is_closed TINYINT NOT NULL DEFAULT 0,
@@ -447,9 +447,9 @@ function ti_clean_spec(array $s): array {
 function ti_clean_tool(PDO $db, string $type, array $t, array $set): array {
     $fail = function ($m) { return [$m, null, null, null, null, null]; };
     if ($type === '') return ['', null, null, null, null, null];
-    if (!in_array($type, ['shaper', 'hob'], true)) return $fail('刀具種類不正確（鉋齒刀或滾刀擇一）');
+    if (!in_array($type, ['shaper', 'hob', 'dresser'], true)) return $fail('刀具種類不正確（鉋齒刀、滾刀或鑽石修整輪擇一）');
     $o = [];
-    $o['profile'] = (string)($t['profile'] ?? '');
+    $o['profile'] = $type === 'dresser' ? '' : (string)($t['profile'] ?? '');
     if ($o['profile'] !== '' && !isset(ti_profiles()[$o['profile']])) return $fail('齒型不在可選範圍');
     foreach ([['od', '外徑'], ['len', '長度'], ['bore', '孔徑']] as [$k, $lb]) {
         [$e, $v] = ti_num($t[$k] ?? null, 0.0, 100000.0, $lb, true); if ($e) return $fail($e); $o[$k] = $v;
@@ -457,7 +457,7 @@ function ti_clean_tool(PDO $db, string $type, array $t, array $set): array {
     if ($type === 'shaper') {
         $o['form'] = in_array($t['form'] ?? '', ['disk', 'bell', 'shank'], true) ? $t['form'] : '';
         [$e, $v] = ti_int($t['teeth'] ?? null, 1, 99999, '齒數'); if ($e) return $fail($e); $o['teeth'] = $v;
-    } else {
+    } elseif ($type === 'hob') {
         [$e, $v] = ti_int($t['slots'] ?? null, 1, null, '槽數', $set['slots_max']);   if ($e) return $fail($e); $o['slots'] = $v;
         $sr = ($t['starts'] ?? '') === '' ? '1' : $t['starts'];   // 牙口數未填＝1
         [$e, $v] = ti_int($sr, 1, null, '牙口數', $set['starts_max']); if ($e) return $fail($e); $o['starts'] = $v;
@@ -594,7 +594,7 @@ function ti_list(PDO $db, array $o): array {
         case 'replied':  $w[] = "i.is_closed=0 AND NOT $recv AND NOT $ord AND $rep"; break;         // 尚未下訂（已報價）
         case 'waiting':  $w[] = "i.is_closed=0 AND $any AND NOT $recv AND NOT $ord AND NOT $rep"; break;   // 等待報價
     }
-    if (in_array($o['tool_type'] ?? '', ['shaper', 'hob'], true)) { $w[] = 'i.tool_type=?'; $p[] = $o['tool_type']; }
+    if (in_array($o['tool_type'] ?? '', ['shaper', 'hob', 'dresser'], true)) { $w[] = 'i.tool_type=?'; $p[] = $o['tool_type']; }
     // 客戶／料號／廠商／其他 四種篩選各自獨立（互為 AND）；每一欄內多個關鍵字也要全部命中
     $words = function ($v) { return array_values(array_filter(preg_split('/\s+/u', trim((string)$v)), 'strlen')); };
     foreach ($words($o['customer'] ?? '') as $k) {
@@ -654,7 +654,7 @@ function ti_save(PDO $db, array $P, array $perm, int $uid, string $uname): array
     $custText = '';   // 客戶一律由綁定的料號主檔即時帶出，不接受手填
     [$e, $qty] = ti_int($P['qty'] ?? null, 1, 99999999, '需求支數'); if ($e) return [false, $e, 0];
 
-    $io = in_array($P['gear_io'] ?? '', ['ext', 'int', 'dia'], true) ? $P['gear_io'] : '';
+    $io = in_array($P['gear_io'] ?? '', ['ext', 'int'], true) ? $P['gear_io'] : '';
     [$e, $spec] = ti_clean_spec(is_array($P['spec'] ?? null) ? $P['spec'] : []); if ($e) return [false, $e, 0];
     [$e, $type, $tool, $acc, $mat, $coat] = ti_clean_tool($db, (string)($P['tool_type'] ?? ''), is_array($P['tool'] ?? null) ? $P['tool'] : [], $set);
     if ($e) return [false, $e, 0];
