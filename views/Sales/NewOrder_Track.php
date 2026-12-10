@@ -683,7 +683,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $base_sql = "SELECT ql.quote_no, ql.quote_date, ql.client_name, ql.note AS quote_note,
                                 ql.is_negotiation,
                                 qi.item_id, qi.d_setting_d_id, qi.product_id, qi.specification,
-                                qi.quantity, qi.unit_price, qi.process_notes
+                                qi.quantity, qi.unit_price, qi.is_tiered, qi.process_notes
                          FROM quotation_list ql
                          JOIN quotation_item qi ON ql.quote_id = qi.quote_id";
             if ($d_id_id > 0) {
@@ -703,6 +703,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 }
                 unset($r);
             }
+
+            // 階梯報價：quotation_item.unit_price/quantity 為 0，實際價格在 quotation_item_tier
+            $tierIds = [];
+            foreach ($rows as $r) { if ((int)$r['is_tiered'] === 1) $tierIds[] = (int)$r['item_id']; }
+            $tierMap = [];
+            if ($tierIds) {
+                $phT = implode(',', array_fill(0, count($tierIds), '?'));
+                $tq = $pdo->prepare("SELECT item_id, qty_min, qty_max, unit_price FROM quotation_item_tier WHERE item_id IN ($phT) ORDER BY item_id, sort_order, qty_min");
+                $tq->execute($tierIds);
+                foreach ($tq->fetchAll(PDO::FETCH_ASSOC) as $t) { $tierMap[(int)$t['item_id']][] = $t; }
+            }
+            foreach ($rows as &$r) { $r['tiers'] = $tierMap[(int)$r['item_id']] ?? []; }
+            unset($r);
 
             // Step 2: 收集所有 sub_tag_id（來自 process_notes 欄位），批次查名稱
             $allSubTagIds = [];
@@ -9132,9 +9145,19 @@ $stats = [
                 if (res.success && res.data.length > 0) {
                     res.data.forEach(function(q) {
                         var price = parseFloat(q.unit_price);
+                        var tiers = (q.tiers || []).filter(function(t){ return parseFloat(t.unit_price) > 0; });
+                        var tierHtml = '';
+                        if (tiers.length) {
+                            if (!(price > 0)) price = parseFloat(tiers[0].unit_price);
+                            tierHtml = '<div style="margin-top:2px;font-size:10px;color:#555;">' + tiers.map(function(t){
+                                var mn = parseInt(t.qty_min) || 0, mx = parseInt(t.qty_max) || 0;
+                                var rng = mx > 0 ? mn.toLocaleString() + '~' + mx.toLocaleString() : mn.toLocaleString() + '以上';
+                                return '<span style="display:inline-block;margin-right:8px;white-space:nowrap;">' + rng + '：<b style="color:#27ae60;">$' + formatPrice(t.unit_price) + '</b></span>';
+                            }).join('') + '</div>';
+                        }
                         var priceDisplay = price > 0 ? formatPrice(price) : '未報價';
                         var priceColor   = price > 0 ? '#27ae60' : '#bbb';
-                        var qtyStr       = q.quantity ? 'x' + parseInt(q.quantity).toLocaleString() : '';
+                        var qtyStr       = tiers.length ? '階梯' : (q.quantity ? 'x' + parseInt(q.quantity).toLocaleString() : '');
                         // 製程：與報價單相同格式 製程名(・連接) / 料號備註(specification)
                         var _procParts = [];
                         if ((q.processes||'').trim())     _procParts.push(q.processes.trim());
@@ -9161,7 +9184,7 @@ $stats = [
                             '<span style="font-size:12px;font-weight:700;color:' + priceColor + ';">$' + priceDisplay + '</span>' +
                             '<span style="font-size:10px;color:#888;">' + qtyStr + '</span>' +
                             '</div>' +
-                            aliasHtml + procHtml + noteHtml +
+                            tierHtml + aliasHtml + procHtml + noteHtml +
                             '</div>');
                         $item.data('quote', q);
                         $item.on('mouseenter', function() { $(this).css('background','#f0f8ff'); });
@@ -9224,6 +9247,18 @@ $stats = [
         function bindQuoteItem(q) {
             _boundQuotePrice = parseFloat(q.unit_price);
             _boundQuoteQty   = parseInt(q.quantity) || 0;
+            // 階梯報價：依目前訂單數量挑對應階梯，數量未填則取第一階
+            var _tr = (q.tiers || []).filter(function(t){ return parseFloat(t.unit_price) > 0; });
+            if (_tr.length) {
+                var _cq = parseInt($('#qty_input').val()) || 0;
+                var _hit = _tr[0];
+                _tr.forEach(function(t){
+                    var mn = parseInt(t.qty_min) || 0, mx = parseInt(t.qty_max) || 0;
+                    if (_cq >= mn && (mx === 0 || _cq <= mx)) _hit = t;
+                });
+                _boundQuotePrice = parseFloat(_hit.unit_price);
+                _boundQuoteQty   = _cq > 0 ? 0 : (parseInt(_hit.qty_min) || 0);
+            }
 
             $('#bound_quote_item_id').val(q.item_id);
             $('#hidden_quote_no').val(q.quote_no || '');
