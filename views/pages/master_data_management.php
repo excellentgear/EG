@@ -2234,6 +2234,13 @@ function mdQuoteFlagFill(PDO $pdo, array &$rows): void
     }
 }
 
+// ── 廠商／客戶基本資料表：下載／預覽（GET，頁面本身已有登入與頁面權限守門）──
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['party_doc_dl'])) {
+    require_once __DIR__ . '/../../src/common/party_doc_lib.php';
+    if (!party_doc_send($pdo, (int)$_GET['party_doc_dl'], !empty($_GET['dl']))) { http_response_code(404); echo '找不到檔案'; }
+    exit;
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     header('Content-Type: application/json; charset=utf-8');
 
@@ -5427,6 +5434,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $row += eg_party_load($pdo, 'maker', (string)$mid);
             echo json_encode(['success'=>true,'data'=>$row]);
         } catch (Exception $e) { echo json_encode(['success'=>false,'message'=>$e->getMessage()]); }
+        exit;
+    }
+
+    // ─── 廠商／客戶「基本資料表」附件（列表：任何可進本頁者；上傳/刪除：需該主檔的修改權限）───
+    if (in_array($_POST['action'], ['party_doc_flags','party_doc_list','party_doc_upload','party_doc_delete'], true)) {
+        try {
+            require_once __DIR__ . '/../../src/common/party_doc_lib.php';
+            $pk = (string)($_POST['kind'] ?? '');
+            if (!party_doc_kind_ok($pk)) { echo json_encode(['success'=>false,'message'=>'參數錯誤']); exit; }
+            $pkey = strtoupper(trim((string)($_POST['key'] ?? '')));
+            $pEdit = ($pk === 'maker') ? $canMakerEdit : $canCustEdit;
+            if ($_POST['action'] === 'party_doc_flags') {
+                $keys = json_decode((string)($_POST['keys'] ?? '[]'), true);
+                $keys = is_array($keys) ? array_map(function($k){ return strtoupper(trim((string)$k)); }, $keys) : [];
+                echo json_encode(['success'=>true,'counts'=>party_doc_counts($pdo, $pk, $keys)]); exit;
+            }
+            if ($_POST['action'] === 'party_doc_list') {
+                echo json_encode(['success'=>true,'can_edit'=>(bool)$pEdit,'rows'=>party_doc_rows($pdo, $pk, $pkey)]); exit;
+            }
+            if (!$pEdit) { echo json_encode(['success'=>false,'message'=>'無修改權限']); exit; }
+            if ($_POST['action'] === 'party_doc_upload') {
+                if ($pkey === '') { echo json_encode(['success'=>false,'message'=>'請先儲存主檔後再上傳']); exit; }
+                [$ok, $msg] = party_doc_upload($pdo, $pk, $pkey, $_FILES['file'] ?? [], trim((string)($_POST['note'] ?? '')), (string)($_SESSION['userName'] ?? ''));
+                echo json_encode(['success'=>$ok,'message'=>$msg]); exit;
+            }
+            [$ok, $msg] = party_doc_delete($pdo, $pk, (int)($_POST['id'] ?? 0));
+            echo json_encode(['success'=>$ok,'message'=>$msg]); exit;
+        } catch (Throwable $e) { echo json_encode(['success'=>false,'message'=>$e->getMessage()]); }
         exit;
     }
 
@@ -11180,6 +11215,8 @@ eg_gear_spec_section(['section_id' => 'gear-section', 'wrap_id' => 'gear-rows-wr
         </div>
     </div>
 </div>
+<div class="form-section-title" style="margin-top:18px;"><i class="fa fa-file-text"></i> 客戶基本資料表</div>
+<div id="cf-pdoc-panel" class="pdoc-panel"></div>
 </div><!-- /cust-tab-basic -->
 
 <!-- ② 結帳 / 付款 -->
@@ -11552,6 +11589,11 @@ $mdReconView   = _mdPerm('recon','view', $is_admin); $mdReconEdit  = _mdPerm('re
 <!-- ═══════════════════════════════════════════════════
      MODAL: 廠商
 ═══════════════════════════════════════════════════ -->
+<style>.pdoc-chip{display:inline-block;margin-left:6px;padding:0 6px;border-radius:9px;background:#e3f5ec;color:#1a8a5b !important;border:1px solid #9fd9bd;font-size:10px;font-weight:700;line-height:16px;white-space:nowrap;text-decoration:none !important;vertical-align:middle;}
+.pdoc-chip:hover{background:#cfeedd;}</style>
+<div class="modal fade" id="partyDocViewModal" tabindex="-1"><div class="modal-dialog" style="width:760px;max-width:96vw;"><div class="modal-content">
+<div class="modal-header"><button type="button" class="close" data-dismiss="modal">&times;</button><h4 class="modal-title" id="pdv-title">基本資料表</h4></div>
+<div class="modal-body"><div id="pdv-panel" class="pdoc-panel"></div></div></div></div></div>
 <div class="modal fade" id="makerModal" tabindex="-1">
 <div class="modal-dialog modal-lg" style="width:1180px;max-width:96vw;">
 <div class="modal-content">
@@ -11719,6 +11761,8 @@ $mdReconView   = _mdPerm('recon','view', $is_admin); $mdReconEdit  = _mdPerm('re
     <textarea class="form-control" id="mf-m_note" name="m_note" rows="2" placeholder="備用說明…" maxlength="255"></textarea>
 </div>
 
+<div class="form-section-title" style="margin-top:18px;"><i class="fa fa-file-text"></i> 廠商基本資料表</div>
+<div id="mf-pdoc-panel" class="pdoc-panel"></div>
 </div><!-- /maker-tab-basic -->
 
 <!-- ④ 加工設定 -->
@@ -13767,6 +13811,70 @@ function _openDnNotifTarget(n) {
 var _pendingSaves = {};
 function api(data) {
     return $.ajax({ url: SELF_URL, method:'POST', data: data, dataType:'json' });
+}
+
+// ══ 廠商／客戶「基本資料表」附件（後端 party_doc_lib.php；列表圖示＋編輯跳窗內上傳）══
+function partyDocSize(n){ n=+n||0; return n>=1048576 ? (n/1048576).toFixed(1)+' MB' : Math.max(1,Math.round(n/1024))+' KB'; }
+// 列表：這一頁的代碼一次問完，有資料的在名稱後面標「基本資料表」綠色標籤（不用迴紋針，點了可開啟）
+function partyDocPaint(kind) {
+    var slots = document.querySelectorAll('.pdoc-slot[data-kind="'+kind+'"]'), keys = [];
+    slots.forEach(function(el){ keys.push(el.getAttribute('data-key')); });
+    if (!keys.length) return;
+    api({ action:'party_doc_flags', kind:kind, keys:JSON.stringify(keys) }).done(function(r) {
+        if (!r || !r.success) return;
+        slots.forEach(function(el) {
+            var c = (r.counts||{})[String(el.getAttribute('data-key')).toUpperCase()] || 0;
+            if (!c) return;
+            el.innerHTML = '<a href="#" class="pdoc-chip" title="已上傳基本資料表，點擊查看" onclick="partyDocView(\''+kind+'\',\''+escAttr(el.getAttribute('data-key'))+'\');return false;"><i class="fa fa-file-text"></i> 基本資料表'+(c>1?' ×'+c:'')+'</a>';
+        });
+    });
+}
+function partyDocView(kind, key) {
+    document.getElementById('pdv-title').textContent = (kind==='maker'?'廠商':'客戶')+'基本資料表　'+key;
+    partyDocPanel(kind, 'pdv-panel', key, true);
+    $('#partyDocViewModal').modal('show');
+}
+// 渲染面板：清單＋（有修改權限且主檔已存在）上傳區
+function partyDocPanel(kind, boxId, key, editable) {
+    var box = document.getElementById(boxId); if (!box) return;
+    key = (key||'').toUpperCase();
+    if (!key) { box.innerHTML = '<div style="color:#999;font-size:12px;">請先儲存'+(kind==='maker'?'廠商':'客戶')+'後，再回來編輯上傳基本資料表。</div>'; return; }
+    box.innerHTML = '<div style="color:#999;font-size:12px;">載入中…</div>';
+    api({ action:'party_doc_list', kind:kind, key:key }).done(function(r) {
+        if (!r || !r.success) { box.innerHTML = '<div style="color:#c0392b;font-size:12px;">'+escHtml((r&&r.message)||'載入失敗')+'</div>'; return; }
+        var can = r.can_edit && editable, h = '';
+        if (!r.rows.length) h += '<div style="color:#999;font-size:12px;margin-bottom:8px;">尚未上傳基本資料表</div>';
+        else {
+            h += '<table class="table table-condensed" style="font-size:12px;margin-bottom:8px;"><thead><tr><th>檔名</th><th style="width:70px;">大小</th><th style="width:130px;">上傳者／時間</th><th style="width:140px;"></th></tr></thead><tbody>';
+            r.rows.forEach(function(x) {
+                var u = SELF_URL+'?party_doc_dl='+x.id;
+                h += '<tr><td><i class="fa fa-file-text" style="color:#1a8a5b;margin-right:5px;"></i>'+escHtml(x.orig_name)+(x.note?'<div style="color:#999;font-size:11px;">'+escHtml(x.note)+'</div>':'')+'</td>'
+                   + '<td>'+partyDocSize(x.file_size)+'</td><td style="color:#777;">'+escHtml(x.uploaded_by||'')+'<br>'+escHtml(egFmtDate(String(x.uploaded_at).substr(0,10)))+'</td>'
+                   + '<td><a class="btn btn-xs btn-default" target="_blank" href="'+u+'">開啟</a> <a class="btn btn-xs btn-default" href="'+u+'&dl=1">下載</a>'
+                   + (can?' <button type="button" class="btn btn-xs btn-danger" data-pdoc-del="'+x.id+'">刪除</button>':'')+'</td></tr>';
+            });
+            h += '</tbody></table>';
+        }
+        if (can) h += '<div class="pdoc-up"><input type="file" class="pdoc-file"> <input type="text" class="form-control pdoc-note" placeholder="備註（選填）" maxlength="200" style="display:inline-block;width:220px;height:30px;"> <button type="button" class="btn btn-sm btn-success pdoc-go"><i class="fa fa-upload"></i> 上傳</button><span class="pdoc-msg" style="margin-left:8px;font-size:12px;"></span></div>';
+        box.innerHTML = h;
+        var again = function(){ partyDocPanel(kind, boxId, key, editable); partyDocPaint(kind); };
+        box.querySelectorAll('[data-pdoc-del]').forEach(function(b){ b.onclick = function() {
+            if (!confirm('確定刪除這份基本資料表？')) return;
+            api({ action:'party_doc_delete', kind:kind, key:key, id:b.getAttribute('data-pdoc-del') }).done(function(r2){ if(!r2.success) showToast(r2.message,'error'); again(); });
+        }; });
+        var go = box.querySelector('.pdoc-go');
+        if (go) go.onclick = function() {
+            var f = box.querySelector('.pdoc-file'), msg = box.querySelector('.pdoc-msg');
+            if (!f.files.length) { msg.style.color='#c0392b'; msg.textContent='請先選擇檔案'; return; }
+            if (f.files[0].size > 20*1048576) { msg.style.color='#c0392b'; msg.textContent='單檔不可超過 20MB'; return; }
+            var fd = new FormData(); fd.append('action','party_doc_upload'); fd.append('kind',kind); fd.append('key',key);
+            fd.append('note', box.querySelector('.pdoc-note').value); fd.append('file', f.files[0]);
+            go.disabled = true; msg.style.color='#777'; msg.textContent='上傳中…';
+            $.ajax({ url:SELF_URL, method:'POST', data:fd, processData:false, contentType:false, dataType:'json' })
+              .done(function(r2){ if (r2.success) { showToast('已上傳'); again(); } else { go.disabled=false; msg.style.color='#c0392b'; msg.textContent=r2.message||'上傳失敗'; } })
+              .fail(function(){ go.disabled=false; msg.style.color='#c0392b'; msg.textContent='網路錯誤'; });
+        };
+    }).fail(function(){ box.innerHTML = '<div style="color:#c0392b;font-size:12px;">網路錯誤</div>'; });
 }
 // 客戶／廠商代碼：尚未被任何單據使用時開放修改（有編輯權限者）。已使用則維持唯讀。
 function partyIdUnlockIfFree(entity, el, viewOnly) {
@@ -19718,7 +19826,7 @@ function loadCustomers(pg) {
         if (!r.success) { showToast(r.message,'error'); return; }
         customersLoaded = true;
         customersTotal  = r.pages;
-        renderCustomersTable(r.data, r.total, pg, r.pages);
+        renderCustomersTable(r.data, r.total, pg, r.pages); partyDocPaint('customer');
     }).fail(function(){ showToast('網路錯誤','error'); });
 }
 
@@ -19763,7 +19871,7 @@ function renderCustomersTable(rows, total, pg, pages) {
             html += '<tr>';
             html += '<td><code style="background:#f0f4f8;border-radius:3px;padding:1px 5px;font-weight:700;font-size:11px;color:var(--primary);">'+escHtml(r.customer_id)+'</code></td>';
             var ownBadge = (r.is_own_company=='1'||r.is_own_company===1) ? '<span style="display:inline-block;background:#e67e22;color:#fff;border-radius:4px;font-size:9px;font-weight:700;padding:1px 5px;margin-left:4px;vertical-align:middle;">本公司</span>' : '';
-            html += '<td><strong style="font-size:12px;">'+escHtml(r.customer)+'</strong>'+ownBadge+'</td>';
+            html += '<td><strong style="font-size:12px;">'+escHtml(r.customer)+'</strong>'+ownBadge+'<span class="pdoc-slot" data-kind="customer" data-key="'+escAttr(r.customer_id)+'"></span></td>';
             html += '<td style="text-align:center;">'+(r.customer_grade?'<span style="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;color:#fff;font-size:10px;font-weight:700;'+(gradeStyle[r.customer_grade]||'background:#eee;')+'">'+escHtml(r.customer_grade)+'</span>':'<span style="color:#ddd;">—</span>')+'</td>';
             html += '<td>'+indHtml+'</td>';
             var _nd = (r.net_days!==null && r.net_days!==undefined && r.net_days!=='') ? parseInt(r.net_days,10) : null, _netHtml;
@@ -20625,7 +20733,7 @@ function openCustomerModal(customer_id, readonly) {
             var d = r.data;
             loadCustSecAudit(d.customer_id);
             document.getElementById('custModal-title').textContent = readonly ? ('檢視客戶基本資料－'+(d.customer||d.customer_id)) : '編輯客戶';
-            document.getElementById('cf-is_new').value = '0';
+            document.getElementById('cf-is_new').value = '0'; partyDocPanel('customer','cf-pdoc-panel',d.customer_id,!readonly);
             var cidEl = document.getElementById('cf-customer_id');
             cidEl.value = d.customer_id; cidEl.readOnly = true; cidEl.style.background = '#f5f5f5';
             partyIdUnlockIfFree('customer', cidEl, readonly);
@@ -20725,7 +20833,7 @@ function openCustomerModal(customer_id, readonly) {
         document.getElementById('custModal-title').textContent = '新增客戶';
         document.getElementById('customerForm').reset();
         loadCustSecAudit('');
-        document.getElementById('cf-is_new').value = '1';
+        document.getElementById('cf-is_new').value = '1'; partyDocPanel('customer','cf-pdoc-panel','',true);
         var cidEl = document.getElementById('cf-customer_id');
         cidEl.readOnly = false; cidEl.style.background = '';
         document.getElementById('cf-settlement_mode').value = SYS_CUST_DEFAULT_SETTLEMENT_MODE || 'FIXED';
@@ -21108,7 +21216,7 @@ function loadMakers(pg) {
         if (!r.success) { showToast(r.message,'error'); return; }
         makersLoaded = true;
         makersTotal  = r.pages;
-        renderMakersTable(r.data, r.total, pg, r.pages);
+        renderMakersTable(r.data, r.total, pg, r.pages); partyDocPaint('maker');
     }).fail(function(){ showToast('網路錯誤','error'); });
 }
 
@@ -21184,7 +21292,7 @@ function renderMakersTable(rows, total, pg, pages) {
             // 廠商欄：簡稱 + 全稱（灰字）
             var makerInfoHtml = '<strong style="font-size:13px;">'+escHtml(r.maker_id)+'</strong>';
             if (r.maker_id_all) makerInfoHtml += '<br><small style="color:#aaa;font-size:11px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:160px;" title="'+escAttr(r.maker_id_all)+'">'+escHtml(r.maker_id_all)+'</small>';
-            html += '<td title="'+escHtml(r.maker_id_all||r.maker_id)+'">'+makerInfoHtml+'</td>';
+            html += '<td title="'+escHtml(r.maker_id_all||r.maker_id)+'">'+makerInfoHtml+'<span class="pdoc-slot" data-kind="maker" data-key="'+escAttr(r.maker_id_no)+'"></span></td>';
             // 大類欄：獨立 chips
             html += '<td style="white-space:nowrap;">'+(mainCatHtml||'<span style="color:#ddd;">—</span>')+'</td>';
             // 加工項目欄
@@ -21533,7 +21641,7 @@ function openMakerModal(maker_id_no) {
             if (!r.success) { showToast(r.message,'error'); return; }
             var d = r.data;
             document.getElementById('makerModal-title').textContent = '編輯廠商';
-            document.getElementById('mf-is_new').value = '0';
+            document.getElementById('mf-is_new').value = '0'; partyDocPanel('maker','mf-pdoc-panel',d.maker_id_no,true);
             var midEl = document.getElementById('mf-maker_id_no');
             midEl.value = d.maker_id_no; midEl.readOnly = true; midEl.style.background = '#f5f5f5';
             partyIdUnlockIfFree('maker', midEl, false);
@@ -21588,7 +21696,7 @@ function openMakerModal(maker_id_no) {
         if (!CAN_MAKER_ADD) { showToast('無新增權限','error'); return; }
         document.getElementById('makerModal-title').textContent = '新增廠商';
         document.getElementById('makerForm').reset();
-        document.getElementById('mf-is_new').value = '1';
+        document.getElementById('mf-is_new').value = '1'; partyDocPanel('maker','mf-pdoc-panel','',true);
         var midEl = document.getElementById('mf-maker_id_no');
         midEl.readOnly = false; midEl.style.background = '';
         document.getElementById('mf-main_category_id').value = '';
