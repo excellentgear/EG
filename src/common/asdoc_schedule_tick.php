@@ -25,7 +25,7 @@ if (!function_exists('eg_asched_tick')) {
             $last = @filemtime($stateFile);
             if ($last && (time() - $last) < 3600) return;   // 1 小時內檢查過就跳過
 
-            $php = 'C:\MAMP\bin\php\php8.3.1\php.exe'; // MAMP 的 PHP CLI（換 PHP 版本時需同步修改）
+            $php = eg_env('path.php'); // PHP CLI 路徑（集中在 eg_env.php／eg_env.local.php）
             $script = realpath(__DIR__ . '/asdoc_schedule_run.php');
             if (!is_file($php) || !$script) return;
 

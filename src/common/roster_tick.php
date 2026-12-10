@@ -16,7 +16,7 @@ if (!function_exists('eg_roster_tick')) {
             $last = @filemtime($stateFile);
             if ($last && (time() - $last) < 600) return;
 
-            $php = 'C:\MAMP\bin\php\php8.3.1\php.exe';
+            $php = eg_env('path.php');
             $script = realpath(__DIR__ . '/roster_run.php');
             if (!is_file($php) || !$script) return;
 

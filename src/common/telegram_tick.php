@@ -20,7 +20,7 @@ if (!function_exists('eg_telegram_tick')) {
             require_once __DIR__ . '/../../config/telegram_config.php';
             if (!defined('TELEGRAM_BOT_TOKEN') || TELEGRAM_BOT_TOKEN === '' || TELEGRAM_BOT_TOKEN === 'YOUR_BOT_TOKEN_HERE') return;
 
-            $php = 'C:\\MAMP\\bin\\php\\php8.3.1\\php.exe'; // MAMP 的 PHP CLI（換 PHP 版本時需同步修改）
+            $php = eg_env('path.php'); // PHP CLI 路徑（集中在 eg_env.php／eg_env.local.php）
             $script = realpath(__DIR__ . '/../../telegram/poll_replies.php');
             if (!is_file($php) || !$script) return;
 

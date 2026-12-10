@@ -33,8 +33,9 @@ function eg_bom_dir_get(PDO $db, string $key, string $default): string {
     return $v;
 }
 
-function eg_bom_scan_dir(PDO $db): string     { return eg_bom_dir_get($db, 'bom_scan_dir', 'Z:/BOM/'); }
-function eg_bom_erp_scan_dir(PDO $db): string { return eg_bom_dir_get($db, 'bom_erp_scan_dir', '//excellentnas/AS9100維護/ERP AS9100文件(勿刪)/資材(生管and業務)/BOM/'); }
+require_once __DIR__ . '/eg_env.php';
+function eg_bom_scan_dir(PDO $db): string     { return eg_bom_dir_get($db, 'bom_scan_dir', eg_env('path.bom_scan_dir')); }
+function eg_bom_erp_scan_dir(PDO $db): string { return eg_bom_dir_get($db, 'bom_erp_scan_dir', eg_env('path.bom_erp_scan_dir')); }
 
 /**
  * ── 免傳 PDO 的版本（2026-08-25 新增）─────────────────────────────────────
@@ -63,14 +64,14 @@ function eg_bom_scan_dir_auto(): string {
     static $v = null;
     if ($v !== null) return $v;
     $db = eg_bom_dir_pdo();
-    return $v = eg_bom_fs_path($db ? eg_bom_scan_dir($db) : 'Z:/BOM/');
+    return $v = eg_bom_fs_path($db ? eg_bom_scan_dir($db) : eg_env('path.bom_scan_dir'));
 }
 /** ERP 圖檔資料夾（檔案系統路徑）；同樣整個請求只算一次 */
 function eg_bom_erp_scan_dir_auto(): string {
     static $v = null;
     if ($v !== null) return $v;
     $db = eg_bom_dir_pdo();
-    return $v = eg_bom_fs_path($db ? eg_bom_erp_scan_dir($db) : '//excellentnas/AS9100維護/ERP AS9100文件(勿刪)/資材(生管and業務)/BOM/');
+    return $v = eg_bom_fs_path($db ? eg_bom_erp_scan_dir($db) : eg_env('path.bom_erp_scan_dir'));
 }
 
 /**

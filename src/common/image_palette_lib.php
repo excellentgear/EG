@@ -21,7 +21,8 @@ function eg_png_is_palette(string $path): bool {
 }
 
 function eg_magick_path(): string {
-    foreach (['C:\\MAMP\\bin\\ImageMagick-7.1.0-Q16\\magick.exe'] as $p) { if (is_file($p)) return $p; }
+    require_once __DIR__ . '/eg_env.php';
+    foreach ([eg_env('path.magick')] as $p) { if (is_file($p)) return $p; }
     return '';
 }
 

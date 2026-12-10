@@ -14,7 +14,7 @@ if (!function_exists('eg_tool_inq_tick')) {
             $stateFile = __DIR__ . '/tool_inq_last_check.txt';
             $last = @filemtime($stateFile);
             if ($last && (time() - $last) < 300) return;
-            $php = 'C:\MAMP\bin\php\php8.3.1\php.exe';
+            $php = eg_env('path.php');
             $script = realpath(__DIR__ . '/tool_inq_remind_run.php');
             if (!is_file($php) || !$script) return;
             @touch($stateFile);

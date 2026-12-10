@@ -70,7 +70,8 @@ function eg_dwg_preview_php_cli(PDO $db): string {
         $v = $st->fetchColumn();
         if ($v !== false && $v !== null && trim((string)$v) !== '') return trim((string)$v);
     } catch (Throwable $e) {}
-    return 'C:\\MAMP\\bin\\php\\php8.3.1\\php.exe';
+    require_once __DIR__ . '/eg_env.php';
+    return eg_env('path.php');
 }
 
 /**

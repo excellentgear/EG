@@ -217,7 +217,8 @@ function pt_is_admin(PDO $db, int $userId): bool {
 // 附件路徑設定：DB 只存目錄設定值與檔名，完整路徑一律讀取當下組出（鐵律5）
 // 回傳 [NAS實體路徑(寫檔用), URL前綴(前端顯示用)]，皆保證以 / 結尾
 function pt_attach_dirs(PDO $db): array {
-    $nas = '//excellentnas/AS9100維護/ERP AS9100文件(勿刪)/個人工作/';
+    require_once __DIR__ . '/../common/eg_env.php';
+    $nas = eg_env_attach_sub('個人工作');
     // 附圖改走讀檔 API（不再用 Apache /nas 別名讓瀏覽器直連）：
     // 位置只由 ptask_nas_dir 決定，換 NAS 免改 httpd.conf、也不綁磁碟機代號；
     // 而且個人工作紀錄「僅本人可見」，走 API 才擋得住別人直接用網址看別人的附圖。

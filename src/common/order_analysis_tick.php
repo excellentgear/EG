@@ -17,7 +17,7 @@ if (!function_exists('eg_order_analysis_tick')) {
             $last = @filemtime($stateFile);
             if ($last && (time() - $last) < 3600) return;
 
-            $php = 'C:\MAMP\bin\php\php8.3.1\php.exe';   // MAMP 的 PHP CLI（換 PHP 版本時需同步修改）
+            $php = eg_env('path.php');   // PHP CLI 路徑（集中在 eg_env.php／eg_env.local.php）
             $script = realpath(__DIR__ . '/order_analysis_run.php');
             if (!is_file($php) || !$script) return;
 

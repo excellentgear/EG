@@ -30,6 +30,16 @@ if (!function_exists('eg_env')) {
                 'path.git'        => 'C:\\Program Files\\Git\\cmd\\git.exe',
                 'path.php'        => 'C:\\MAMP\\bin\\php\\php8.3.1\\php.exe',
                 'path.backup_repo' => 'C:\\EGsystem_dbbackup',
+                // 附件／檔案共用根資料夾（客戶可改成自己的主機或內網位置，如 D:\EGdata 或 \\fileserver\erp）
+                'path.attach_root'  => '\\\\excellentnas\\AS9100維護\\ERP AS9100文件(勿刪)',
+                // BOM 圖檔資料夾（程式內以 / 結尾）
+                'path.bom_scan_dir'     => 'Z:/BOM/',
+                'path.bom_erp_scan_dir' => '//excellentnas/AS9100維護/ERP AS9100文件(勿刪)/資材(生管and業務)/BOM/',
+                // 外部程式（沒裝就略過對應功能，不影響其他功能）
+                'path.soffice' => 'C:\\Program Files\\LibreOffice\\program\\soffice.exe',
+                'path.chrome'  => 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+                'path.edge'    => 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+                'path.magick'  => 'C:\\MAMP\\bin\\ImageMagick-7.1.0-Q16\\magick.exe',
             ];
             // ==== DEFAULTS-END ====
             $cfg = $defaults;
@@ -45,5 +55,14 @@ if (!function_exists('eg_env')) {
             }
         }
         return array_key_exists($key, $cfg) ? $cfg[$key] : $default;
+    }
+}
+
+if (!function_exists('eg_env_attach_sub')) {
+    /** 附件根資料夾底下的子資料夾（正斜線、結尾帶 /）。例：eg_env_attach_sub('業務') */
+    function eg_env_attach_sub(string $sub): string
+    {
+        $root = rtrim(str_replace('\\', '/', (string)eg_env('path.attach_root')), '/');
+        return $root . '/' . trim($sub, '/\\') . '/';
     }
 }

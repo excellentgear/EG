@@ -18,7 +18,8 @@ const EG_ATTACH_ROOT_DEFAULT = '\\\\excellentnas\\AS9100維護\\ERP AS9100文件
 
 /** 目前生效的附件根資料夾（設定鍵 eg_attach_root；結尾不含斜線） */
 function eg_attach_root(PDO $db): string {
-    $root = EG_ATTACH_ROOT_DEFAULT;
+    require_once __DIR__ . '/eg_env.php';
+    $root = eg_env('path.attach_root', EG_ATTACH_ROOT_DEFAULT);   // 預設值集中在 eg_env.php／eg_env.local.php
     try {
         $v = $db->query("SELECT setting_value FROM system_settings WHERE setting_key='eg_attach_root'")->fetchColumn();
         if ($v !== false && trim((string)$v) !== '') $root = trim((string)$v);

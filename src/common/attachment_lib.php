@@ -20,11 +20,12 @@ if (defined('EG_ATT_LIB_LOADED')) return;
 define('EG_ATT_LIB_LOADED', 1);
 
 define('EG_ATT_MAX_SIZE', 20 * 1024 * 1024); // 20MB（規格：浮水印處理 CPU 成本考量）
-define('EG_ATT_SOFFICE', 'C:\\Program Files\\LibreOffice\\program\\soffice.exe');
+require_once __DIR__ . '/eg_env.php';
+define('EG_ATT_SOFFICE', eg_env('path.soffice'));
 define('EG_ATT_NOTE_MAX', 100); // 備注顯示上限字數（超過截斷加…）
 // 備援轉檔用 headless 瀏覽器（Office → HTML → PDF；LibreOffice 損毀/未裝時自動改走此路）
-define('EG_ATT_CHROME', 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe');
-define('EG_ATT_EDGE',   'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe');
+define('EG_ATT_CHROME', eg_env('path.chrome'));
+define('EG_ATT_EDGE',   eg_env('path.edge'));
 
 require_once __DIR__ . '/../../vendor/autoload.php';
 
