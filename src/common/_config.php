@@ -48,7 +48,8 @@ if (session_status() === PHP_SESSION_ACTIVE) {
 
 
 // === MySQL 設定 ===
-$db = new PDO("mysql:host=127.0.0.1;dbname=EGsystem;port=3306", "EG-TS2024", "excell30367593");
+require_once __DIR__ . '/eg_env.php';
+$db = new PDO("mysql:host=" . eg_env('db.host') . ";dbname=" . eg_env('db.name') . ";port=" . eg_env('db.port'), eg_env('db.user'), eg_env('db.pass'));
 $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
 // utf8mb4：utf8(mb3) 的超集。utf8mb3 塞不下 4-byte 字元（📋🔔 等 emoji），
 // 寫入會變 '?'、讀取正確資料也會顯示成 '?'（與 DBConnection.php 一致）

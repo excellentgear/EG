@@ -18,18 +18,19 @@
 
 // ── 常數（換 MySQL/PHP 版本、搬備份庫位置時需同步修改）──────────────────────
 if (!defined('BK_MYSQLDUMP')) {
-    define('BK_MYSQLDUMP', 'C:\\Program Files\\MySQL\\MySQL Server 9.4\\bin\\mysqldump.exe');
-    define('BK_MYSQL',     'C:\\Program Files\\MySQL\\MySQL Server 9.4\\bin\\mysql.exe');
-    define('BK_GIT',       'C:\\Program Files\\Git\\cmd\\git.exe');
-    define('BK_PHP',       'C:\\MAMP\\bin\\php\\php8.3.1\\php.exe');
-    define('BK_REPO',      'C:\\EGsystem_dbbackup');           // 備份庫根目錄（web root 之外）
+    require_once __DIR__ . '/eg_env.php';   // 路徑與帳密集中在 eg_env.php／eg_env.local.php
+    define('BK_MYSQLDUMP', eg_env('path.mysqldump'));
+    define('BK_MYSQL',     eg_env('path.mysql'));
+    define('BK_GIT',       eg_env('path.git'));
+    define('BK_PHP',       eg_env('path.php'));
+    define('BK_REPO',      eg_env('path.backup_repo'));         // 備份庫根目錄（web root 之外）
     define('BK_DUMPS_REL', 'dumps');                            // dump 存放子資料夾（相對 repo 根）
     define('BK_DUMPS',     BK_REPO . '\\' . BK_DUMPS_REL);
-    define('BK_DB_HOST',   '127.0.0.1');
-    define('BK_DB_PORT',   '3306');
-    define('BK_DB_NAME',   'EGsystem');
-    define('BK_DB_USER',   'EG-TS2024');
-    define('BK_DB_PASS',   'excell30367593');
+    define('BK_DB_HOST',   eg_env('db.host'));
+    define('BK_DB_PORT',   eg_env('db.port'));
+    define('BK_DB_NAME',   eg_env('db.name'));
+    define('BK_DB_USER',   eg_env('db.user'));
+    define('BK_DB_PASS',   eg_env('db.pass'));
 }
 
 // ── 新機器還原前置腳本（2026-08-03 新增）──────────────────────────────────

@@ -14,11 +14,13 @@ class DBConnection
 
     function __construct($params=array()) {
         $this->conn = false;
-        $this->host = '127.0.0.1';
-        $this->user = 'YOUR_DB_USER';
-        $this->password = 'YOUR_DB_PASSWORD';
-        $this->dbName = 'EGsystem';
-        $this->port = '3306';
+        // 連線資訊集中在 eg_env.php／eg_env.local.php，不要在這裡寫死
+        require_once __DIR__ . '/eg_env.php';
+        $this->host = eg_env('db.host');
+        $this->user = eg_env('db.user');
+        $this->password = eg_env('db.pass');
+        $this->dbName = eg_env('db.name');
+        $this->port = eg_env('db.port');
         $this->connect();
     }
 
