@@ -773,6 +773,10 @@ function updSel(){
     var base=0, lab;
     if(k.length){ base=amt; lab='已選明細'; } else { items.forEach(function(it){ if(!it.locked) base+=Number(it.amount)||0; }); lab='全部未開明細'; }
     var dc=base>0?Math.round(base*DISCPCT/100):0;
+    // 已開發票者：折扣以發票實際金額為準（發票可選「含稅維持原金額」，不一定是未稅×%）
+    var seenI={}, idc=0, hasI=false;
+    items.forEach(function(it,ix){ if(it.locked) return; if(k.length && !SEL[ix]) return; var iid=Number(it.invoice_id)||0; if(iid>0 && Number(it.inv_total)>0 && !seenI[iid]){ seenI[iid]=1; hasI=true; idc+=Number(it.inv_disc)||0; } });
+    if(hasI) dc=Math.round(idc);
     ft='<tr style="background:#FFF3D1;"><td></td><td colspan="7" class="r"><b>折扣 '+(Math.round(DISCPCT*100)/100)+'%</b>（'+lab+' '+nf(base)+'）</td><td class="r"><b>'+(dc?'-'+nf(dc):'0')+'</b></td><td colspan="2" class="l">銷貨折讓，扣除後 '+nf(base-dc)+'</td></tr>';
   }
   $('#vFoot').html(ft);
@@ -941,12 +945,12 @@ function autoLines(){
   if(side==='ar'){
     var gm={}, go=[], mf=$('#jRound').val(), ff=function(n){ return mf==='round'?Math.round(n):(mf==='floor'?Math.floor(n+1e-9):n); };
     Object.keys(SEL).forEach(function(i){ var it=items[i], iid=Number(it.invoice_id)||0, k=iid>0?('I'+iid):$.trim(it.invoice_no||''), v=Number(it.amount)||0, ok2=iid>0&&Number(it.inv_total)>0;
-      if(!gm[k]){ gm[k]={inv:$.trim(it.invoice_no||''),ship:0,ret:0,rets:[],man:false,inv_tot:ok2?Math.round(Number(it.inv_total)):0,inv_tax:ok2?Math.round(Number(it.inv_tax)):0}; go.push(k); } if(v>=0) gm[k].ship+=v; else { gm[k].ret+=-v; gm[k].rets.push({no:String(it.src_no||''),amt:-v}); } if(it.src_type==='MAN') gm[k].man=true; });
+      if(!gm[k]){ gm[k]={inv:$.trim(it.invoice_no||''),ship:0,ret:0,rets:[],man:false,inv_tot:ok2?Math.round(Number(it.inv_total)):0,inv_tax:ok2?Math.round(Number(it.inv_tax)):0,inv_disc:ok2?Math.round(Number(it.inv_disc)||0):0}; go.push(k); } if(v>=0) gm[k].ship+=v; else { gm[k].ret+=-v; gm[k].rets.push({no:String(it.src_no||''),amt:-v}); } if(it.src_type==='MAN') gm[k].man=true; });
     var hasIT=go.some(function(k){ return gm[k].inv_tot>0; });
     if(go.filter(function(k){ return k!==''; }).length>1 || hasIT){
       var ok=true, sg=null, sd=0, sn=0, gl=[];
       go.forEach(function(k){ var g=gm[k]; g.ship=ff(Math.round(g.ship*100)/100); g.ret=ff(Math.round(g.ret*100)/100); g.rets=retFix(g.rets,ff,g.ret);
-        var n=Math.round((g.ship-g.ret)*100)/100; g.disc=(DISCPCT>0&&n>0)?Math.round(n*DISCPCT/100):0; sd+=g.disc;
+        var n=Math.round((g.ship-g.ret)*100)/100; g.disc=(DISCPCT>0&&n>0)?Math.round(n*DISCPCT/100):0; if(g.inv_tot>0) g.disc=g.inv_disc; sd+=g.disc;
         if(g.inv_tot>0){ sn+=g.inv_tot-g.inv_tax; gl.push(g); return; }
         sn+=n-g.disc;
         var s=(n-g.disc)<0; if(sg!==null&&sg!==s) ok=false; sg=s; gl.push(g); });

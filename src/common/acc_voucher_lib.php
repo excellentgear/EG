@@ -277,6 +277,7 @@ function acc_voucher_candidates(PDO $db, string $side, string $partyId, string $
             'invoice_id' => isset($imap[$k]) && ($imap[$k]['doc_type'] ?? 'INVOICE') === 'INVOICE' ? (int)$imap[$k]['invoice_id'] : 0,
             'inv_total' => isset($imap[$k]) ? $imap[$k]['total'] : 0,
             'inv_tax' => isset($imap[$k]) ? $imap[$k]['tax'] : 0,
+            'inv_disc' => isset($imap[$k]) ? ($imap[$k]['disc'] ?? 0) : 0,   // 發票實際折扣金額（依發票的折扣計算方式）
         ];
     }
     // 應付對帳單登錄多張發票（含稅金額）：依金額把每筆明細對應到各自的發票（單筆相符，或幾筆加總相符）
@@ -502,7 +503,8 @@ function acc_voucher_create(PDO $db, string $side, string $partyId, string $bm, 
             $gk = $iid > 0 ? 'I' . $iid : trim((string)($it['invoice_no'] ?? ''));
             if (!isset($gs[$gk])) $gs[$gk] = ['inv' => trim((string)($it['invoice_no'] ?? '')), 'ship' => 0.0, 'ret' => 0.0, 'man' => false,
                 'inv_tot' => ($iid > 0 && (float)$it['inv_total'] > 0) ? (float)round((float)$it['inv_total']) : 0.0,
-                'inv_tax' => ($iid > 0 && (float)$it['inv_total'] > 0) ? (float)round((float)$it['inv_tax']) : 0.0];
+                'inv_tax' => ($iid > 0 && (float)$it['inv_total'] > 0) ? (float)round((float)$it['inv_tax']) : 0.0,
+                'inv_disc' => ($iid > 0 && (float)$it['inv_total'] > 0) ? (float)round((float)($it['inv_disc'] ?? 0)) : 0.0];
             if ($it['amount'] >= 0) $gs[$gk]['ship'] += $it['amount']; else { $gs[$gk]['ret'] += -$it['amount']; $gs[$gk]['rets'][] = ['no' => (string)$it['src_no'], 'amt' => -$it['amount']]; }
             if (strtoupper((string)($it['src_type'] ?? '')) === 'MAN') $gs[$gk]['man'] = true;   // 無單據發票：分錄金額可改、可刪列
         }
@@ -515,6 +517,7 @@ function acc_voucher_create(PDO $db, string $side, string $partyId, string $bm, 
                 $g['rets'] = acc_vch_ret_fix($g['rets'] ?? [], $rf, (float)$g['ret']);
                 $n =round($g['ship'] - $g['ret'], 2);
                 $g['disc'] = $discPct > 0 ? acc_disc_amount($n, $discPct) : 0.0;
+                if ($g['inv_tot'] > 0) $g['disc'] = (float)$g['inv_disc'];   // 已開發票：折扣以發票實際金額為準（發票可選「含稅維持原金額」）
                 if ($g['inv_tot'] > 0) { $sumDisc += $g['disc']; $sumNet += $g['inv_tot'] - $g['inv_tax']; $gl[] = $g; continue; }
                 $sumDisc += $g['disc']; $sumNet += $n - $g['disc'];
                 $s = $n - $g['disc'] < 0;

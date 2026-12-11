@@ -3412,7 +3412,7 @@ function acc_invoiced_src_map(PDO $db): array
 {
     // 唯讀批次情境（待開傳票清單）可開 $GLOBALS['acc_map_cache_on']，同一請求只讀一次
     if (!empty($GLOBALS['acc_map_cache_on']) && isset($GLOBALS['acc_ism_cache'])) return $GLOBALS['acc_ism_cache'];
-    $st = $db->query("SELECT ii.src_type, ii.src_id, ii.invoice_id, i.status, i.invoice_no, i.doc_type, i.total_amount, i.tax_amount
+    $st = $db->query("SELECT ii.src_type, ii.src_id, ii.invoice_id, i.status, i.invoice_no, i.doc_type, i.total_amount, i.tax_amount, i.discount_amt
                       FROM acc_invoice_item ii
                       JOIN acc_invoice i ON i.invoice_id = ii.invoice_id
                       WHERE i.status <> 'void'");
@@ -3425,6 +3425,7 @@ function acc_invoiced_src_map(PDO $db): array
             'doc_type'   => $r['doc_type'],
             'total'      => (float)$r['total_amount'],
             'tax'        => (float)$r['tax_amount'],
+            'disc'       => (float)$r['discount_amt'],
         ];
     }
     if (!empty($GLOBALS['acc_map_cache_on'])) $GLOBALS['acc_ism_cache'] = $m;
