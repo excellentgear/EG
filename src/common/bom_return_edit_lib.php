@@ -252,8 +252,9 @@ if (!function_exists('ber_delete_batch')) {
             // 一般操作：唯一一批不可刪（要整站退回請用「取消移轉」）；管理員修正模式（$force）可刪，用來清掉多出來的錯誤發單
             if ($isLastBatch && !$force) throw new Exception('這是這一站唯一的移送批次，要整站退回請使用「取消移轉」');
             $db->prepare("DELETE FROM bom_ing_outsource_batch WHERE batch_id=?")->execute([$batchId]);
-            if (!$isLastBatch) ber_sync_row_maker($db, $fid);   // 刪掉的若是列表正顯示的那一批，廠商改跟剩下的批次
+            if (!$isLastBatch) { ber_sync_row_maker($db, $fid); if ($force) ber_reset_unreturned_state($db, $fid); }   // 刪掉的若是列表正顯示的那一批，廠商改跟剩下的批次
             if ($isLastBatch && $force) {
+                ber_reset_unreturned_state($db, $fid);
                 // 與補發單（N→ing 並補發包日）對稱：最後一批刪掉後，仍停在加工中的站退回未發包，免得留下沒有發單的「加工中」
                 $db->prepare("UPDATE bom_ing SET processing_state='N', outsource_date=NULL WHERE bom_ing_fid=? AND processing_state='ing'")->execute([$fid]);
             }
@@ -292,6 +293,7 @@ if (!function_exists('ber_add_batch')) {
             if (!$force && (float)$stage > 0 && $have + $send > (float)$stage + 1e-9) throw new Exception('各批移送數量合計不可超過這一站的發單數 ' . (float)$stage . '（目前已移送 ' . $have . '）');
             $id = eg_bom_outsource_open_batch($db, $fid, $makerNo !== '' ? $makerNo : null, $makerName !== '' ? $makerName : null, $send, $date, null, '（補登）', $uid);
             $db->prepare("UPDATE bom_ing SET sqty=(SELECT COALESCE(SUM(send_qty),0) FROM bom_ing_outsource_batch WHERE bom_ing_fid=? AND rework_order_id IS NULL) WHERE bom_ing_fid=? AND COALESCE(sqty,0)<=0")->execute([$fid, $fid]);
+            if ($force) ber_reset_unreturned_state($db, $fid);
             ber_log($db, $fid, 'send_backfill', '補登移送批次#' . $id . '：' . $makerName . ' ' . $send . '（送出日 ' . ($date ?? '-') . '）', $uid);
             $db->commit();
             return $id;
@@ -325,6 +327,25 @@ if (!function_exists('ber_add_return')) {
             $db->commit();
             return $rid;
         } catch (Throwable $e) { if ($db->inTransaction()) $db->rollBack(); throw $e; }
+    }
+}
+
+if (!function_exists('ber_reset_unreturned_state')) {
+    /** 管理員刪／補批次之後的狀態對齊：這一站已經沒有任何回廠紀錄、也沒有報工／QC 通報，狀態卻還停在「已回廠(Q/P)＋回廠日」
+     *  （原本回廠結清時寫下的），列表就會一直顯示 QC待驗。有貨在外面→退回加工中(ing)並清回廠日；整站已無批次→退回未發包(N)。 */
+    function ber_reset_unreturned_state(PDO $db, int $fid): void {
+        if (ber_reported($db, $fid)['need'] > 0) return;
+        $r = $db->prepare("SELECT COUNT(*) FROM bom_ing_outsource_return WHERE bom_ing_fid=?");
+        $r->execute([$fid]);
+        if ((int)$r->fetchColumn() > 0) return;
+        $b = $db->prepare("SELECT COUNT(*), COALESCE(SUM(send_qty-return_qty-scrap_qty-COALESCE(withdrawn_qty,0)>0.0000001),0) FROM bom_ing_outsource_batch WHERE bom_ing_fid=? AND rework_order_id IS NULL");
+        $b->execute([$fid]);
+        [$cnt, $open] = array_map('intval', $b->fetch(PDO::FETCH_NUM));
+        if ($cnt === 0) {
+            $db->prepare("UPDATE bom_ing SET processing_state='N', outsource_date=NULL, return_date=NULL, Modified_At=NOW() WHERE bom_ing_fid=? AND processing_state IN ('ing','Q','P')")->execute([$fid]);
+        } elseif ($open > 0) {
+            $db->prepare("UPDATE bom_ing SET processing_state='ing', return_date=NULL, Modified_At=NOW() WHERE bom_ing_fid=? AND processing_state IN ('Q','P')")->execute([$fid]);
+        }
     }
 }
 

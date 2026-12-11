@@ -2865,7 +2865,7 @@ else if (isset($_POST['action']) && in_array($_POST['action'], ['ber_list','ber_
             $dAo = $dBid > 0 ? qab_outsource_batch_auto_open($db, $dBid, $uid) : ['msg' => ''];   // 刪掉報廢那筆 → 自動作廢先前開立的異常單
             echo json_encode(['success'=>true,'message'=>'回廠紀錄已刪除' . $dAo['msg']]);
         } elseif ($act === 'ber_add_batch') {
-            ber_add_batch($db, $fid, trim((string)($_POST['maker_no'] ?? '')), trim((string)($_POST['maker_name'] ?? '')), (float)($_POST['send_qty'] ?? 0), trim((string)($_POST['send_date'] ?? '')), $uid);
+            ber_add_batch($db, $fid, trim((string)($_POST['maker_no'] ?? '')), trim((string)($_POST['maker_name'] ?? '')), (float)($_POST['send_qty'] ?? 0), trim((string)($_POST['send_date'] ?? '')), $uid, $force);
             echo json_encode(['success'=>true,'message'=>'已補登移送批次']);
         } elseif ($act === 'ber_add_return') {
             ber_add_return($db, $fid, (int)($_POST['batch_id'] ?? 0), (float)($_POST['return_qty'] ?? 0), (float)($_POST['scrap_qty'] ?? 0), (float)($_POST['withdraw_qty'] ?? 0), trim((string)($_POST['return_date'] ?? '')), $uid, (float)($_POST['short_qty'] ?? 0), (float)($_POST['badmat_qty'] ?? 0));
