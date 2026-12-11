@@ -1024,6 +1024,17 @@ try {
             break;
         }
 
+        case 'log_client_error': {
+            // 前端回報「儲存失敗」（僅供追查網路/防毒問題，只寫 php_error.log，不動資料庫）
+            $f = fn($k, $n = 60) => substr(preg_replace('/[\r\n]+/', ' ', (string)($_POST[$k] ?? '')), 0, $n);
+            error_log('[QUOTE_CLIENT_FAIL] user=' . $user_id . ' ip=' . ($_SERVER['REMOTE_ADDR'] ?? '') .
+                ' kind=' . $f('kind') . ' http=' . $f('http_status', 6) . ' status=' . $f('text_status') .
+                ' quote_no=' . $f('quote_no', 20) . ' quote_id=' . $f('quote_id', 12) .
+                ' payload_len=' . $f('payload_len', 10) . ' online=' . $f('online', 2) . ' ua=' . $f('ua', 120));
+            $response = ['success' => true];
+            break;
+        }
+
         case 'heartbeat_lock': {
             $qid = intval($_POST['quote_id'] ?? 0);
             if ($qid) { try { $pdo->prepare("UPDATE quotation_edit_lock SET locked_at=NOW() WHERE quote_id=? AND (locked_by=? OR session_id=?)")->execute([$qid,$user_id,session_id()]); } catch(Exception $_e){} }

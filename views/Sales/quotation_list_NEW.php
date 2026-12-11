@@ -5985,7 +5985,30 @@ function _postQuoteSave(qd, onSuccess) {
         } else {
             Swal.fire('錯誤', res.message, 'error');
         }
-    }).fail(() => Swal.fire('錯誤', '與伺服器通訊失敗', 'error'));
+    }).fail((xhr, textStatus) => quoteSaveFail(xhr, textStatus, qd));
+}
+
+// 儲存失敗：講清楚原因、提醒資料還在，並回報伺服器日誌（僅失敗路徑；回報失敗也不影響畫面）
+function quoteSaveFail(xhr, textStatus, qd) {
+    const st = xhr ? xhr.status : 0;
+    const net = (st === 0);
+    const detail = net
+        ? '連線中斷：請求沒有送達伺服器（可能是網路瞬斷、防毒軟體或瀏覽器擴充功能干擾）。'
+        : (textStatus === 'parsererror' ? '伺服器回應格式異常。' : `伺服器回應異常（HTTP ${st}）。`);
+    Swal.fire({
+        icon: 'error',
+        title: '儲存失敗：與伺服器通訊失敗',
+        html: `${detail}<br><b>您輸入的資料仍保留在畫面上，沒有遺失。</b><br>請稍候幾秒後再按一次「儲存」。<br>` +
+              `<small style="color:#888;">若重複發生，請告知管理員（${new Date().toLocaleString('zh-TW',{hour12:false})}）。</small>`,
+    });
+    try {
+        $.post(API_URL, {
+            action: 'log_client_error', kind: 'save_fail', http_status: st, text_status: textStatus || '',
+            quote_no: (qd && qd.quote_no) || '', quote_id: (qd && qd.quote_id) || '',
+            payload_len: qd ? JSON.stringify(qd).length : 0, online: navigator.onLine ? 1 : 0,
+            ua: navigator.userAgent.slice(0, 120)
+        });
+    } catch (e) {}
 }
 
 // ══════════════════════════════════════════════════════
