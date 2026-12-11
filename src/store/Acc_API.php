@@ -1154,6 +1154,26 @@ case 'vch_pending': {
                 'bm' => $x['invoice_ym'], 'cnt' => (int)$x['cnt'], 'amount' => (float)$x['amount']];
         }
         $rows = array_values(array_filter($rows, fn($x) => isset($conf[$x['id'] . '|' . $x['bm']])));
+        // 鎖帳對帳單可能帶入「出貨日在掃描區間外」的憑證（跨月找單／結帳日屬別月），來源彙總撈不到；
+        // 已確認卻沒出現在彙總的對帳單，補一列，由下方逐組驗證實際可開明細（沒有可開的會被濾掉）
+        $seen = [];
+        foreach ($rows as $x) $seen[$x['id'] . '|' . $x['bm']] = true;
+        $vm = acc_voucher_src_map($db);
+        $lq = $db->prepare("SELECT s.party_id, s.billing_month, l.src_type, l.src_id
+                            FROM acc_recon_sheet s JOIN acc_recon_line l ON l.sheet_id=s.sheet_id
+                            WHERE s.side=? AND s.status='confirmed' AND l.src_id>0 AND l.split_parent IS NULL"
+            . ($f !== '' ? " AND s.billing_month>=?" : "") . ($t !== '' ? " AND s.billing_month<=?" : ""));
+        $lq->execute(array_values(array_filter([$side, $f ?: null, $t ?: null], fn($x) => $x !== null)));
+        $extra = [];
+        foreach ($lq->fetchAll(PDO::FETCH_ASSOC) as $l) {
+            $ck = $l['party_id'] . '|' . $l['billing_month'];
+            if (isset($seen[$ck]) || isset($extra[$ck])) continue;
+            if (isset($vm[strtoupper($l['src_type']) . '-' . (int)$l['src_id']])) continue;   // 已被傳票佔用
+            if ($kw !== '' && mb_stripos($l['party_id'], $kw) === false) continue;
+            $extra[$ck] = ['id' => $l['party_id'], 'name' => $l['party_id'], 'code' => $l['party_id'],
+                           'bm' => $l['billing_month'], 'cnt' => 0, 'amount' => 0.0];
+        }
+        foreach ($extra as $e) $rows[] = $e;
     }
     // 折扣%：客戶主檔設定且接受扣%者（應付沒有）；開立傳票時會自動以此計「銷貨折讓」
     foreach ($rows as &$dx) {
