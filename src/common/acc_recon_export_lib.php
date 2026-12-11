@@ -23,12 +23,13 @@ function acc_recon_party_address(PDO $db, array $cust): array
     };
     if ($cid !== '') {
         try {
-            $q = $db->prepare("SELECT addr_type_id, zip, address, tel, contact FROM party_address
+            $q = $db->prepare("SELECT addr_type_id, addr_type_ids, zip, address, tel, contact FROM party_address
                                WHERE party_type='customer' AND party_id=? AND TRIM(COALESCE(address,''))<>''
-                               ORDER BY (addr_type_id=2) DESC, sort_order, addr_id");
+                               ORDER BY (addr_type_id=2 OR FIND_IN_SET(2, COALESCE(addr_type_ids,''))>0) DESC, sort_order, addr_id");
             $q->execute([$cid]);
             $rows = $q->fetchAll(PDO::FETCH_ASSOC);
-            foreach ($rows as $r) if ((int)$r['addr_type_id'] === 2)
+            $hasT = function (array $r, int $t): bool { return (int)$r['addr_type_id'] === $t || in_array((string)$t, explode(',', (string)($r['addr_type_ids'] ?? '')), true); };
+            foreach ($rows as $r) if ($hasT($r, 2))
                 return [$fmt((string)$r['zip'], (string)$r['address'], (string)$r['contact']), trim((string)$r['tel']) !== '' ? trim((string)$r['tel']) : $tel];
         } catch (Throwable $e) { $rows = []; }
     }
@@ -38,7 +39,7 @@ function acc_recon_party_address(PDO $db, array $cust): array
         try { $z = $db->prepare("SELECT customer_zip FROM customer_list WHERE customer_id=?"); $z->execute([$cid]); $zip = (string)$z->fetchColumn(); } catch (Throwable $e) {}
         return [$fmt($zip, $addr, ''), $tel];
     }
-    foreach ($rows ?? [] as $r) if ((int)$r['addr_type_id'] === 1)
+    foreach ($rows ?? [] as $r) if (((int)$r['addr_type_id'] === 1) || in_array('1', explode(',', (string)($r['addr_type_ids'] ?? '')), true))
         return [$fmt((string)$r['zip'], (string)$r['address'], (string)$r['contact']), $tel];
     return ['', $tel];
 }

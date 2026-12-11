@@ -2234,6 +2234,12 @@ function mdQuoteFlagFill(PDO $pdo, array &$rows): void
     }
 }
 
+// ── 客戶帳務備註／出貨要求附件：下載／預覽（GET）──
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['pna_dl'])) {
+    require_once __DIR__ . '/../../src/common/party_note_attach_lib.php';
+    if (!pna_send($pdo, (int)$_GET['pna_dl'], !empty($_GET['dl']))) { http_response_code(404); echo '找不到檔案'; }
+    exit;
+}
 // ── 廠商／客戶基本資料表：下載／預覽（GET，頁面本身已有登入與頁面權限守門）──
 if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['party_doc_dl'])) {
     require_once __DIR__ . '/../../src/common/party_doc_lib.php';
@@ -4340,6 +4346,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             }
 
             eg_party_ensure_schema($pdo);   // DDL 必須在 beginTransaction 之前（否則隱式 commit）
+            require_once __DIR__ . '/../../src/common/party_note_attach_lib.php'; pna_ensure($pdo);
             $pdo->beginTransaction();
             // 若設為本公司，先將其他客戶的 is_own_company 清為 0（全系統唯一）
             if ($is_own_company) {
@@ -4460,6 +4467,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             if (!$is_new) eg_party_record_rename($pdo,'customer',$customer_id,$old_cust_row['customer']??'',$old_cust_row['customer_full']??'',$customer,$customer_full,trim($_POST['rename_date']??''),(int)$uid,$_pe_uname);
             if (array_key_exists('party_aliases',$_POST)) eg_party_save_manual_aliases($pdo,'customer',$customer_id,json_decode($_POST['party_aliases'],true)?:[],(int)$uid,$_pe_uname);
             if (array_key_exists('party_addrs',$_POST))   eg_party_save_addrs($pdo,'customer',$customer_id,json_decode($_POST['party_addrs'],true)?:[]);
+            eg_party_save_main_extra($pdo,'customer',$customer_id,$_POST);   // 電話2／電話說明／標準地址類別（沒送＝不動）
+            pna_activate($pdo, $customer_id);   // 帳務備註／出貨要求附件：暫存轉正
             // 產業別 Delete-then-Insert
             $pdo->prepare("DELETE FROM customer_industry_mapping WHERE customer_id=?")->execute([$customer_id]);
             if (!empty($industries)) {
@@ -5437,6 +5446,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         exit;
     }
 
+    // ─── 客戶「帳務備註／出貨要求」附件（新增客戶時先上傳為暫存，存檔時轉正）───
+    if (in_array($_POST['action'], ['pna_list','pna_upload','pna_rename','pna_delete'], true)) {
+        try {
+            require_once __DIR__ . '/../../src/common/party_note_attach_lib.php';
+            $nk = (string)($_POST['kind'] ?? '');
+            $ncid = strtoupper(trim((string)($_POST['customer_id'] ?? '')));
+            if ($_POST['action'] === 'pna_list') {
+                if (!pna_kind_ok($nk) || $ncid === '') { echo json_encode(['success'=>true,'rows'=>[]]); exit; }
+                echo json_encode(['success'=>true,'rows'=>pna_rows($pdo, $ncid, $nk)]); exit;
+            }
+            $isNewN = !empty($_POST['is_new']);
+            if (!($isNewN ? $canCustAdd : $canCustEdit)) { echo json_encode(['success'=>false,'message'=>'無修改權限']); exit; }
+            if ($_POST['action'] === 'pna_upload') {
+                [$ok, $msg] = pna_upload($pdo, $ncid, $nk, $_FILES['file'] ?? [], (string)($_POST['title'] ?? ''), $isNewN, (string)($_SESSION['userName'] ?? ''));
+            } elseif ($_POST['action'] === 'pna_rename') {
+                [$ok, $msg] = pna_rename($pdo, (int)($_POST['id'] ?? 0), (string)($_POST['title'] ?? ''));
+            } else {
+                [$ok, $msg] = pna_delete($pdo, (int)($_POST['id'] ?? 0));
+            }
+            echo json_encode(['success'=>$ok,'message'=>$msg]); exit;
+        } catch (Throwable $e) { echo json_encode(['success'=>false,'message'=>$e->getMessage()]); }
+        exit;
+    }
+
     // ─── 廠商／客戶「基本資料表」附件（列表：任何可進本頁者；上傳/刪除：需該主檔的修改權限）───
     if (in_array($_POST['action'], ['party_doc_flags','party_doc_list','party_doc_upload','party_doc_delete'], true)) {
         try {
@@ -5681,7 +5714,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             if (array_key_exists('party_addrs',$_POST)) {
                 eg_party_save_addrs($pdo,'maker',$mid,json_decode($_POST['party_addrs'],true)?:[]);
                 // 工廠地址／帳單地址欄位（BOM、對帳等其他頁面仍在讀）＝「其他地址」中第一筆同名類別，沒有則清空
-                $syncQ = $pdo->prepare("SELECT t.type_name, a.zip, a.address FROM party_address a JOIN party_addr_type t ON t.type_id=a.addr_type_id
+                $syncQ = $pdo->prepare("SELECT t.type_name, a.zip, a.address FROM party_address a JOIN party_addr_type t ON FIND_IN_SET(t.type_id, COALESCE(NULLIF(a.addr_type_ids,''), CAST(a.addr_type_id AS CHAR)))>0
                                         WHERE a.party_type='maker' AND a.party_id=? AND t.type_name IN ('工廠地址','帳單地址') ORDER BY a.sort_order, a.addr_id");
                 $syncQ->execute([$mid]);
                 $fz = $fa = $bz = $ba = ''; $gotF = $gotB = false;
@@ -5691,6 +5724,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 }
                 $pdo->prepare("UPDATE maker_list SET factory_zip=?,factory_address=?,billing_zip=?,billing_address=? WHERE maker_id_no=?")->execute([$fz,$fa,$bz,$ba,$mid]);
             }
+            eg_party_save_main_extra($pdo,'maker',$mid,$_POST);   // 電話說明／標準地址類別（沒送＝不動）
             if ($m_email !== null) $pdo->prepare("UPDATE maker_list SET m_email=? WHERE maker_id_no=?")->execute([$m_email === '' ? null : $m_email, $mid]);
 
             $pdo->commit();
@@ -11104,7 +11138,17 @@ eg_gear_spec_section(['section_id' => 'gear-section', 'wrap_id' => 'gear-rows-wr
     <div class="col-md-4">
         <div class="form-group">
             <label>電話</label>
-            <input type="text" class="form-control" id="cf-customer_tel" name="customer_tel" placeholder="電話" maxlength="30">
+            <div style="display:flex;gap:6px;">
+                <input type="text" class="form-control" id="cf-customer_tel" name="customer_tel" placeholder="電話" maxlength="30" style="flex:3;min-width:0;">
+                <input type="text" class="form-control" id="cf-customer_tel_note" name="customer_tel_note" data-eg-hint="說明（例：總機、會計）" maxlength="60" style="flex:2;min-width:0;">
+            </div>
+        </div>
+        <div class="form-group">
+            <label>電話2</label>
+            <div style="display:flex;gap:6px;">
+                <input type="text" class="form-control" id="cf-customer_tel2" name="customer_tel2" placeholder="第二組電話" maxlength="30" style="flex:3;min-width:0;">
+                <input type="text" class="form-control" id="cf-customer_tel2_note" name="customer_tel2_note" data-eg-hint="說明（例：業務、倉庫）" maxlength="60" style="flex:2;min-width:0;">
+            </div>
         </div>
         <div class="form-group">
             <label>電子信箱</label>
@@ -11180,7 +11224,9 @@ eg_gear_spec_section(['section_id' => 'gear-section', 'wrap_id' => 'gear-rows-wr
         </div>
     </div>
 </div>
+<div id="cf-pe-main"></div>
 <div id="cf-pe-addr"></div>
+<input type="hidden" id="cf-party_main_types" name="party_main_types" value="">
 <input type="hidden" id="cf-party_aliases" name="party_aliases" value="[]">
 <input type="hidden" id="cf-party_addrs" name="party_addrs" value="[]">
 <div class="form-section-title" style="margin-top:8px;"><i class="fa fa-tags"></i> 產業別（可多選）</div>
@@ -11475,6 +11521,7 @@ $mdReconView   = _mdPerm('recon','view', $is_admin); $mdReconEdit  = _mdPerm('re
 <div class="form-group">
     <label><i class="fa fa-calendar" style="color:#888;margin-right:5px;"></i>帳務備註（整帳時間、匯款說明等）</label>
     <textarea class="form-control" id="cf-billing_note" name="billing_note" rows="3" placeholder="例：整帳時間約月底，最晚每月3日前，匯款日為每月5日左右"></textarea>
+    <div class="pna-box" data-pna="billing"></div>
 </div>
 
 <?php if ($mdBankView): ?>
@@ -11522,6 +11569,7 @@ $mdReconView   = _mdPerm('recon','view', $is_admin); $mdReconEdit  = _mdPerm('re
     <label><i class="fa fa-truck" style="color:#888;margin-right:5px;"></i>出貨要求</label>
     <label style="font-weight:normal;cursor:pointer;margin:0 0 0 12px;"><input type="checkbox" id="cf-shipping_req_none" name="shipping_req_none" value="1" style="margin-right:4px;" onchange="onShippingNoneChange()">無特殊要求</label>
     <textarea class="form-control" id="cf-shipping_req" name="shipping_req" rows="2" placeholder="例：全數依圖尺寸施工、附檢驗表、出貨前通知配送"></textarea>
+    <div class="pna-box" data-pna="shipping"></div>
 </div>
 <div class="form-group">
     <label><i class="fa fa-sticky-note-o" style="color:#888;margin-right:5px;"></i>一般備註</label>
@@ -11698,12 +11746,14 @@ $mdReconView   = _mdPerm('recon','view', $is_admin); $mdReconEdit  = _mdPerm('re
         <div class="form-group">
             <label>電話1</label>
             <input type="text" class="form-control" id="mf-m_tel" name="m_tel" placeholder="電話" maxlength="50">
+            <input type="text" class="form-control" id="mf-m_tel_note" name="m_tel_note" data-eg-hint="電話說明（例：總機）" maxlength="60" style="margin-top:4px;">
         </div>
     </div>
     <div class="col-md-3">
         <div class="form-group">
             <label>電話2</label>
             <input type="text" class="form-control" id="mf-m_tel2" name="m_tel2" placeholder="電話2" maxlength="50">
+            <input type="text" class="form-control" id="mf-m_tel2_note" name="m_tel2_note" data-eg-hint="電話2說明（例：業務）" maxlength="60" style="margin-top:4px;">
         </div>
     </div>
     <div class="col-md-3">
@@ -11753,7 +11803,9 @@ $mdReconView   = _mdPerm('recon','view', $is_admin); $mdReconEdit  = _mdPerm('re
 <input type="hidden" id="mf-factory_address" name="factory_address">
 <input type="hidden" id="mf-billing_zip" name="billing_zip">
 <input type="hidden" id="mf-billing_address" name="billing_address">
+<div id="mf-pe-main"></div>
 <div id="mf-pe-addr"></div>
+<input type="hidden" id="mf-party_main_types" name="party_main_types" value="">
 <input type="hidden" id="mf-party_aliases" name="party_aliases" value="[]">
 <input type="hidden" id="mf-party_addrs" name="party_addrs" value="[]">
 <div class="form-group">
@@ -20168,7 +20220,7 @@ function egFmtTwPhone(raw) {
 /** 輸入／貼上時即時套用格式並保持游標位置（以「游標前有幾個數字」還原） */
 document.addEventListener('input', function(e) {
     var t = e.target;
-    if (!t || !t.matches || !t.matches('#cf-customer_tel,#cf-customer_fax,#cf-customer_fax2,.ct-mobile,#mf-m_tel,#mf-m_tel2,#mf-m_fax,#mf-m_fax2,.mct-mobile')) return;
+    if (!t || !t.matches || !t.matches('#cf-customer_tel,#cf-customer_tel2,#cf-customer_fax,#cf-customer_fax2,.ct-mobile,#mf-m_tel,#mf-m_tel2,#mf-m_fax,#mf-m_fax2,.mct-mobile')) return;
     var v = t.value, pos = t.selectionStart, nv = egFmtTwPhone(v);
     if (nv === v) return;
     var before = (v.slice(0, pos).match(/\d/g) || []).length, np = 0, cnt = 0;
@@ -20696,6 +20748,23 @@ function deleteSettlementEx(eid) {
 // 客戶檢視／編輯 modal 的唯讀鎖：readonly=true 時鎖住 .tab-content 內所有欄位與按鈕，
 // 只留分頁（在 .tab-content 之外）可以切換。給外部頁面（如訂單分析）連進來唯讀檢視用，
 // 不吃 CAN_UPDATE 權限（只是「看」，不是「改」）。
+// 帳務備註／出貨要求附件（新增客戶時以輸入的客戶代碼先暫存，存檔後轉正）
+function custNoteAttachInit() {
+    if (!window.EGPartyExtra || !EGPartyExtra.noteAttach) return;
+    EGPartyExtra.noteAttach.init({
+        url: SELF_URL,
+        getId: function(){ var e = document.getElementById('cf-customer_id'); return e ? e.value.trim() : ''; },
+        isNew: function(){ var e = document.getElementById('cf-is_new'); return !!e && e.value === '1'; },
+        canEdit: function(){
+            var m = document.getElementById('customerModal'), e = document.getElementById('cf-is_new');
+            if (!m || m.classList.contains('view-readonly')) return false;
+            return (e && e.value === '1') ? !!CAN_CUST_ADD : !!CAN_CUST_EDIT;
+        }
+    });
+    EGPartyExtra.noteAttach.reload();
+    var idEl = document.getElementById('cf-customer_id');
+    if (idEl && !idEl.__pnaBound) { idEl.__pnaBound = true; idEl.addEventListener('change', function(){ EGPartyExtra.noteAttach.reload(); }); }
+}
 function _setCustModalReadonly(on) {
     var modal = document.getElementById('customerModal');
     if (!modal) return;
@@ -20738,7 +20807,7 @@ function openCustomerModal(customer_id, readonly) {
             cidEl.value = d.customer_id; cidEl.readOnly = true; cidEl.style.background = '#f5f5f5';
             partyIdUnlockIfFree('customer', cidEl, readonly);
             // Basic fields
-            ['customer','customer_full','customer_full_en','customer_tel','customer_fax','customer_fax2','customer_zip','customer_address','tax_id',
+            ['customer','customer_full','customer_full_en','customer_tel','customer_tel_note','customer_tel2','customer_tel2_note','customer_fax','customer_fax2','customer_zip','customer_address','tax_id',
              'quote_method','payment_method','net_days','bank_name','bank_branch','bank_account',
              'billing_contact','invoice_email','invoice_recipient','invoice_dept','customer_email'].forEach(function(f){
                 var el = document.getElementById('cf-'+f);
@@ -20755,7 +20824,7 @@ function openCustomerModal(customer_id, readonly) {
                 if (el) el.value = d[f]||'';
             });
             onShippingNoneChange();
-            ['cf-customer_tel','cf-customer_fax','cf-customer_fax2'].forEach(function(id){ var e=document.getElementById(id); if(e) e.value=egFmtTwPhone(e.value); });
+            ['cf-customer_tel','cf-customer_tel2','cf-customer_fax','cf-customer_fax2'].forEach(function(id){ var e=document.getElementById(id); if(e) e.value=egFmtTwPhone(e.value); });
             document.getElementById('cf-is_inactive').checked    = (d.is_inactive=='1');
             document.getElementById('cf-is_own_company').checked = (d.is_own_company=='1' || d.is_own_company===1);
             document.getElementById('cf-est_date').value = d.est_date || _mdmTodayStr();
@@ -20811,6 +20880,7 @@ function openCustomerModal(customer_id, readonly) {
             resetInvContactPick();
             _rlcRefresh();
             if (window.EGPartyExtra) EGPartyExtra.load('cf', d);   // 別名／更名紀錄／其他地址
+            custNoteAttachInit();
             // Industries
             var selIndustries = d.industries || [];
             var selSubs = d.industry_subs || [];
@@ -20868,6 +20938,7 @@ function openCustomerModal(customer_id, readonly) {
         loadContactRows([]);
         resetInvContactPick();
         if (window.EGPartyExtra) EGPartyExtra.reset('cf');
+        custNoteAttachInit();
         var mainNotesWrap = document.getElementById('cf-industry-main-notes-wrap');
         if (mainNotesWrap) mainNotesWrap.innerHTML = '';
         loadIndustryList(function(list){ renderIndustryCheckboxes(list, [], [], []); });
@@ -20894,6 +20965,10 @@ function submitCustomerForm() {
         customer_tel:     egFmtTwPhone(gv('cf-customer_tel')),
         customer_fax:     egFmtTwPhone(gv('cf-customer_fax')),
         customer_fax2:    egFmtTwPhone(gv('cf-customer_fax2')),
+        customer_tel_note:  gv('cf-customer_tel_note'),
+        customer_tel2:      egFmtTwPhone(gv('cf-customer_tel2')),
+        customer_tel2_note: gv('cf-customer_tel2_note'),
+        party_main_types:   gv('cf-party_main_types'),
         customer_zip:     gv('cf-customer_zip'),
         customer_address: gv('cf-customer_address'),
         party_aliases:    gv('cf-party_aliases'),
@@ -21645,7 +21720,7 @@ function openMakerModal(maker_id_no) {
             var midEl = document.getElementById('mf-maker_id_no');
             midEl.value = d.maker_id_no; midEl.readOnly = true; midEl.style.background = '#f5f5f5';
             partyIdUnlockIfFree('maker', midEl, false);
-            var fields = ['maker_id','maker_id_all','m_tel','m_tel2','m_fax','m_fax2','factory_zip','billing_zip','invoice_address','factory_address','billing_address','postal_code','tax_id','contact_person','contact_title','email','m_email','m_category','m_process_items','limit_dia','limit_len','m_note'];
+            var fields = ['maker_id','maker_id_all','m_tel','m_tel_note','m_tel2','m_tel2_note','m_fax','m_fax2','factory_zip','billing_zip','invoice_address','factory_address','billing_address','postal_code','tax_id','contact_person','contact_title','email','m_email','m_category','m_process_items','limit_dia','limit_len','m_note'];
             fields.forEach(function(f){ var el=document.getElementById('mf-'+f); if(el) el.value=(d[f]!==null&&d[f]!==undefined)?d[f]:''; });
             document.getElementById('mf-status').value          = d.status||'';
             document.getElementById('mf-internal').checked      = (d.internal==1);

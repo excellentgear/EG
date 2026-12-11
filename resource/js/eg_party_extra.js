@@ -33,12 +33,23 @@
             '.pe-card label{font-size:11px;color:#8a6d4b;margin:0 0 1px;display:block}' +
             '.pe-btn{border:1px solid #d9a86c;background:#FFF3E0;color:#8a4b0f;border-radius:4px;padding:2px 10px;font-size:12px;cursor:pointer}' +
             '.pe-del{border:0;background:transparent;color:#DD5138;font-size:16px;line-height:1;cursor:pointer;padding:0 4px}' +
+            '.pe-types{display:flex;flex-wrap:wrap;gap:4px 14px;padding:2px 0 4px}' +
+            '.pe-chk{font-weight:normal !important;font-size:12px !important;color:#5b3a12 !important;margin:0 !important;cursor:pointer;display:inline-flex !important;align-items:center;gap:3px}' +
+            '.pe-chk input{margin:0}' +
+            '.pna-list{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 4px}' +
+            '.pna-item{display:flex;align-items:center;gap:6px;border:1px solid #E4D3BC;background:#FFFBF4;border-radius:5px;padding:4px 6px;width:290px}' +
+            '.pna-th{width:56px;height:56px;flex:0 0 56px;display:flex;align-items:center;justify-content:center;background:#fff;border:1px solid #E4D3BC;border-radius:4px;overflow:hidden;color:#8a6d4b;font-size:24px}' +
+            '.pna-th img{max-width:100%;max-height:100%;object-fit:cover}' +
+            '.pna-title{flex:1;min-width:0}' +
+            '.pna-add{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:4px 0}' +
+            '.pna-add input[type=text]{max-width:220px}' +
             '.view-readonly .pe-edit{display:none !important}';
         document.head.appendChild(st);
     }
     function sync(p) {
         var s = ST[p]; if (!s) return;
-        var a = el(p + '-party_aliases'), d = el(p + '-party_addrs');
+        var a = el(p + '-party_aliases'), d = el(p + '-party_addrs'), mt = el(p + '-party_main_types');
+        if (mt) mt.value = (s.main || []).join(',');
         if (a) a.value = JSON.stringify(s.manual.filter(function (r) { return String(r.alias_name || '').trim() !== ''; }));
         if (d) d.value = JSON.stringify(s.addrs);
     }
@@ -71,11 +82,20 @@
     }
     function cfg() { return w.EGPartyExtra.cfg || {}; }
     function toast(msg, ok) { if (typeof w.showToast === 'function') w.showToast(msg, ok ? 'success' : 'error'); else alert(msg); }
-    function typeSelect(s, i, cur) {
-        var h = '<div><label>地址類別</label><select class="form-control input-sm" data-pea="addr_type_id" data-i="' + i + '" data-eg-skip>' +
-                '<option value="">— 選擇類別 —</option>';
-        (s.types || []).forEach(function (t) { h += '<option value="' + t.type_id + '"' + (String(cur) === String(t.type_id) ? ' selected' : '') + '>' + esc(t.type_name) + '</option>'; });
-        return h + '</select></div>';
+    /** 地址類別（可複選）：核取方塊；i＝其他地址索引，'main'＝標準地址 */
+    function typeChips(s, i, cur) {
+        var sel = (cur || []).map(String);
+        var h = '<div class="pe-types">';
+        (s.types || []).forEach(function (t) {
+            h += '<label class="pe-chk"><input type="checkbox" data-peat="' + i + '" value="' + t.type_id + '"' + (sel.indexOf(String(t.type_id)) >= 0 ? ' checked' : '') + ' data-eg-skip> ' + esc(t.type_name) + '</label>';
+        });
+        if (!(s.types || []).length) h += '<span class="pe-hint" style="margin:0">尚未設定地址類別</span>';
+        return h + '</div>';
+    }
+    function renderMain(p) {
+        var box = el(p + '-pe-main'); if (!box) return;
+        var s = ST[p];
+        box.innerHTML = '<div class="pe-box" style="padding:5px 10px"><div class="pe-title" style="margin:0 0 2px">上方標準地址的類別（可複選）</div>' + typeChips(s, 'main', s.main) + '</div>';
     }
     /** 地址類別管理面板：被使用的類別只能看、不可改名或刪除（後端同規則擋） */
     function renderTypeMgr(p) {
@@ -95,8 +115,10 @@
             toast(r.message || (r.success ? '已儲存' : '失敗'), !!r.success);
             if (r.addr_types) {
                 var s = ST[p]; s.types = r.addr_types; if (w.EGPartyExtra.cfg) w.EGPartyExtra.cfg.types = r.addr_types;
-                s.addrs.forEach(function (a) { if (a.addr_type_id && !s.types.some(function (t) { return String(t.type_id) === String(a.addr_type_id); })) a.addr_type_id = ''; });
-                renderAddr(p); sync(p);
+                var ok = function (id) { return s.types.some(function (t) { return String(t.type_id) === String(id); }); };
+                s.addrs.forEach(function (a) { a.addr_type_ids = (a.addr_type_ids || []).filter(ok); });
+                s.main = (s.main || []).filter(ok);
+                renderMain(p); renderAddr(p); sync(p);
             }
         }).fail(function () { toast('網路錯誤', false); });
     }
@@ -109,8 +131,9 @@
         if (s.mgr && cfg().canManage) h += renderTypeMgr(p);
         s.addrs.forEach(function (r, i) {
             h += '<div class="pe-card"><button type="button" class="pe-del pe-edit" style="position:absolute;right:6px;top:2px" data-pe-deladdr="' + i + '" title="刪除此地址">&times;</button>' +
-                 '<div class="pe-g" style="grid-template-columns:1.3fr 1.7fr 1fr 3.5fr">' +
-                 typeSelect(s, i, r.addr_type_id) + f(i, 'addr_label', '類別說明', r.addr_label, 60, '例：第二廠區') + f(i, 'zip', '郵遞區號', r.zip, 20, '') + f(i, 'address', '地址', r.address, 255, '') + '</div>' +
+                 '<div class="pe-g" style="grid-template-columns:1.7fr 1fr 3.5fr">' +
+                 '<div style="grid-column:1/-1"><label>地址類別（可複選）</label>' + typeChips(s, i, r.addr_type_ids) + '</div>' +
+                 f(i, 'addr_label', '類別說明', r.addr_label, 60, '例：第二廠區') + f(i, 'zip', '郵遞區號', r.zip, 20, '') + f(i, 'address', '地址', r.address, 255, '') + '</div>' +
                  '<div class="pe-g" style="grid-template-columns:1fr 1fr 1fr">' +
                  f(i, 'tel', '電話', r.tel, 50, '') + f(i, 'fax', '傳真', r.fax, 50, '') + f(i, 'contact', '聯絡人', r.contact, 60, '') + '</div></div>';
         });
@@ -121,8 +144,26 @@
         }
     }
     function bind(p) {
-        [p + '-pe-alias', p + '-pe-addr'].forEach(function (id) {
+        [p + '-pe-alias', p + '-pe-addr', p + '-pe-main'].forEach(function (id) {
             var box = el(id); if (!box || box.__peBound) return; box.__peBound = true;
+            // 地址類別核取方塊（可複選）
+            box.addEventListener('change', function (e) {
+                var t = e.target, s = ST[p]; if (!s || !t.hasAttribute || !t.hasAttribute('data-peat')) return;
+                var k = t.getAttribute('data-peat'), list = (k === 'main') ? s.main : (s.addrs[parseInt(k, 10)] || {}).addr_type_ids;
+                if (!list) return;
+                var v = String(t.value), ix = list.indexOf(v);
+                if (t.checked && ix < 0) list.push(v); else if (!t.checked && ix >= 0) list.splice(ix, 1);
+                sync(p);
+            });
+            // Enter＝跳到下一個輸入欄（此區輸入框都標了 data-eg-skip，共用檔不接手，這裡自己處理；最後一欄只吃掉 Enter，不送出表單）
+            box.addEventListener('keydown', function (e) {
+                if (e.key !== 'Enter' || e.isComposing || e.shiftKey) return;
+                var t = e.target; if (!t || t.tagName !== 'INPUT' || t.type === 'checkbox' || t.type === 'button') return;
+                e.preventDefault();
+                var all = Array.prototype.slice.call(box.querySelectorAll('input[type=text],input[type=date],input:not([type])')).filter(function (x) { return !x.disabled && !x.readOnly && x.offsetParent !== null; });
+                var ix = all.indexOf(t);
+                if (ix >= 0 && ix < all.length - 1) { all[ix + 1].focus(); try { all[ix + 1].select(); } catch (_) {} }
+            });
             box.addEventListener('input', function (e) {
                 var t = e.target, s = ST[p]; if (!s) return;
                 var i = parseInt(t.getAttribute('data-i'), 10);
@@ -146,7 +187,7 @@
                 }
                 if (b.hasAttribute('data-pe-addalias')) { s.manual.push({ alias_id: 0, alias_name: '', note: '' }); renderAlias(p); }
                 else if (b.hasAttribute('data-pe-delalias')) { s.manual.splice(parseInt(b.getAttribute('data-pe-delalias'), 10), 1); renderAlias(p); }
-                else if (b.hasAttribute('data-pe-addaddr')) { s.addrs.push({ addr_type_id: '', addr_label: '', zip: '', address: '', tel: '', fax: '', contact: '' }); renderAddr(p); }
+                else if (b.hasAttribute('data-pe-addaddr')) { s.addrs.push({ addr_type_ids: [], addr_label: '', zip: '', address: '', tel: '', fax: '', contact: '' }); renderAddr(p); }
                 else if (b.hasAttribute('data-pe-deladdr')) { s.addrs.splice(parseInt(b.getAttribute('data-pe-deladdr'), 10), 1); renderAddr(p); }
                 else return;
                 sync(p);
@@ -162,9 +203,71 @@
             manual: al.filter(function (r) { return r.kind !== 'history'; }).map(function (r) { return { alias_id: r.alias_id, alias_name: r.alias_name, note: r.note || '' }; }),
             types: d.addr_types || (w.EGPartyExtra.cfg && w.EGPartyExtra.cfg.types) || [],
             mgr: false,
-            addrs: (d.extra_addrs || []).map(function (r) { return { addr_type_id: r.addr_type_id || '', addr_label: r.addr_label || '', zip: r.zip || '', address: r.address || '', tel: r.tel || '', fax: r.fax || '', contact: r.contact || '' }; })
+            main: String(d.main_addr_type_ids || '').split(',').filter(Boolean),
+            addrs: (d.extra_addrs || []).map(function (r) { return { addr_type_ids: String(r.addr_type_ids || r.addr_type_id || '').split(',').filter(Boolean), addr_label: r.addr_label || '', zip: r.zip || '', address: r.address || '', tel: r.tel || '', fax: r.fax || '', contact: r.contact || '' }; })
         };
-        renderAlias(p); renderAddr(p); bind(p); sync(p);
+        renderAlias(p); renderMain(p); renderAddr(p); bind(p); sync(p);
     }
-    w.EGPartyExtra = { load: load, reset: function (p) { load(p, {}); } };
+
+    /* ══ 客戶「帳務備註／出貨要求」附件（縮圖＋可輸入附件名稱）══
+       標記：<div class="pna-box" data-pna="billing|shipping"></div>
+       EGPartyExtra.noteAttach.init({url, getId, isNew, canEdit}) 後呼叫 .reload()；後端 party_note_attach_lib.php */
+    var NA = { cfg: null };
+    function naBoxes() { return document.querySelectorAll('.pna-box[data-pna]'); }
+    function naCall(data, file) {
+        var fd = new FormData();
+        Object.keys(data).forEach(function (k) { fd.append(k, data[k]); });
+        if (file) fd.append('file', file);
+        return fetch(NA.cfg.url, { method: 'POST', body: fd, credentials: 'same-origin' }).then(function (r) { return r.json(); });
+    }
+    function naRender(box, rows) {
+        var kind = box.getAttribute('data-pna'), c = NA.cfg, can = c.canEdit();
+        var h = '<div class="pna-list">';
+        rows.forEach(function (r) {
+            var u = c.url + (c.url.indexOf('?') >= 0 ? '&' : '?') + 'pna_dl=' + r.id;
+            h += '<div class="pna-item">' +
+                 '<a href="' + u + '" target="_blank" class="pna-th" title="開啟原檔">' +
+                 (parseInt(r.is_img, 10) ? '<img src="' + u + '" alt="">' : '<i class="fa fa-file-o"></i>') + '</a>' +
+                 '<input type="text" class="form-control input-sm pna-title" maxlength="100" value="' + esc(r.title || r.orig_name) + '" data-pna-id="' + r.id + '" data-eg-skip' + (can ? '' : ' readonly') + ' title="附件名稱">' +
+                 (can ? '<button type="button" class="pe-del" data-pna-del="' + r.id + '" title="刪除附件">&times;</button>' : '') + '</div>';
+        });
+        h += '</div>';
+        if (can) h += '<div class="pna-add"><input type="text" class="form-control input-sm" maxlength="100" data-eg-hint="附件名稱（可不填，預設用檔名）" data-pna-newtitle data-eg-skip>' +
+                      '<input type="file" data-pna-file style="max-width:230px;font-size:12px"> <button type="button" class="pe-btn" data-pna-up="1"><i class="fa fa-upload"></i> 上傳附件</button></div>';
+        box.innerHTML = h;
+    }
+    function naReload(box) {
+        var c = NA.cfg; if (!c) return;
+        var id = (c.getId() || '').toUpperCase();
+        if (!id) { naRender(box, []); return; }
+        naCall({ action: 'pna_list', customer_id: id, kind: box.getAttribute('data-pna') }).then(function (r) { naRender(box, (r && r.rows) || []); });
+    }
+    function naBind(box) {
+        if (box.__naBound) return; box.__naBound = true;
+        box.addEventListener('click', function (e) {
+            var b = e.target.closest('button'); if (!b) return;
+            var id = (NA.cfg.getId() || '').toUpperCase();
+            if (b.hasAttribute('data-pna-del')) {
+                if (!confirm('確定刪除這個附件？')) return;
+                naCall({ action: 'pna_delete', id: b.getAttribute('data-pna-del'), customer_id: id, is_new: NA.cfg.isNew() ? 1 : '' }).then(function (r) { toast(r.message, r.success); naReload(box); });
+            } else if (b.hasAttribute('data-pna-up')) {
+                var f = box.querySelector('[data-pna-file]').files[0];
+                if (!id) { toast('請先填寫客戶代碼再上傳附件', false); return; }
+                if (!f) { toast('請先選擇檔案', false); return; }
+                b.disabled = true;
+                naCall({ action: 'pna_upload', customer_id: id, kind: box.getAttribute('data-pna'), is_new: NA.cfg.isNew() ? 1 : '', title: box.querySelector('[data-pna-newtitle]').value }, f)
+                    .then(function (r) { b.disabled = false; toast(r.message, r.success); naReload(box); })
+                    .catch(function () { b.disabled = false; toast('網路錯誤', false); });
+            }
+        });
+        box.addEventListener('change', function (e) {   // 改附件名稱：離開欄位即存
+            var t = e.target; if (!t.hasAttribute || !t.hasAttribute('data-pna-id')) return;
+            naCall({ action: 'pna_rename', id: t.getAttribute('data-pna-id'), title: t.value, customer_id: (NA.cfg.getId() || '').toUpperCase(), is_new: NA.cfg.isNew() ? 1 : '' }).then(function (r) { if (!r.success) toast(r.message, false); });
+        });
+        box.addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.type !== 'file') { e.preventDefault(); e.target.blur(); } });
+    }
+    NA.init = function (cfg) { NA.cfg = cfg; naBoxes().forEach(naBind); };
+    NA.reload = function () { naBoxes().forEach(function (b) { naBind(b); naReload(b); }); };
+
+    w.EGPartyExtra = { load: load, reset: function (p) { load(p, {}); }, noteAttach: NA };
 })(window);
