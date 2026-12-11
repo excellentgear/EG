@@ -237,7 +237,7 @@ function acc_einv_build(PDO $db, array $ids, string $invDate, string $invTime = 
                 elseif ($l['no'] !== '' && $l['no'] !== $lastNo) $note = $l['no'];
                 $lastNo = $l['no'];
                 $rows[] = [
-                    $orderNo,
+                    $first ? $orderNo : null,   // 訂單編號只在每張發票第一列
                     $first ? $dateTxt : null,
                     $first ? 'B2B存證' : null,
                     $first ? '公司戶' : null,
