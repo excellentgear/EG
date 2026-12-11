@@ -1037,18 +1037,23 @@ function renderEinvPre(items){
   });
   $('#einvPre').html(h+'</tbody></table><div class="pre-err" style="color:#DD5138;font-size:12.5px;"></div></div>');
 }
-$(document).on('change','.pre-f',function(){
-  var $tr=$(this).closest('tr'), data={csrf:CSRF,item_id:$tr.data('item')}, $e=$('#einvPre .pre-err').text('');
+var preTimer=null;
+$(document).on('input change','.pre-f',function(){
+  var el=this; clearTimeout(preTimer); preTimer=setTimeout(function(){ preSave(el); }, 600);
+});
+function preSave(el){
+  var $tr=$(el).closest('tr'), data={csrf:CSRF,item_id:$tr.data('item')}, $e=$('#einvPre .pre-err').text('');
   data.spec=$tr.find('[data-k=spec]').val(); data.note=$tr.find('[data-k=note]').val(); data.qty=$.trim($tr.find('[data-k=qty]').val());
   if(!$.trim(data.spec)){ $e.text('品名不可空白'); return; }
   if(!/^\d+$/.test(data.qty)||+data.qty<1){ $e.text('數量須為 1 以上的整數'); return; }
   if(data.note.length>40){ $e.text('商品備註最多 40 字'); return; }
   $.post(API+'?action=inv_pre_edit',data,function(r){
     if(!r.ok){ $e.text(r.error||'儲存失敗'); return; }
-    einvLoad();   // 重新預覽（單價、下方預覽表一併更新）
+    $tr.find('.pre-price').text(String(Number(r.item.unit_price)));
+    einvLoad(true);   // 只更新下方預覽（不重畫上方輸入框，避免打字中途游標被洗掉）
   },'json').fail(function(x){ var m='儲存失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){} $e.text(m); });
-});
-function einvLoad(){
+}
+function einvLoad(keepPre){
   var d=$('#einvDate').val(), tm=$.trim($('#einvTime').val());
   if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(tm)){ $('#btnEinvDl').prop('disabled',true); toast('發票時間格式須為 HH:MM（例 18:30）', true); return; }
   $('#tblEinv').html('<tr><td style="padding:18px;color:#8a6d45;">載入中…</td></tr>');
@@ -1061,7 +1066,7 @@ function einvLoad(){
         return '<td class="'+((i===14||i===16||i===17)?'r':'l')+'">'+esc(v==null?'':v)+'</td>'; }).join('')+'</tr>';
     });
     $('#tblEinv').html(h+'</tbody>');
-    renderEinvPre(r.pre_items||[]);
+    if(!keepPre) renderEinvPre(r.pre_items||[]);
     var noMail=r.invoices.filter(function(x){ return x.no_email; });
     $('#einvWarn').html(noMail.length
       ? '<div class="warn">買方電子信箱固定帶入客戶主檔標記為「本公司」的電子發票信箱，目前尚未設定（買方電子信箱會是空白）。請到客戶主檔編輯「本公司」那一筆，在「發票收件」填入電子發票信箱。</div>' : '');

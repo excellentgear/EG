@@ -148,6 +148,23 @@ function acc_einv_build(PDO $db, array $ids, string $invDate, string $invTime = 
     }
     $tags = $isOrder ? ot_astag_for_orders($db, array_values(array_unique($isOrder))) : [];
 
+    // 預收發票：由傳票內的訂單判定各料號的加工種類（全製→齒輪、治具、砂輪、刀具、其餘→齒輪加工）
+    $preDesc = [];   // voucher_id => [料號 => 說明]
+    $preVids = [];
+    foreach ($itemsBy as $list) foreach ($list as $it) if ($it['src_type'] === 'PRE') $preVids[(int)$it['src_id']] = 1;
+    if ($preVids) {
+        try {
+            $k = array_keys($preVids); $pp = implode(',', array_fill(0, count($k), '?'));
+            $q = $db->prepare("SELECT voucher_id, order_id, part_no FROM acc_voucher_order WHERE voucher_id IN ($pp)");
+            $q->execute($k); $vo = $q->fetchAll(PDO::FETCH_ASSOC);
+            $pt = ot_astag_for_orders($db, array_column($vo, 'order_id'));
+            foreach ($vo as $r) {
+                $pn = trim((string)$r['part_no']);
+                if ($pn !== '') $preDesc[(int)$r['voucher_id']][$pn] = acc_einv_desc_of_tag($pt[(int)$r['order_id']] ?? null);
+            }
+        } catch (Throwable $e) {}
+    }
+
     // IR 的 product_id 是料號主檔 d_id，要換成料號文字
     $dids = [];
     foreach ($itemsBy as $list) foreach ($list as $it)
@@ -190,15 +207,25 @@ function acc_einv_build(PDO $db, array $ids, string $invDate, string $invTime = 
             $specOnly = in_array($it['src_type'], ['DISC', 'PRE', 'PRP', 'MAN'], true);   // 無單據(MAN)／折扣／預收／扣除預收列：品名直接用說明文字
             if ($specOnly) { $part = ''; $tag = null; }
             // 預收發票：勾「一個料號列一筆」→ 品名內以「、」串接的料號拆成各一列（數量 1；未稅金額均分，餘數給第一列，合計不變）
-            if ($preSplit && $it['src_type'] === 'PRE') {
+            if ($it['src_type'] === 'PRE') {
+                $dm = $preDesc[(int)$it['src_id']] ?? [];
                 $pp = array_values(array_filter(array_map('trim', explode('、', (string)$it['spec'])), fn($x) => $x !== ''));
-                if (count($pp) > 1) {
+                if ($preSplit && count($pp) > 1) {
                     $tot = (float)$it['amount']; $n = count($pp);
                     $each = floor($tot / $n); $rest = round($tot - $each * $n, 2);
                     foreach ($pp as $pi => $pn) {
-                        $lines[] = ['part' => '', 'desc' => $pn, 'qty' => 1.0, 'amt' => $each + ($pi === 0 ? $rest : 0),
+                        $lines[] = ['part' => '', 'desc' => isset($dm[$pn]) ? $pn . ' ' . $dm[$pn] : $pn, 'qty' => 1.0, 'amt' => $each + ($pi === 0 ? $rest : 0),
                                     'no' => (string)$it['src_no'], 'merged' => 1, 'ret' => false, 'pre' => true];
                     }
+                    continue;
+                }
+                // 不拆：料號都對得到加工種類 → 「料號、料號 種類」（種類不同則各自標示）；人工改成其他文字的品名不動
+                if ($pp && !array_diff($pp, array_keys($dm))) {
+                    $ds = array_unique(array_map(fn($x) => $dm[$x], $pp));
+                    $desc = count($ds) === 1 ? implode('、', $pp) . ' ' . reset($ds)
+                          : implode('、', array_map(fn($x) => $x . ' ' . $dm[$x], $pp));
+                    $lines[] = ['part' => '', 'desc' => $desc, 'qty' => (float)$it['qty'], 'amt' => (float)$it['amount'],
+                                'no' => (string)$it['src_no'], 'merged' => 1, 'ret' => false, 'pre' => true];
                     continue;
                 }
             }
