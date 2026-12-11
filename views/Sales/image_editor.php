@@ -7071,12 +7071,13 @@ window.egGearDrawItems = function (list, desc, dims) {
 function doCropCopy(x, y, w, h) {
     canvas.discardActiveObject();
     canvas.requestRenderAll();
-    const el = exportRegionCanvasEl(x, y, w, h, 1);
+    const sliceMult = cropSliceMult(w, h);
+    const el = exportRegionCanvasEl(x, y, w, h, sliceMult);
     if (document.getElementById('p-crop-transparent').checked) whiteToTransparent(el);
     const url = el.toDataURL('image/png');
     // 不再順手寫入跨視窗剪貼簿：同步寫大字串會卡 UI、常撞 5MB 配額，要跨窗請選取後按 Ctrl+C（自動寫入跨窗剪貼簿）
     fabric.Image.fromURL(url, function (img) {
-        img.set({ left: x + 24, top: y + 24 });
+        img.set({ left: x + 24, top: y + 24, scaleX: 1 / sliceMult, scaleY: 1 / sliceMult });
         img.transparentBg = document.getElementById('p-crop-transparent').checked;   // 透明切塊之後挖空用擦除
         canvas.add(img);
         canvas.setActiveObject(img);
@@ -7159,7 +7160,8 @@ function doCropMoveCore(x, y, w, h) {
     const others = canvas.getObjects().filter(o => o.id !== '__artboard' && bgObjs.indexOf(o) === -1 && moved.indexOf(o) === -1);
     const prevVis = others.map(o => o.visible !== false);
     others.forEach(o => { o.visible = false; });   // 只藏「部分壓框」與框外的物件；框內物件留著＝跟複製一樣烙進圖
-    const el = exportRegionCanvasEl(x, y, w, h, 1);
+    const sliceMult = cropSliceMult(w, h);
+    const el = exportRegionCanvasEl(x, y, w, h, sliceMult);
     others.forEach((o, i) => { o.visible = prevVis[i]; });
     moved.forEach(o => canvas.remove(o));   // 已烙進切塊，原件移除（Ctrl+Z 可整批復原）
     if (document.getElementById('p-crop-transparent').checked) whiteToTransparent(el);
@@ -7177,7 +7179,7 @@ function doCropMoveCore(x, y, w, h) {
     });
     canvas.requestRenderAll();
     fabric.Image.fromURL(url, function (img) {
-        img.set({ left: x, top: y });
+        img.set({ left: x, top: y, scaleX: 1 / sliceMult, scaleY: 1 / sliceMult });
         img.transparentBg = document.getElementById('p-crop-transparent').checked;   // 透明切塊之後挖空用擦除
         canvas.add(img);
         selectSliceWithCarried(img, carried);
@@ -7295,6 +7297,9 @@ function flattenSelection() {
     }, SNAP_PROPS));
 }
 /* 同 exportRegionDataURL，但回傳實際 <canvas> 供進一步像素處理（白底轉透明用） */
+/* 切塊用的輸出倍率：1 倍會把底圖（常是高解析 PDF 轉出的大圖，畫布上被縮小顯示）降成畫布解析度，所以切塊變糊；
+   改用較高倍率輸出，再把切塊縮回 1/倍率 顯示，外觀大小不變、像素保留 */
+function cropSliceMult(w, h) { return Math.max(1, Math.min(4, 8192 / Math.max(w, h, 1))); }
 function exportRegionCanvasEl(x, y, w, h, mult) {
     const vpt = canvas.viewportTransform.slice();
     const active = canvas.getActiveObject();
