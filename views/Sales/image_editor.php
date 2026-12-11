@@ -1874,6 +1874,9 @@ $safeRole  = htmlspecialchars($roleLabel, ENT_QUOTES, 'UTF-8');
 <?php if ($show_gear_tool): ?>
             <button class="tb-btn" onclick="openInGearTool()" title="開啟內齒計算工具：內齒輪跨銷距、標準跨銷徑，以及把客戶的銷徑與跨銷距換算成我方銷徑（含公差範圍），並以圖示標出銷是否過大／過小而無法量測。與訂單追蹤頁同一個工具，權限同齒輪計算"><i class="fa fa-calculator"></i> 內齒</button>
 <?php endif; ?>
+<?php if ($show_gear_tool): ?>
+            <button class="tb-btn" onclick="openGearMeshTool()" title="開啟兩齒輪互咬計算：兩齒輪（模數／壓力角／螺旋角相同）的基本計算，設定中心距後自動建議跨齒厚或跨球（跨銷）徑與公差，並有轉動動畫。與訂單追蹤頁同一個工具，權限同齒輪計算"><i class="fa fa-cogs"></i> 互咬</button>
+<?php endif; ?>
 <?php if ($can_len_reserve): ?>
             <button class="tb-btn" onclick="openLenTool()" title="開啟車床預留量計算：填入成品尺寸（基準值＋上下公差）與這一面研磨後會增加／減少多少，自動算出建議的車床（加工）尺寸；也可以直接輸入已經標好的車床尺寸，驗算研磨後是否仍符合成品公差"><i class="fa fa-arrows-h"></i> 預留量計算</button>
 <?php endif; ?>
@@ -10602,6 +10605,9 @@ include __DIR__ . '/_ingear_tool_ui.php';
 $ISO_TOOL_PDO = $pdo ?? null;
 $iso_tool_dock_offset = '#label-lib';   // 標籤庫開著時 ISO 面板往左讓開，不遮住標籤庫
 include __DIR__ . '/_iso_fit_tool_ui.php';
+// 兩齒輪互咬計算（2026-12-11 新增，獨立外掛檔；計算走 gear_mesh_api.php；權限同齒輪計算＝$show_gear_tool）
+$GEARMESH_TOOL_PDO = $pdo ?? null;
+include __DIR__ . '/_gear_mesh_tool_ui.php';
 ?>
 </body>
 </html>

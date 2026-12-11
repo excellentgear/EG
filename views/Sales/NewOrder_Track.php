@@ -6242,6 +6242,14 @@ $stats = [
                             <i class="fa fa-calculator" style="font-size:13px;"></i><span class="fb-txt"> 內齒</span>
                         </button>
                         <?php endif; ?>
+                        <?php if ($show_gear_tool): ?>
+                        <button type="button" id="btn-open-gearmesh-tool"
+                            onclick="openGearMeshTool()"
+                            title="兩齒輪互咬計算（基本計算、設定中心距後建議跨齒厚／跨球徑與公差、轉動動畫；權限同齒輪計算）"
+                            style="margin:0;padding:4px 10px;font-size:12px;background:linear-gradient(135deg,#5b3a1a,#c0711a);color:#fff;border:none;border-radius:4px;cursor:pointer;font-weight:600;display:inline-flex;align-items:center;gap:5px;">
+                            <i class="fa fa-cogs" style="font-size:13px;"></i><span class="fb-txt"> 互咬</span>
+                        </button>
+                        <?php endif; ?>
                         <!-- 訂單變更：變更(全部歷史) + 設定(限A權限，見 $can_order_change_setting)，緊鄰鍵槽計算右側 -->
                         <button type="button" id="btn-order-change-history"
                             onclick="openChangeHistory()"
@@ -19271,6 +19279,9 @@ include __DIR__ . '/_ingear_tool_ui.php';
 // 錐度計算工具（2026-12-07 新增，獨立外掛檔、純前端；權限同齒輪計算＝$show_gear_tool）
 $TAPER_TOOL_PDO = $pdo ?? null;
 include __DIR__ . '/_taper_tool_ui.php';
+// 兩齒輪互咬計算（2026-12-11 新增，獨立外掛檔；計算走 gear_mesh_api.php；權限同齒輪計算＝$show_gear_tool）
+$GEARMESH_TOOL_PDO = $pdo ?? null;
+include __DIR__ . '/_gear_mesh_tool_ui.php';
 ?>
 
 <?php if ($IS_OT_RBAC_ADMIN): ?>
