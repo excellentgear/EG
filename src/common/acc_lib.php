@@ -4058,11 +4058,16 @@ function acc_create_invoices(PDO $db, array $sel, string $userId, bool $splitByS
             // 一律以資料庫當下狀態重算可開立項目，不信前端傳來的金額
             $cand = acc_invoice_candidates($db, $bm, ['doc_no' => (string)($s['doc_no'] ?? '')]);
             $grp  = null;
-            foreach ($cand['groups'] as $g) if ($g['customer'] === $name) { $grp = $g; break; }
+            $allItems = [];
+            foreach ($cand['groups'] as $g) if ($g['customer'] === $name) {
+                if (!$grp) $grp = $g;
+                foreach ($g['items'] as $it) $allItems[] = $it;   // 分次鎖帳會拆成好幾列，憑證要合起來才選得到任一次
+            }
             if (!$grp) { $errors[] = "{$name} {$bm}：已無可開立的憑證"; continue; }
 
             // 若前端指定了憑證子集，就只取那些
             if (!empty($s['src']) && is_array($s['src'])) {
+                $grp['items'] = $allItems;
                 $want = [];
                 foreach ($s['src'] as $x) $want[$x['src_type'] . '-' . (int)$x['src_id']] = 1;
                 $grp['items'] = array_values(array_filter($grp['items'],
