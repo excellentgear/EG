@@ -6345,6 +6345,36 @@ $stats = [
                                 </div>
                                 <!-- 2026-07-31 使用者要求：頁面完整顯示、禁用左右拉桿——overflow-x 改 hidden，
                                      欄寬以「料號可折行＋備註/次要欄可壓縮」讓表格自然塞進容器，不再出現水平捲軸 -->
+    <!-- 首次清單預取（2026-12-11）：篩選欄位已解析完、jQuery 等 2MB 頁面與腳本載完前就先送出第一次 load_page_data，
+         fetchTableData() 首次呼叫時若參數完全相同就直接取用結果；不同或失敗一律退回原本的 $.post，行為不變。 -->
+    <script>
+    (function(){
+        try {
+            if (location.search) return;   // 從別頁帶篩選進來的不預取
+            var v = function(id){ var e = document.getElementById(id); return e ? e.value : ''; };
+            var g = v('filter-global').trim();
+            var yearVal = g !== '' ? 'ALL' : (v('year-select') || 'ALL');
+            var d = v('filter-designer'), ds = d;
+            if (d && d !== '__none__') { var i = d.indexOf(' ('); if (i !== -1) ds = d.substring(0, i).trim(); }
+            var inProg = <?= json_encode($OT_DEFAULT_VIEW) ?> === 'in_progress';
+            var params = {
+                action: 'load_page_data', page: 1, year: yearVal, designer: ds,
+                client: v('filter-client'), part: v('filter-part'), global: g,
+                status: inProg ? 'in_progress' : 'all', order_status_filter: '',
+                unbound: 0, unbound_op: 0, qty_over: 0, pending_reminder: 0,
+                as_tag: v('filter-as-tag') || '', bom_tag: v('filter-bom-tag') || '', client_mismatch: 0
+            };
+            var body = new URLSearchParams();
+            Object.keys(params).forEach(function(k){ body.append(k, params[k]); });
+            window.__otPre = {
+                key: JSON.stringify(params),
+                p: fetch(location.pathname, { method: 'POST', body: body, credentials: 'same-origin' })
+                    .then(function(r){ if (!r.ok) throw 0; return r.json(); })
+            };
+            window.__otPre.p.catch(function(){});
+        } catch (e) { window.__otPre = null; }
+    })();
+    </script>
                                 <div style="overflow-x:hidden; width:100%;">
                                 <table id="orderTable" class="table table-striped" data-no-dt="1">
                                     <thead>
@@ -7923,6 +7953,18 @@ $stats = [
         // =====================================================================
         // 主要 AJAX 載入函數
         // =====================================================================
+        // 首次載入優先取用頁面開頭預取的結果（參數 JSON 完全相同才用，只用一次）；否則照舊 $.post
+        function otFirstPost(params, cb) {
+            var pre = window.__otPre;
+            window.__otPre = null;
+            if (!pre || pre.key !== JSON.stringify(params)) return $.post('', params, cb, 'json');
+            var d = $.Deferred();
+            pre.p.then(function(res){ cb(res); d.resolve(); }, function(){
+                $.post('', params, cb, 'json').done(function(){ d.resolve(); }).fail(function(x){ d.reject(x); });
+            });
+            return d.promise();
+        }
+
         function fetchTableData(page) {
             page = page || 1;
             currentPage = page;
@@ -7951,7 +7993,7 @@ $stats = [
                 if (parenIdx !== -1) designerSearch = designerVal.substring(0, parenIdx).trim();
             }
 
-            $.post('', {
+            otFirstPost({
                 action:            'load_page_data',
                 page:              currentPage,
                 year:              yearVal,
@@ -8021,7 +8063,7 @@ $stats = [
                      .always(function() { window.__bomCacheRefreshing = false; });
                 }
 
-            }, 'json').fail(function(xhr) {
+            }).fail(function(xhr) {
                 $('#orderTable tbody').html('<tr><td colspan="20" class="text-center text-danger" style="font-weight:bold;">載入失敗！請按 F12 查看 Console。</td></tr>');
                 console.error('AJAX 錯誤：', xhr.responseText);
             });
