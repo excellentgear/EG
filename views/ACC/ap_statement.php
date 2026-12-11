@@ -218,6 +218,8 @@ table.a-t tfoot td{background:var(--a-ok);font-weight:bold;color:var(--a-ink);}
       <span style="width:1px;height:22px;background:var(--a-line);margin:0 4px;"></span>
       <button id="btnPurc"><i class="fa fa-shopping-cart"></i> 採購應付明細</button>
       <button id="btnCash"><i class="fa fa-money"></i> 現金／零用金（未列入）</button>
+      <a href="reconcile.php?side=ap" style="text-decoration:none;">
+        <button type="button"><i class="fa fa-balance-scale"></i> 對帳作業</button></a>
       <a href="payment.php" style="text-decoration:none;">
         <button type="button"><i class="fa fa-credit-card"></i> 付款與沖帳</button></a>
       <span style="width:1px;height:22px;background:var(--a-line);margin:0 4px;"></span>
@@ -471,7 +473,10 @@ function render(s){
       +'<td class="r">'+nf(r.tax_amount)+'</td>'
       +'<td class="r"><b style="color:#8A5A2B;">'+nf(r.total_amount)+'</b></td>'
       +'<td style="font-size:11.5px;">'+esc(r.date_range)+'</td>'
-      +'<td><button class="btn-mini btn-stmt" data-i="'+i+'"><i class="fa fa-file-text-o"></i> 對帳單</button></td>'
+      +'<td><button class="btn-mini btn-stmt" data-i="'+i+'"><i class="fa fa-file-text-o"></i> 對帳單</button>'
+      +(r.maker_id_no&&r.invoice_ym
+        ? ' <a href="reconcile.php?side=ap&party_id='+encodeURIComponent(r.maker_id_no)+'&bm='+encodeURIComponent(r.invoice_ym)+'" target="_blank" style="text-decoration:none;"><button type="button" class="btn-mini" title="到對帳作業開始核對這個廠商這個月"><i class="fa fa-balance-scale"></i> 去對帳</button></a>':'')
+      +'</td>'
       +'</tr>';
   });
   $('#tbody').html(h);
