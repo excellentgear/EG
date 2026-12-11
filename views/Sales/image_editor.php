@@ -2658,6 +2658,10 @@ let spaceDown = false;
     };
 })();
 
+/* fabric 序列化預設把 left/top/scale/angle 等數值四捨五入到小數 2 位：縮放過的圖（scale 0.3456→0.35）
+   每次復原／重做／存工作檔都會被重算一次而位置、大小些微跑掉（誤差隨圖尺寸放大）。提高精度到 6 位。 */
+fabric.Object.NUM_FRACTION_DIGITS = 6;
+
 const canvas = new fabric.Canvas('c', {
     backgroundColor: null,
     preserveObjectStacking: true,
@@ -3141,7 +3145,12 @@ function syncPolySides() {
     const k = document.getElementById('p-poly-kind').value;
     document.getElementById('wrap-poly-sides').style.display = (k === 'reg' || k === 'star') ? '' : 'none';
 }
-document.getElementById('p-poly-kind').addEventListener('change', syncPolySides);
+document.getElementById('p-poly-kind').addEventListener('change', function () {
+    const s = document.getElementById('p-poly-sides');
+    if (this.value === 'star') s.value = 5;                       // 星形預設五角
+    else if (this.value === 'reg' && +s.value === 5) s.value = 6; // 正多邊形預設六邊
+    syncPolySides();
+});
 function polyPoints(kind, sides, x, y, w, h) {
     if (kind === 'tri') return [{ x: x + w / 2, y }, { x: x + w, y: y + h }, { x, y: y + h }];
     if (kind === 'rtri') return [{ x, y }, { x, y: y + h }, { x: x + w, y: y + h }];
