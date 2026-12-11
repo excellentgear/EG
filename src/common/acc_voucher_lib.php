@@ -918,6 +918,39 @@ function acc_voucher_update(PDO $db, int $id, ?string $no, string $date, string 
     return ['success' => true, 'message' => '已儲存'];
 }
 
+/**
+ * 刪除傳票（取代作廢）：未覆核、未沖帳、預收傳票未被發票使用才可刪；
+ * 明細釋放後可重新開立。已覆核須先由覆核人員取消覆核。
+ */
+function acc_voucher_delete(PDO $db, int $id): array
+{
+    acc_voucher_ensure($db);
+    $v = acc_voucher_get($db, $id);
+    if (!$v) return ['success' => false, 'message' => '找不到傳票'];
+    if ($rl = acc_vr_lock($db, 'voucher', $id)) return ['success' => false, 'message' => str_replace('才能修改', '才能刪除', $rl)];
+    $st = acc_voucher_settled($db, $id);
+    if ($st['settled']) return ['success' => false, 'message' => '此傳票已沖帳（' . $st['reason'] . '），不可刪除；請先取消沖帳'];
+    try {
+        $q = $db->prepare("SELECT inv.invoice_no FROM acc_invoice_item pi JOIN acc_invoice inv ON inv.invoice_id=pi.invoice_id AND inv.status<>'void'
+                           WHERE pi.src_type='PRE' AND pi.src_id=? LIMIT 1");
+        $q->execute([$id]);
+        if (($x = $q->fetch(PDO::FETCH_NUM)) !== false) return ['success' => false, 'message' => '此預收傳票已開立發票' . ($x[0] ? ' ' . $x[0] : '（草稿）') . '，請先刪除該發票'];
+        $q = $db->prepare("SELECT 1 FROM acc_prepay_deduct WHERE voucher_id=? LIMIT 1");
+        $q->execute([$id]);
+        if ($q->fetchColumn()) return ['success' => false, 'message' => '此預收傳票已被發票沖用，不可刪除'];
+    } catch (Throwable $e) { /* 預收相關表尚未建立＝無使用 */ }
+    try {
+        $db->beginTransaction();
+        $db->prepare("DELETE FROM acc_voucher_item WHERE voucher_id=?")->execute([$id]);   // 釋放明細（唯一鍵 src_type,src_id）
+        $db->prepare("DELETE FROM acc_voucher WHERE voucher_id=?")->execute([$id]);        // 分錄／訂單對應／預收沖用 ON DELETE CASCADE
+        $db->commit();
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) $db->rollBack();
+        return ['success' => false, 'message' => '刪除失敗：' . $e->getMessage()];
+    }
+    return ['success' => true, 'message' => '已刪除傳票，明細已釋放可重新開立'];
+}
+
 function acc_voucher_void(PDO $db, int $id, string $reason, string $userName): array
 {
     acc_voucher_ensure($db);

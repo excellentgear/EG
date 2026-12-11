@@ -1523,12 +1523,13 @@ case 'vch_review': {
     acc_out($r);
 }
 
-case 'vch_void': {
+case 'vch_delete': {
     require_once $document_root . '/EGsystem/src/common/acc_voucher_lib.php';
+    require_once $document_root . '/EGsystem/src/common/acc_vch_review_lib.php';
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') acc_err('必須用 POST', 405);
-    if (!$perms['canAdmin']) acc_err('只有會計管理員可以作廢傳票', 403);
+    if (!$perms['canEdit']) acc_err('沒有刪除傳票的權限', 403);
     if (!acc_csrf_ok($_POST['csrf'] ?? '')) acc_err('CSRF 驗證失敗，請重新整理頁面');
-    $r = acc_voucher_void($db, (int)($_POST['voucher_id'] ?? 0), acc_u8((string)($_POST['reason'] ?? '')), (string)($_SESSION['userName'] ?? $uid));
+    $r = acc_voucher_delete($db, (int)($_POST['voucher_id'] ?? 0));
     if (!$r['success']) acc_err($r['message']);
     acc_out($r);
 }

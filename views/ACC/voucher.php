@@ -277,9 +277,9 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
   <div class="m-head"><i class="fa fa-question-circle"></i>&nbsp;使用說明<span class="m-close" data-close="mkHelp">✕</span></div>
   <div class="m-body help-doc">
     <h5>流程</h5>開完發票後：選對象與帳款月份 → 勾選要請款的出貨單／退貨單（廠商＝移轉憑單）→ 填傳票日期與 ERP 傳票號碼（<b>兩者都必須先填</b>，號碼格式 V-民國年3碼＋MMDD＋流水3碼，日期須與傳票日期一致）→ 按「開立傳票」，在跳出的視窗確認會計分錄（可加匯費、手續費等科目）→ 確定開立。傳票查詢可列印傳票、看明細。ERP 開出傳票後，把 ERP 傳票號碼填進來（可建立時填、也可事後到「傳票查詢」補填）。
-    <h5>鎖定</h5>明細只要掛在有效傳票上，就視為「已做帳（請款）」：金額、數量、料號鎖定，不會再被 ERP 對帳單匯入等功能修改，也不能重複開傳票。作廢傳票（限會計管理員、需填原因）會釋放明細。
+    <h5>鎖定</h5>明細只要掛在有效傳票上，就視為「已做帳（請款）」：金額、數量、料號鎖定，不會再被 ERP 對帳單匯入等功能修改，也不能重複開傳票。刪除傳票（未覆核、未收付款沖帳才可刪；已覆核須先取消覆核）會釋放明細。不提供作廢。
     <h5>查詢</h5>傳票號碼、對象、出貨／退貨／移轉單號、料號、<b>發票號碼</b>都可以搜尋；也可只列出尚未填傳票號碼的。
-    <h5>權限</h5>檢閱：查詢。登錄：開立、修改傳票號碼／日期／備註。管理員：作廢。
+    <h5>權限</h5>檢閱：查詢。登錄：開立、修改傳票號碼／日期／備註。刪除傳票需有登錄權限。
   </div>
 </div></div>
 <div class="a-msg" id="msg"></div>
@@ -633,7 +633,7 @@ $('#btnBGo').on('click',function(){
   if(BRUN) return;
   var d=$('#bDate').val(); if(!d){ toast('請先填傳票日期', true); return; }
   var serial=parseInt($('#bSerial').val(),10); if(!(serial>=1&&serial<=999)){ toast('流水號起始須為 1~999', true); return; }
-  if(!confirm('將依序開立 '+BLIST.length+' 組傳票，傳票日期 '+dd(d)+'。\n開立後無法一次復原（只能逐張作廢），確定開始？')) return;
+  if(!confirm('將依序開立 '+BLIST.length+' 組傳票，傳票日期 '+dd(d)+'。\n開立後無法一次復原（只能逐張刪除），確定開始？')) return;
   BRUN=true; $(this).prop('disabled',true); $('#btnBClose').prop('disabled',true);
   var ok=0, sk=0, fl=0, i=0, side=$('#vSide').val();
   function done(){
@@ -1569,7 +1569,7 @@ $(document).on('click','.v-open',function(){
     var f='<button data-close="mkV">關閉</button>';
     if(ed) f+='<button class="go" id="btnVSave" data-id="'+id+'"><i class="fa fa-check"></i> 儲存</button>';
     if(CAN_REVIEW&&!void_) f+='<button class="v-rev" data-mode="'+(rev?'off':'on')+'" data-id="'+id+'" style="color:#5C7A2E;">'+(rev?'取消覆核':'覆核')+'</button> ';
-    if(CAN_ADMIN&&!void_&&!rev) f+='<button id="btnVVoid" data-id="'+id+'" style="color:#DD5138;">作廢傳票</button>';
+    if(CAN_EDIT&&!void_&&!rev&&!settled) f+='<button id="btnVDel" data-id="'+id+'" style="color:#DD5138;">刪除傳票</button>';
     f+=' <button class="v-print" data-id="'+id+'"><i class="fa fa-print"></i> 列印</button>'; $('#mvFoot').html(f); openMask('mkV');
   },'json').fail(function(x){ failMsg(x,'讀取失敗'); });
 });
@@ -1643,7 +1643,7 @@ $(document).on('click','.vx-rev',function(){
 });
 $(document).on('click','.v-rev',function(){
   var $b=$(this), id=$b.data('id'), on=$b.data('mode')==='on';
-  if(!confirm(on?'覆核後這張傳票會鎖定，不可修改或作廢。確定覆核？':'取消覆核後傳票才可修改。確定取消覆核？')) return;
+  if(!confirm(on?'覆核後這張傳票會鎖定，不可修改或刪除。確定覆核？':'取消覆核後傳票才可修改。確定取消覆核？')) return;
   $b.prop('disabled',true);
   $.post(API+'?action=vch_review',{csrf:CSRF,kind:'voucher',id:id,mode:on?'on':'off'},function(r){
     if(!r.ok){ $b.prop('disabled',false); toast(esc(r.error||'失敗'), true); return; }
@@ -1715,13 +1715,14 @@ $(document).on('click','#btnVSave',function(){
     toast('已儲存'); closeMask('mkV'); loadList();
   },'json').fail(function(x){ failMsg(x,'儲存失敗'); });
 });
-$(document).on('click','#btnVVoid',function(){
-  var id=$(this).data('id'), why=prompt('作廢原因（必填）：'); if(why===null) return;
-  if(!why.trim()){ toast('請填寫作廢原因', true); return; }
-  $.post(API+'?action=vch_void',{csrf:CSRF,voucher_id:id,reason:why},function(r){
-    if(!r.ok){ toast(esc(r.error||'作廢失敗'), true); return; }
+$(document).on('click','#btnVDel',function(){
+  var id=$(this).data('id'), $b=$(this);
+  if(!confirm('確定刪除這張傳票？刪除後無法復原，明細會釋放、可重新開立。')) return;
+  $b.prop('disabled',true);
+  $.post(API+'?action=vch_delete',{csrf:CSRF,voucher_id:id},function(r){
+    if(!r.ok){ $b.prop('disabled',false); toast(esc(r.error||'刪除失敗'), true); return; }
     toast(esc(r.message)); closeMask('mkV'); loadList();
-  },'json').fail(function(x){ failMsg(x,'作廢失敗'); });
+  },'json').fail(function(x){ $b.prop('disabled',false); failMsg(x,'刪除失敗'); });
 });
 })(jQuery);
 </script>
