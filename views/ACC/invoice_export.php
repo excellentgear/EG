@@ -231,6 +231,10 @@ table.a-t tbody tr.voided{color:#b09a86;text-decoration:line-through;}
         <button id="btnCdAll">全選可開立</button>
         <button id="btnCdNone">清除選取</button>
         <?php if ($perms['canEdit']): ?>
+        <select id="discMode" title="只對主檔有設定折扣％的客戶有作用。原方式＝未稅×折扣％再加稅；含稅維持原金額＝折扣後加稅仍等於原金額（例：20,000 → 未稅19,048＋稅952＝20,000）" style="height:30px;">
+          <option value="net">折扣：未稅扣％（原方式）</option>
+          <option value="incl">折扣：含稅維持原金額</option>
+        </select>
         <button id="btnCdCreate" class="btn-warm" disabled><i class="fa fa-file-text-o"></i> 產生發票草稿</button>
         <button id="btnManNew" title="沒有出貨／退貨單據也能開票（模具費、服務費…），發票號碼可先回填，但之後務必補傳票"><i class="fa fa-pencil-square-o"></i> 開立無單據發票</button>
         <?php endif; ?>
@@ -827,7 +831,7 @@ $('#btnDocCreate').on('click',function(){
   if(!src.length) return;
   if(!confirm('確定為所選 '+src.length+' 筆明細產生一張發票草稿？\n（單筆開立，不經對帳單鎖帳）')) return;
   var $b=$(this).prop('disabled',true);
-  $.post(API+'?action=inv_create',{csrf:CSRF,sel:JSON.stringify([{customer:DOCG.g.customer,billing_month:DOCG.bm,doc_no:DOCG.no,src:src}]),split_by_src:0},function(r){
+  $.post(API+'?action=inv_create',{csrf:CSRF,sel:JSON.stringify([{customer:DOCG.g.customer,billing_month:DOCG.bm,doc_no:DOCG.no,src:src}]),split_by_src:0,disc_mode:$('#discMode').val()||'net'},function(r){
     $b.prop('disabled',false);
     if(!r.ok){ toast(esc(r.error||'產生失敗'), true); return; }
     toast('<b>'+esc(r.message)+'</b>'); if(r.errors && r.errors.length) toast(r.errors.map(esc).join('<br>'), true);
@@ -943,7 +947,7 @@ $('#btnItGroup').on('click',function(){
   var bm=ITG.g.billing_month||$('#candBm').val();
   if(!confirm('確定把勾選的 '+src.length+' 筆明細開成一張發票草稿？\n（沒勾的明細會留在待開立，可再分組開下一張）')) return;
   var $b=$(this).prop('disabled',true);
-  $.post(API+'?action=inv_create',{csrf:CSRF,sel:JSON.stringify([{customer:ITG.g.customer,billing_month:bm,src:src}]),split_by_src:0},function(r){
+  $.post(API+'?action=inv_create',{csrf:CSRF,sel:JSON.stringify([{customer:ITG.g.customer,billing_month:bm,src:src}]),split_by_src:0,disc_mode:$('#discMode').val()||'net'},function(r){
     $b.prop('disabled',false);
     if(!r.ok){ toast(esc(r.error||'產生失敗'), true); return; }
     toast('<b>'+esc(r.message)+'</b>'); if(r.errors && r.errors.length) toast(r.errors.map(esc).join('<br>'), true);
@@ -982,7 +986,7 @@ $('#btnCdCreate').on('click',function(){
     +(split?'（每張出貨單各開一張發票）':'（一客戶一張，同期退貨已扣除）'))) return;
   var $b=$(this).prop('disabled',true).html('<i class="fa fa-spinner fa-spin"></i> 產生中…');
   $.post(API+'?action=inv_create',
-    {csrf:CSRF, sel:JSON.stringify(payload), split_by_src:split?1:0},
+    {csrf:CSRF, sel:JSON.stringify(payload), split_by_src:split?1:0, disc_mode:$('#discMode').val()||'net'},
     function(r){
       $b.prop('disabled',false).html('<i class="fa fa-file-text-o"></i> 產生發票草稿');
       if(!r.ok){ toast(esc(r.error||'產生失敗'), true); return; }
@@ -997,6 +1001,22 @@ $('#btnCdCreate').on('click',function(){
       var m='產生失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){}
       toast(esc(m), true);
     });
+});
+$(document).on('click','.iv-dmode',function(){
+  var id=$(this).data('id'), to=($(this).data('mode')==='incl')?'net':'incl';
+  if(!confirm('把這張草稿的折扣計算方式改為「'+(to==='incl'?'含稅維持原金額（折扣後加稅＝原金額）':'未稅扣％（原方式）')+'」並重算金額？')) return;
+  $.post(API+'?action=inv_disc_mode',{csrf:CSRF,invoice_id:id,disc_mode:to},function(r){
+    if(!r.ok){ toast(esc(r.error||'更新失敗'), true); return; }
+    toast('<b>'+esc(r.message)+'</b>'); loadInv();
+  },'json').fail(function(x){ var m='更新失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){} toast(esc(m), true); });
+});
+$(document).on('click','.iv-ddel',function(){
+  var id=$(this).data('id');
+  if(!confirm('刪除這張草稿？明細會回到待開立，不留紀錄。')) return;
+  $.post(API+'?action=inv_draft_delete',{csrf:CSRF,invoice_id:id},function(r){
+    if(!r.ok){ toast(esc(r.error||'刪除失敗'), true); return; }
+    toast('<b>'+esc(r.message)+'</b>'); loadInv();
+  },'json').fail(function(x){ var m='刪除失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){} toast(esc(m), true); });
 });
 /* 電子發票匯入檔預覽／下載 */
 var einvIds=[], CAN_CFG=false;
@@ -1213,6 +1233,10 @@ function renderInv(){
           ? '<button class="btn-mini iv-manvch" data-id="'+id+'" style="background:#F6D0C4;border-color:#DD5138;color:#8a2b17;" title="無單據發票：還沒有傳票，請補開">補傳票</button> ' : '')
         +(CAN_EDIT && v.status==='issued' && !isAllow
           ? '<button class="btn-mini iv-chno" data-id="'+id+'" data-no="'+esc(v.invoice_no||'')+'" title="發票號碼或開立日期填錯時直接更正（已開傳票也可改，傳票以發票ID連動，會自動帶新號碼）">改號碼/日期</button> ' : '')
+        +(CAN_EDIT && v.status==='draft' && !isAllow && Number(v.discount_pct)>0
+          ? '<button class="btn-mini iv-dmode" data-id="'+id+'" data-mode="'+(v.discount_mode==='incl'?'incl':'net')+'" title="切換折扣計算方式">折扣：'+(v.discount_mode==='incl'?'含稅維持原額':'未稅扣%')+'</button> ' : '')
+        +(CAN_EDIT && v.status==='draft' && !String(v.invoice_no||'').trim()
+          ? '<button class="btn-mini iv-ddel" data-id="'+id+'" style="color:#DD5138;" title="直接刪除草稿，明細回到待開立">刪除草稿</button> ' : '')
         +(CAN_EDIT && !isVoid
           ? '<button class="btn-mini iv-void" data-id="'+id+'">作廢</button>' : '')+'</td>'
       +'</tr>';

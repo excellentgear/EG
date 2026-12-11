@@ -353,9 +353,32 @@ case 'inv_create': {
     foreach ($sel as &$x) { if (isset($x['customer'])) $x['customer'] = acc_u8((string)$x['customer']); if (isset($x['doc_no'])) $x['doc_no'] = acc_u8((string)$x['doc_no']); }
     unset($x);
 
-    $r = acc_create_invoices($db, $sel, (string)$uid, !empty($_POST['split_by_src']));
+    $r = acc_create_invoices($db, $sel, (string)$uid, !empty($_POST['split_by_src']), (string)($_POST['disc_mode'] ?? 'net'));
     if (!$r['success']) acc_err($r['message']);
     acc_out($r);
+}
+
+/* 草稿發票改折扣計算方式（net＝未稅×%／incl＝含稅總額維持原金額），並重算金額 */
+case 'inv_disc_mode': {
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') acc_err('必須用 POST', 405);
+    if (!$perms['canEdit']) acc_err('無會計登錄權限', 403);
+    if (!acc_csrf_ok($_POST['csrf'] ?? '')) acc_err('CSRF 驗證失敗，請重新整理頁面');
+    $iid = (int)($_POST['invoice_id'] ?? 0);
+    $mode = (($_POST['disc_mode'] ?? '') === 'incl') ? 'incl' : 'net';
+    $st = $db->prepare("SELECT status, invoice_no, discount_pct FROM acc_invoice WHERE invoice_id=?");
+    $st->execute([$iid]);
+    $iv = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$iv) acc_err('找不到這張發票');
+    if ($iv['status'] !== 'draft') acc_err('只有草稿發票可以改折扣計算方式');
+    if ((float)$iv['discount_pct'] <= 0) acc_err('這張發票沒有折扣％，不需要設定');
+    try {
+        $db->beginTransaction();
+        $db->prepare("UPDATE acc_invoice SET discount_mode=? WHERE invoice_id=?")->execute([$mode, $iid]);
+        $rc = acc_inv_recalc($db, $iid);
+        $db->commit();
+    } catch (Throwable $e) { if ($db->inTransaction()) $db->rollBack(); acc_err('更新失敗：' . $e->getMessage()); }
+    acc_out(['message' => '已改為' . ($mode === 'incl' ? '「含稅總額維持原金額」' : '「未稅×折扣%（原方式）」')
+        . '，含稅 ' . number_format($rc['net'] + $rc['tax']), 'net' => $rc['net'], 'tax' => $rc['tax']]);
 }
 
 /* 發票清單 */

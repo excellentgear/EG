@@ -327,7 +327,8 @@ function acc_ensure_schema(PDO $db): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='會計-應付對帳單的廠商發票（可多張）'");
 
         foreach (['discount_pct' => "DECIMAL(6,3) DEFAULT NULL COMMENT '客戶折扣%（開立當下快照）'",
-                  'discount_amt' => "DECIMAL(14,2) NOT NULL DEFAULT 0 COMMENT '折扣金額（正數，已含在未稅金額的扣除中）'"] as $col => $def) {
+                  'discount_amt' => "DECIMAL(14,2) NOT NULL DEFAULT 0 COMMENT '折扣金額（正數，已含在未稅金額的扣除中）'",
+                  'discount_mode' => "VARCHAR(8) NOT NULL DEFAULT 'net' COMMENT '折扣計算方式：net＝未稅×折扣%（原方式）／incl＝含稅總額維持原金額'"] as $col => $def) {
             $q = $db->prepare("SHOW COLUMNS FROM acc_invoice LIKE ?"); $q->execute([$col]);
             if (!$q->fetch()) $db->exec("ALTER TABLE acc_invoice ADD COLUMN $col $def");
         }
@@ -3761,7 +3762,7 @@ function acc_disc_amount(float $gross, float $pct): float
  */
 function acc_inv_recalc(PDO $db, int $iid): array
 {
-    $q = $db->prepare("SELECT discount_pct, tax_rate FROM acc_invoice WHERE invoice_id=?");
+    $q = $db->prepare("SELECT discount_pct, tax_rate, discount_mode FROM acc_invoice WHERE invoice_id=?");
     $q->execute([$iid]);
     $inv = $q->fetch(PDO::FETCH_ASSOC);
     if (!$inv) return ['net' => 0.0, 'tax' => 0.0, 'disc' => 0.0];
@@ -3769,7 +3770,17 @@ function acc_inv_recalc(PDO $db, int $iid): array
     $g->execute([$iid]);
     $gross = (float)$g->fetchColumn();
     $pct = (float)($inv['discount_pct'] ?? 0);
-    $disc = acc_disc_amount($gross, $pct);
+    $inclMode = (($inv['discount_mode'] ?? 'net') === 'incl') && $pct > 0;
+    $dq0 = $db->prepare("SELECT COALESCE(SUM(net_amount),0) FROM acc_prepay_deduct WHERE invoice_id=?");
+    $dq0->execute([$iid]);
+    $ded0 = (float)$dq0->fetchColumn();
+    if ($inclMode) {
+        // 含稅總額維持原金額：未稅＝原金額÷(1+稅率)，折扣＝原金額－未稅（客戶扣的%等於稅額，加稅後回到原金額）
+        $base = $gross - $ded0;
+        $disc = $base > 0 ? $base - round($base / (1 + (float)$inv['tax_rate'])) : 0.0;
+    } else {
+        $disc = acc_disc_amount($gross, $pct);
+    }
     $db->prepare("DELETE FROM acc_invoice_item WHERE invoice_id=? AND src_type='DISC'")->execute([$iid]);
     if ($disc > 0) {
         $txt = acc_disc_pct_txt($pct) . '%折扣';
@@ -3788,7 +3799,7 @@ function acc_inv_recalc(PDO $db, int $iid): array
            ->execute([$iid, 'PRP', -$iid, '', '扣除預收貨款', -$ded, -$ded]);
     }
     $net = round($gross - $disc - $ded);   // 未稅總額四捨五入（明細小計不捨入）
-    $tax = round($net * (float)$inv['tax_rate']);
+    $tax = $inclMode ? ($gross - $ded0 - $net) : round($net * (float)$inv['tax_rate']);   // incl：稅額＝原金額－未稅，保證含稅＝原金額
     $db->prepare("UPDATE acc_invoice SET sales_amount=?, tax_amount=?, total_amount=?, discount_amt=? WHERE invoice_id=?")
        ->execute([$net, $tax, $net + $tax, $disc, $iid]);
     return ['net' => $net, 'tax' => $tax, 'disc' => $disc];
@@ -3993,8 +4004,9 @@ function acc_manual_invoice_voucher_ok(PDO $db, int $invoiceId): bool
  *
  * @param array $sel [{customer, billing_month, src:[{src_type,src_id}...]（可省略＝全取）}]
  */
-function acc_create_invoices(PDO $db, array $sel, string $userId, bool $splitBySrc = false): array
+function acc_create_invoices(PDO $db, array $sel, string $userId, bool $splitBySrc = false, string $discMode = 'net'): array
 {
+    $discMode = ($discMode === 'incl') ? 'incl' : 'net';
     acc_ensure_schema($db);
     $made = []; $errors = [];
 
@@ -4074,7 +4086,7 @@ function acc_create_invoices(PDO $db, array $sel, string $userId, bool $splitByS
                 }
                 // 客戶接受扣%且主檔有設定折扣百分比：自動加一筆「?%折扣」（數量1、金額為負），未稅改為折扣後金額
                 $dpct = acc_disc_pct_of(acc_customer_of_name($db, $name));
-                if ($dpct > 0) $db->prepare("UPDATE acc_invoice SET discount_pct=? WHERE invoice_id=?")->execute([$dpct, $invId]);
+                if ($dpct > 0) $db->prepare("UPDATE acc_invoice SET discount_pct=?, discount_mode=? WHERE invoice_id=?")->execute([$dpct, $discMode, $invId]);
                 acc_prepay_deduct_apply($db, $invId, $items);
                 $rc = acc_inv_recalc($db, $invId);
                 $made[] = ['invoice_id' => $invId, 'customer' => $name, 'billing_month' => $bm,
