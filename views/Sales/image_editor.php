@@ -7106,7 +7106,7 @@ function flattenPartialShapes(x, y, w, h, done) {
         if (!CROP_FLATTEN_TYPES.includes(o.type) || o.labelSpec || o.dimKind || o.isArrowGroup) return false;
         const br = o.getBoundingRect(true, true);
         if (br.left + br.width <= x || br.left >= x + w || br.top + br.height <= y || br.top >= y + h) return false;
-        return !o.locked && inside.indexOf(o) === -1;
+        return o.locked || inside.indexOf(o) === -1;
     });
     if (!targets.length) { done(); return; }
     let left = targets.length;
@@ -7324,7 +7324,7 @@ function whiteToTransparent(canvasEl, threshold) {
    排除底圖（走挖空）、鎖定/隱藏物件與標註輔助線 */
 function contentObjectsInRect(x, y, w, h) {
     return canvas.getObjects().filter(o => {
-        if (o.id === '__artboard' || o.visible === false || o.isDimGuide || o.locked) return false;   // 已鎖定的一律不被框選搬移碰到（使用者 2026-12-11 回報）
+        if (o.id === '__artboard' || o.visible === false || o.isDimGuide) return false;   // 鎖定的標籤／文字也納入：框選＝使用者明確框住它
         if (o.type === 'image' && !o.labelSpec && !o.labelKind) return false;   // 底圖另外走挖空流程
         const br = o.getBoundingRect(true, true);
         return br.left >= x - 2 && br.top >= y - 2 && br.left + br.width <= x + w + 2 && br.top + br.height <= y + h + 2;
@@ -7340,7 +7340,7 @@ function contentObjectsTouchingRect(x, y, w, h) {
         if (o.type === 'image' && !o.labelSpec && !o.labelKind) return false;   // 底圖另外走挖空流程
         const br = o.getBoundingRect(true, true);
         return !(br.left + br.width <= x || br.left >= x + w || br.top + br.height <= y || br.top >= y + h);
-    }).map(o => { if (o.locked) { o.locked = false; o.selectable = true; o.evented = true; } return o; });   // 一起帶走的鎖定物件要能被多重選取，順便解鎖
+    });   // 鎖定的不帶走、不解鎖（只有框到的那一塊會被挖成切塊）
 }
 /* 切塊圖與「一起帶走的物件」組成多重選取，放開滑鼠就能整組拖到新位置 */
 function selectSliceWithCarried(img, carried) {
@@ -7361,7 +7361,6 @@ function pointInPoly(px, py, pts) {
 function backgroundImagesInRect(x, y, w, h) {
     return canvas.getObjects().filter(o => {
         if (o.type !== 'image' || o.id === '__artboard') return false;
-        if (o.locked) return false;   // 已鎖定的底圖不可被框選搬移挖走／帶走（否則切塊含它的像素，按刪除會連它一起消失）
         const br = o.getBoundingRect(true, true);
         if (br.left + br.width <= x || br.left >= x + w || br.top + br.height <= y || br.top >= y + h) return false;
         if (o.labelSpec || o.labelKind) {   // 標籤圖：只壓到一部分＝當底圖挖空那一塊（例如框掉標籤上的「G」再重新存成新標籤）；完整框住的走原本整個切走
