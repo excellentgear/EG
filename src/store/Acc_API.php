@@ -1118,12 +1118,8 @@ case 'vch_parties': {
             if (isset($have[$pid])) continue;
             $cd = acc_voucher_candidates($db, $side, $pid, $bm);
             if (!$cd['items']) continue;
-            $nm = $pid;
-            if ($side === 'ar') {
-                $cu = acc_customer_of_name($db, $pid);
-                if ($cu && trim((string)($cu['customer'] ?? '')) !== '') $nm = (string)$cu['customer'];
-            }
-            $out[] = ['id' => $pid, 'name' => $nm, 'code' => $pid, 'full' => $nm, 'cnt' => 0, 'amount' => 0.0];
+            [$nm, $ecode, $efull] = acc_party_name_code($db, $side, $pid);
+            $out[] = ['id' => $pid, 'name' => $nm, 'code' => $ecode, 'full' => $efull, 'cnt' => 0, 'amount' => 0.0];
         }
         foreach ($out as &$po) {
             if (!isset($conf[$po['id']])) continue;
@@ -1184,7 +1180,8 @@ case 'vch_pending': {
             if (isset($seen[$ck]) || isset($extra[$ck])) continue;
             if (isset($vm[strtoupper($l['src_type']) . '-' . (int)$l['src_id']])) continue;   // 已被傳票佔用
             if ($kw !== '' && mb_stripos($l['party_id'], $kw) === false) continue;
-            $extra[$ck] = ['id' => $l['party_id'], 'name' => $l['party_id'], 'code' => $l['party_id'],
+            [$enm, $ecode] = acc_party_name_code($db, $side, (string)$l['party_id']);
+            $extra[$ck] = ['id' => $l['party_id'], 'name' => $enm, 'code' => $ecode,
                            'bm' => $l['billing_month'], 'cnt' => 0, 'amount' => 0.0];
         }
         foreach ($extra as $e) $rows[] = $e;

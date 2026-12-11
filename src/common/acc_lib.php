@@ -2671,6 +2671,24 @@ function acc_customer_of_name(PDO $db, string $name): ?array
     return $map[trim($name)] ?? null;
 }
 
+/** 對帳單的對象（應收＝客戶簡稱、應付＝廠商編號）→ [顯示名稱, 代碼, 全名]，查不到就以原值回傳 */
+function acc_party_name_code(PDO $db, string $side, string $partyId): array
+{
+    if ($side === 'ap') {
+        $q = $db->prepare("SELECT maker_id, maker_id_no, maker_full FROM maker_list WHERE maker_id_no=? LIMIT 1");
+        $q->execute([$partyId]);
+        $m = $q->fetch(PDO::FETCH_ASSOC);
+        if ($m) return [(string)$m['maker_id'], (string)$m['maker_id_no'], (string)($m['maker_full'] ?: $m['maker_id'])];
+        return [$partyId, $partyId, $partyId];
+    }
+    $cu = acc_customer_of_name($db, $partyId);
+    if ($cu) {
+        $nm = trim((string)($cu['customer'] ?? '')) ?: $partyId;
+        return [$nm, (string)($cu['customer_id'] ?? $partyId), (string)(($cu['customer_full'] ?? '') ?: $nm)];
+    }
+    return [$partyId, $partyId, $partyId];
+}
+
 /* ============================================================
  * 臨時結帳日（customer_settlement_exceptions）
  *
