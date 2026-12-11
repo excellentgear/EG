@@ -1584,6 +1584,7 @@ $safeRole  = htmlspecialchars($roleLabel, ENT_QUOTES, 'UTF-8');
         <button class="tool-btn" id="tool-connect" onclick="setTool('connect')" title="兩點連線：點第一點→點第二點自動相連，可連續一直連（屬性列選直線/曲線與端點箭頭，選擇會記住，且與直線工具的設定各自獨立、互不影響）。連好後切回選取(V)雙擊該線＝編輯端點、拖節點調曲度。Esc 取消第一點" style="font-size:15px;font-weight:700;">⤳</button>
         <button class="tool-btn" id="tool-rect" onclick="setTool('rect')" title="矩形"><i class="fa fa-square-o"></i><span class="kbd">R</span></button>
         <button class="tool-btn" id="tool-ellipse" onclick="setTool('ellipse')" title="橢圓"><i class="fa fa-circle-o"></i><span class="kbd">O</span></button>
+        <button class="tool-btn" id="tool-poly" onclick="setTool('poly')" title="多邊形（像 PS：拖曳畫出三角形／直角三角形／菱形／正多邊形／星形，形狀與邊數在屬性列選；畫好後選取可雙擊編輯頂點）" style="font-size:16px;">△</button>
         <div class="tool-group-sep"></div>
         <button class="tool-btn" id="tool-dimdist" onclick="setTool('dimdist')" title="快速標註：距離（拖曳兩點畫出標註線，中間自動出現輸入框，可輸入實際量測數值；屬性列可選箭頭向外/向內、延伸線哪一端要加，畫好後選取標註，兩端會各出現一個小圓點控制點，可單獨拖曳調整延伸線長度）" style="font-size:15px;font-weight:700;">↔</button>
         <button class="tool-btn" id="tool-dimcircle" onclick="setTool('dimcircle')" title="快速標註：直徑（拖曳兩點畫出標註線，中間自動出現帶「⌀」符號的輸入框；不會另外畫圓，適合標在既有的圓/孔上）" style="font-size:15px;font-weight:700;">⌀</button>
@@ -1679,12 +1680,38 @@ $safeRole  = htmlspecialchars($roleLabel, ENT_QUOTES, 'UTF-8');
                         <option value="double">雙底線</option>
                     </select>
                 </label>
+                <label title="多行文字的對齊方式（左／置中／靠右）">對齊
+                    <select id="p-align" style="background:#1d2024;border:1px solid #45494f;color:#eee;border-radius:3px;padding:3px 5px;font-size:12px;">
+                        <option value="left">靠左</option>
+                        <option value="center">置中</option>
+                        <option value="right">靠右</option>
+                    </select>
+                </label>
+                <label title="在文字外面加一圈外框（像文字加畫方框）；不勾＝無外框">外框
+                    <input type="checkbox" id="p-box-on">
+                    <input type="color" id="p-box-color" value="#d32f2f" title="外框顏色">
+                    <input type="number" class="ni" id="p-box-w" value="2" min="0.5" max="30" step="0.5" title="外框線粗細" style="width:48px;">
+                </label>
                 <label title="文字/標籤背後墊的底色：一般文字＝文字底色；標籤＝標籤框內的底色。不勾＝透明">底色
                     <input type="color" id="p-textbg" value="#fff59d" title="文字/標籤的底色">
                     <input type="checkbox" id="p-textbg-on" title="是否加底色（不勾＝透明）">
                 </label>
                 <button class="pb-btn" id="sym-btn" onmousedown="event.preventDefault()" onclick="toggleSymPad()"
                     title="插入工程符號（Ø ° ± ▽ ↧ ⌴ ⌵ □ ⌒ Ra ×）：正在編輯文字時插入游標處；只選取文字物件時附加到最後。另外可直接輸入 A^B 自動變上下公差小字（例如 25 -0^-0.18）">Ø± 符號</button>
+            </span>
+            <!-- 多邊形 -->
+            <span class="prop-sec" id="sec-poly">
+                <label>形狀
+                    <select id="p-poly-kind" style="background:#1d2024;border:1px solid #45494f;color:#eee;border-radius:3px;padding:3px 5px;font-size:12px;">
+                        <option value="tri">△ 三角形</option>
+                        <option value="rtri">◺ 直角三角形</option>
+                        <option value="diamond">◇ 菱形</option>
+                        <option value="reg" selected>⬠ 正多邊形</option>
+                        <option value="star">☆ 星形</option>
+                    </select>
+                </label>
+                <label id="wrap-poly-sides">邊數 <input type="number" class="ni" id="p-poly-sides" value="6" min="3" max="24" title="正多邊形／星形的邊（角）數"></label>
+                <span style="color:#8b949e;font-size:11px;">拖曳範圍即形狀大小；填色與線條用「線條」區的設定；Shift 鎖定等比例</span>
             </span>
             <!-- 球標 -->
             <span class="prop-sec" id="sec-balloon">
@@ -3090,7 +3117,9 @@ function setTool(t) {
     if (!isSelect && !isCropTool) canvas.discardActiveObject();
 
     // 屬性列切換
-    document.getElementById('sec-stroke').classList.toggle('show', ['draw','line','connect','rect','ellipse','select','dimdist','dimcircle','dimangle'].includes(t));
+    document.getElementById('sec-stroke').classList.toggle('show', ['draw','line','connect','rect','ellipse','poly','select','dimdist','dimcircle','dimangle'].includes(t));
+    document.getElementById('sec-poly').classList.toggle('show', t === 'poly');
+    syncPolySides();
     // 「端點」只有直線／畫筆工具在畫新物件時真的有作用（矩形/橢圓/標註工具沒有端點可設，選取既有物件也不會回填生效，故只依工具顯示）
     document.getElementById('wrap-line-ends').style.display = ['line', 'draw', 'connect'].includes(t) ? '' : 'none';
     document.getElementById('sec-connect').classList.toggle('show', t === 'connect');
@@ -3107,6 +3136,28 @@ function setTool(t) {
     if (t === 'dc') document.getElementById('p-dc-num').value = nextDcNumber();
     canvas.requestRenderAll();
 }
+/* 多邊形：依形狀產生頂點（填滿 x,y,w,h 這個範圍） */
+function syncPolySides() {
+    const k = document.getElementById('p-poly-kind').value;
+    document.getElementById('wrap-poly-sides').style.display = (k === 'reg' || k === 'star') ? '' : 'none';
+}
+document.getElementById('p-poly-kind').addEventListener('change', syncPolySides);
+function polyPoints(kind, sides, x, y, w, h) {
+    if (kind === 'tri') return [{ x: x + w / 2, y }, { x: x + w, y: y + h }, { x, y: y + h }];
+    if (kind === 'rtri') return [{ x, y }, { x, y: y + h }, { x: x + w, y: y + h }];
+    if (kind === 'diamond') return [{ x: x + w / 2, y }, { x: x + w, y: y + h / 2 }, { x: x + w / 2, y: y + h }, { x, y: y + h / 2 }];
+    const n = Math.max(3, Math.min(24, parseInt(sides, 10) || 5));
+    const cx = x + w / 2, cy = y + h / 2, rx = w / 2, ry = h / 2;
+    const pts = [];
+    const cnt = (kind === 'star') ? n * 2 : n;
+    for (let i = 0; i < cnt; i++) {
+        const a = -Math.PI / 2 + i * 2 * Math.PI / cnt;
+        const r = (kind === 'star' && i % 2) ? 0.45 : 1;
+        pts.push({ x: cx + Math.cos(a) * rx * r, y: cy + Math.sin(a) * ry * r });
+    }
+    return pts;
+}
+
 /* 「向內」樣式兩端一定各帶延伸線，不必再選「哪一邊有線」；只有「向外」才需要這顆下拉 */
 function syncDistSidesVisibility() {
     document.getElementById('wrap-dist-sides').style.display =
@@ -3145,7 +3196,7 @@ canvas.on('mouse:down', function (opt) {
     if (currentTool === 'stamp') { placeStamp(p.x, p.y); return; }
     if (currentTool === 'dimangle') { startDimAngle(p.x, p.y); return; }
     if (currentTool === 'connect') { handleConnectClick(p); return; }
-    if (['rect','ellipse','line','maskrect','cropcopy','cropmove','dimdist','dimcircle'].includes(currentTool)) {
+    if (['rect','ellipse','poly','line','maskrect','cropcopy','cropmove','dimdist','dimcircle'].includes(currentTool)) {
         // 框選複製/搬移：點在既有物件上（例如剛切下、還沒拖到定位的那塊）就交給 Fabric 正常拖曳，不要開新框
         if ((currentTool === 'cropcopy' || currentTool === 'cropmove') && opt.target) return;
         drawing = { type: currentTool, startX: p.x, startY: p.y, obj: null };
@@ -3228,6 +3279,14 @@ canvas.on('mouse:move', function (opt) {
         o = new fabric.Rect({ left: x, top: y, width: w, height: h, stroke, strokeWidth: sw, fill, strokeUniform: true, strokeDashArray: lineDash });
     } else if (drawing.type === 'ellipse') {
         o = new fabric.Ellipse({ left: x, top: y, rx: w / 2, ry: h / 2, stroke, strokeWidth: sw, fill, strokeUniform: true, strokeDashArray: lineDash });
+    } else if (drawing.type === 'poly') {
+        let pw = w, ph = h;
+        if (opt.e && opt.e.shiftKey) pw = ph = Math.max(w, h);
+        const px = (p.x < drawing.startX) ? drawing.startX - pw : drawing.startX;
+        const py = (p.y < drawing.startY) ? drawing.startY - ph : drawing.startY;
+        if (pw < 1 || ph < 1) return;
+        o = new fabric.Polygon(polyPoints(document.getElementById('p-poly-kind').value, document.getElementById('p-poly-sides').value, px, py, pw, ph),
+            { stroke, strokeWidth: sw, fill, strokeUniform: true, strokeDashArray: lineDash, strokeLineJoin: 'miter' });
     } else if (drawing.type === 'line' || drawing.type === 'dimdist' || drawing.type === 'dimcircle') {
         o = new fabric.Line([drawing.startX, drawing.startY, p.x, p.y], { stroke, strokeWidth: sw, strokeUniform: true, strokeDashArray: lineDash });
     } else if (drawing.type === 'maskrect') {
@@ -3323,7 +3382,7 @@ canvas.on('mouse:up', function (opt) {
 });
 
 /* 連續工具：畫完不切回選取，可一直畫（同球標邏輯）；Esc 或 V 回選取工具 */
-const CONTINUOUS_TOOLS = ['maskrect', 'masklasso', 'rect', 'ellipse', 'line', 'dimdist', 'dimcircle'];
+const CONTINUOUS_TOOLS = ['maskrect', 'masklasso', 'rect', 'ellipse', 'poly', 'line', 'dimdist', 'dimcircle'];
 let lastDrawnObj = null;   // 連續工具剛畫完、尚未選取的那一個物件：畫完才改線型時，改的是它而不是只改下一個
 function finishNewObject(o) {
     lastDrawnObj = o;
@@ -4180,6 +4239,30 @@ function togglePolySmooth() {
     };
 })();
 
+/* 文字外框：boxStrokeW>0 時在文字外圍畫一圈框（boxStroke 顏色，空＝同文字色）。
+   框畫在物件範圍外，所以這種文字不可用物件快取（快取畫布會把超出範圍的線切掉）。 */
+(function installTextBox() {
+    const origRender = fabric.Text.prototype._render;
+    fabric.Text.prototype._render = function (ctx) {
+        origRender.call(this, ctx);
+        const bw = +this.boxStrokeW || 0;
+        if (bw > 0 && !(this.group && this.group.isQuickLabel)) {
+            const pad = (this.boxPad != null) ? this.boxPad : Math.max(4, (this.fontSize || 20) * 0.25);
+            ctx.save();
+            ctx.lineWidth = bw;
+            ctx.strokeStyle = this.boxStroke || this.fill || '#000';
+            ctx.setLineDash([]);
+            ctx.strokeRect(-this.width / 2 - pad, -this.height / 2 - pad, this.width + pad * 2, this.height + pad * 2);
+            ctx.restore();
+        }
+    };
+    const origSC = fabric.Text.prototype.shouldCache;
+    fabric.Text.prototype.shouldCache = function () {
+        if ((+this.boxStrokeW || 0) > 0) return false;
+        return origSC.call(this);
+    };
+})();
+
 /* ── 文字 / 標籤（Figma 式：隨時可移動、雙擊編輯、拉角縮放） ──
    文字＝單一 IText，底色可選；標籤＝固定有邊框的文字框（像標籤機印出來的標籤），是「邊框 Rect + IText」
    的小群組，雙擊比照標籤庫的群組內文字編輯機制（startGroupTextEdit／finishGroupTextEdit），改完字邊框
@@ -4201,8 +4284,15 @@ function addText(x, y, isLabel) {
         fontFamily: '"Microsoft JhengHei", "PingFang TC", Arial, sans-serif',
         fontWeight: bold ? 'bold' : 'normal',
         backgroundColor: bgOn ? bg : '',
-        underline: ul !== 'none'
+        underline: ul !== 'none',
+        textAlign: document.getElementById('p-align').value || 'left'
     });
+    if (document.getElementById('p-box-on').checked) {
+        t.set({
+            boxStrokeW: parseFloat(document.getElementById('p-box-w').value) || 2,
+            boxStroke: document.getElementById('p-box-color').value
+        });
+    }
     t.doubleUnderline = (ul === 'double');
     canvas.add(t);
     canvas.setActiveObject(t);
@@ -8379,6 +8469,10 @@ function refreshPropbar() {
         document.getElementById('p-textcolor').value = toHex(txt.fill) || '#d32f2f';
         document.getElementById('p-fontsize').value = Math.round(txt.fontSize * (txt.scaleX || 1));
         document.getElementById('p-bold').checked = (txt.fontWeight === 'bold');
+        document.getElementById('p-align').value = txt.textAlign || 'left';
+        document.getElementById('p-box-on').checked = (+txt.boxStrokeW || 0) > 0;
+        if ((+txt.boxStrokeW || 0) > 0) document.getElementById('p-box-w').value = txt.boxStrokeW;
+        if (txt.boxStroke) document.getElementById('p-box-color').value = toHex(txt.boxStroke) || '#d32f2f';
         document.getElementById('p-underline').value = txt.underline ? (txt.doubleUnderline ? 'double' : 'single') : 'none';
         // 快速標籤/自組標籤：底色看的是底色矩形（邊框矩形）的填色，不是文字底色
         const bgBox = (obj.type === 'group' && obj.getObjects)
@@ -8754,6 +8848,28 @@ document.getElementById('p-underline').addEventListener('change', function () {
     });
     if (n) { if (obj.type === 'group') obj.dirty = true; canvas.requestRenderAll(); pushState(); }
 });
+document.getElementById('p-align').addEventListener('change', function () {
+    const v = this.value, obj = canvas.getActiveObject();
+    const n = eachInSelection(obj, o => {
+        if (o.type === 'i-text' || o.type === 'textbox' || o.type === 'text') { o.set('textAlign', v); o.dirty = true; let g = o.group; while (g) { g.dirty = true; g = g.group; } return true; }
+        return false;
+    });
+    if (n) { canvas.requestRenderAll(); pushState(); }
+});
+function applyTextBox() {
+    const on = document.getElementById('p-box-on').checked;
+    const w = parseFloat(document.getElementById('p-box-w').value) || 2;
+    const c = document.getElementById('p-box-color').value;
+    const obj = canvas.getActiveObject();
+    const n = eachInSelection(obj, o => {
+        if ((o.type === 'i-text' || o.type === 'textbox' || o.type === 'text') && !(o.group && o.group.isQuickLabel)) {
+            o.set({ boxStrokeW: on ? w : 0, boxStroke: c }); o.dirty = true; return true;
+        }
+        return false;
+    });
+    if (n) { canvas.requestRenderAll(); pushState(); }
+}
+['p-box-on', 'p-box-color', 'p-box-w'].forEach(id => document.getElementById(id).addEventListener('change', applyTextBox));
 document.getElementById('p-textbg').addEventListener('input', applyTextBg);
 document.getElementById('p-textbg-on').addEventListener('change', applyTextBg);
 document.getElementById('p-maskcolor').addEventListener('input', function () {
@@ -8993,7 +9109,7 @@ function snapUnpoolify(json) {   // 池索引占位 → 原 dataURL（沒有占�
         }
     });
 }
-const SNAP_PROPS = ['id', 'selectable', 'evented', 'locked', 'merged', 'balloonLetter', 'dcNumber', 'dcShape', 'dcRole', 'labelSpec', 'labelKind', 'specPath', 'wmRole', 'isArrowGroup', 'dimKind', 'isFreehandEnds', 'isQuickLabel', 'doubleUnderline', 'isDimGuide', 'dimAngleId', 'curved', 'arrowEnds', 'cornerRadius', 'transparentBg', 'isLabelBgRect', 'distDir', 'distExtLeft', 'distExtRight', '__dimStubSide', 'autoDim', 'dimSpec', 'dimOrigin', 'dimColor'];
+const SNAP_PROPS = ['id', 'selectable', 'evented', 'locked', 'merged', 'balloonLetter', 'dcNumber', 'dcShape', 'dcRole', 'labelSpec', 'labelKind', 'specPath', 'wmRole', 'isArrowGroup', 'dimKind', 'isFreehandEnds', 'isQuickLabel', 'doubleUnderline', 'boxStrokeW', 'boxStroke', 'boxPad', 'isDimGuide', 'dimAngleId', 'curved', 'arrowEnds', 'cornerRadius', 'transparentBg', 'isLabelBgRect', 'distDir', 'distExtLeft', 'distExtRight', '__dimStubSide', 'autoDim', 'dimSpec', 'dimOrigin', 'dimColor'];
 /* 卡頓/當機診斷：主要耗時點超過門檻就在主控台留紀錄（回報問題時請開 F12 把紅字/黃字截圖）；
    未攔截的程式例外第一次發生時跳 toast 提醒——渲染迴圈被例外打斷正是「殘影＋卡死」的典型來源 */
 let __egErrToasted = false;
