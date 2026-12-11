@@ -7361,6 +7361,7 @@ function pointInPoly(px, py, pts) {
 function backgroundImagesInRect(x, y, w, h) {
     return canvas.getObjects().filter(o => {
         if (o.type !== 'image' || o.id === '__artboard') return false;
+        if (o.locked) return false;   // 已鎖定的底圖不可被框選搬移挖走／帶走（否則切塊含它的像素，按刪除會連它一起消失）
         const br = o.getBoundingRect(true, true);
         if (br.left + br.width <= x || br.left >= x + w || br.top + br.height <= y || br.top >= y + h) return false;
         if (o.labelSpec || o.labelKind) {   // 標籤圖：只壓到一部分＝當底圖挖空那一塊（例如框掉標籤上的「G」再重新存成新標籤）；完整框住的走原本整個切走
