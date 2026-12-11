@@ -1019,13 +1019,14 @@ $(document).on('click','.iv-ddel',function(){
   },'json').fail(function(x){ var m='刪除失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){} toast(esc(m), true); });
 });
 /* 電子發票匯入檔預覽／下載 */
-var einvIds=[], CAN_CFG=false;
+var einvIds=[], CAN_CFG=false, einvPreSplit=false;
+$(document).on('change','#einvPreSplit',function(){ einvPreSplit=$(this).is(':checked'); einvLoad(); });
 setTimeout(function(){ if(/[?&]open=einv/.test(location.search)) $('#btnEinvCfg').click(); },1200);   // 由「會計設定」頁連過來
 /* 預收發票明細可人工修改：品名（預設料號）、數量（預設 1）、商品備註（預設 首次交易 客戶訂單編號 訂金 ?%）；
    單價＝未稅金額 ÷ 數量，改數量立即由後端重算；每次修改即存檔並重新預覽 */
 function renderEinvPre(items){
   if(!items.length){ $('#einvPre').html(''); return; }
-  var h='<div style="border:1px solid #E8C9A0;background:#FFF8EC;border-radius:6px;padding:8px 10px;margin-bottom:8px;"><b>預收發票明細（可修改）</b>　<span style="font-size:12px;color:#8a6d45;">品名預設為料號；數量預設 1，單價＝金額 ÷ 數量自動計算；商品備註最多 40 字，「?%」請填入實際訂金比例</span>'
+  var h='<div style="border:1px solid #E8C9A0;background:#FFF8EC;border-radius:6px;padding:8px 10px;margin-bottom:8px;"><b>預收發票明細（可修改）</b>　<label style="font-weight:normal;cursor:pointer;"><input type="checkbox" id="einvPreSplit" data-eg-skip'+(einvPreSplit?' checked':'')+'> 一個料號列一筆（品名有多個料號時拆開，金額均分）</label>　<span style="font-size:12px;color:#8a6d45;">品名預設為料號；數量預設 1，單價＝金額 ÷ 數量自動計算；商品備註最多 40 字，「?%」請填入實際訂金比例</span>'
     +'<table class="a-t" style="margin-top:6px;width:100%;"><thead><tr><th>品名</th><th style="width:80px;">數量</th><th style="width:130px;">單價(未稅)</th><th style="width:130px;">小計(未稅)</th><th>商品備註</th></tr></thead><tbody>';
   items.forEach(function(it){
     var ed=(it.inv_status==='draft'||it.inv_status==='exported')&&CAN_EDIT, dis=ed?'':' disabled';
@@ -1051,7 +1052,7 @@ function einvLoad(){
   var d=$('#einvDate').val(), tm=$.trim($('#einvTime').val());
   if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(tm)){ $('#btnEinvDl').prop('disabled',true); toast('發票時間格式須為 HH:MM（例 18:30）', true); return; }
   $('#tblEinv').html('<tr><td style="padding:18px;color:#8a6d45;">載入中…</td></tr>');
-  $.post(API+'?action=inv_einv_preview',{ids:einvIds.join(','),inv_date:d,inv_time:tm},function(r){
+  $.post(API+'?action=inv_einv_preview',{ids:einvIds.join(','),inv_date:d,inv_time:tm,pre_split:einvPreSplit?1:0},function(r){
     if(!r.ok){ $('#tblEinv').html(''); toast(esc(r.error||'預覽失敗'), true); $('#btnEinvDl').prop('disabled',true); return; }
     $('#btnEinvDl').prop('disabled',false);
     var h='<thead><tr>'+r.header.map(function(t){ return '<th>'+esc(t)+'</th>'; }).join('')+'</tr></thead><tbody>';
@@ -1082,7 +1083,7 @@ function einvLoad(){
   });
 }
 function openEinv(ids){
-  einvIds=ids;
+  einvIds=ids; einvPreSplit=false;
   $.getJSON(API,{action:'inv_einv_range'},function(r){
     if(!r.ok){ toast(esc(r.error||'無法取得日期範圍'), true); return; }
     // 發票日期＝列表上設定的「開立日期」（多張不同日期時取第一張；超出可開立範圍就取最接近的並提示）
@@ -1137,7 +1138,7 @@ $('#btnEinvDl').on('click',function(){
   // 先把預覽的開立日期記回這些發票（列表的開立日期就是這個），成功後才下載與標記已轉出
   $.post(API+'?action=inv_set_date',{csrf:CSRF,ids:einvIds.join(','),inv_date:d},function(r0){
     if(!r0.ok){ toast(esc(r0.error||'開立日期儲存失敗'), true); return; }
-    window.location=API+'?action=inv_einv_xlsx&ids='+einvIds.join(',')+'&inv_date='+encodeURIComponent(d)+'&inv_time='+encodeURIComponent(tm);
+    window.location=API+'?action=inv_einv_xlsx&ids='+einvIds.join(',')+'&inv_date='+encodeURIComponent(d)+'&inv_time='+encodeURIComponent(tm)+'&pre_split='+(einvPreSplit?1:0);
     setTimeout(function(){
       $.post(API+'?action=inv_export_mark',{csrf:CSRF, ids:JSON.stringify(einvIds)},function(r){
         FRESH=[]; closeMask('mkEinv');

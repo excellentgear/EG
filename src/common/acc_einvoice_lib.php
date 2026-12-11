@@ -106,7 +106,7 @@ function acc_einv_email(PDO $db, string $customerId, array $cust): string
  * 產生匯入列。$ids＝acc_invoice.invoice_id 陣列；$invDate＝YYYY-MM-DD。
  * @return array ['header'=>[...20欄], 'rows'=>[[...20欄]...], 'invoices'=>[摘要...]]
  */
-function acc_einv_build(PDO $db, array $ids, string $invDate, string $invTime = ''): array
+function acc_einv_build(PDO $db, array $ids, string $invDate, string $invTime = '', bool $preSplit = false): array
 {
     $ids = array_values(array_filter(array_map('intval', $ids)));
     $header = ['訂單編號', '發票日期', '發票類型', '載具', '載具顯碼', '載具隱碼', '捐贈對象', '買方統編',
@@ -189,6 +189,19 @@ function acc_einv_build(PDO $db, array $ids, string $invDate, string $invTime = 
             $tag  = (!$isRet && isset($isOrder[(int)$it['src_id']])) ? ($tags[$isOrder[(int)$it['src_id']]] ?? null) : null;
             $specOnly = in_array($it['src_type'], ['DISC', 'PRE', 'PRP', 'MAN'], true);   // 無單據(MAN)／折扣／預收／扣除預收列：品名直接用說明文字
             if ($specOnly) { $part = ''; $tag = null; }
+            // 預收發票：勾「一個料號列一筆」→ 品名內以「、」串接的料號拆成各一列（數量 1；未稅金額均分，餘數給第一列，合計不變）
+            if ($preSplit && $it['src_type'] === 'PRE') {
+                $pp = array_values(array_filter(array_map('trim', explode('、', (string)$it['spec'])), fn($x) => $x !== ''));
+                if (count($pp) > 1) {
+                    $tot = (float)$it['amount']; $n = count($pp);
+                    $each = floor($tot / $n); $rest = round($tot - $each * $n, 2);
+                    foreach ($pp as $pi => $pn) {
+                        $lines[] = ['part' => '', 'desc' => $pn, 'qty' => 1.0, 'amt' => $each + ($pi === 0 ? $rest : 0),
+                                    'no' => (string)$it['src_no'], 'merged' => 1, 'ret' => false, 'pre' => true];
+                    }
+                    continue;
+                }
+            }
             $lines[] = ['part' => $part, 'desc' => $specOnly ? (string)$it['spec'] : acc_einv_desc_of_tag($tag), 'qty' => (float)$it['qty'],
                         'amt' => (float)$it['amount'], 'no' => (string)$it['src_no'], 'merged' => 1, 'ret' => $isRet, 'pre' => ($it['src_type'] === 'PRE')];
         }

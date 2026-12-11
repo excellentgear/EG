@@ -676,7 +676,7 @@ case 'inv_einv_xlsx': {
     if ($e = acc_einv_date_check($db, $d)) acc_err($e);
     $tm = trim((string)($s['inv_time'] ?? ''));
     if ($tm !== '' && !acc_einv_time_ok($tm)) acc_err('發票時間格式須為 HH:MM（例 18:30）');
-    $built = acc_einv_build($db, $ids, $d, $tm);
+    $built = acc_einv_build($db, $ids, $d, $tm, !empty($s['pre_split']));
     if (!$built['rows']) acc_err('沒有可匯出的發票明細');
     if ($action === 'inv_einv_preview') {
         $pq = $db->prepare("SELECT it.item_id, it.invoice_id, it.spec, it.src_no note, it.qty, it.unit_price, it.amount, i.status inv_status
