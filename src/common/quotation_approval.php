@@ -137,6 +137,12 @@ if (!function_exists('eg_quotation_missing_required_attach')) {
         }
         if (empty($reqCats)) return [];
 
+        // 必備類別中「可多選／全部料號」者：共用(全部料號)附件也算有（未設定＝空＝維持原規則，僅明確連結才算）
+        $mRaw = $pdo->prepare("SELECT param_value FROM system_parameters WHERE param_group='QUOTATION' AND param_key='required_attach_cat_multi'");
+        $mRaw->execute();
+        $multiCats = json_decode((string)$mRaw->fetchColumn(), true);
+        $multiCats = is_array($multiCats) ? array_map('intval', $multiCats) : [];
+
         // 必備附件檢查：計入本張單自己的暫存(temp，存檔當下)與正式(active)附件，排除補件待審(pending)與已否決(trash)
         $atts = $pdo->prepare("SELECT category_ids, linked_parts FROM quotation_attachments WHERE quote_no = ? AND status IN ('temp','active')");
         $atts->execute([$quoteNo]);
@@ -159,7 +165,7 @@ if (!function_exists('eg_quotation_missing_required_attach')) {
                 $shared   = $f['parts'] === null;
                 foreach ($f['cats'] as $c) {
                     $isReq = in_array($c, $reqCats, true);
-                    if ($explicit || ($shared && !$isReq)) $have[$c] = true;
+                    if ($explicit || ($shared && (!$isReq || in_array($c, $multiCats, true)))) $have[$c] = true;
                 }
             }
             $lack = array_values(array_diff($reqCats, array_keys($have)));
