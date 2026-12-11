@@ -15640,10 +15640,13 @@ $stats = [
                 form.find('input[type="text"], input[type="number"], input[type="date"], textarea, select').val('');
 
                 $('#hidden_Order_id').val('');
+                rptLoad('');   // 是否檢附報告：複製＝新訂單，選項完整呈現、一律重新選（同新增模式）
                 $('#selected_customer_pk').val(data.Client_name_ID || '');
                 $('#selected_part_pk').val(data.d_id_ID || '');
                 $('#bound_quote_item_id').val('');
                 $('#hidden_quote_no').val(data.quote_no || '');
+                // 稽核製程標籤：與新增模式同一組選項；沿用來源訂單的標籤當預設（可改）
+                astagOnOrderLoaded(data.Client_name_ID || '', data.as_tag_id || 0, data.as_tag_scope || '');
 
                 $('#btn-save-copy').text('新增並複製');
                 $('#btn-save').text('確認新增');
