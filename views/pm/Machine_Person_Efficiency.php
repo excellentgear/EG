@@ -36,6 +36,26 @@ if (($_POST['action'] ?? '') === 'save_excl') {
     else $pdo->prepare("INSERT INTO system_parameters (param_group,param_key,param_value,description,updated_by,updated_at) VALUES ('MACHINE_EFF','miss_excl_makers',?,?,?,NOW())")->execute([$json, '機台與人員效率分析：廠內加工未報工清單排除的廠商', $by]);
     echo json_encode(['ok' => 1]); exit;
 }
+// ===== 0b. 目標稼動率（本頁自己的設定，system_parameters：MACHINE_EFF / target_util，預設 80）=====
+$target_util = 80.0;
+try {
+    $st1 = $pdo->prepare("SELECT param_value FROM system_parameters WHERE param_group='MACHINE_EFF' AND param_key='target_util' LIMIT 1");
+    $st1->execute();
+    $tv = $st1->fetchColumn();
+    if ($tv !== false && is_numeric($tv)) $target_util = (float)$tv;
+} catch (Throwable $e) {}
+if (($_POST['action'] ?? '') === 'save_target') {
+    header('Content-Type: application/json; charset=utf-8');
+    if (!hash_equals((string)$_SESSION['mpe_csrf'], (string)($_POST['csrf'] ?? ''))) { echo json_encode(['ok' => 0, 'msg' => '連線憑證失效，請重新整理頁面']); exit; }
+    $tv = trim((string)($_POST['target'] ?? ''));
+    if (!is_numeric($tv) || (float)$tv < 1 || (float)$tv > 100) { echo json_encode(['ok' => 0, 'msg' => '目標稼動率請輸入 1～100 的數字']); exit; }
+    $tv = (string)round((float)$tv, 1);
+    $by = (string)($_SESSION['userName'] ?? '');
+    $ex = $pdo->query("SELECT id FROM system_parameters WHERE param_group='MACHINE_EFF' AND param_key='target_util' LIMIT 1")->fetchColumn();
+    if ($ex) $pdo->prepare("UPDATE system_parameters SET param_value=?, updated_by=?, updated_at=NOW() WHERE id=?")->execute([$tv, $by, $ex]);
+    else $pdo->prepare("INSERT INTO system_parameters (param_group,param_key,param_value,description,updated_by,updated_at) VALUES ('MACHINE_EFF','target_util',?,?,?,NOW())")->execute([$tv, '機台與人員效率分析：目標稼動率(%)', $by]);
+    echo json_encode(['ok' => 1]); exit;
+}
 $internal_makers = $pdo->query("SELECT maker_id_no, maker_id AS nm FROM maker_list WHERE internal = 1 ORDER BY maker_id")->fetchAll(PDO::FETCH_ASSOC);
 
 // ===== 1. 篩選參數 =====
@@ -46,6 +66,7 @@ if ($end_date < $start_date) { $t = $start_date; $start_date = $end_date; $end_d
 $filter_machine_type = (string)($_GET['machine_type_id'] ?? '');
 $filter_machine      = (string)($_GET['machine_id'] ?? '');
 $filter_user         = (string)($_GET['user_id'] ?? '');
+$filter_part         = trim((string)($_GET['part_no'] ?? ''));
 $hours_per_day       = (int)($_GET['hpd'] ?? 24);
 $unit = in_array(($_GET['unit'] ?? ''), ['month', 'quarter', 'half', 'year'], true) ? $_GET['unit'] : '';
 if (!in_array($hours_per_day, [8, 16, 24], true)) $hours_per_day = 24;
@@ -69,16 +90,18 @@ $sql = "
            r.setup_start_time, r.setup_end_time, r.production_start_time, r.production_end_time,
            TIMESTAMPDIFF(SECOND, r.setup_start_time, r.setup_end_time) AS setup_seconds,
            TIMESTAMPDIFF(SECOND, r.production_start_time, r.production_end_time) AS prod_seconds,
-           bi.bom, b.Client_Name, pn.ProcessName
+           bi.bom, b.Client_Name, pn.ProcessName, b.d_id AS part_did, ds.D_Setting_Id AS part_no
     FROM pm_process_daily_report r
     LEFT JOIN machine_list m ON r.machine_id = m.machine_id
     LEFT JOIN user u_s ON r.setup_user_id = u_s.id
     LEFT JOIN user u_p ON r.production_user_id = u_p.id
     LEFT JOIN bom_ing bi ON r.bom_ing_fid = bi.bom_ing_fid
     LEFT JOIN bom b ON bi.bom = b.bom
+    LEFT JOIN d_setting ds ON ds.d_id = b.d_id
     LEFT JOIN process_no pn ON r.process_no = pn.ProcessNo
     WHERE r.report_date BETWEEN :start AND :end";
 $params = [':start' => $start_date, ':end' => $end_date];
+if ($filter_part !== '') { $sql .= " AND ds.D_Setting_Id LIKE :pno"; $params[':pno'] = '%' . $filter_part . '%'; }
 if ($filter_machine !== '') { $sql .= " AND r.machine_id = :mid"; $params[':mid'] = $filter_machine; }
 elseif ($filter_machine_type !== '') { $sql .= " AND m.machine_type_id = :mtid"; $params[':mtid'] = $filter_machine_type; }
 if ($filter_user !== '') { $sql .= " AND (r.setup_user_id = :uid1 OR r.production_user_id = :uid2)"; $params[':uid1'] = $filter_user; $params[':uid2'] = $filter_user; }
@@ -349,6 +372,10 @@ $qs_keep = http_build_query(['start_date' => $start_date, 'end_date' => $end_dat
                 </select>
             </span>
             <span class="fi">
+                <label>料號</label>
+                <input type="text" class="form-control" style="width:150px;display:inline-block" name="part_no" value="<?= $e($filter_part) ?>" placeholder="輸入料號關鍵字">
+            </span>
+            <span class="fi">
                 <label title="稼動率 = 生產工時 ÷ (天數 × 每日可用小時)">每日可用</label>
                 <select class="form-control" style="width:90px;display:inline-block" name="hpd">
                     <?php foreach ([8, 16, 24] as $hh): ?><option value="<?= $hh ?>" <?= $hours_per_day === $hh ? 'selected' : '' ?>><?= $hh ?> 小時</option><?php endforeach; ?>
@@ -357,6 +384,7 @@ $qs_keep = http_build_query(['start_date' => $start_date, 'end_date' => $end_dat
             <span class="fi">
                 <button type="submit" class="btn btn-amber btn-sm">查詢</button>
                 <a href="Machine_Person_Efficiency.php" class="btn btn-default btn-sm">重置</a>
+                <button type="button" class="btn btn-default btn-sm" id="btnTarget"><i class="fa fa-bullseye"></i> 目標稼動率 <?= $e($target_util) ?>%</button>
             </span>
         </form>
     </div>
@@ -393,7 +421,7 @@ $qs_keep = http_build_query(['start_date' => $start_date, 'end_date' => $end_dat
                 <h4>機台明細</h4>
                 <div class="sub">稼動率＝生產工時 ÷（<?= $days_diff ?> 天 × <?= $hours_per_day ?> 小時）。點表頭可排序。</div>
                 <div class="tbl-wrap"><table id="tblMach" class="table table-bordered table-striped" style="width:100%">
-                    <thead><tr><th>機台</th><th>報工天數</th><th>報工筆數</th><th>架機(H)</th><th>生產(H)</th><th style="min-width:130px">稼動率</th><th>良品</th><th>NG</th><th>不良率</th><th>時產(PCS/H)</th></tr></thead>
+                    <thead><tr><th>機台</th><th>報工天數</th><th>報工筆數</th><th>架機(H)</th><th>生產(H)</th><th style="min-width:130px">稼動率</th><th>vs 目標(<?= $e($target_util) ?>%)</th><th>良品</th><th>NG</th><th>不良率</th><th>時產(PCS/H)</th></tr></thead>
                     <tbody>
                     <?php foreach ($mach as $m): ?>
                         <tr>
@@ -403,6 +431,8 @@ $qs_keep = http_build_query(['start_date' => $start_date, 'end_date' => $end_dat
                             <td class="num"><?= $h($m['setup']) ?></td>
                             <td class="num"><?= $h($m['prod']) ?></td>
                             <td data-order="<?= $m['util'] ?>"><div class="bar-wrap"><div class="bar-fill" style="width:<?= min(100, $m['util']) ?>%"></div><span class="bar-txt"><?= $m['util'] ?>%</span></div></td>
+                            <?php $vs = round($m['util'] - $target_util, 1); ?>
+                            <td class="num <?= $vs < 0 ? 'bad-txt' : '' ?>" data-order="<?= $vs ?>"><?= ($vs > 0 ? '+' : '') . $vs ?>%</td>
                             <td class="num"><?= number_format($m['qty']) ?></td>
                             <td class="num <?= $m['ng'] > 0 ? 'bad-txt' : '' ?>"><?= number_format($m['ng']) ?></td>
                             <td class="num <?= $m['ngr'] >= 3 ? 'bad-txt' : '' ?>"><?= $m['ngr'] ?>%</td>
@@ -546,7 +576,7 @@ $qs_keep = http_build_query(['start_date' => $start_date, 'end_date' => $end_dat
             <div class="panel-box">
                 <h4>報工明細</h4>
                 <div class="tbl-wrap"><table id="tblDetail" class="table table-bordered table-striped" style="width:100%">
-                    <thead><tr><th>日期</th><th>機台</th><th>BOM</th><th>客戶</th><th>製程</th><th>架機</th><th>生產</th><th>架機(分)</th><th>生產(分)</th><th>良品</th><th>NG</th><th>時產</th><th>完工</th></tr></thead>
+                    <thead><tr><th>日期</th><th>機台</th><th>BOM</th><th>料號</th><th>客戶</th><th>製程</th><th>架機</th><th>生產</th><th>架機(分)</th><th>生產(分)</th><th>良品</th><th>NG</th><th>時產</th><th>完工</th></tr></thead>
                     <tbody>
                     <?php foreach ($rows as $r):
                         $sm = (int)round(max(0, (int)$r['setup_seconds']) / 60);
@@ -557,6 +587,7 @@ $qs_keep = http_build_query(['start_date' => $start_date, 'end_date' => $end_dat
                             <td data-order="<?= $e($r['report_date']) ?>"><?= $e(eg_fmt_date($r['report_date'])) ?></td>
                             <td><?= $e($r['machine']) ?></td>
                             <td><b><?= $e($r['bom']) ?></b></td>
+                            <td><?php if ($r['part_did']): ?><a href="bom_viewer.php?pk=<?= (int)$r['part_did'] ?>" target="_blank"><?= $e($r['part_no']) ?></a><?php endif; ?></td>
                             <td><?= $e($r['Client_Name']) ?></td>
                             <td><?= $e($r['ProcessName']) ?></td>
                             <td><?= $e($r['setup_user_name']) ?><?= $r['setup_start_time'] ? '<br><small>' . $tm($r['setup_start_time']) . '~' . $tm($r['setup_end_time']) . '</small>' : '' ?></td>
@@ -600,6 +631,21 @@ $qs_keep = http_build_query(['start_date' => $start_date, 'end_date' => $end_dat
   </div>
 </div>
 
+<!-- 目標稼動率設定 -->
+<div class="modal fade" id="targetMask" tabindex="-1">
+  <div class="modal-dialog" style="width:420px;max-width:96%">
+    <div class="modal-content">
+      <div class="modal-header"><button type="button" class="close" data-dismiss="modal">&times;</button><h4 class="modal-title"><i class="fa fa-bullseye"></i> 目標稼動率設定</h4></div>
+      <div class="modal-body">
+        <div class="sub" style="font-size:12px;color:#8a7a68;margin-bottom:8px">機台分頁的「vs 目標」＝稼動率 − 此目標。全公司共用同一個數字，只屬於本頁。</div>
+        <input type="number" id="targetVal" class="form-control" min="1" max="100" step="0.1" value="<?= $e($target_util) ?>" style="width:120px;display:inline-block"> %
+        <div id="targetMsg" class="bad-txt" style="margin-top:6px"></div>
+      </div>
+      <div class="modal-footer"><button type="button" class="btn btn-default" data-dismiss="modal">取消</button><button type="button" class="btn btn-amber" id="btnTargetSave">儲存並重新查詢</button></div>
+    </div>
+  </div>
+</div>
+
 <!-- 使用說明 -->
 <div class="modal fade" id="helpUseMask" tabindex="-1">
   <div class="modal-dialog" style="width:720px;max-width:96%">
@@ -613,7 +659,9 @@ $qs_keep = http_build_query(['start_date' => $start_date, 'end_date' => $end_dat
           <li><b>上方五張卡</b>：總工時、良品、NG（含不良率）、平均時產、廠內加工未報工站數；最後一張可點開清單。</li>
           <li><b>重點發現</b>：系統依目前期間自動挑出需要注意的項目，按「查看」跳到對應分頁。</li>
           <li><b>機台／人員分頁</b>：先看圖，下方表格可按欄位排序、搜尋、匯出。</li>
-          <li><b>報工明細</b>：每一筆報工的原始資料。</li>
+          <li><b>報工明細</b>：每一筆報工的原始資料，含料號（可點開圖面）與架機／生產時段。</li>
+          <li><b>料號篩選</b>：輸入料號關鍵字，機台、人員、明細三個分頁一起篩。</li>
+          <li><b>vs 目標</b>：機台稼動率減目標稼動率，負值標紅。目標值按篩選列的「目標稼動率」鈕設定，只屬於本頁。</li>
         </ul>
         <h4>名詞</h4>
         <ul>
@@ -689,6 +737,15 @@ $(function () {
     });
     if (location.hash === '#tab_miss') goTab('tab_miss');
 
+    $('#btnTarget').on('click', function () { $('#targetMsg').text(''); $('#targetMask').modal('show'); });
+    $('#btnTargetSave').on('click', function () {
+        var v = parseFloat($('#targetVal').val());
+        if (isNaN(v) || v < 1 || v > 100) { $('#targetMsg').text('目標稼動率請輸入 1～100 的數字'); return; }
+        $.post(location.pathname, { action: 'save_target', csrf: <?= json_encode($_SESSION['mpe_csrf']) ?>, target: v }, function (r) {
+            if (r && r.ok) { location.reload(); } else { $('#targetMsg').text((r && r.msg) || '儲存失敗'); }
+        }, 'json').fail(function () { $('#targetMsg').text('儲存失敗，請重試'); });
+    });
+
     // 機台種類 → 機台連動
     $('#machine_type_id').on('change', function () {
         var t = $(this).val();
@@ -702,6 +759,7 @@ $(function () {
             pageLength: len || 10, lengthMenu: [5, 10, 20, 50], order: order, language: dtLang });
     }
     mk('#tblMach', '機台效率', [[4, 'desc']]);
+    // （機台表新增「vs 目標」欄後，欄位位置：稼動率=5、vs 目標=6）
     mk('#tblUser', '人員效率', [[5, 'desc']]);
     var tMiss = mk('#tblMiss', '廠內加工有檢驗未報工', [[0, 'desc']], 20);
     mk('#tblDetail', '報工明細', [[0, 'desc']], 20);
