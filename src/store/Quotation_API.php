@@ -1,6 +1,17 @@
 <?php
 // Quotation_API.php
 session_start();
+// session 防被 GC 誤刪（同 _config.php 2026-08-21 的做法）：本 API 不載入 _config.php，
+// Apache 的 gc_maxlifetime 只有 24 分，編輯報價單閒置/連續輸入超過 24 分鐘時 session 檔會被清掉
+// → 儲存時變成「未登入」。每次請求（含 5 分鐘一次的編輯心跳）把 session 檔 mtime 推到現在，只動時間不重寫內容。
+(function () {
+    $sp = (string)session_save_path();
+    if ($sp !== '' && ($pos = strrpos($sp, ';')) !== false) $sp = substr($sp, $pos + 1);
+    if ($sp !== '' && session_id() !== '') {
+        $sf = rtrim($sp, "\\/") . DIRECTORY_SEPARATOR . 'sess_' . session_id();
+        if (is_file($sf)) @touch($sf);
+    }
+})();
 require_once __DIR__ . '/../common/api_guard.php';   // 在職狀態守門（離職/留停者一律 403）
 header('Content-Type: application/json');
 
