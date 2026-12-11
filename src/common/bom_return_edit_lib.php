@@ -339,6 +339,13 @@ if (!function_exists('ber_save_batch_meta')) {
         if (!$o) throw new Exception('找不到這一批（請重新整理）');
         $db->prepare("UPDATE bom_ing_outsource_batch SET maker_id_no=?, maker_id=?, send_date=COALESCE(?,send_date), updated_at=NOW() WHERE batch_id=?")
            ->execute([$makerNo !== '' ? $makerNo : null, $makerName !== '' ? $makerName : null, $date, $batchId]);
+        // 製程列（BOM總覽顯示的廠商）要跟批次一致：與分批時同一規則——取「還在外面數量最多」的未結清批次；全部結清則取最新一批
+        $ob = $db->prepare("SELECT maker_id_no, maker_id FROM bom_ing_outsource_batch WHERE bom_ing_fid=? AND rework_order_id IS NULL
+                            ORDER BY (status='open') DESC, (send_qty-return_qty-scrap_qty-COALESCE(withdrawn_qty,0)) DESC, batch_id DESC LIMIT 1");
+        $ob->execute([$fid]);
+        if ($top = $ob->fetch(PDO::FETCH_ASSOC)) {
+            $db->prepare("UPDATE bom_ing SET maker_id_no=?, maker_id=?, Modified_At=NOW() WHERE bom_ing_fid=?")->execute([$top['maker_id_no'], $top['maker_id'], $fid]);
+        }
         ber_log($db, $fid, 'batch_meta_edit', '管理員修改批次#' . $batchId . '：廠商 ' . ($o['maker_id'] ?? '') . '→' . $makerName . '、送出日 ' . substr((string)$o['send_date'], 0, 10) . '→' . ($date ?? '不變'), $uid);
     }
 }
