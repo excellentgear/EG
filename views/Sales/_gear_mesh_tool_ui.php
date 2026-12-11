@@ -168,6 +168,7 @@ $__gm_api  = (strpos($__gm_dir, $__gm_root) === 0 ? substr($__gm_dir, strlen($__
     var IDS = ['gm-mn','gm-an','gm-be','gm-ha','gm-cs','gm-b','gm-z1','gm-z2','gm-x1','gm-x2','gm-a','gm-jmin','gm-jmax','gm-atol','gm-share','gm-pin1','gm-pin2'].concat(MEAS_IDS);
     var KEY = { 'gm-mn':'mn','gm-an':'an','gm-be':'beta','gm-ha':'ha','gm-cs':'cs','gm-b':'b','gm-z1':'z1','gm-z2':'z2','gm-x1':'x1','gm-x2':'x2','gm-a':'a','gm-jmin':'jn_min','gm-jmax':'jn_max','gm-atol':'a_tol','gm-share':'share1','gm-pin1':'pin1','gm-pin2':'pin2' };
     var inited = false, seq = 0, timer = null, R = null, tab = 'base', lastCopy = '';
+    var aManual = false;   // 中心距欄位是使用者親自輸入的才算（自動帶入的會隨規格變動）
     var theta = 0, last = 0, playing = true, raf = 0, cache = null;
 
     function $(id){ return document.getElementById(id); }
@@ -181,6 +182,7 @@ $__gm_api  = (strpos($__gm_dir, $__gm_root) === 0 ? substr($__gm_dir, strlen($__
         syncMode();
         var p = { mode: $('gm-mode').value };
         IDS.forEach(function(id){ p[KEY[id] || id.slice(3)] = ($(id).value || '').trim(); });
+        if (p.mode === 'a' && !aManual) { p.mode = 'x'; p.a = ''; }   // 沒親自輸入中心距＝跟著規格算標準／無背隙中心距
         if (p.mn === '' || p.z1 === '' || p.z2 === '') { R = null; $('gm-err').textContent = ''; $('gm-warn').style.display = 'none'; $('gm-res').innerHTML = '<div class="gm-note">請填法面模數與兩齒輪齒數，其餘用預設值即可立即計算。</div>'; cache = null; return; }
         var my = ++seq;
         var fd = new FormData(); fd.append('action', 'calc'); fd.append('p', JSON.stringify(p));
@@ -193,13 +195,14 @@ $__gm_api  = (strpos($__gm_dir, $__gm_root) === 0 ? substr($__gm_dir, strlen($__
     // 依中心距模式：自動算出的 x 回填到「留空」的欄位旁提示，不改使用者輸入
     function syncMode(){
         var m = $('gm-mode').value;
+        if (m === 'x') aManual = false;
         $('gm-a').disabled = (m === 'x');
         $('gm-modenote').textContent = m === 'x'
             ? '填兩齒輪的轉位係數（沒填視為 0），系統算出無背隙的中心距；背隙由齒厚減薄取得。'
             : '填設定的中心距：轉位係數合計由中心距反推；x 兩格都留空＝平均分配，只填一格＝另一格自動補足；兩格都填＝照填的算（背隙會含中心距加大的部分）。';
     }
     function fillAuto(j){
-        if ($('gm-mode').value === 'x') { $('gm-a').value = f(j.pair.a, 4); }
+        if ($('gm-mode').value === 'x' || !aManual) { $('gm-a').value = f(j.pair.a, 4); }
     }
     function showWarn(j){
         var w = $('gm-warn');
@@ -223,7 +226,11 @@ $__gm_api  = (strpos($__gm_dir, $__gm_root) === 0 ? substr($__gm_dir, strlen($__
             h += row('工作壓力角 αwt', f(p.awt_deg, 4) + '°', '端面壓力角 αt ＝ ' + f(p.at_deg, 4) + '°');
             h += row('齒數比', f(p.ratio, 4), '旋向 ' + p.hand1 + ' / ' + p.hand2);
             h += row('橫向接觸比 εα', f(p.ea, 3), '重合度 εβ ' + f(p.eb, 3) + '　總 ' + f(p.e, 3));
-            h += row('徑向頂隙（最小）', f(p.clr, 3), '無減薄背隙 jn0 ＝ ' + f(p.jn0, 4));
+            h += row('徑向頂隙（最小）', f(p.clr, 3), '');
+            var cj = 1 / (Math.cos(p.awt_deg * Math.PI / 180) * Math.cos(p.bb_deg * Math.PI / 180));
+            h += row('法向背隙 jn（齒厚減薄後，設定值）', '<span class="gm-big">' + f(R.input.jn_min, 3) + ' ～ ' + f(R.input.jn_max, 3) + '</span>', '含中心距公差 ±' + f(R.input.a_tol, 3));
+            h += row('節圓圓周背隙 jt（換算）', f(R.input.jn_min * cj, 3) + ' ～ ' + f(R.input.jn_max * cj, 3), 'jt ＝ jn ÷ (cosαwt·cosβb)');
+            h += row('齒厚不減薄時的背隙 jn0', f(p.jn0, 4), p.jn0 > 0.0005 ? '（中心距比無背隙大，已有背隙）' : (p.jn0 < -0.0005 ? '⛔ 負值＝卡死' : '（無背隙中心距）'));
             h += row('漸開線干涉餘裕', f(R.intf.m1, 3) + (R.intf.m1 < 0 ? ' ⛔' : ''), f(R.intf.m2, 3) + (R.intf.m2 < 0 ? ' ⛔' : ''));
             h += sec('齒輪尺寸');
             h += row('齒數 z', g1.z, g2.z);
@@ -389,7 +396,7 @@ $__gm_api  = (strpos($__gm_dir, $__gm_root) === 0 ? substr($__gm_dir, strlen($__
     }
     function start(){ if (!raf) { last = 0; raf = requestAnimationFrame(loop); } }
 
-    function clearAll(){ ['gm-mn','gm-b','gm-z1','gm-z2','gm-x1','gm-x2','gm-a','gm-pin1','gm-pin2'].concat(MEAS_IDS).forEach(function(id){ $(id).value = ''; }); run(); $('gm-mn').focus(); }
+    function clearAll(){ aManual = false; ['gm-mn','gm-b','gm-z1','gm-z2','gm-x1','gm-x2','gm-a','gm-pin1','gm-pin2'].concat(MEAS_IDS).forEach(function(id){ $(id).value = ''; }); run(); $('gm-mn').focus(); }
     function copyText(){
         if (!lastCopy) { alert('目前沒有可複製的結果，請先填入模數與齒數。'); return; }
         function done(){ var b = $('gm-copy'); var o = b.textContent; b.textContent = '已複製'; setTimeout(function(){ b.textContent = o; }, 1200); }
@@ -399,7 +406,7 @@ $__gm_api  = (strpos($__gm_dir, $__gm_root) === 0 ? substr($__gm_dir, strlen($__
     function wireKeys(win){
         var pend = null;
         win.addEventListener('focusin', function(e){ var el = e.target; if (!el || el.tagName !== 'INPUT' || el.type === 'range' || el.type === 'checkbox') return; if (pend) clearTimeout(pend); pend = setTimeout(function(){ pend = null; if (document.activeElement === el) { try { el.select(); } catch(x){} } }, 0); });
-        win.addEventListener('dblclick', function(e){ var el = e.target; if (el && el.tagName === 'INPUT' && el.type !== 'range' && el.type !== 'checkbox' && el.value !== '' && !el.disabled) { el.value = ''; schedule(); } });
+        win.addEventListener('dblclick', function(e){ var el = e.target; if (el && el.tagName === 'INPUT' && el.type !== 'range' && el.type !== 'checkbox' && el.value !== '' && !el.disabled) { el.value = ''; if (el.id === 'gm-a') aManual = false; schedule(); } });
         win.addEventListener('keydown', function(e){
             if (e.key !== 'Enter') return; var el = e.target; if (!el || (el.tagName !== 'INPUT' && el.tagName !== 'SELECT') || el.type === 'range') return;
             var list = Array.prototype.slice.call(win.querySelectorAll('input.gm-in, select.gm-in')).filter(function(x){ return !x.disabled; });
@@ -428,6 +435,7 @@ $__gm_api  = (strpos($__gm_dir, $__gm_root) === 0 ? substr($__gm_dir, strlen($__
         win.querySelectorAll('.gm-tab').forEach(function(el){ el.addEventListener('click', function(){ tab = el.getAttribute('data-t'); render(); }); });
         $('gm-close').addEventListener('click', function(){ win.style.display = 'none'; });
         $('gm-copy').addEventListener('click', copyText);
+        $('gm-a').addEventListener('input', function(e){ if (e.isTrusted) aManual = this.value.trim() !== ''; });
         wireKeys(win); drag(); syncMode(); run();
     }
     // opt.values：{mn, an, beta, z1, z2, x1, x2, a} 預帶值（選填）
