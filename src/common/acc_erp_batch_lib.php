@@ -192,7 +192,7 @@ function acc_erp_batch_prepare(PDO $db, array $stash, ?array $user, string $user
     if ($cur && $cur['status'] === 'confirmed')
         return ['success' => true, 'appended' => $appended ?? 0, 'unmatched' => $left ?? 0, 'party_id' => $party, 'bm' => $bm, 'already' => true, 'multi_party' => $t['multi_party'],
                 'multi_month' => $t['multi_month'], 'synced' => (int)($sy['updated'] ?? 0), 'created' => (int)($sy['created'] ?? 0),
-                'skipped' => $sy['skipped'] ?? [], 'status' => acc_erp_batch_status($db, $party, $bm, $side), 'side' => $side];
+                'skipped' => $sy['skipped'] ?? [], 'status' => acc_erp_batch_status($db, $party, $bm, $side, acc_erp_batch_file_keys($db, $stash, $side)), 'side' => $side];
 
     $keys = array_flip(acc_erp_stmt_drop_locked($db, acc_erp_stmt_checked_keys($db, $stash)));   // 已鎖帳的單據不再自動勾選
     $built = acc_sheet_build($db, $side, $party, $bm, ['date_from' => $t['date_from'], 'date_to' => $t['date_to'], 'with_prior' => true,
@@ -225,7 +225,7 @@ function acc_erp_batch_prepare(PDO $db, array $stash, ?array $user, string $user
     if (empty($r['success'])) return ['success' => false, 'message' => $r['message']];
     return ['success' => true, 'party_id' => $party, 'bm' => $bm, 'already' => false, 'multi_party' => $t['multi_party'],
             'multi_month' => $t['multi_month'], 'synced' => (int)($sy['updated'] ?? 0), 'created' => (int)($sy['created'] ?? 0),
-            'skipped' => $sy['skipped'] ?? [], 'status' => acc_erp_batch_status($db, $party, $bm, $side),
+            'skipped' => $sy['skipped'] ?? [], 'status' => acc_erp_batch_status($db, $party, $bm, $side, acc_erp_batch_file_keys($db, $stash, $side)),
             'link' => acc_erp_batch_link($t), 'side' => $side];
 }
 

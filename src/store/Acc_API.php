@@ -987,7 +987,7 @@ case 'erp_batch_upload': {
                     if (empty($tgAp['success'])) @unlink(acc_erp_stash_dir() . DIRECTORY_SEPARATOR . $token . '.json');
                     $row = ['file_name' => $fname, 'ok' => true, 'done' => true, 'customer_name' => $tg['party_id'], 'bm' => $tg['bm']];
                 } else {
-                    $row += ['side' => 'ar', 'party_id' => $tg['party_id'], 'bm' => $tg['bm'], 'status' => $stx, 'link' => acc_erp_batch_link($tg)];
+                    $row += ['side' => 'ar', 'party_id' => $tg['party_id'], 'bm' => $tg['bm'], 'status' => $stf, 'link' => acc_erp_batch_link($tg)];
                 }
                 // 對應不到客戶主檔：出貨單的客戶簡稱與客戶主檔對不起來，發票／傳票的客戶資料（統編、結帳日…）都會套不上
                 $cm = acc_customer_by_name($db);
