@@ -1111,6 +1111,20 @@ case 'vch_parties': {
         $cq = $db->prepare("SELECT party_id FROM acc_recon_sheet WHERE side=? AND billing_month=? AND status='confirmed'");
         $cq->execute([$side, $bm]);
         $conf = array_flip($cq->fetchAll(PDO::FETCH_COLUMN));
+        // 鎖帳對帳單帶入「出貨日在掃描區間外」的憑證時，來源彙總不含該對象，補進下拉
+        $have = array_flip(array_column($out, 'id'));
+        foreach (array_keys($conf) as $pid) {
+            $pid = (string)$pid;
+            if (isset($have[$pid])) continue;
+            $cd = acc_voucher_candidates($db, $side, $pid, $bm);
+            if (!$cd['items']) continue;
+            $nm = $pid;
+            if ($side === 'ar') {
+                $cu = acc_customer_of_name($db, $pid);
+                if ($cu && trim((string)($cu['customer'] ?? '')) !== '') $nm = (string)$cu['customer'];
+            }
+            $out[] = ['id' => $pid, 'name' => $nm, 'code' => $pid, 'full' => $nm, 'cnt' => 0, 'amount' => 0.0];
+        }
         foreach ($out as &$po) {
             if (!isset($conf[$po['id']])) continue;
             $cd = acc_voucher_candidates($db, $side, (string)$po['id'], $bm);
