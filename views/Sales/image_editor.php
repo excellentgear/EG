@@ -7103,7 +7103,8 @@ function flattenPartialShapes(x, y, w, h, done) {
     // 鎖定的也納入（不論完整在框內或只壓到一部分），轉成圖後維持鎖定
     const targets = canvas.getObjects().filter(o => {
         if (o.id === '__artboard' || o.visible === false || o.isDimGuide) return false;
-        if (!CROP_FLATTEN_TYPES.includes(o.type) || o.labelSpec || o.dimKind || o.isArrowGroup) return false;
+        const okType = CROP_FLATTEN_TYPES.includes(o.type) || (o.locked && o.type !== 'image' && !/text/i.test(o.type));   // 鎖定的群組等（例如匯入的剖面圖）也要能挖
+        if (!okType || o.labelSpec || o.dimKind || o.isArrowGroup) return false;
         const br = o.getBoundingRect(true, true);
         if (br.left + br.width <= x || br.left >= x + w || br.top + br.height <= y || br.top >= y + h) return false;
         return o.locked || inside.indexOf(o) === -1;
