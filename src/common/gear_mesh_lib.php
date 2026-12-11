@@ -76,6 +76,38 @@ function gm_ball_m(array $G, float $dp, float $xe): ?array {
     return [$M, $ak, $rc, $dm];
 }
 
+/** 由實測跨齒厚 W（k 齒）反推等效轉位係數 x'（只反映齒厚） */
+function gm_x_from_w(array $G, int $k, float $W): float {
+    return ($W - $G['mn'] * cos($G['an']) * (M_PI * ($k - 0.5) + $G['z'] * gm_inv($G['at']))) / (2 * $G['mn'] * sin($G['an']));
+}
+
+/** 由實測跨球值 M（球徑 dp）反推等效轉位係數 x'：M 隨齒厚單調增加，二分法 */
+function gm_x_from_m(array $G, float $dp, float $M): ?float {
+    $lo = -3.0; $hi = 3.0;
+    for ($i = 0; $i < 80; $i++) {
+        $mid = ($lo + $hi) / 2;
+        $r = gm_ball_m($G, $dp, $mid);
+        $v = $r ? $r[0] : -1e9;
+        if ($v < $M) $lo = $mid; else $hi = $mid;
+    }
+    $x = ($lo + $hi) / 2;
+    $r = gm_ball_m($G, $dp, $x);
+    return ($r && abs($r[0] - $M) < 0.01) ? $x : null;
+}
+
+/** 兩齒輪（等效轉位 x1/x2）在法向背隙 jn 時需要的中心距；找不到回 null。jn 隨中心距單調增加 */
+function gm_a_for_jn(array $P, float $x1, float $x2, float $jn): ?float {
+    $lo = $P['a0'] * cos($P['at']) * 1.000001; $hi = $P['a0'] * 1.6;
+    [, $jl] = gm_backlash($P, $lo, $x1, $x2); [, $jh] = gm_backlash($P, $hi, $x1, $x2);
+    if ($jn < $jl || $jn > $jh) return null;
+    for ($i = 0; $i < 100; $i++) {
+        $mid = ($lo + $hi) / 2;
+        [, $j] = gm_backlash($P, $mid, $x1, $x2);
+        if ($j < $jn) $lo = $mid; else $hi = $mid;
+    }
+    return ($lo + $hi) / 2;
+}
+
 /**
  * 主計算。$in 欄位（字串／數字皆可，空白＝未填）：
  *   mn, an(壓力角°,預設20), beta(螺旋角°,預設0；正=齒輪1右旋、齒輪2自動左旋), z1, z2,
@@ -84,6 +116,8 @@ function gm_ball_m(array $G, float $dp, float $xe): ?array {
  *   x1, x2, a,
  *   jn_min, jn_max（法向背隙範圍,預設 0.05～0.12）, a_tol（中心距公差 ±,預設0）,
  *   share1（齒輪1 分攤齒厚減薄的百分比,預設50）, pin1, pin2（跨球徑,選填）
+ *   實測反算（選填，兩齒輪都要有 W 或 M）：k1/k2, w1/w2＋wu1/wu2/wl1/wl2（跨齒厚與上下偏差）,
+ *   m1/m2＋mu1/mu2/ml1/ml2（跨球值與上下偏差，球徑用 pin1/pin2）→ 回 meas：實測齒輪可用的中心距範圍
  */
 function gm_calc(array $in): array {
     $bad = [];
@@ -189,6 +223,13 @@ function gm_calc(array $in): array {
     if ($ea < 1.0) $warn[] = '橫向接觸比 ' . round($ea, 3) . ' 小於 1，無法連續傳動';
     elseif ($ea < 1.2) $warn[] = '橫向接觸比 ' . round($ea, 3) . ' 偏低（建議 ≥ 1.2）';
     if ($clr < 0.1 * $mn) $warn[] = '齒頂與對方齒根的徑向頂隙 ' . round($clr, 3) . ' mm 過小（建議 ≥ 0.1·mn）';
+    $LOA = $a * sin($awt);
+    $im1 = $LOA - sqrt(max(0, $ra2 * $ra2 - $rb2 * $rb2));   // 齒輪2齒尖接觸點離齒輪1基圓切點的距離，<0＝干涉
+    $im2 = $LOA - sqrt(max(0, $ra1 * $ra1 - $rb1 * $rb1));
+    if ($im1 < -1e-9) $warn[] = '【干涉】齒輪2 的齒尖會切進齒輪1 的齒根（漸開線干涉，超出 ' . round(-$im1, 3) . ' mm）：請減小齒輪2 齒頂圓、加大中心距或改轉位係數';
+    if ($im2 < -1e-9) $warn[] = '【干涉】齒輪1 的齒尖會切進齒輪2 的齒根（漸開線干涉，超出 ' . round(-$im2, 3) . ' mm）：請減小齒輪1 齒頂圓、加大中心距或改轉位係數';
+    if ($jn0 < -1e-9) $warn[] = '【干涉】依目前轉位係數與中心距，齒厚不減薄時背隙為負（' . round($jn0, 4) . ' mm＝兩齒會互相卡死），需減薄齒厚或加大中心距';
+    if ($clr < 0) $warn[] = '【干涉】齒頂頂到對方齒根圓（頂隙 ' . round($clr, 3) . ' mm 為負）';
     if ($ra1 >= $a || $ra2 >= $a) $warn[] = '齒頂圓大於中心距，無法組裝';
 
     // ── 由背隙範圍反解齒厚減薄 ──
@@ -282,6 +323,71 @@ function gm_calc(array $in): array {
     }
     unset($G);
 
+    // ── 實測反算：已有的齒輪（圖面或量測的 W／M 與公差）→ 能用的中心距範圍 ──
+    $meas = null; $mx = []; $cmpwarn = []; $bad = [];
+    foreach ([1, 2] as $no) {
+        $G = $gears[$no];
+        $kk = $get("k$no", null, 2, 200, "齒輪{$no}跨齒數");
+        $w  = $get("w$no", null, 1, 5000, "齒輪{$no}跨齒厚");
+        $wu = $get("wu$no", 0.0, -5, 5, "齒輪{$no}跨齒厚上偏差"); $wl = $get("wl$no", 0.0, -5, 5, "齒輪{$no}跨齒厚下偏差");
+        $mm = $get("m$no", null, 1, 5000, "齒輪{$no}跨球值");
+        $mu = $get("mu$no", 0.0, -5, 5, "齒輪{$no}跨球上偏差"); $ml = $get("ml$no", 0.0, -5, 5, "齒輪{$no}跨球下偏差");
+        $dpx = $no === 1 ? $pin1 : $pin2;
+        $xw = null; $xm = null;
+        if ($w !== null) {
+            $kw = $kk !== null ? (int)$kk : $gears[$no]['span']['k'];
+            $xw = [gm_x_from_w($G, $kw, $w), gm_x_from_w($G, $kw, $w + $wu), gm_x_from_w($G, $kw, $w + $wl)];
+        }
+        if ($mm !== null) {
+            if ($dpx === null) $bad[] = "齒輪{$no} 有填跨球值，請同時填球徑（左側④）";
+            else {
+                $q1 = gm_x_from_m($G, $dpx, $mm); $q2 = gm_x_from_m($G, $dpx, $mm + $mu); $q3 = gm_x_from_m($G, $dpx, $mm + $ml);
+                if ($q1 === null || $q2 === null || $q3 === null) $bad[] = "齒輪{$no} 的跨球值與球徑算不出有效齒厚，請檢查輸入";
+                else $xm = [$q1, $q2, $q3];
+            }
+        }
+        if ($xw && $xm) {
+            $dmm = abs($xw[0] - $xm[0]) * 2 * $mn * $t;
+            if ($dmm > 0.01) $cmpwarn[] = "齒輪{$no} 跨齒厚與跨球值換算的齒厚差 " . round($dmm, 3) . ' mm（兩者不一致，已採用跨齒厚）';
+        }
+        $use = $xw ?? $xm;
+        if ($use) $mx[$no] = $use;
+    }
+    if ($bad) return ['success' => false, 'message' => implode('；', $bad)];
+    if (count($mx) === 2) {
+        $nom1 = $mx[1][0]; $nom2 = $mx[2][0];
+        $hi1 = max($mx[1][1], $mx[1][2]); $lo1 = min($mx[1][1], $mx[1][2]);
+        $hi2 = max($mx[2][1], $mx[2][2]); $lo2 = min($mx[2][1], $mx[2][2]);
+        $aMin = gm_a_for_jn($P, $hi1, $hi2, $jmin);   // 最厚齒 + 要求最小背隙 → 最小可用中心距
+        $aMax = gm_a_for_jn($P, $lo1, $lo2, $jmax);   // 最薄齒 + 允許最大背隙 → 最大可用中心距
+        $aNom = gm_a_for_jn($P, $nom1, $nom2, ($jmin + $jmax) / 2);
+        $aZero = gm_a_for_jn($P, $nom1, $nom2, 0.0);
+        $tgt = null;
+        if ($ain !== null) {   // 目標中心距下，這兩顆實測齒輪的背隙範圍
+            [, $jA] = gm_backlash($P, $ain - $atol, $hi1, $hi2);
+            [, $jB] = gm_backlash($P, $ain + $atol, $lo1, $lo2);
+            $tgt = ['a' => $ain, 'jn_lo' => $jA, 'jn_hi' => $jB, 'ok' => ($jA >= $jmin - 1e-6 && $jB <= $jmax + 1e-6)];
+        }
+        $mw = [];
+        if ($aMin !== null && $aMax !== null && $aMin > $aMax + 1e-9) $mw[] = '齒厚公差太大：能同時滿足背隙上下限的中心距範圍不存在（最小可用中心距大於最大）';
+        if ($aNom === null) $mw[] = '算不出中心距：請檢查齒數、跨齒厚／跨球值是否正確';
+        $ifw = []; $meas_ea = null;
+        if ($aNom !== null) {   // 用實測的名義齒厚在名義中心距下檢查干涉
+            $chk = gm_calc(['mn' => $mn, 'an' => $anD, 'beta' => $beD, 'z1' => $z1, 'z2' => $z2, 'ha' => $ha, 'cs' => $cs, 'b' => $b,
+                            'mode' => 'a', 'a' => $aNom, 'x1' => $nom1, 'x2' => $nom2, 'jn_min' => $jmin, 'jn_max' => $jmax]);
+            if ($chk['success']) {
+                foreach ($chk['warn'] as $wt) if (strpos($wt, '【干涉】') === 0 || strpos($wt, '接觸比') !== false) $ifw[] = $wt;
+                $meas_ea = $chk['pair']['ea'];
+            }
+        }
+        $meas = [
+            'x' => [1 => $nom1, 2 => $nom2], 'a_min' => $aMin, 'a_nom' => $aNom, 'a_max' => $aMax, 'a_zero' => $aZero,
+            'target' => $tgt, 'warn' => array_merge($cmpwarn, $mw), 'intf' => $ifw, 'ea' => $meas_ea,
+        ];
+    } elseif (count($mx) === 1) {
+        $meas = ['partial' => true, 'warn' => array_merge($cmpwarn, ['兩顆齒輪都要填實測跨齒厚（或跨球值）才能反算中心距'])];
+    }
+
     $round = function ($v) use (&$round) {
         if (is_array($v)) return array_map($round, $v);
         return is_float($v) ? round($v, 6) : $v;
@@ -300,5 +406,7 @@ function gm_calc(array $in): array {
             'R_min' => $Rmin, 'R_max' => $Rmax,
         ],
         'gears' => [1 => $gears[1], 2 => $gears[2]],
+        'meas' => $meas,
+        'intf' => ['m1' => $im1, 'm2' => $im2],
     ]);
 }

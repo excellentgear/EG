@@ -87,6 +87,7 @@ $__gm_api  = (strpos($__gm_dir, $__gm_root) === 0 ? substr($__gm_dir, strlen($__
             <span class="k">頂隙係數 c*</span><input class="gm-in" id="gm-cs" inputmode="decimal" autocomplete="off" value="0.25"><span></span>
             <span class="k">齒寬 b</span><input class="gm-in" id="gm-b" inputmode="decimal" autocomplete="off"><span class="h" style="text-align:left">選填（算接觸比）</span>
           </div>
+          <div class="gm-note"><b>齒頂高係數</b>＝齒頂高 ÷ 模數（標準齒 1）；<b>頂隙係數 c*</b>＝齒頂與對方齒根之間的間隙 ÷ 模數（標準 0.25），齒根圓用它算；<b>齒寬 b</b>＝齒的軸向寬度，只用來算斜齒的重合度與檢查跨齒厚量得到。標準齒不用改，齒寬可不填。</div>
         </div></div>
 
         <div class="gm-card"><div class="gm-ch">② 齒數與中心距</div><div class="gm-cb">
@@ -125,6 +126,19 @@ $__gm_api  = (strpos($__gm_dir, $__gm_root) === 0 ? substr($__gm_dir, strlen($__
           </div>
           <div class="gm-note">留空＝系統自動建議（接觸點落在節圓附近、不碰齒根的 0.1 mm 規格）。斜齒輪用<b>球</b>量測。</div>
         </div></div>
+        <div class="gm-card"><div class="gm-ch">⑤ 已有齒輪的實測／圖面尺寸（反算中心距）</div><div class="gm-cb">
+          <div class="gm-g">
+            <span></span><span class="h">齒輪 1</span><span class="h">齒輪 2</span>
+            <span class="k">跨齒數 k</span><input class="gm-in" id="gm-k1" inputmode="numeric" autocomplete="off"><input class="gm-in" id="gm-k2" inputmode="numeric" autocomplete="off">
+            <span class="k">跨齒厚 W</span><input class="gm-in" id="gm-w1" inputmode="decimal" autocomplete="off"><input class="gm-in" id="gm-w2" inputmode="decimal" autocomplete="off">
+            <span class="k">W 上偏差</span><input class="gm-in" id="gm-wu1" inputmode="decimal" autocomplete="off"><input class="gm-in" id="gm-wu2" inputmode="decimal" autocomplete="off">
+            <span class="k">W 下偏差</span><input class="gm-in" id="gm-wl1" inputmode="decimal" autocomplete="off"><input class="gm-in" id="gm-wl2" inputmode="decimal" autocomplete="off">
+            <span class="k">跨球值 M</span><input class="gm-in" id="gm-m1" inputmode="decimal" autocomplete="off"><input class="gm-in" id="gm-m2" inputmode="decimal" autocomplete="off">
+            <span class="k">M 上偏差</span><input class="gm-in" id="gm-mu1" inputmode="decimal" autocomplete="off"><input class="gm-in" id="gm-mu2" inputmode="decimal" autocomplete="off">
+            <span class="k">M 下偏差</span><input class="gm-in" id="gm-ml1" inputmode="decimal" autocomplete="off"><input class="gm-in" id="gm-ml2" inputmode="decimal" autocomplete="off">
+          </div>
+          <div class="gm-note">兩顆齒輪都要填<b>跨齒厚</b>或<b>跨球值</b>（球徑填在④）才會反算，可混用（齒輪1 用跨齒厚、齒輪2 用跨球）。偏差帶正負號，例 −0.03。算出這組齒輪<b>可用的中心距範圍</b>；若上方②也填了中心距，會判斷這個中心距行不行。</div>
+        </div></div>
         <div class="gm-err" id="gm-err"></div>
       </div>
 
@@ -133,15 +147,12 @@ $__gm_api  = (strpos($__gm_dir, $__gm_root) === 0 ? substr($__gm_dir, strlen($__
         <canvas id="gm-cv" width="640" height="300"></canvas>
         <div class="gm-ctl">
           <button type="button" class="gm-btn" id="gm-play">⏸ 暫停</button>
-          <label>轉速 <input type="range" id="gm-spd" min="1" max="60" value="12" style="width:90px"></label>
           <label><input type="checkbox" id="gm-sc-p" checked> 節圓</label>
           <label><input type="checkbox" id="gm-sc-b"> 基圓</label>
           <label><input type="checkbox" id="gm-sc-l"> 嚙合線</label>
-          <label>量測示意 <select id="gm-ov"><option value="">無</option><option value="span">跨齒厚</option><option value="pin">跨球</option></select>
-            <select id="gm-ovg"><option value="1">齒輪1</option><option value="2">齒輪2</option></select></label>
         </div>
-        <div style="font-size:10.5px;color:#8a6a3f;margin:-2px 0 6px;" id="gm-cvnote">動畫為橫截面示意（斜齒輪顯示端面齒形）；齒厚已含背隙減薄。</div>
-        <div class="gm-tabs"><span class="gm-tab on" data-t="base">基本計算</span><span class="gm-tab" data-t="span">跨齒厚（建議）</span><span class="gm-tab" data-t="pin">跨球／跨銷（建議）</span></div>
+        <div style="font-size:10.5px;color:#8a6a3f;margin:-2px 0 6px;" id="gm-cvnote">動畫為橫截面示意（斜齒輪顯示端面齒形），固定慢速；齒厚已含背隙減薄。</div>
+        <div class="gm-tabs"><span class="gm-tab on" data-t="base">基本計算</span><span class="gm-tab" data-t="span">跨齒厚（建議）</span><span class="gm-tab" data-t="pin">跨球／跨銷（建議）</span><span class="gm-tab" data-t="meas">實測反算中心距</span></div>
         <div id="gm-res"></div>
       </div>
     </div>
@@ -153,7 +164,8 @@ $__gm_api  = (strpos($__gm_dir, $__gm_root) === 0 ? substr($__gm_dir, strlen($__
 (function(){
     'use strict';
     var API = <?= json_encode($__gm_api) ?>;
-    var IDS = ['gm-mn','gm-an','gm-be','gm-ha','gm-cs','gm-b','gm-z1','gm-z2','gm-x1','gm-x2','gm-a','gm-jmin','gm-jmax','gm-atol','gm-share','gm-pin1','gm-pin2'];
+    var MEAS_IDS = []; ['k','w','wu','wl','m','mu','ml'].forEach(function(n){ MEAS_IDS.push('gm-' + n + '1', 'gm-' + n + '2'); });
+    var IDS = ['gm-mn','gm-an','gm-be','gm-ha','gm-cs','gm-b','gm-z1','gm-z2','gm-x1','gm-x2','gm-a','gm-jmin','gm-jmax','gm-atol','gm-share','gm-pin1','gm-pin2'].concat(MEAS_IDS);
     var KEY = { 'gm-mn':'mn','gm-an':'an','gm-be':'beta','gm-ha':'ha','gm-cs':'cs','gm-b':'b','gm-z1':'z1','gm-z2':'z2','gm-x1':'x1','gm-x2':'x2','gm-a':'a','gm-jmin':'jn_min','gm-jmax':'jn_max','gm-atol':'a_tol','gm-share':'share1','gm-pin1':'pin1','gm-pin2':'pin2' };
     var inited = false, seq = 0, timer = null, R = null, tab = 'base', lastCopy = '';
     var theta = 0, last = 0, playing = true, raf = 0, cache = null;
@@ -168,7 +180,7 @@ $__gm_api  = (strpos($__gm_dir, $__gm_root) === 0 ? substr($__gm_dir, strlen($__
     function run(){
         syncMode();
         var p = { mode: $('gm-mode').value };
-        IDS.forEach(function(id){ p[KEY[id]] = ($(id).value || '').trim(); });
+        IDS.forEach(function(id){ p[KEY[id] || id.slice(3)] = ($(id).value || '').trim(); });
         if (p.mn === '' || p.z1 === '' || p.z2 === '') { R = null; $('gm-err').textContent = ''; $('gm-warn').style.display = 'none'; $('gm-res').innerHTML = '<div class="gm-note">請填法面模數與兩齒輪齒數，其餘用預設值即可立即計算。</div>'; cache = null; return; }
         var my = ++seq;
         var fd = new FormData(); fd.append('action', 'calc'); fd.append('p', JSON.stringify(p));
@@ -191,7 +203,7 @@ $__gm_api  = (strpos($__gm_dir, $__gm_root) === 0 ? substr($__gm_dir, strlen($__
     }
     function showWarn(j){
         var w = $('gm-warn');
-        if (j.warn && j.warn.length) { w.style.display = ''; w.innerHTML = j.warn.map(function(t){ return '<div>⚠ ' + esc(t) + '</div>'; }).join(''); }
+        if (j.warn && j.warn.length) { w.style.display = ''; w.innerHTML = j.warn.map(function(t){ return t.indexOf('【干涉】') === 0 ? '<div style="background:#DD5138;color:#fff;border-radius:3px;padding:1px 5px;font-weight:700">⛔ ' + esc(t) + '</div>' : '<div>⚠ ' + esc(t) + '</div>'; }).join(''); }
         else w.style.display = 'none';
     }
 
@@ -212,6 +224,7 @@ $__gm_api  = (strpos($__gm_dir, $__gm_root) === 0 ? substr($__gm_dir, strlen($__
             h += row('齒數比', f(p.ratio, 4), '旋向 ' + p.hand1 + ' / ' + p.hand2);
             h += row('橫向接觸比 εα', f(p.ea, 3), '重合度 εβ ' + f(p.eb, 3) + '　總 ' + f(p.e, 3));
             h += row('徑向頂隙（最小）', f(p.clr, 3), '無減薄背隙 jn0 ＝ ' + f(p.jn0, 4));
+            h += row('漸開線干涉餘裕', f(R.intf.m1, 3) + (R.intf.m1 < 0 ? ' ⛔' : ''), f(R.intf.m2, 3) + (R.intf.m2 < 0 ? ' ⛔' : ''));
             h += sec('齒輪尺寸');
             h += row('齒數 z', g1.z, g2.z);
             h += row('轉位係數 x', f(g1.x, 4), f(g2.x, 4));
@@ -239,6 +252,22 @@ $__gm_api  = (strpos($__gm_dir, $__gm_root) === 0 ? substr($__gm_dir, strlen($__
             h += row('量測接觸點半徑', f(sp(g1).rc, 2), f(sp(g2).rc, 2));
             if (sp(g1).b_need > 0) h += row('斜齒所需最小齒寬', f(sp(g1).b_need, 1), f(sp(g2).b_need, 1));
             h += '</table><div class="gm-note">W ＝ mn·cosαn·[π(k−0.5)+z·invαt]+2·x·mn·sinαn；齒厚偏差 ΔSn → ΔW ＝ ΔSn·cosαn。k 取接觸點落在節圓附近且位於齒面有效範圍者。</div>';
+        } else if (tab === 'meas') {
+            var m = R.meas;
+            if (!m) h += '<div class="gm-note">在左邊⑤填入兩顆齒輪的跨齒厚（或跨球值）與上下偏差，就會反算這組齒輪能用的中心距範圍。</div>';
+            else if (m.partial) h += '<div class="gm-warn">' + m.warn.map(esc).join('<br>') + '</div>';
+            else {
+                h += '<table class="gm-t"><tr><th style="width:46%"></th><th colspan="2">結果</th></tr>';
+                h += '<tr><td class="k">實測等效轉位係數 x（名義）</td><td>' + f(m.x[1], 4) + '</td><td>' + f(m.x[2], 4) + '</td></tr>';
+                h += '<tr><td class="k">最小可用中心距（最厚齒、背隙＝下限）</td><td colspan="2"><span class="gm-big">' + f(m.a_min, 4) + '</span></td></tr>';
+                h += '<tr><td class="k">建議中心距（名義齒厚、背隙取中間）</td><td colspan="2"><span class="gm-big">' + f(m.a_nom, 4) + '</span></td></tr>';
+                h += '<tr><td class="k">最大可用中心距（最薄齒、背隙＝上限）</td><td colspan="2"><span class="gm-big">' + f(m.a_max, 4) + '</span></td></tr>';
+                h += '<tr><td class="k">零背隙中心距（名義齒厚）</td><td colspan="2">' + f(m.a_zero, 4) + '</td></tr>';
+                if (m.target) h += '<tr><td class="k">目標中心距 ' + f(m.target.a, 4) + ' 的背隙範圍</td><td colspan="2"><b style="color:' + (m.target.ok ? '#1e7e34' : '#DD5138') + '">' + f(m.target.jn_lo, 4) + ' ～ ' + f(m.target.jn_hi, 4) + (m.target.ok ? '　✔ 在範圍內' : '　✘ 超出 ' + f($('gm-jmin').value, 3) + '～' + f($('gm-jmax').value, 3)) + '</b></td></tr>';
+                h += '</table>';
+                if (m.ea != null) h += '<div class="gm-note">以建議中心距估算的橫向接觸比 ' + f(m.ea, 3) + '。</div>';
+                (m.warn || []).concat(m.intf || []).forEach(function(t){ h += '<div class="gm-warn" style="margin-top:4px">' + (t.indexOf('【干涉】') === 0 ? '⛔ ' : '⚠ ') + esc(t) + '</div>'; });
+            }
         } else {
             h += '<table class="gm-t"><tr><th style="width:38%"></th><th>齒輪 1</th><th>齒輪 2</th></tr>';
             var a1 = g1.pin, a2 = g2.pin;
@@ -327,7 +356,7 @@ $__gm_api  = (strpos($__gm_dir, $__gm_root) === 0 ? substr($__gm_dir, strlen($__
         var totW = g1.ra + a + g2.ra, totH = 2 * Math.max(g1.ra, g2.ra), sc = Math.min((cw - 24) / totW, (ch - 24) / totH);
         var x1 = 12 + g1.ra * sc, y0 = ch / 2, x2 = x1 + a * sc;
         var t1 = theta, t2 = -theta * g1.z / g2.z;
-        var showP = $('gm-sc-p').checked, showB = $('gm-sc-b').checked, showL = $('gm-sc-l').checked, ov = $('gm-ov').value, ovg = $('gm-ovg').value;
+        var showP = $('gm-sc-p').checked, showB = $('gm-sc-b').checked, showL = $('gm-sc-l').checked, ov = '', ovg = '';
         [[g1, cache.o1, x1, t1, 'rgba(247,224,189,.95)', 1], [g2, cache.o2, x2, t2 + Math.PI - Math.PI / g2.z, 'rgba(240,162,75,.55)', 2]].forEach(function(e){
             var g = e[0];
             ctx.save(); ctx.translate(e[2], y0); ctx.scale(sc, sc);
@@ -355,12 +384,12 @@ $__gm_api  = (strpos($__gm_dir, $__gm_root) === 0 ? substr($__gm_dir, strlen($__
         raf = 0;
         var w = $('gm-win'); if (!w || w.style.display === 'none') return;
         if (!last) last = ts; var dt = Math.min(0.1, (ts - last) / 1000); last = ts;
-        if (playing) theta += dt * ($('gm-spd').value / 10);
+        if (playing) theta += dt * 0.1;
         draw(); raf = requestAnimationFrame(loop);
     }
     function start(){ if (!raf) { last = 0; raf = requestAnimationFrame(loop); } }
 
-    function clearAll(){ ['gm-mn','gm-b','gm-z1','gm-z2','gm-x1','gm-x2','gm-a','gm-pin1','gm-pin2'].forEach(function(id){ $(id).value = ''; }); run(); $('gm-mn').focus(); }
+    function clearAll(){ ['gm-mn','gm-b','gm-z1','gm-z2','gm-x1','gm-x2','gm-a','gm-pin1','gm-pin2'].concat(MEAS_IDS).forEach(function(id){ $(id).value = ''; }); run(); $('gm-mn').focus(); }
     function copyText(){
         if (!lastCopy) { alert('目前沒有可複製的結果，請先填入模數與齒數。'); return; }
         function done(){ var b = $('gm-copy'); var o = b.textContent; b.textContent = '已複製'; setTimeout(function(){ b.textContent = o; }, 1200); }
@@ -394,7 +423,7 @@ $__gm_api  = (strpos($__gm_dir, $__gm_root) === 0 ? substr($__gm_dir, strlen($__
         if (tpl && cont) { cont.appendChild(document.importNode(tpl.content, true)); if (tpl.parentNode) tpl.parentNode.removeChild(tpl); }
         var win = $('gm-win');
         IDS.concat(['gm-mode']).forEach(function(id){ var el = $(id); el.addEventListener('input', schedule); el.addEventListener('change', schedule); });
-        ['gm-sc-p','gm-sc-b','gm-sc-l','gm-ov','gm-ovg'].forEach(function(id){ $(id).addEventListener('change', draw); });
+        ['gm-sc-p','gm-sc-b','gm-sc-l'].forEach(function(id){ $(id).addEventListener('change', draw); });
         $('gm-play').addEventListener('click', function(){ playing = !playing; this.textContent = playing ? '⏸ 暫停' : '▶ 播放'; });
         win.querySelectorAll('.gm-tab').forEach(function(el){ el.addEventListener('click', function(){ tab = el.getAttribute('data-t'); render(); }); });
         $('gm-close').addEventListener('click', function(){ win.style.display = 'none'; });
