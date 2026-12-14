@@ -342,6 +342,14 @@ case 'inv_candidates': {
     acc_out(acc_invoice_candidates($db, $bm, ['doc_no' => acc_u8(trim((string)($s['doc_no'] ?? '')))]));
 }
 
+/* 某客戶尚未扣完的預收餘額（開立發票時提醒、供勾選扣除） */
+case 'inv_prepay_open': {
+    $s = $_POST ?: $_GET;
+    $cu = acc_u8(trim((string)($s['customer'] ?? '')));
+    if ($cu === '') acc_err('請指定客戶');
+    acc_out(['rows' => acc_prepay_open_list($db, $cu)]);
+}
+
 /* 建立發票（draft） */
 case 'inv_create': {
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') acc_err('必須用 POST', 405);
@@ -435,7 +443,7 @@ case 'inv_items': {
     $st->execute([$id]);
     $inv = $st->fetch(PDO::FETCH_ASSOC);
     if (!$inv) acc_err('找不到發票');
-    acc_out(['invoice' => $inv, 'items' => acc_invoice_items($db, $id)]);
+    acc_out(['invoice' => $inv, 'items' => acc_invoice_items($db, $id), 'prepay' => acc_invoice_prepay_detail($db, $id)]);
 }
 
 /* 標記為已轉出 */
@@ -580,7 +588,8 @@ case 'inv_manual_create': {
     $items = json_decode(acc_u8((string)($_POST['items'] ?? '[]')), true);
     if (!is_array($items)) acc_err('資料格式錯誤');
     $r = acc_manual_invoice_create($db, acc_u8(trim((string)($_POST['customer'] ?? ''))), trim((string)($_POST['billing_month'] ?? '')),
-                                   $items, acc_u8((string)($_POST['reason'] ?? '')), (string)$uid);
+                                   $items, acc_u8((string)($_POST['reason'] ?? '')), (string)$uid,
+                                   !empty($_POST['is_prepay']), (array)json_decode((string)($_POST['orders'] ?? '[]'), true));
     if (!$r['success']) acc_err($r['message']);
     acc_out($r);
 }
@@ -795,6 +804,7 @@ case 'erp_stmt_upload': {
     acc_out(['token' => $token, 'file_name' => $fname, 'customer_id' => $parsed['customer_id'],
              'customer_name' => $parsed['customer_name'], 'range' => $parsed['range'],
              'line_cnt' => count($parsed['lines']), 'lines_amount' => $sumAmt,
+             'net' => $sumAmt, 'tax' => round($sumAmt * acc_tax_rate($db)), 'total' => $sumAmt + round($sumAmt * acc_tax_rate($db)),
              'declared_total' => $parsed['total_declared'],
              'entries' => $m['entries'], 'summary' => $m['summary'], 'is_numbers' => $m['is_numbers']]);
 }
@@ -1081,6 +1091,7 @@ case 'vch_party_names': {
     foreach (acc_customer_options($db) as $c) {
         $out[] = ['name' => (string)$c['customer'], 'id' => (string)$c['customer_id']];
     }
+    if (!empty(($_POST ?: $_GET)['only_customer'])) acc_out(['names' => $out]);
     try {
         foreach ($db->query("SELECT maker_id_no, maker_id FROM maker_list ORDER BY maker_id")->fetchAll(PDO::FETCH_ASSOC) as $m) {
             $out[] = ['name' => (string)$m['maker_id'], 'id' => (string)$m['maker_id_no']];
@@ -1315,7 +1326,7 @@ case 'vch_create': {
 case 'vch_order_search': {
     require_once $document_root . '/EGsystem/src/common/acc_voucher_lib.php';
     $s = $_POST ?: $_GET;
-    $r = acc_voucher_order_search($db, acc_u8(trim((string)($s['kw'] ?? ''))));
+    $r = acc_voucher_order_search($db, acc_u8(trim((string)($s['kw'] ?? ''))), acc_u8(trim((string)($s['cust'] ?? ''))));
     foreach ($r['rows'] as &$x) $x['overpaid'] = acc_customer_overpaid($db, (string)($x['customer_id'] ?: $x['Client_name_ID']));
     unset($x);
     acc_out($r);
@@ -1350,6 +1361,7 @@ case 'vch_list': {
     require_once $document_root . '/EGsystem/src/common/acc_voucher_lib.php';
     $s = $_POST ?: $_GET;
     $s['kw'] = acc_u8(trim((string)($s['kw'] ?? '')));
+    $s['party_name'] = acc_u8(trim((string)($s['party_name'] ?? '')));
     require_once $document_root . '/EGsystem/src/common/acc_vch_x_lib.php';
     $side = trim((string)($s['side'] ?? ''));
     if ($side === '' || $side === 'rcpt' || $side === 'pay') {   // 全部傳票＝請款／預收／無單據＋收款／入帳／付款傳票，一起排序分頁

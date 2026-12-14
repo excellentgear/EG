@@ -67,6 +67,7 @@ function acc_vx_list(PDO $db, array $f): array
     $res = [];
     foreach (acc_vx_groups($db, $side === '' ? null : $side) as $g) {
         if (($st === 'open' || $st === 'void') && $g['status'] !== $st) continue;
+        $pnm = trim((string)($f['party_name'] ?? '')); if ($pnm !== '' && (string)$g['party_name'] !== $pnm) continue;
         if ($kw !== '' && mb_stripos($g['voucher_no'] . ' ' . $g['party_name'] . ' ' . $g['note'], $kw) === false) continue;
         unset($g['_rows']); $res[] = $g;
     }

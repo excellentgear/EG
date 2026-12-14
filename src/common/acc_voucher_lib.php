@@ -302,10 +302,20 @@ function acc_voucher_candidates(PDO $db, string $side, string $partyId, string $
 function acc_voucher_other_month_items(PDO $db, string $partyId, string $bm): array
 {
     $b = acc_sheet_build($db, 'ar', $partyId, $bm);
-    $q = $db->prepare("SELECT DISTINCT billing_month FROM acc_invoice WHERE status<>'void' AND customer_name=? AND billing_month IS NOT NULL AND billing_month<>? ORDER BY billing_month");
-    $q->execute([(string)$b['party_name'], $bm]);
-    $out = [];
+    // 發票的帳款月份未必等於明細的帳款月份（例：5 月的出貨併進 6 月發票），所以除了發票上的月份，
+    // 也往前一個月找；只查「這個月之前後」附近的月份，避免每次都掃全部月份
+    $q = $db->prepare("SELECT DISTINCT billing_month FROM acc_invoice WHERE status<>'void' AND customer_name=? AND billing_month IS NOT NULL ORDER BY billing_month");
+    $q->execute([(string)$b['party_name']]);
+    $months = [];
     foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $m) {
+        if (!preg_match('/^(\d{4})-(\d{2})$/', (string)$m, $mm)) continue;
+        $months[(string)$m] = 1;
+        $months[date('Y-m', mktime(0, 0, 0, (int)$mm[2] - 1, 1, (int)$mm[1]))] = 1;
+    }
+    unset($months[$bm]);
+    ksort($months);
+    $out = [];
+    foreach (array_keys($months) as $m) {
         if (!preg_match('/^\d{4}-\d{2}$/', (string)$m)) continue;
         $c = acc_voucher_candidates($db, 'ar', $partyId, (string)$m);
         foreach ($c['items'] as $it) {
@@ -657,6 +667,21 @@ function acc_voucher_create(PDO $db, string $side, string $partyId, string $bm, 
             $autoLines[] = ['code' => ACC_VCH_PREPAY[0], 'name' => ACC_VCH_PREPAY[1], 'side' => 'D', 'amount' => $ppOff, 'auto' => 1, 'memo' => '沖預收 ' . implode('、', $nos)];
         } else $ppOff = 0.0;
     }
+    // 發票上已扣除的預收：應收維持發票金額，銷貨收入加回扣掉的預收，另借「預收貨款」（與前端 autoLines 同一規則）
+    if ($side === 'ar' && $invGroups !== null) {
+        $av2 = acc_vch_prepay_avail($db, array_values($pick));
+        $dedAmt = round((float)($av2['ded'] ?? 0), 2);
+        if ($dedAmt > 0.004) {
+            $ri = null;
+            foreach ($autoLines as $ai1 => $l1) if (empty($l1['_del']) && $l1['code'] === acc_vch_acct_cfg($db)['ar_rev']['code'] && $l1['side'] === 'C') { $ri = $ai1; break; }
+            if ($ri !== null) {
+                $autoLines[$ri]['amount'] = round($autoLines[$ri]['amount'] + $dedAmt, 2);
+                $autoLines[] = ['code' => ACC_VCH_PREPAY[0], 'name' => ACC_VCH_PREPAY[1], 'side' => 'D', 'amount' => $dedAmt, 'auto' => 1, 'memo' => '沖預收 ' . implode('、', $av2['ded_nos'] ?? [])];
+                foreach (($av2['ded_orders'] ?? []) as $oid => $amt) $ppUse[(int)$oid] = round(($ppUse[(int)$oid] ?? 0) + $amt, 2);
+                $ppOff = round($ppOff + $dedAmt, 2);
+            }
+        }
+    }
     $autoLines = array_values(array_filter($autoLines, fn($l) => empty($l['_del'])));
     // 應付：對帳單登錄了多張廠商發票（含金額）時，應付帳款依發票拆成多列，摘要寫發票號碼（科目覆寫已先套用，不影響列順序）
     $vinvNote = '';
@@ -718,6 +743,8 @@ function acc_voucher_list(PDO $db, array $f): array
     acc_voucher_ensure($db);
     acc_ensure_schema($db);   // 新表 acc_recon_sheet_vinv 要在查詢前存在
     $w = []; $p = [];
+    $pid = trim((string)($f['party_id'] ?? '')); $pnm = trim((string)($f['party_name'] ?? ''));
+    if ($pid !== '' || $pnm !== '') { $w[] = '(v.party_id IN (?,?) OR v.party_name = ?)'; array_push($p, $pid, $pnm, $pnm); }
     $kw = trim((string)($f['kw'] ?? ''));
     if ($kw !== '') {
         $w[] = "(v.voucher_no LIKE ? OR v.party_name LIKE ? OR v.note LIKE ? OR v.party_id LIKE ?
@@ -1559,12 +1586,18 @@ function acc_voucher_sign(PDO $db, int $id, string $slot, string $mode, string $
 const ACC_VCH_PREPAY = ['2251000', '預收貨款'];
 
 /** 搜尋訂單（客戶ID／客戶名稱／訂單編號／料號／客戶單號 模糊），附已預收金額 */
-function acc_voucher_order_search(PDO $db, string $kw): array
+function acc_voucher_order_search(PDO $db, string $kw, string $cust = ''): array
 {
     acc_voucher_ensure($db);
     $w = ["(ot.Order_status IS NULL OR ot.Order_status <> 6)", "ot.Order_oo IS NOT NULL", "TRIM(ot.Order_oo)<>''"];
     $p = [];
     $n = 0;
+    // 獨立的客戶篩選（客戶ID／名稱模糊，空白分隔多詞皆需命中）
+    foreach (preg_split('/\s+/u', trim($cust), -1, PREG_SPLIT_NO_EMPTY) as $i => $t) {
+        $n++;
+        $w[] = "(ot.Client_name LIKE :c$i OR ot.Client_name_ID LIKE :c$i OR cl.customer LIKE :c$i OR cl.customer_id LIKE :c$i)";
+        $p[":c$i"] = '%' . $t . '%';
+    }
     foreach (preg_split('/\s+/u', trim($kw), -1, PREG_SPLIT_NO_EMPTY) as $i => $t) {
         $n++;
         $w[] = "(ot.Order_oo LIKE :k$i OR ot.d_id LIKE :k$i OR ot.C_order LIKE :k$i OR ot.Client_name LIKE :k$i
@@ -1720,24 +1753,39 @@ function acc_manual_invoice_voucher(PDO $db, int $invoiceId, string $date, ?stri
     $net = round((float)$inv['sales_amount']); $tax = round((float)$inv['tax_amount']); $tot = round($net + $tax, 2);
     if ($net <= 0) return ['success' => false, 'message' => '發票未稅金額須大於 0'];
     $cfg = acc_vch_acct_cfg($db);
-    $memo = '無單據發票 #' . $invoiceId . ($inv['invoice_no'] ? ' ' . $inv['invoice_no'] : '');
+    $isPre = !empty($inv['is_prepay']);
+    $memo = ($isPre ? '預收貨款發票 #' : '無單據發票 #') . $invoiceId . ($inv['invoice_no'] ? ' ' . $inv['invoice_no'] : '');
+    $revCode = $isPre ? ACC_VCH_PREPAY[0] : $cfg['ar_rev']['code'];   // 預收貨款：貸方科目改用 2251000 預收貨款
+    $revName = $isPre ? ACC_VCH_PREPAY[1] : $cfg['ar_rev']['name'];
+    if ($isPre) acc_vch_account_upsert($db, ACC_VCH_PREPAY[0], ACC_VCH_PREPAY[1]);   // 寫入放在交易外
+    $ords = [];
+    if ($isPre) {
+        $q = $db->prepare("SELECT io.order_id, io.amount, ot.Order_oo, ot.d_id, COALESCE(ot.C_order,'') c_order
+                           FROM acc_invoice_order io JOIN order_track ot ON ot.Order_id=io.order_id WHERE io.invoice_id=? ORDER BY io.id");
+        $q->execute([$invoiceId]); $ords = $q->fetchAll(PDO::FETCH_ASSOC);
+        if (!$ords) return ['success' => false, 'message' => '這張預收貨款發票沒有綁定訂單，無法開傳票'];
+    }
     $lines = [
         ['code' => $cfg['ar_recv']['code'], 'name' => $cfg['ar_recv']['name'], 'side' => 'D', 'amount' => $tot],
         ['code' => $cfg['ar_tax']['code'],  'name' => $cfg['ar_tax']['name'],  'side' => 'C', 'amount' => $tax],
-        ['code' => $cfg['ar_rev']['code'],  'name' => $cfg['ar_rev']['name'],  'side' => 'C', 'amount' => $net],
+        ['code' => $revCode,                'name' => $revName,                 'side' => 'C', 'amount' => $net],
     ];
     $lines = array_values(array_filter($lines, fn($l) => $l['amount'] > 0.004));
     try {
         $db->beginTransaction();
         $db->prepare("INSERT INTO acc_voucher (voucher_no,voucher_date,side,kind,party_id,party_name,billing_month,total_amount,item_cnt,note,created_by)
                       VALUES (?,?,?,?,?,?,?,?,?,?,?)")
-           ->execute([$no, $date, 'ar', 'free', $inv['customer_id'] ?: null, mb_substr((string)$inv['customer_name'], 0, 100), $inv['billing_month'], $tot, count($items),
+           ->execute([$no, $date, 'ar', $isPre ? 'order' : 'free', $inv['customer_id'] ?: null, mb_substr((string)$inv['customer_name'], 0, 100), $inv['billing_month'], $tot, count($items),
                       mb_substr(trim($note) !== '' ? $note : (string)$inv['note'], 0, 300), $userName]);
         $vid = (int)$db->lastInsertId();
         $insL = $db->prepare("INSERT INTO acc_voucher_line (voucher_id,seq,code,name,side,amount,is_auto,memo) VALUES (?,?,?,?,?,?,1,?)");
         foreach ($lines as $i => $l) $insL->execute([$vid, $i + 1, $l['code'], $l['name'], $l['side'], $l['amount'], $memo]);
         $insI = $db->prepare("INSERT INTO acc_voucher_item (voucher_id,src_type,src_id,src_no,src_date,product_id,spec,qty,unit_price,amount) VALUES (?,?,?,?,?,NULL,?,?,?,?)");
         foreach ($items as $it) $insI->execute([$vid, 'MAN', (int)$it['src_id'], $it['src_no'], $it['src_date'], mb_substr((string)$it['spec'], 0, 200), $it['qty'], $it['unit_price'], $it['amount']]);
+        if ($ords) {   // 預收：訂單／料號綁定（同「開立傳票」的訂單預收，一張傳票可含多張訂單）
+            $oi = $db->prepare("INSERT INTO acc_voucher_order (voucher_id,order_id,order_no,c_order,client_id,client_name,part_no,amount) VALUES (?,?,?,?,?,?,?,?)");
+            foreach ($ords as $o) $oi->execute([$vid, $o['order_id'], $o['Order_oo'], $o['c_order'], $inv['customer_id'] ?: null, mb_substr((string)$inv['customer_name'], 0, 60), $o['d_id'], $o['amount']]);
+        }
         $db->commit();
     } catch (Throwable $e) {
         if ($db->inTransaction()) $db->rollBack();
@@ -1759,8 +1807,33 @@ function acc_vch_prepay_avail(PDO $db, array $pick): array
     foreach ($db->query("SELECT Order_id FROM is_list WHERE IS_id IN ($in) AND Order_id IS NOT NULL
                          UNION SELECT Order_id FROM is_order_map WHERE IS_id IN ($in)")->fetchAll(PDO::FETCH_COLUMN) as $o) $oids[(int)$o] = true;
     $oids = array_keys($oids);
-    if (!$oids) return ['avail' => 0.0, 'orders' => []];
     sort($oids);
+    // 發票上已記錄的「扣除預收」（acc_prepay_deduct）：以發票實際扣的為準（不論出貨單／預收傳票有沒有綁訂單）。
+    // 這種預收不是減少應收，而是「應收＝發票金額不變、銷貨收入加回、另借預收貨款」，所以與訂單那一路（ded 之外的 avail）分開回傳
+    $ded = 0.0; $dedOrders = []; $dedNos = [];
+    try {
+        $dRows = $db->query("SELECT d.id, d.order_id, d.net_amount, d.invoice_id FROM acc_prepay_deduct d
+                          JOIN acc_invoice i ON i.invoice_id=d.invoice_id AND i.status<>'void'
+                          WHERE d.invoice_id IN (SELECT invoice_id FROM acc_invoice_item WHERE src_type='IS' AND src_id IN ($in))")->fetchAll(PDO::FETCH_ASSOC);
+        if ($dRows) {
+            $invIds = array_values(array_unique(array_map(fn($r) => (int)$r['invoice_id'], $dRows)));
+            $uq = $db->query("SELECT COALESCE(SUM(u.amount),0) FROM acc_voucher_prepay_use u
+                              JOIN acc_voucher v ON v.voucher_id=u.voucher_id AND v.status='open'
+                              WHERE u.voucher_id IN (SELECT vi.voucher_id FROM acc_voucher_item vi
+                                  JOIN acc_invoice_item ii ON ii.src_type=vi.src_type AND ii.src_id=vi.src_id
+                                  WHERE ii.invoice_id IN (" . implode(',', $invIds) . "))");
+            $usedInv = (float)$uq->fetchColumn();
+            foreach ($dRows as $r) { $oid = (int)$r['order_id']; $dedOrders[$oid] = ($dedOrders[$oid] ?? 0) + (float)$r['net_amount']; $ded += (float)$r['net_amount']; }
+            $ded = round($ded - $usedInv, 2);
+            $nq = $db->query("SELECT DISTINCT pi.invoice_no FROM acc_prepay_deduct d
+                              JOIN acc_invoice pi ON pi.status<>'void' AND pi.invoice_id IN " . str_replace('vo.voucher_id', 'd.voucher_id', acc_prepay_inv_ids_sql()) . "
+                              WHERE d.id IN (" . implode(',', array_map(fn($r) => (int)$r['id'], $dRows)) . ") AND pi.invoice_no<>''");
+            $dedNos = $nq->fetchAll(PDO::FETCH_COLUMN);
+            if ($ded <= 0.004) { $ded = 0.0; $dedOrders = []; $dedNos = []; }
+            else $oids = array_values(array_diff($oids, array_keys($dedOrders)));   // 這些訂單已由發票扣預收處理，不再走訂單沖抵
+        }
+    } catch (Throwable $e) { $ded = 0.0; $dedOrders = []; $dedNos = []; }
+    if (!$oids) return ['avail' => 0.0, 'orders' => [], 'ded' => $ded, 'ded_orders' => $dedOrders, 'ded_nos' => $dedNos];
     $pre = acc_voucher_prepaid_map($db, $oids);
     $use = [];
     $q = $db->query("SELECT u.order_id, SUM(u.amount) a FROM acc_voucher_prepay_use u JOIN acc_voucher v ON v.voucher_id=u.voucher_id AND v.status='open'
@@ -1774,7 +1847,7 @@ function acc_vch_prepay_avail(PDO $db, array $pick): array
         $bal = round(($pre[$o]['amount'] ?? 0) - ($use[$o] ?? 0), 2);
         if ($bal > 0.004) { $orders[$o] = ['bal' => $bal, 'no' => $no[$o] ?? (string)$o]; $tot += $bal; }
     }
-    return ['avail' => round($tot, 2), 'orders' => $orders];
+    return ['avail' => round($tot, 2), 'orders' => $orders, 'ded' => $ded, 'ded_orders' => $dedOrders, 'ded_nos' => $dedNos];
 }
 
 /**

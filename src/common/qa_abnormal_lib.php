@@ -4117,9 +4117,9 @@ function qab_bom_scrap_rows(PDO $db, array $bomNos): array
     $bomNos = array_values(array_unique(array_filter(array_map('trim', $bomNos), function ($v) { return $v !== ''; })));
     if (!$bomNos) return [];
     $in = implode(',', array_fill(0, count($bomNos), '?'));
+    /* resp_bom_sn 不放在 SELECT 清單的相關子查詢：o.bom_no 與 bi2.bom 字元集不同，索引用不上，
+       每列 70ms（整頁清單每次載入多花 1.5 秒）。改成只對真正需要的那幾列用常數查（走索引）。 */
     $st = $db->prepare("SELECT o.bom_no, o.ng_qty, o.pm_report_id, o.resp_process_no,
-                                (SELECT MIN(bi2.bom_sn) FROM bom_ing bi2
-                                  WHERE bi2.bom=o.bom_no AND bi2.process_no=o.resp_process_no) AS resp_bom_sn,
                                 bi_pm.bom_sn AS pm_bom_sn
                          FROM qa_abnormal_order o
                          LEFT JOIN pm_process_daily_report pr ON pr.report_id=o.pm_report_id
@@ -4130,7 +4130,12 @@ function qab_bom_scrap_rows(PDO $db, array $bomNos): array
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
         $originSn = null;
         if ($r['pm_report_id']) $originSn = $r['pm_bom_sn'] !== null ? (int)$r['pm_bom_sn'] : null;
-        if ($originSn === null && $r['resp_process_no']) $originSn = $r['resp_bom_sn'] !== null ? (int)$r['resp_bom_sn'] : null;
+        if ($originSn === null && $r['resp_process_no']) {
+            $rq = $db->prepare("SELECT MIN(bom_sn) FROM bom_ing WHERE bom = ? AND process_no = ?");
+            $rq->execute([(string)$r['bom_no'], $r['resp_process_no']]);
+            $v = $rq->fetchColumn();
+            $originSn = ($v !== false && $v !== null) ? (int)$v : null;
+        }
         $out[(string)$r['bom_no']][] = ['qty' => (int)($r['ng_qty'] ?? 0), 'origin_sn' => $originSn];
     }
     return $out;

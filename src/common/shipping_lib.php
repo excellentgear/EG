@@ -148,6 +148,10 @@ function sq_bom_avail_map(PDO $db, ?array $boms = null): array
         $where  = "WHERE b.bom IN ($ph)";
         $params = $boms;
     }
+    /* 內層衍生表也要限定製令範圍：不限定的話每次都對整張 bom_ing 做 GROUP BY（實測 2.3 秒），
+       清單每次查詢都要付這個成本。製令號用 quote 內嵌（不走 ? 佔位，免得參數順序與多處重複綁定出錯）。 */
+    $q = fn($col) => $boms === null ? '' : " AND $col IN (" . implode(',', array_map(fn($b) => $db->quote((string)$b), $boms)) . ")";
+    $w1 = $boms === null ? '' : "WHERE bom IN (" . implode(',', array_map(fn($b) => $db->quote((string)$b), $boms)) . ")";
 
     /* 最後一道製程（同 bom_sn 有重複列時取 bom_ing_fid 最大者）。
        完工量：ERP 結案＝整張 sqty；最後一關已移轉(E)＝該關 sqty；
@@ -164,22 +168,25 @@ function sq_bom_avail_map(PDO $db, ?array $boms = null): array
         LEFT JOIN (
             SELECT bi.bom, bi.processing_state, bi.sqty
             FROM bom_ing bi
-            JOIN (SELECT bom, MAX(bom_sn) AS msn FROM bom_ing GROUP BY bom) mx
+            JOIN (SELECT bom, MAX(bom_sn) AS msn FROM bom_ing $w1 GROUP BY bom) mx
               ON mx.bom = bi.bom AND mx.msn = bi.bom_sn
-            JOIN (SELECT bom, bom_sn, MAX(bom_ing_fid) AS mf FROM bom_ing GROUP BY bom, bom_sn) dd
+            JOIN (SELECT bom, bom_sn, MAX(bom_ing_fid) AS mf FROM bom_ing $w1 GROUP BY bom, bom_sn) dd
               ON dd.bom = bi.bom AND dd.bom_sn = bi.bom_sn AND dd.mf = bi.bom_ing_fid
+            WHERE 1=1 {$q('bi.bom')}
         ) bl ON bl.bom = b.bom
         LEFT JOIN (
             SELECT bi.bom, SUM(ob.return_qty) AS ret
             FROM bom_ing bi
-            JOIN (SELECT bom, MAX(bom_sn) AS msn FROM bom_ing GROUP BY bom) mx2
+            JOIN (SELECT bom, MAX(bom_sn) AS msn FROM bom_ing $w1 GROUP BY bom) mx2
               ON mx2.bom = bi.bom AND mx2.msn = bi.bom_sn
             JOIN bom_ing_outsource_batch ob ON ob.bom_ing_fid = bi.bom_ing_fid
+            WHERE 1=1 {$q('bi.bom')}
             GROUP BY bi.bom
         ) lr ON lr.bom = b.bom
         LEFT JOIN (SELECT m.bom, SUM(m.shipped_qty) AS shipped
                    FROM is_bom_map m
                    JOIN is_list il ON il.IS_id = m.IS_id      -- 出貨明細被刪掉時，殘留的分配列不可再算成「已出」
+                   WHERE 1=1 {$q('m.bom')}
                    GROUP BY m.bom) sm
           ON sm.bom = b.bom
         $where";
@@ -567,15 +574,11 @@ function sq_order_src_set(PDO $db, int $orderId, string $src, array $user): arra
 function sq_pending_orders(PDO $db, array $f): array
 {
     // 排除無訂單號／訂單號 NA 的列：多半是廠內治具製作，不是要出給客戶的貨
-    $where  = ["(ot.Order_status IS NULL OR ot.Order_status <> 9)",
-               "ot.Order_oo IS NOT NULL",
+    $where  = ["ot.Order_oo IS NOT NULL",
                "TRIM(ot.Order_oo) <> ''",
                "UPPER(REPLACE(TRIM(ot.Order_oo), '.', '')) NOT IN ('NA', 'N/A')"];
     $params = [];
 
-    if (empty($f['include_paused'])) {
-        $where[] = "(ot.Order_status IS NULL OR ot.Order_status <> 6)";
-    }
     if (!empty($f['client_id'])) {
         $where[] = "ot.Client_name_ID = :client_id";
         $params[':client_id'] = $f['client_id'];
@@ -601,30 +604,51 @@ function sq_pending_orders(PDO $db, array $f): array
         $params[':kw'] = '%' . $kw . '%';
     }
 
+    // 篩選按鈕上顯示的筆數（含暫停單／含已結案各有幾張；與其他篩選條件同口徑）
+    $cnt = ['paused' => 0, 'closed' => 0, 'ready' => 0];
+    try {
+        $cw = implode(' AND ', $where);
+        foreach (['paused' => [6, true], 'closed' => [9, false]] as $k => [$stv, $needRem]) {
+            $cs = $db->prepare("SELECT COUNT(*) FROM (SELECT ot.Qty - COALESCE(ch.cq,0) - COALESCE(sh.sq,0) AS rem
+                FROM order_track ot LEFT JOIN (" . sq_shipped_by_order_sql() . ") sh ON sh.Order_id = ot.Order_id
+                LEFT JOIN (" . sq_split_child_qty_sql() . ") ch ON ch.pid = ot.Order_id
+                WHERE $cw AND ot.Order_status = $stv) x" . ($needRem ? " WHERE x.rem > 0" : ""));
+            $cs->execute($params);
+            $cnt[$k] = (int)$cs->fetchColumn();
+        }
+    } catch (Throwable $e) { error_log('[shipping] count: ' . $e->getMessage()); }
+
+    $where[] = !empty($f['include_closed']) ? "1=1" : "(ot.Order_status IS NULL OR ot.Order_status <> 9)";
+    if (empty($f['include_paused'])) {
+        $where[] = "(ot.Order_status IS NULL OR ot.Order_status <> 6)";
+    }
+
     $sql = "
         SELECT ot.Order_id, ot.Order_oo, ot.d_id, ot.d_id_ID, ot.Specification, ot.Order_ps,
                COALESCE(ot.C_order,'')                   AS c_order,
-               ot.Client_name, ot.Client_name_ID, ot.Qty, ot.unit_price, ot.Order_status,
+               ot.Client_name, ot.Client_name_ID, (ot.Qty - COALESCE(ch.cq,0)) AS Qty, (ot.Qty - COALESCE(ch.cq,0)) AS eff_qty, ot.unit_price, ot.Order_status,
                COALESCE(ot.Processing_items,'')          AS processing_items,
                DATE_FORMAT(ot.Order_date,'%Y-%m-%d')     AS order_date,
                DATE_FORMAT(ot.Delivery_date,'%Y-%m-%d')  AS delivery_date,
                COALESCE(cl.customer, ot.Client_name)     AS client_display,
                cl.customer_id,
                COALESCE(ds.Spec_No,'')                   AS part_spec,
-               COALESCE(sh.sq, 0)                        AS shipped_qty
+               COALESCE(sh.sq, 0)                        AS shipped_qty,
+               COALESCE(sh.cnt, 0)                       AS ship_cnt
         FROM order_track ot
         LEFT JOIN (" . sq_shipped_by_order_sql() . ") sh ON sh.Order_id = ot.Order_id
+        LEFT JOIN (" . sq_split_child_qty_sql() . ") ch ON ch.pid = ot.Order_id
         LEFT JOIN customer_list cl ON cl.customer_id = ot.Client_name_ID
         LEFT JOIN d_setting   ds ON ds.d_id = ot.d_id_ID
-        WHERE " . implode(' AND ', $where) . "
-        HAVING ot.Qty - shipped_qty > 0";
+        WHERE " . implode(' AND ', $where) . (!empty($f['include_closed']) ? "" : "
+        HAVING eff_qty - shipped_qty > 0");
 
     $st = $db->prepare($sql);
     $st->execute($params);
     $rows = $st->fetchAll(PDO::FETCH_ASSOC);
     if (!$rows) {
         return ['rows' => [], 'total' => 0,
-                'summary' => ['orders' => 0, 'remain' => 0, 'ready' => 0, 'amount' => 0]];
+                'summary' => ['orders' => 0, 'remain' => 0, 'ready' => 0, 'amount' => 0, 'counts' => $cnt]];
     }
 
     // 齒輪規格（一次撈完，不要逐列查）
@@ -655,6 +679,18 @@ function sq_pending_orders(PDO $db, array $f): array
         }
     } catch (Throwable $e) { $toolHold = []; }   // 刀具詢價模組沒啟用（沒有這張表）時完全不影響
 
+    // 各製令列「已出」要顯示「這張訂單自己在這張製令上出了多少」，不是整張製令被所有訂單出的總量
+    // （同一張製令常分給好幾張訂單，顯示總量會讓人以為這張訂單出了別人的貨）
+    $shipByOB = [];
+    try {
+        if ($orderIds) {
+            $sq = $db->query("SELECT il.Order_id, m.bom, SUM(m.shipped_qty) q FROM is_bom_map m
+                JOIN is_list il ON il.IS_id = m.IS_id
+                WHERE il.Order_id IN (" . implode(',', array_map('intval', $orderIds)) . ") GROUP BY il.Order_id, m.bom");
+            foreach ($sq->fetchAll(PDO::FETCH_ASSOC) as $x) $shipByOB[(int)$x['Order_id']][$x['bom']] = (int)$x['q'];
+        }
+    } catch (Throwable $e) { $shipByOB = []; }
+
     $out = [];
     foreach ($rows as $r) {
         $oid    = (int)$r['Order_id'];
@@ -667,19 +703,24 @@ function sq_pending_orders(PDO $db, array $f): array
 
         $readyTotal = 0;
         $bomView    = [];
+        $budget     = max(0, $remain);   // 顯示用：這張訂單還能再出的量，依製令先後逐張扣
         foreach ($boms as $b) {
             $av    = $availMap[$b['bom']] ?? ['done' => 0, 'shipped' => 0, 'avail' => 0, 'closed' => false];
             $canUse = min($av['avail'], $b['allocated'] > 0 ? $b['allocated'] : $av['avail']);
             // 未完工才查目前製程（已完工的製令 progress 一律 null，畫面顯示「已完工」）
             $pg    = ($av['done'] <= 0) ? ($progMap[$b['bom']] ?? null) : null;
             $readyTotal += max(0, $canUse);
+            $showAvail = min(max(0, $canUse), $budget);
+            $budget   -= $showAvail;
             $bomView[] = [
                 'bom'       => $b['bom'],
                 'bom_qty'   => $b['bom_qty'],
                 'allocated' => $b['allocated'],
                 'done'      => $av['done'],
                 'shipped'   => $av['shipped'],
+                'shipped_order' => (int)($shipByOB[$oid][$b['bom']] ?? 0),   // 顯示用：這張訂單在這張製令上的已出量
                 'avail'     => max(0, $canUse),
+                'avail_show'=> $showAvail,                                      // 顯示用：已扣掉這張訂單剩餘量上限
                 'closed'    => $av['closed'],
                 'scrap'       => (int)($av['scrap'] ?? 0),
                 'scrap_ret'   => (int)($av['scrap_ret'] ?? 0),
@@ -744,6 +785,7 @@ function sq_pending_orders(PDO $db, array $f): array
             'client_display'   => $r['client_display'],
             'order_qty'        => (int)$r['Qty'],
             'shipped_qty'      => (int)$r['shipped_qty'],
+            'ship_cnt'         => (int)($r['ship_cnt'] ?? 0),
             'remain_qty'       => $remain,
             'ready_qty'        => $ready,
             'tool_hold'        => $hold,
@@ -793,12 +835,14 @@ function sq_pending_orders(PDO $db, array $f): array
         unset($ovm, $ppm);
     } catch (Throwable $e) {}
 
+    $cnt['ready'] = count(array_filter($out, fn($r) => $r['ready_qty'] > 0));
     if (!empty($f['only_ready'])) {
         $out = array_values(array_filter($out, fn($r) => $r['ready_qty'] > 0));
     }
 
     // 全部符合條件才算合計（不可只用當頁）
     $summary = [
+        'counts' => $cnt,
         'orders' => count($out),
         'remain' => array_sum(array_column($out, 'remain_qty')),
         'ready'  => array_sum(array_column($out, 'ready_qty')),
@@ -987,7 +1031,7 @@ function sq_create_shipment(PDO $db, string $shipDate, array $items, string $use
     foreach (array_keys($ordersUsed) as $oid) {
         try {
             $st = $db->prepare("
-                SELECT ot.Qty,
+                SELECT ot.Qty - COALESCE((SELECT SUM(c.Qty) FROM order_track c WHERE c.parent_order_id = ot.Order_id),0) AS Qty,
                        COALESCE(SUM(CASE WHEN ist.is_count IS NULL OR ist.is_count <> 0 THEN il.Qty ELSE 0 END), 0) AS shipped
                 FROM order_track ot
                 LEFT JOIN is_list il ON il.Order_id = ot.Order_id
@@ -1555,6 +1599,9 @@ function sq_bom_bind_candidates(PDO $db, string $bom): array
         ORDER BY il.Order_date DESC, il.IS_id DESC LIMIT 200");
     $q->execute(array_merge([$bom], $clients, array_map(function ($c) { return $c . '%'; }, $clients), $pparams));
     $bd = preg_match('~^B-(\d{3})(\d{2})(\d{2})~', $bom, $m) ? sprintf('%04d-%s-%s', (int)$m[1] + 1911, $m[2], $m[3]) : '';
+    // 現場常見：先下單、先出貨（庫存／客供料現貨），製令事後才開（例：5/29 下單、5/30 出貨、6/1 才開製令）。
+    // 所以出貨日可以早於製令開立日，最多往前 14 天；再早就不可能是這張製令出的。
+    $bdFrom = $bd !== '' ? date('Y-m-d', strtotime($bd . ' -14 days')) : '';
     $out = [];
     $markIds = [];
     foreach (sq_mark_kinds() as $mk => $mn) { $mid = sq_sale_type_id_by_name($db, $mn); if ($mid > 0) $markIds[$mid] = $mk; }
@@ -1568,9 +1615,20 @@ function sq_bom_bind_candidates(PDO $db, string $bom): array
         }
     } catch (Throwable $e) {}
     foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
-        if ($bd !== '' && $r['d'] < $bd) continue;   // 出貨早於製令開立＝不可能是這張製令出的
+        if ($bdFrom !== '' && $r['d'] < $bdFrom) continue;   // 出貨比製令開立早超過 14 天＝不可能是這張製令出的
         $viaOrder = ((int)$r['alloc'] === 0 && $r['Order_id'] !== null && !empty($singleBomOrders[(int)$r['Order_id']]) && !isset($markIds[(int)$r['sale_type']]));
-        if ($viaOrder) { $r['alloc'] = (int)$r['Qty']; $r['this_bom'] = (int)$r['Qty']; }
+        $viaPartial = false;
+        if ($viaOrder) {
+            // 同一張出貨單分給好幾張訂單（is_order_map 拆量）時，只有分到這張製令訂單的量才算「已綁本製令」，
+            // 沒分出去的餘量（例：出 102、訂單 100）仍可繼續綁給同製令的另一筆訂單
+            $viaQty = (int)$r['Qty'];
+            $mq = $db->prepare("SELECT COUNT(*), COALESCE(SUM(allocated_qty),0) FROM is_order_map WHERE IS_id = ?");
+            $mq->execute([(int)$r['IS_id']]);
+            $mr = $mq->fetch(PDO::FETCH_NUM);
+            if ($mr && (int)$mr[0] > 0) $viaQty = min($viaQty, (int)$mr[1]);
+            $r['alloc'] = $viaQty; $r['this_bom'] = $viaQty;
+            $viaPartial = $viaQty < (int)$r['Qty'];
+        }
         $left = (int)$r['Qty'] - (int)$r['alloc'];
         // 單價相符＝出貨單價等於它綁的訂單單價（尚未綁訂單者，與這張製令任一綁定訂單的單價相同）
         $refs = $r['Order_id'] ? [$op[(int)$r['Order_id']] ?? 0.0] : array_values($op);
@@ -1580,11 +1638,31 @@ function sq_bom_bind_candidates(PDO $db, string $bom): array
                   'order_oo' => $r['Order_id'] ? ($oo[(int)$r['Order_id']] ?? '') : '',
                   'has_order' => $r['Order_id'] !== null, 'alloc' => (int)$r['alloc'], 'this_bom' => (int)$r['this_bom'], 'via_order' => $viaOrder, 'order_id' => (int)$r['Order_id'],
                   'left' => max(0, $left), 'sale_kind' => ($markIds[(int)$r['sale_type']] ?? ''), 'returned' => isset($markIds[(int)$r['sale_type']]),
-                  'selectable' => $left > 0 && (int)$r['this_bom'] === 0];
+                  'selectable' => $left > 0 && ((int)$r['this_bom'] === 0 || $viaPartial), 'via_partial' => $viaPartial];
     }
     /* 建議（fifo）：單價相符、還可分配的出貨明細，依出貨日由舊到新（先出先綁）累加到這張製令還沒分配的量為止，
        超過的不再標建議——不可以因為單價相符就把很晚才出的貨排在前面，早於它的出貨紀錄要先看。 */
-    $cap = 0;
+    $cap = 0; $bomQty = 0; $boundQty = 0;
+    try {
+        $bq = $db->prepare("SELECT sqty, COALESCE((SELECT SUM(shipped_qty) FROM is_bom_map WHERE bom = ?),0) - COALESCE((SELECT SUM(qty) FROM ir_bom_map WHERE bom = ?),0) FROM bom WHERE bom = ?");
+        $bq->execute([$bom, $bom, $bom]);
+        $bqr = $bq->fetch(PDO::FETCH_NUM);
+        if ($bqr) { $bomQty = (int)$bqr[0]; $boundQty = (int)$bqr[1]; }
+        /* 經訂單綁定的出貨也算這張製令已綁：出貨單綁在「只對應這一張製令」的訂單上、且沒有這張製令的 is_bom_map 分配時，
+           依訂單的分配量計入（製令綁多張訂單時，各訂單的出貨合計＝製令已出貨）。訂單同時對應多張製令者無法分攤，不計入。 */
+        $soids = array_keys($singleBomOrders);
+        if ($soids) {
+            $oq2 = $db->prepare("SELECT COALESCE(SUM(x.q),0) FROM (
+                                    SELECT m.IS_id, m.Order_id, m.allocated_qty q FROM is_order_map m
+                                    UNION ALL
+                                    SELECT il.IS_id, il.Order_id, il.Qty FROM is_list il
+                                     WHERE il.Order_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM is_order_map m2 WHERE m2.IS_id = il.IS_id)
+                                 ) x WHERE x.Order_id IN (" . implode(',', array_map('intval', $soids)) . ")
+                                   AND NOT EXISTS (SELECT 1 FROM is_bom_map b WHERE b.IS_id = x.IS_id AND b.bom = ?)");
+            $oq2->execute([$bom]);
+            $boundQty += (int)$oq2->fetchColumn();
+        }
+    } catch (Throwable $e) {}
     try {
         $cq = $db->prepare("SELECT sqty - COALESCE((SELECT SUM(shipped_qty) FROM is_bom_map WHERE bom = ?),0) + COALESCE((SELECT SUM(qty) FROM ir_bom_map WHERE bom = ?),0) FROM bom WHERE bom = ?");
         $cq->execute([$bom, $bom, $bom]);
@@ -1616,7 +1694,7 @@ function sq_bom_bind_candidates(PDO $db, string $bom): array
                             ORDER BY t.IR_date DESC, t.IR_id DESC LIMIT 100");
         $rq->execute(array_merge([$bom], $clients, array_map(function ($c) { return $c . '%'; }, $clients), $rpar));
         foreach ($rq->fetchAll(PDO::FETCH_ASSOC) as $r) {
-            if ($bd !== '' && $r['d'] < $bd) continue;
+            if ($bdFrom !== '' && $r['d'] < $bdFrom) continue;
             $left = (int)$r['Qty'] - (int)$r['alloc'];
             $out[] = ['kind' => 'ret', 'ir_id' => (int)$r['IR_id'], 'is_id' => 0, 'no' => (string)$r['IR_no'], 'date' => (string)$r['d'],
                       'part' => (string)$r['d_id'], 'spec' => trim((string)$r['Specification'] . ' ' . (string)$r['Processing_items']), 'note' => (string)$r['IR_ps'],
@@ -1639,13 +1717,19 @@ function sq_bom_bind_candidates(PDO $db, string $bom): array
                          LEFT JOIN customer_list cl2 ON cl2.customer_id = ot.Client_name_ID
                          WHERE ot.Order_id IN ($in) ORDER BY ot.Order_date")->fetchAll(PDO::FETCH_ASSOC);
     $gm = eg_gear_spec_map($db, array_column($oRows, 'd_id_ID'));
+    $bomAlloc = [];   // 這張製令分給各訂單的量（bom_order_process_map）
+    try {
+        $aq2 = $db->prepare("SELECT order_id, allocated_qty FROM bom_order_process_map WHERE bom = ?");
+        $aq2->execute([$bom]);
+        foreach ($aq2->fetchAll(PDO::FETCH_ASSOC) as $ar) $bomAlloc[(int)$ar['order_id']] = (int)$ar['allocated_qty'];
+    } catch (Throwable $e) {}
     foreach ($oRows as $o) {
         $gear = $o['d_id_ID'] !== null ? ($gm[(int)$o['d_id_ID']] ?? '') : '';
         $oi[] = ['oo' => (string)$o['Order_oo'], 'client' => (string)$o['Client_name'], 'part' => (string)$o['d_id'],
                  'spec' => sq_desc_text($o['part_spec'], $gear, $o['proc'], $o['Specification']),
-                 'qty' => (int)$o['Qty'], 'used' => (int)$o['used'], 'price' => (float)$o['unit_price'], 'order_date' => (string)$o['od'], 'delivery' => (string)$o['dd']];
+                 'order_id' => (int)$o['Order_id'], 'bom_alloc' => $bomAlloc[(int)$o['Order_id']] ?? null, 'qty' => (int)$o['Qty'], 'used' => (int)$o['used'], 'price' => (float)$o['unit_price'], 'order_date' => (string)$o['od'], 'delivery' => (string)$o['dd']];
     }
-    return ['bom' => $bom, 'order_info' => $oi, 'orders' => array_values($oo), 'order_prices' => array_values($op), 'ships' => $out];
+    return ['bom' => $bom, 'order_info' => $oi, 'orders' => array_values($oo), 'order_prices' => array_values($op), 'ships' => $out, 'bom_qty' => $bomQty, 'bound_qty' => $boundQty];
 }
 
 /**
@@ -1773,7 +1857,7 @@ function sq_order_bom_bind(PDO $db, int $orderId, array $pairs, array $user): ar
 }
 
 /** 把舊出貨明細綁到這張製令（is_bom_map）；尚未綁訂單者一併補上製令綁定的訂單（同客戶＋同料號才補）。 */
-function sq_bom_bind_apply(PDO $db, string $bom, array $pairs, string $userId, bool $force = false): array
+function sq_bom_bind_apply(PDO $db, string $bom, array $pairs, string $userId, bool $force = false, int $orderId = 0): array
 {
     $bom = trim($bom);
     $c = sq_bom_bind_candidates($db, $bom);
@@ -1790,7 +1874,7 @@ function sq_bom_bind_apply(PDO $db, string $bom, array $pairs, string $userId, b
             LEFT JOIN d_setting ds ON ds.d_id = ot.d_id_ID
             JOIN is_list il ON il.IS_id = :i AND il.Client_name LIKE CONCAT(COALESCE(NULLIF(TRIM(ot.Client_name),''), cl.customer), '%')
                  AND (il.d_setting_id = ot.d_id_ID OR (TRIM(ds.D_Setting_Id) <> '' AND il.Product_id = TRIM(ds.D_Setting_Id)))
-            ORDER BY ot.Order_date LIMIT 1");
+            ORDER BY (ABS(COALESCE(ot.unit_price,0) - COALESCE(il.Unit_price,0)) < 0.01) DESC, ot.Order_date LIMIT 1");   // 這張製令綁了好幾張訂單時，優先掛「單價相同」的那一張
         $upO = $db->prepare("UPDATE is_list SET Order_id = ? WHERE IS_id = ? AND Order_id IS NULL");
         $insIr = $db->prepare("INSERT INTO ir_bom_map (IR_id, bom, qty) VALUES (?,?,?)");
         foreach ($pairs as $p) {
@@ -1805,11 +1889,15 @@ function sq_bom_bind_apply(PDO $db, string $bom, array $pairs, string $userId, b
             $s = $cand[$id] ?? null;
             /* 強制模式（整批加工價格的出貨被誤打成 1 批、數量永遠對不上時用）：略過「分配量不可超過出貨本身數量」，
                只擋已綁過這張製令的；之後再把製令視為良品全數出完＋訂單結案。 */
-            if (!$s || $qty <= 0 || ($force ? (int)$s['this_bom'] > 0 : (!$s['selectable'] || $qty > $s['left']))) { $skipped++; continue; }
+            $vp = !empty($s['via_partial']);
+            if (!$s || $qty <= 0 || ($force ? ((int)$s['this_bom'] > 0 && !$vp) : (!$s['selectable'] || $qty > $s['left']))) { $skipped++; continue; }
+            if ($vp) $qty += (int)$s['this_bom'];   // 經訂單已算的部分一併寫入製令分配，製令已綁量才不會少算
             if (!$s['has_order']) {
-                $stO->execute([':b1' => $bom, ':b2' => $bom, ':i' => $id]);
-                $oid = (int)$stO->fetchColumn();
-                if ($oid > 0) $upO->execute([$oid, $id]);   // 找不到同料號訂單就只綁製令，不亂掛訂單
+                if ($orderId > 0) $oid = $orderId;   // 從哪張訂單點進來，就綁到那張訂單
+                else { $stO->execute([':b1' => $bom, ':b2' => $bom, ':i' => $id]); $oid = (int)$stO->fetchColumn(); }
+                // 從訂單點進來時不先寫 is_list.Order_id：舊欄位一寫，後面分配表會把整張出貨量補成這張訂單的「舊綁定」，
+                // 超過訂單量的部分就沒辦法再分給同製令的另一筆訂單（由下方依序分配負責綁訂單，沒分到再掛回這張）
+                if ($oid > 0 && $orderId <= 0) $upO->execute([$oid, $id]);   // 找不到同料號訂單就只綁製令，不亂掛訂單
             }
             $ins->execute([$id, $bom, $qty]);
             $applied++; $ids[] = $id;
@@ -1844,6 +1932,57 @@ function sq_bom_bind_apply(PDO $db, string $bom, array $pairs, string $userId, b
         return ['success' => false, 'message' => '綁定失敗：' . $e->getMessage()];
     }
     if ($ids) { require_once __DIR__ . '/is_bind_lock_lib.php'; isbl_sync($db, $ids, (int)$userId); }
+    /* 由訂單綁定出貨單：這次綁的出貨單若還有沒分給任何訂單的量，就依序分到這張製令綁定的訂單——
+       只挑「未結案、尚未出完」的，單價相同者優先、再依下單日由舊到新，一張出滿再換下一張。 */
+    $orderNote = '';
+    if ($ids) {
+        try {
+            require_once __DIR__ . '/trace_chain_lib.php';
+            $ob = $db->prepare("SELECT ot.Order_id, ot.Qty, ot.unit_price FROM order_track ot
+                                 WHERE (ot.Order_status IS NULL OR ot.Order_status NOT IN (6,9))
+                                   AND ot.Order_id IN (SELECT order_id FROM bom_order_process_map WHERE bom = ?
+                                                       UNION SELECT CAST(o_order_id AS UNSIGNED) FROM bom WHERE bom = ? AND o_order_id REGEXP '^[0-9]+\$')
+                                 ORDER BY ot.Order_date, ot.Order_id");
+            $ob->execute([$bom, $bom]);
+            $bo = $ob->fetchAll(PDO::FETCH_ASSOC);
+            $boOthers = $bo;
+            if ($orderId > 0) {   // 從訂單點進來：只綁這張訂單（不依規則挑別張），訂單本身即使已結案也照綁
+                $oo = $db->prepare("SELECT Order_id, Qty, unit_price FROM order_track WHERE Order_id = ?");
+                $oo->execute([$orderId]);
+                $bo = $oo->fetchAll(PDO::FETCH_ASSOC);
+                // 點進來的訂單先分；它分滿後，出貨單剩下的量接著分給同一張製令綁定的其他未結案訂單（例：出 102、兩筆訂單各 100 → 100＋2）
+                foreach ($boOthers as $o2) if ((int)$o2['Order_id'] !== $orderId) $bo[] = $o2;
+            }
+            $user = ['id' => (int)$userId, 'name' => (string)$userId];
+            $linked = 0;
+            foreach ($ids as $isId) {
+                $sq = $db->prepare("SELECT Qty, Unit_price FROM is_list WHERE IS_id = ?"); $sq->execute([$isId]);
+                $sr = $sq->fetch(PDO::FETCH_ASSOC); if (!$sr) continue;
+                tc_seed_is_order($db, $isId);
+                $left = (int)$sr['Qty'] - tc_allocated($db, 'order_ship', 'ship', $isId);
+                if ($left <= 0) continue;
+                $cands = [];
+                foreach ($bo as $o) {
+                    $free = (int)$o['Qty'] - tc_allocated($db, 'order_ship', 'order', (int)$o['Order_id']);
+                    if ($free > 0) $cands[] = ['id' => (int)$o['Order_id'], 'free' => $free, 'pm' => abs((float)$o['unit_price'] - (float)$sr['Unit_price']) < 0.01 ? 0 : 1];
+                }
+                usort($cands, fn($a, $b) => $a['pm'] <=> $b['pm']);   // usort 穩定：同單價時維持下單日順序
+                foreach ($cands as $c) {
+                    if ($left <= 0) break;
+                    $take = min($left, $c['free']);
+                    $r = tc_link($db, 'order_ship', $c['id'], $isId, $take, $user, 'map');
+                    if (!empty($r['success'])) { $left -= $take; $linked++; }
+                }
+                // 所有訂單都分滿了仍有剩（真正的超交）：掛回點進來的那張訂單，原因記「可超交」
+                if ($left > 0 && $orderId > 0) {
+                    $cur = (int)$db->query("SELECT COALESCE(SUM(allocated_qty),0) FROM is_order_map WHERE Order_id = " . (int)$orderId . " AND IS_id = " . (int)$isId)->fetchColumn();
+                    $r = tc_link($db, 'order_ship', $orderId, $isId, $cur + $left, $user, 'map', ['alloc_kind' => 'over_allow']);
+                    if (!empty($r['success'])) { $left = 0; $linked++; }
+                }
+            }
+            if ($linked) $orderNote = "（已同步綁定到訂單 {$linked} 筆）";
+        } catch (Throwable $e) { error_log('bind order auto link: ' . $e->getMessage()); }
+    }
     $applied += $irApplied;
     // 沒勾「強制綁定並結案」時：綁完之後出貨數已 >= 訂購數的訂單照樣自動認定結案（判定與建立出貨單後的自動結案同一條界線）
     $autoClosedOo = [];
@@ -1864,7 +2003,7 @@ function sq_bom_bind_apply(PDO $db, string $bom, array $pairs, string $userId, b
         try { require_once __DIR__ . '/bom_bound_ship_lib.php'; eg_bom_auto_close_shipped($db, [$bom], null, (int)$userId); } catch (Throwable $e) { error_log('force close bom: ' . $e->getMessage()); }
     }
     return ['success' => true, 'applied' => $applied, 'skipped' => $skipped,
-            'message' => "已綁定 {$applied} 筆出貨明細到 {$bom}" . ($force ? '（強制綁定' . $forceNote . '）' : '') . ($autoClosedOo ? '，訂單已出滿自動結案：' . implode('、', $autoClosedOo) : '') . ($skipped ? "，略過 {$skipped} 筆（已綁定、數量超過可分配量或資料已異動）" : '')];
+            'message' => "已綁定 {$applied} 筆出貨明細到 {$bom}" . ($force ? '（強制綁定' . $forceNote . '）' : '') . $orderNote . ($autoClosedOo ? '，訂單已出滿自動結案：' . implode('、', $autoClosedOo) : '') . ($skipped ? "，略過 {$skipped} 筆（已綁定、數量超過可分配量或資料已異動）" : '')];
 }
 
 /**
@@ -1902,6 +2041,39 @@ function sq_auto_close_orders(PDO $db, array $orderIds, string $userId): array
 }
 
 /**
+ * 解除出貨綁定後，已結案但出貨量已不足訂購量的訂單，自動取消結案（判定與 sq_auto_close_orders 同一套算法的反向）。
+ * @return array 這次被取消結案的訂單編號（Order_oo）
+ */
+function sq_reopen_short_orders(PDO $db, array $orderIds, string $userId): array
+{
+    $done = [];
+    foreach (array_values(array_unique(array_map('intval', array_filter($orderIds)))) as $oid) {
+        try {
+            $st = $db->prepare("SELECT Order_oo, Qty FROM order_track WHERE Order_id = ? AND Order_status = 9");
+            $st->execute([$oid]);
+            $o = $st->fetch(PDO::FETCH_ASSOC);
+            if (!$o) continue;
+            $cnt = "(ist.is_count IS NULL OR ist.is_count <> 0)";
+            $a = $db->prepare("SELECT COALESCE(SUM(m.allocated_qty),0) FROM is_order_map m
+                                 JOIN is_list il ON il.IS_id = m.IS_id
+                                 LEFT JOIN is_sale_type ist ON ist.sale_type_id = il.sale_type
+                                WHERE m.Order_id = ? AND $cnt");
+            $a->execute([$oid]);
+            $b = $db->prepare("SELECT COALESCE(SUM(il.Qty),0) FROM is_list il
+                                 LEFT JOIN is_sale_type ist ON ist.sale_type_id = il.sale_type
+                                WHERE il.Order_id = ? AND $cnt
+                                  AND NOT EXISTS (SELECT 1 FROM is_order_map m2 WHERE m2.IS_id = il.IS_id)");
+            $b->execute([$oid]);
+            if ((int)$a->fetchColumn() + (int)$b->fetchColumn() >= (int)$o['Qty']) continue;   // 還是出滿，維持結案
+            $db->prepare("UPDATE order_track SET Order_status = NULL, Modified_At = NOW(), Modified_By = ? WHERE Order_id = ? AND Order_status = 9")
+               ->execute([$userId, $oid]);
+            $done[] = (string)$o['Order_oo'];
+        } catch (Throwable $e) { /* 單筆失敗不阻斷其他訂單 */ }
+    }
+    return $done;
+}
+
+/**
  * 每張訂單「已出貨量」的唯一算法（2026-11-20）：
  * 一張出貨單分給好幾張訂單時（追溯對照／出貨單綁定的分配表 is_order_map），已出量要依「各訂單分到的量」算，
  * 不可以把整張出貨量記到 is_list.Order_id 那個「主要訂單」上——否則 382 支分給 181＋201 兩張訂單時，
@@ -1916,9 +2088,14 @@ function sq_shipped_rows_sql(): string
              WHERE il.Order_id IS NOT NULL
                AND NOT EXISTS (SELECT 1 FROM is_order_map m2 WHERE m2.IS_id = il.IS_id)";
 }
+/** 拆批子單數量合計（主單 Qty 是含子批次的總量，主單本身實際量＝Qty－子批次合計） */
+function sq_split_child_qty_sql(): string
+{
+    return "SELECT parent_order_id AS pid, SUM(Qty) AS cq FROM order_track WHERE parent_order_id IS NOT NULL AND parent_order_id <> 0 GROUP BY parent_order_id";
+}
 function sq_shipped_by_order_sql(): string
 {
-    return "SELECT Order_id, SUM(q) AS sq FROM (" . sq_shipped_rows_sql() . ") t GROUP BY Order_id";
+    return "SELECT Order_id, SUM(q) AS sq, COUNT(*) AS cnt FROM (" . sq_shipped_rows_sql() . ") t GROUP BY Order_id";
 }
 
 /**
@@ -1993,9 +2170,11 @@ function sq_shipment_detail(PDO $db, string $isNumber): array
                COALESCE(ds.Spec_No,'')              AS part_spec,
                COALESCE(cl.customer, il.Client_name) AS client_display,
                cl.customer_full, cl.tax_id, cl.customer_address, cl.customer_tel, cl.customer_fax,
+               (qi.item_id IS NOT NULL AND TRIM(COALESCE(qi.unit,''))='批' AND qi.quantity=1 AND COALESCE(qi.is_tiered,0)=0) AS is_batch,
                GROUP_CONCAT(ibm.bom ORDER BY ibm.bom SEPARATOR ',') AS boms
         FROM is_list il
         LEFT JOIN order_track   ot  ON ot.Order_id    = il.Order_id
+        LEFT JOIN quotation_item qi ON qi.item_id     = ot.quote_item_id
         LEFT JOIN customer_list cl  ON cl.customer_id = il.Client_id
         LEFT JOIN d_setting     ds  ON ds.d_id        = il.d_setting_id
         LEFT JOIN is_bom_map    ibm ON ibm.IS_id      = il.IS_id

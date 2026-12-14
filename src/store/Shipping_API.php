@@ -49,7 +49,8 @@ function sq_filter(): array {
         'date_to'        => trim((string)($src['date_to'] ?? '')),
         'only_ready'     => !empty($src['only_ready']),
         'include_paused' => !empty($src['include_paused']),
-        'sort'           => trim((string)($src['sort'] ?? '')),
+        'include_closed' => !empty($src['include_closed']),
+        'sort'         => trim((string)($src['sort'] ?? '')),
         'dir'            => (($src['dir'] ?? 'asc') === 'desc') ? 'desc' : 'asc',
         'page'           => max(1, (int)($src['page'] ?? 1)),
         'per_page'       => (int)($src['per_page'] ?? 20),
@@ -263,7 +264,7 @@ case 'bom_bind_apply': {
     if (!sq_csrf_ok($_POST['csrf'] ?? '')) sq_err('CSRF 驗證失敗，請重新整理頁面');
     $pairs = json_decode($_POST['pairs'] ?? '[]', true);
     if (!is_array($pairs) || !$pairs) sq_err('沒有要綁定的資料');
-    sq_out(sq_bom_bind_apply($db, (string)($_POST['bom'] ?? ''), $pairs, (string)$uid, !empty($_POST['force'])));
+    sq_out(sq_bom_bind_apply($db, (string)($_POST['bom'] ?? ''), $pairs, (string)$uid, !empty($_POST['force']), (int)($_POST['order_id'] ?? 0)));
 }
 
 /* ── 訂單還沒有製令：找可綁的製令並綁定（訂單→製令，走追溯對照同一套 tc_link）── */
@@ -386,12 +387,14 @@ case 'ship_bind_info': {
     $oid = (int)($src['order_id'] ?? 0);
     $isId = (int)($src['is_id'] ?? 0);
     $ids = [];
+    $extra = array_filter(array_map('intval', explode(',', (string)($src['extra_is'] ?? ''))));
     if ($isId > 0) $ids[] = $isId;
     elseif ($oid > 0) {
         $q = $db->prepare("SELECT il.IS_id FROM is_list il LEFT JOIN is_order_map m ON m.IS_id=il.IS_id
                             WHERE m.Order_id=? OR il.Order_id=? GROUP BY il.IS_id ORDER BY il.Order_date, il.IS_id LIMIT 40");
         $q->execute([$oid, $oid]);
         $ids = array_map('intval', $q->fetchAll(PDO::FETCH_COLUMN));
+        foreach ($extra as $x) if (!in_array($x, $ids, true)) $ids[] = $x;   // 剛解除、目前沒綁任何訂單的出貨單，仍留在清單方便重綁
     } else sq_err('缺少訂單或出貨單');
     $order = $oid > 0 ? tc_node($db, 'order', $oid) : null;
     $ships = []; $client = $order ? trim((string)$order['client']) : ''; $part = $order ? trim((string)$order['part']) : '';
@@ -435,6 +438,19 @@ case 'ship_bind_info': {
     sq_out(['order' => $order, 'ships' => $ships, 'candidates' => $cands, 'can_link' => (bool)$perms['canChainLink']]);
 }
 
+/* ── 製令綁定視窗：解除退貨單與製令的綁定（ir_bom_map） ── */
+case 'bom_ret_unbind': {
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') sq_err('必須用 POST', 405);
+    if (!$perms['canChainLink']) sq_err('無建立或解除對應的權限', 403);
+    if (!sq_csrf_ok($_POST['csrf'] ?? '')) sq_err('CSRF 驗證失敗，請重新整理頁面');
+    $irId = (int)($_POST['ir_id'] ?? 0); $bomNo = trim((string)($_POST['bom'] ?? ''));
+    if ($irId <= 0 || $bomNo === '') sq_err('缺少退貨單或製令');
+    $dq = $db->prepare("DELETE FROM ir_bom_map WHERE IR_id = ? AND bom = ?");
+    $dq->execute([$irId, $bomNo]);
+    if ($dq->rowCount() < 1) sq_err('這張退貨單沒有綁定在這張製令上（可能已被解除，請重新整理）');
+    sq_out(['ok' => true, 'message' => '已解除退貨單與製令的綁定']);
+}
+
 /* ── 追溯鏈：建立／解除一條對應（拖放綁定）──────────────────────────── */
 case 'chain_link':
 case 'chain_unlink': {
@@ -450,7 +466,7 @@ case 'chain_unlink': {
 
     $u = ['id' => $uid, 'user_id' => $uid, 'user_cname' => $uname];
     $r = ($action === 'chain_link')
-        ? tc_link($db, $type, $from, $to, (int)($_POST['qty'] ?? 0), $u, $sk)
+        ? tc_link($db, $type, $from, $to, (int)($_POST['qty'] ?? 0), $u, $sk, ['alloc_kind' => trim((string)($_POST['alloc_kind'] ?? ''))])
         : tc_unlink($db, $type, $from, $to, $u, $sk);
     if (empty($r['success'])) sq_err($r['message'] ?? '操作失敗');
     // 解除「訂單→出貨單」後這張出貨單如果完全沒綁任何訂單，回報給畫面提醒（避免只做到一半）
@@ -458,6 +474,37 @@ case 'chain_unlink': {
         $oq = $db->prepare("SELECT COUNT(*) FROM is_order_map WHERE IS_id=?"); $oq->execute([(int)$to]);
         $lq = $db->prepare("SELECT COALESCE(Order_id,0) FROM is_list WHERE IS_id=?"); $lq->execute([(int)$to]);
         if ((int)$oq->fetchColumn() === 0 && (int)$lq->fetchColumn() === 0) $r['orphan_is_id'] = (int)$to;
+    }
+    /* 解除「訂單→出貨單」時，這張出貨單若已不再屬於某張製令綁定的任何訂單，就一併解除它與該製令的綁定
+       （製令的已出貨量是由它的訂單出貨算出來的，只解訂單那邊會讓製令視窗還顯示已綁定）。 */
+    if ($action === 'chain_unlink' && $type === 'order_ship') {
+        try {
+            $isId = (int)$to; $unOid = (int)$from;
+            $bq = $db->prepare("SELECT order_id FROM bom_order_process_map WHERE bom = ? UNION SELECT CAST(o_order_id AS UNSIGNED) FROM bom WHERE bom = ? AND o_order_id REGEXP '^[0-9]+\$'");
+            $boq = $db->prepare("SELECT bom FROM bom_order_process_map WHERE order_id = ? UNION SELECT bom FROM bom WHERE o_order_id = ?");
+            $boq->execute([$unOid, (string)$unOid]);
+            $left = $db->prepare("SELECT Order_id FROM is_order_map WHERE IS_id = ? UNION SELECT Order_id FROM is_list WHERE IS_id = ? AND Order_id IS NOT NULL");
+            $left->execute([$isId, $isId]);
+            $remainOrders = array_map('intval', $left->fetchAll(PDO::FETCH_COLUMN));
+            foreach (array_unique($boq->fetchAll(PDO::FETCH_COLUMN)) as $bm) {
+                $bq->execute([$bm, $bm]);
+                $bOrders = array_map('intval', $bq->fetchAll(PDO::FETCH_COLUMN));
+                if (array_intersect($remainOrders, $bOrders)) continue;   // 還綁在這張製令的其他訂單上，維持
+                $db->prepare("DELETE FROM is_bom_map WHERE IS_id = ? AND bom = ?")->execute([$isId, $bm]);
+            }
+        } catch (Throwable $e) { error_log('unlink order_ship → bom: ' . $e->getMessage()); }
+    }
+    // 解除綁定後，原本已結案、但出貨量因此不足訂購量的訂單，自動取消結案
+    if ($action === 'chain_unlink' && in_array($type, ['order_ship', 'bom_ship'], true)) {
+        $oids = [];
+        if ($type === 'order_ship') $oids[] = (int)$from;
+        else {
+            $bq = $db->prepare("SELECT order_id FROM bom_order_process_map WHERE bom=? UNION SELECT CAST(o_order_id AS UNSIGNED) FROM bom WHERE bom=? AND o_order_id REGEXP '^[0-9]+\$'");
+            $bq->execute([(string)$from, (string)$from]);
+            $oids = array_map('intval', $bq->fetchAll(PDO::FETCH_COLUMN));
+        }
+        $re = sq_reopen_short_orders($db, $oids, (string)$uid);
+        if ($re) { $r['reopened'] = $re; $r['message'] = ($r['message'] ?? '已解除') . '；訂單已取消結案：' . implode('、', $re); }
     }
     sq_out($r);
 }

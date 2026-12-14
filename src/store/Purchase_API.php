@@ -1378,6 +1378,7 @@ case 'save_quote': {
                       SELECT module, ?, level, status, submitted_by, submitted_by_name, submitted_at, approver_id, approver_name, note, decided_at
                       FROM approval_record WHERE module='purchase' AND entity_id=? AND level IN ('S1','S2')")
            ->execute([$newId, $reqId]);
+        purchase_retitle($db, $newId); purchase_retitle($db, $reqId);
         foreach ([$reqId, $newId] as $rid) {
             $db->prepare("UPDATE purchase_request r SET r.is_urgent = COALESCE((SELECT MAX(pi.is_urgent) FROM purchase_request_item pi WHERE pi.req_id=r.req_id),0) WHERE r.req_id=?")->execute([$rid]);
         }
