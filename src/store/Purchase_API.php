@@ -1167,6 +1167,12 @@ case 'req_detail': {
     }
     // 可視內容遮蔽：沒勾「看得到金額／廠商」就挖掉（自己的單、輪到自己簽的單例外）
     $req = purchase_mask_row($req, $perms, $uid, (bool)$req['can']['sign']);
+    // 單純申請採購者（非簽核人）只看進度：詢價紀錄、簽核人逐項備註、到貨明細、其他金額資料一律後端挖掉
+    if (purchase_is_pure_applicant($perms) && !$req['can']['sign']) {
+        $req['quotes'] = []; $req['sign_notes'] = []; $req['receipts'] = [];
+        foreach (['quote_note', 'deposit_amount', 'total_adjust', 'quote_valid_until', 'pay_status', 'invoice_method'] as $k) if (array_key_exists($k, $req)) $req[$k] = null;
+        $req['applicant_view'] = 1;
+    }
     // 列印用：公司全名動態取（禁寫死）、表頭取綁定的 AS 文件名稱、編號版次依申請日期回推（ai-rules/16）
     $own = $db->query("SELECT customer_full FROM customer_list WHERE is_own_company=1 LIMIT 1")->fetchColumn();
     $asDoc = eg_asdoc_get($db, 'purchase_req');

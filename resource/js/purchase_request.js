@@ -423,9 +423,9 @@ function renderPhaseBar(r) {
 }
 function renderList(r) {
     renderPhaseBar(r);
-    var PURE = !!(META && META.pure_applicant), NC = PURE ? 11 : 12;
+    var PURE = !!(META && META.pure_applicant), NC = PURE ? 10 : 12;
     $('#stCnt').text(r.stats.cnt || 0);
-    $('#stSum').text(money(r.stats.sum_total));
+    if (!PURE) $('#stSum').text(money(r.stats.sum_total));
     $('#stUnpaid').text(money(r.stats.sum_unpaid));
     $('#stHint').text(TAB === 'sign' ? '只列出目前輪到您簽核的單' :
                      (TAB === 'buy' ? '簽核中（僅供查看）／待詢價／待下單／待到貨的單' : '統計為所有符合篩選條件的資料，不只本頁'));
@@ -444,8 +444,8 @@ function renderList(r) {
             '<td>' + esc(x.requester_name || '') + (x.proxy_by_name ? '<div class="hint">' + esc(x.proxy_by_name) + ' 補單</div>' : '') + '</td><td>' + esc(x.dept_name || '') + '</td>' +
             '<td>' + esc(x.item_cnt) + '</td>' +
             '<td class="l">' + (x.masked_vendor ? '＊＊＊' : esc(x.vendor_name || '')) + '</td>' +
-            '<td class="r money">' + (x.masked_amount ? '＊＊＊'
-                : (parseFloat(x.grand_total) ? money(x.grand_total) : '—')) + '</td>' +
+            (PURE ? '' : '<td class="r money">' + (x.masked_amount ? '＊＊＊'
+                : (parseFloat(x.grand_total) ? money(x.grand_total) : '—')) + '</td>') +
             '<td>' + pill(x.status) + '</td>' +
             (PURE ? '' : '<td><span class="pill ' + (x.pay_status === 'paid' ? 'paid' : 'unpaid') + '">' +
                 (x.pay_status === 'paid' ? '已付' : '未付') + '</span></td>') +
@@ -1183,6 +1183,7 @@ function renderDetail(q) {
     var h = flowBar(q);
     // 簽核人（輪到自己簽主管／最高主管這一關）只看申請內容；採購實際、稅額、發票、付款等與簽核無關，不顯示
     var simple = !!(q.can && q.can.sign && ['pending_sup', 'pending_top'].indexOf(q.status) >= 0);
+    var APPL = !!q.applicant_view;   // 單純申請採購者：只看申請內容、廠商、採購量與進度
     h += '<div class="pq-sec"><div class="pq-grid" style="margin:0;">' +
         fld('狀態', (parseInt(q.skip_quote, 10) === 1 && q.status === 'approved' ? '<span class="pill approved">免詢價</span>' : pill(q.status)) + (parseInt(q.is_urgent, 10) ? ' <span class="urg">急件</span>' : '')) +
         fld('用途', q.purpose_type
@@ -1192,17 +1193,17 @@ function renderDetail(q) {
         fld('申請人', esc(q.requester_name) + '／' + esc(q.dept_name || '') + (q.proxy_by_name ? ' <span class="urg" style="background:#F0A24B;color:#fff;">補單：' + esc(q.proxy_by_name) + '</span>' : '')) +
         fld('申請日', esc(applyDateOf(q)) + backTagHtml(q) + (isBackfill(q) ? ' <span class="hint">（建立於 ' + esc(String(q.Created_At || '').substr(0, 16)) + '）</span>' : '')) + fld('希望到貨日', q.need_date || '—') +
         fld('廠商', q.masked_vendor ? '＊＊＊' : esc(q.vendor_name || '—')) +
-        (simple ? '' : fld('稅別', esc(META.tax_types[q.tax_type] || '')) +
+        ((simple || APPL) ? '' : fld('稅別', esc(META.tax_types[q.tax_type] || '')) +
         fld('未稅小計', '<span class="money">' + money(q.subtotal) + '</span>') +
         fld('稅額', '<span class="money">' + money(q.tax_amount) + '</span>') +
         fld('含稅總額', '<b class="money" style="font-size:16px;color:#8A5A2B;">' + money(q.grand_total) + '</b>')) +
-        fld('簽核', (['pending_sup', 'pending_top'].indexOf(q.status) >= 0
+        (APPL ? '' : fld('簽核', (['pending_sup', 'pending_top'].indexOf(q.status) >= 0
             ? '<b>' + esc(META.statuses[q.status]) + '</b>' + (q.pending_signers ? '（待簽：' + esc(q.pending_signers) + '）' : '')
             : (q.need_levels > 0 ? '需 ' + q.need_levels + ' 層，已完成 ' + q.level_done + ' 層' + (q.pending_signers ? '（待簽：' + esc(q.pending_signers) + '）' : '')
                : (parseInt(q.skip_quote, 10) === 1 ? '免詢價' : '主管／最高主管簽核流程'))) +
-            (q.top_waived_by ? '<div class="hint" style="color:#8A4A0F;">不須最高主管簽核：' + esc(q.top_waived_name || '') + ' 於 ' + esc(dotDate(q.top_waived_at)) + ' ' + esc(String(q.top_waived_at || '').substr(11, 5)) + ' 設定</div>' : '')) +
+            (q.top_waived_by ? '<div class="hint" style="color:#8A4A0F;">不須最高主管簽核：' + esc(q.top_waived_name || '') + ' 於 ' + esc(dotDate(q.top_waived_at)) + ' ' + esc(String(q.top_waived_at || '').substr(11, 5)) + ' 設定</div>' : ''))) +
         (q.designated_vendor_name ? fld('指定廠商', esc(q.designated_vendor_name)) : '') +
-        (simple ? '' : fld('採購', esc(q.buyer_name || '—')) + fld('預計到貨', q.expected_date || '—') +
+        ((simple || APPL) ? '' : fld('採購', esc(q.buyer_name || '—')) + fld('預計到貨', q.expected_date || '—') +
         (q.quote_valid_until ? fld('報價有效期限', esc(dotDate(q.quote_valid_until))) : '') +
         (q.invoice_method ? fld('發票方式', esc(q.invoice_method)) : '') +
         (q.deposit_amount !== null && q.deposit_amount !== undefined && parseFloat(q.deposit_amount) > 0 ? fld('訂金', '<span class="money">' + money(q.deposit_amount) + '</span>') : '') +
@@ -1213,7 +1214,23 @@ function renderDetail(q) {
               (q.pay_status === 'paid' ? '已付' : '未付') + '</span> ' + esc(q.pay_date || '') + ' ' + esc(q.pay_method || ''))) +
         '</div>' + (q.reason ? '<div class="hint" style="margin-top:6px;">事由：' + esc(q.reason) + '</div>' : '') + '</div>';
 
-    if (simple) {
+    if (APPL) {
+        var vend = q.vendor_name ? esc(q.vendor_name) : '<span class="hint">—</span>';
+        h += '<div class="pq-wrap"><table class="pq-table"><thead><tr><th>申請內容</th><th>規格</th><th>數量</th><th>單位</th><th>備註</th>' +
+             '<th>廠商</th><th>採購量</th><th>進度</th></tr></thead><tbody>';
+        q.items.forEach(function (it) {
+            var bq = (it.buy_qty === null || it.buy_qty === undefined || it.buy_qty === '') ? it.qty_requested : it.buy_qty;
+            var got = parseFloat(it.qty_received) || 0, need = parseFloat(bq) || 0, prog;
+            if (got > 0 && need > 0 && got >= need) prog = '<span class="pill received">已到貨</span>';
+            else if (got > 0) prog = '<span class="pill partial">部分到貨 ' + nz(got) + '/' + nz(bq) + '</span>';
+            else prog = pill(q.status);
+            h += '<tr><td class="l">' + esc(it.item_name) + (parseInt(it.is_urgent, 10) ? ' <span class="urg">急</span>' : '') + '</td>' +
+                 '<td class="l">' + esc(it.spec_text || '') + '</td><td class="r">' + nz(it.qty_requested) + '</td><td>' + esc(it.unit_label || '') + '</td>' +
+                 '<td class="l">' + esc(it.remark || '') + '</td><td class="l">' + vend + '</td>' +
+                 '<td class="r">' + nz(bq) + '</td><td>' + prog + '</td></tr>';
+        });
+        h += '</tbody></table></div>';
+    } else if (simple) {
         // 簽核人檢視：只列申請內容；單價／小計有填才顯示；用途「同單頭」直接帶出表頭用途與事由
         var hasPrice = q.items.some(function (it) { return it.unit_price !== null && it.unit_price !== undefined && parseFloat(it.unit_price) > 0; });
         var hdrPurpose = (q.purpose_type ? esc(ppTypeName(q.purpose_type)) + (q.purpose_label ? '　' + esc(q.purpose_label) : '') : '')
@@ -1264,7 +1281,7 @@ function renderDetail(q) {
     h += '</tbody></table></div>';
     }   // end if (simple) else
     // 金額核對：總金額 未稅 稅額 含稅（含稅可能有人工調整）
-    if (!simple && !q.masked_vendor && q.grand_total !== null && q.grand_total !== undefined) {
+    if (!simple && !APPL && !q.masked_vendor && q.grand_total !== null && q.grand_total !== undefined) {
         var adjN = parseFloat(q.total_adjust) || 0;
         h += '<div class="pq-sec" style="margin-top:8px;text-align:right;font-size:14px;color:#5b3a1e;">' +
              '未稅 <b class="money">' + money(q.subtotal) + '</b>　稅額 <b class="money">' + money(q.tax_amount) + '</b>' +

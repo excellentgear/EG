@@ -1004,7 +1004,8 @@ function purchase_build_spec_text(PDO $db, int $categoryId, array $attrVals): st
 function purchase_mask_row(array $row, array $perms, int $uid, bool $canSign = false): array
 {
     $isOwner = ((int)($row['requester_id'] ?? 0) === $uid);
-    $seeAmount = $perms['canViewAmount'] || $isOwner || $canSign;
+    // 單純申請採購者一律看不到金額（連自己的單、或角色勾了「看得到金額」也一樣），輪到他簽核的單除外
+    $seeAmount = $canSign || (!purchase_is_pure_applicant($perms) && ($perms['canViewAmount'] || $isOwner));
     $seeVendor = $perms['canViewVendor'] || $isOwner || $canSign;
     if (!$seeAmount) {
         foreach (['subtotal', 'tax_amount', 'grand_total'] as $k) if (array_key_exists($k, $row)) $row[$k] = null;

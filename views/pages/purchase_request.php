@@ -252,7 +252,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
 
             <div class="pq-stat">
                 <div><span class="n" id="stCnt">—</span> <span class="l">筆數</span></div>
-                <div><span class="n money" id="stSum">—</span> <span class="l">含稅總額合計</span></div>
+                <?php if (!$pureApplicant): ?><div><span class="n money" id="stSum">—</span> <span class="l">含稅總額合計</span></div><?php endif; ?>
                 <?php if (!$pureApplicant): ?><div><span class="n money" id="stUnpaid">—</span> <span class="l">其中未付款</span></div><?php endif; ?>
                 <div class="l" style="margin-left:auto;" id="stHint"></div>
             </div>
@@ -270,7 +270,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
                 <table class="pq-table" id="listTable">
                     <thead><tr>
                         <th>單號</th><th>標題</th><th>用途</th><th>申請人</th><th>部門</th><th>品項</th>
-                        <th>廠商</th><th>含稅總額</th><th>狀態</th><?php if (!$pureApplicant): ?><th>付款</th><?php endif; ?><th>申請日</th><th class="no-print">操作</th>
+                        <th>廠商</th><?php if (!$pureApplicant): ?><th>含稅總額</th><?php endif; ?><th>狀態</th><?php if (!$pureApplicant): ?><th>付款</th><?php endif; ?><th>申請日</th><th class="no-print">操作</th>
                     </tr></thead>
                     <tbody id="listBody"><tr><td colspan="12" class="pq-empty">載入中…</td></tr></tbody>
                 </table>
