@@ -1760,17 +1760,12 @@ function purchase_split_items(PDO $db, int $reqId, array $iids, string $status, 
     return $no;
 }
 
-/** 拆單／分組後重組標題：沿用原標題「 - 」前的用途前綴，後面直接列出該單全部品項名稱 */
+/** 拆單／分組後重組標題：直接列出該單全部品項名稱（不加用途前綴） */
 function purchase_retitle(PDO $db, int $reqId): void
 {
-    $t = $db->prepare("SELECT title FROM purchase_request WHERE req_id=?"); $t->execute([$reqId]);
-    $old = (string)$t->fetchColumn();
-    $pos = mb_strpos($old, ' - ');
-    if ($pos === false) return;
     $n = $db->prepare("SELECT item_name FROM purchase_request_item WHERE req_id=? ORDER BY sort_order, pr_item_id");
     $n->execute([$reqId]);
     $names = array_values(array_filter(array_map('trim', $n->fetchAll(PDO::FETCH_COLUMN))));
     if (!$names) return;
-    $title = mb_substr(mb_substr($old, 0, $pos), 0, 40) . ' - ' . implode('、', $names);
-    $db->prepare("UPDATE purchase_request SET title=? WHERE req_id=?")->execute([mb_substr($title, 0, 120), $reqId]);
+    $db->prepare("UPDATE purchase_request SET title=? WHERE req_id=?")->execute([mb_substr(implode('、', $names), 0, 120), $reqId]);
 }
