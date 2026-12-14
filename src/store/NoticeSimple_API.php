@@ -102,11 +102,11 @@ if ($action === 'list') {
         $un = []; foreach ($db->query("SELECT id,user_cname FROM `user`")->fetchAll(PDO::FETCH_ASSOC) as $r) $un[$r['id']] = $r['user_cname'];
         foreach ($db->query("SELECT live_event_id, target_type, target_id FROM live_event_target WHERE live_event_id IN ($in) ORDER BY id")->fetchAll(PDO::FETCH_ASSOC) as $t) {
             // 標明是部門、身分還是人員：「身分」（如生管組）的成員可分散在不同部門，不標會被誤認成部門
-            if ($t['target_type'] === 'all') $lab = '全體';
-            elseif ($t['target_type'] === 'dept') $lab = isset($dn[$t['target_id']]) ? '部門：' . $dn[$t['target_id']] : '';
-            elseif ($t['target_type'] === 'status') $lab = isset($sn[$t['target_id']]) ? '（已停用的身分：' . $sn[$t['target_id']] . '）' : '';
-            else $lab = isset($un[$t['target_id']]) ? '人員：' . $un[$t['target_id']] : '';
-            if ($lab !== '') $tg[$t['live_event_id']][] = $lab;
+            // 對象一律是部門／人員／全體（user_status 身分已停用，殘留的身分列直接忽略）
+            $e = $t['live_event_id'];
+            if ($t['target_type'] === 'all') $tg[$e]['all'] = true;
+            elseif ($t['target_type'] === 'dept' && isset($dn[$t['target_id']])) $tg[$e]['dept'][] = $dn[$t['target_id']];
+            elseif ($t['target_type'] === 'user' && isset($un[$t['target_id']])) $tg[$e]['user'][] = $un[$t['target_id']];
         }
         foreach ($db->query("SELECT id, live_event_id, file_name FROM live_event_file WHERE live_event_id IN ($in) ORDER BY id")->fetchAll(PDO::FETCH_ASSOC) as $f) {
             $files[$f['live_event_id']][] = ['id' => (int)$f['id'], 'name' => $f['file_name']];
@@ -124,7 +124,7 @@ if ($action === 'list') {
         $mine = ((int)$r['created_by'] === $uid);
         $item = [
             'id' => $id, 'date' => $r['eventdate'], 'created_at' => $r['created_at'], 'title' => $r['title'], 'creator' => $r['creator'],
-            'targets' => $tg[$id] ?? [], 'files' => $files[$id] ?? [],
+            'targets' => $tg[$id] ?? (object)[], 'files' => $files[$id] ?? [],
             'until' => $r['post_until'], 'expired' => ($r['post_until'] && $r['post_until'] < $today),
             'html' => $r['content_html'] ? ndoc_hydrate((string)$r['content_html']) : null,
             'text' => $r['content'], 'mine' => $mine,

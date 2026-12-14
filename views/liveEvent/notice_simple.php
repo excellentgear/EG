@@ -299,7 +299,10 @@ $(document).ready(function(){
             var h = '';
             (r.rows || []).forEach(function (x) {
                 var body = x.html ? x.html : esc(x.text).replace(/\n/g, '<br>');
-                var meta = '發布人：' + esc(x.creator || '') + '　對象：' + esc((x.targets || []).join('、') || '—');
+                var tg = x.targets || {}, meta = '發布人：' + esc(x.creator || '');
+                if (tg.all) meta += '　全體同仁';
+                if (tg.dept && tg.dept.length) meta += '　部門：' + esc(tg.dept.join('、'));
+                if (tg.user && tg.user.length) meta += '　人員：' + esc(tg.user.join('、'));
                 var tags = '';
                 if (x.until) tags += '<span class="ns-tag' + (x.expired ? ' exp' : '') + '">' + (x.expired ? '已過期 ' : '公告至 ') + fd(x.until) + '</span>';
                 var files = '';
