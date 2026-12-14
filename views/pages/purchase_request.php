@@ -301,6 +301,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
                 <?php if ($perms['canAdmin']): ?>
                 <button class="pq-btn" id="btnTags"><i class="fa fa-tags"></i> 標籤管理</button>
                 <button class="pq-btn" id="btnAttrs"><i class="fa fa-list-ul"></i> 規格屬性設定</button>
+                <button class="pq-btn" id="btnPurposes"><i class="fa fa-crosshairs"></i> 用途設定</button>
                 <?php endif; ?>
                 <label>類別</label><select id="mCat"><option value="">全部</option></select>
                 <label>標籤</label><select id="mTag"><option value="">全部</option></select>
@@ -1040,6 +1041,27 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <button class="pq-btn warm" id="amAdd"><i class="fa fa-plus"></i> 新增屬性</button>
     </div>
     <div class="m-foot"><button class="pq-btn" onclick="closeMask('mAttrMgr')">關閉</button></div>
+</div></div>
+
+<!-- ══ 用途設定 ══ -->
+<div class="pq-mask" id="mPurposeMgr"><div class="pq-modal" style="max-width:980px;">
+    <div class="m-head"><span>用途設定（申請採購「這筆採購是為了什麼」的選項）</span><span class="m-close" onclick="closePurposeMgr()">✕</span></div>
+    <div class="m-body">
+        <p class="hint" style="margin-top:0;">
+            <b>綁定資料</b>＝選了這個用途後，申請人還要指定哪一種資料（客戶訂單、製令 BOM、料號、公司車輛、設備），成本才歸得了戶；「不綁定」＝選了就好。<br>
+            <b>說明欄</b>＝不綁資料的用途可讓申請人再寫一段說明（選填或必填）。<br>
+            <b>已被單據或採購品使用的用途不可刪除</b>（只能停用，舊單照常顯示），也不能改「綁定資料」——舊單綁的是原本種類的 ID。
+            停用的用途不再出現在申請畫面。改完請按該列的「儲存」，關閉視窗後頁面會重新整理。</p>
+        <div class="pq-wrap"><table class="pq-table"><thead><tr><th style="width:62px;">順序</th><th>名稱</th><th>綁定資料</th><th>說明欄</th><th>狀態</th><th>使用中</th><th>操作</th></tr></thead>
+            <tbody id="pmBody"></tbody></table></div>
+        <div class="pq-grid" style="margin-top:10px;">
+            <div class="pq-fld"><label>新用途名稱</label><input type="text" id="pmName" maxlength="20" placeholder="例：樣品製作"></div>
+            <div class="pq-fld"><label>綁定資料</label><select id="pmBind"></select></div>
+            <div class="pq-fld"><label>說明欄</label><select id="pmNote"><option value="0">不顯示</option><option value="1">選填</option><option value="2">必填</option></select></div>
+        </div>
+        <button class="pq-btn warm" id="pmAdd"><i class="fa fa-plus"></i> 新增用途</button>
+    </div>
+    <div class="m-foot"><button class="pq-btn" onclick="closePurposeMgr()">關閉</button></div>
 </div></div>
 
 <!-- ══ 刪除原因 ══ -->

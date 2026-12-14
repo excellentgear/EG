@@ -135,8 +135,9 @@ $(function () {
             CFG_AS = { docs: r.as_docs || [], id: r.as_doc_id || 0 };
             $('#cfgAsLabel').text(r.as_doc ? r.as_doc.doc_no + '（' + r.as_doc.doc_name + '）' : '尚未綁定');
             var ah = '', cur = r.auto_approve_types || [];
-            $.each(r.purpose_types, function (k, v) {
-                ah += '<label style="display:inline-flex;align-items:center;gap:4px;margin:0 14px 6px 0;font-weight:normal;cursor:pointer;">'
+            $.each(r.purpose_names, function (k, v) {
+                if (!r.purpose_types[k] && cur.indexOf(k) < 0) return;   // 已停用且沒勾的不必列
+                ah +='<label style="display:inline-flex;align-items:center;gap:4px;margin:0 14px 6px 0;font-weight:normal;cursor:pointer;">'
                     + '<input type="checkbox" class="cfgAutoType" value="' + esc(k) + '" style="width:auto;margin:0;"'
                     + (cur.indexOf(k) > -1 ? ' checked' : '') + '> ' + esc(v) + '</label>';
             });
@@ -850,20 +851,24 @@ $(document).on('click', '#btnRoleFeatSave', function () {
 /* ── 用途歸屬（單頭與逐列共用同一個選擇器） ── */
 // 成本要歸得了戶，訂單一律綁 order_track.Order_id、料號一律綁 d_setting.d_id，
 // 絕不存訂單號／料號字串（一個訂單號最多對到 25 列、料號字串有 159 個重複）。
-var PP_NEED_PICK = { ORDER: 1, BOM: 1, PART: 1, VEHICLE: 1, EQUIP_MAINT: 1 };
-// 需要選「保養類別」的用途（值＝類別的適用範圍）
-var PP_MAINT = { VEHICLE: 'vehicle', EQUIP_MAINT: 'equip' };
+// 每個用途要綁哪種資料、有沒有說明欄，由採購品主檔的「用途設定」決定（META.purpose_binds／purpose_notes），這裡不寫死代碼
+function ppBind(t) { return (META && META.purpose_binds && META.purpose_binds[t]) || 'none'; }
+function ppNeedPick(t) { return !!t && ppBind(t) !== 'none'; }
+// 需要選「保養類別」的用途（回傳類別的適用範圍；不需要回空字串）
+function ppMaintScope(t) { var b = ppBind(t); return b === 'vehicle' ? 'vehicle' : (b === 'equip' ? 'equip' : ''); }
+function ppNoteMode(t) { return (META && META.purpose_notes && parseInt(META.purpose_notes[t], 10)) || 0; }
+function ppIsMaint(t) { return !!ppMaintScope(t); }
 var PP_MAINT_ROWS = [];
 var CFG_AS = { docs: [], id: 0 };
 var PP_PICK_CFG = {
-    ORDER: { label: '搜尋訂單（訂單號／料號／客戶）', hint: '一個訂單號可能有多列料號，請點到你要的那一列。' },
-    BOM:   { label: '搜尋 BOM（BOM 單號／料號／客戶）', hint: '點選要歸屬的 BOM 單。' },
-    PART:  { label: '搜尋料號（料號／圖號）', hint: '點選要歸屬的料號。' },
-    EQUIP_MAINT: { label: '搜尋設備（機台編號／名稱／量具編號，不打字＝列出全部）', hint: '機台來自機台設備一覽表，量具來自檢驗設備一覽表；點選要保養或維修的那一台。' },
-    VEHICLE: { label: '搜尋車輛（車牌／車型，不打字＝列出全部）', hint: '點選是哪一台車；車子不在清單時，採購人員可在下方直接新增。' }
+    order: { label: '搜尋訂單（訂單號／料號／客戶）', hint: '一個訂單號可能有多列料號，請點到你要的那一列。' },
+    bom:   { label: '搜尋 BOM（BOM 單號／料號／客戶）', hint: '點選要歸屬的 BOM 單。' },
+    part:  { label: '搜尋料號（料號／圖號）', hint: '點選要歸屬的料號。' },
+    equip: { label: '搜尋設備（機台編號／名稱／量具編號，不打字＝列出全部）', hint: '機台來自機台設備一覽表，量具來自檢驗設備一覽表；點選要保養或維修的那一台。' },
+    vehicle: { label: '搜尋車輛（車牌／車型，不打字＝列出全部）', hint: '點選是哪一台車；車子不在清單時，採購人員可在下方直接新增。' }
 };
 
-function ppTypeName(t) { return (META && META.purpose_types && META.purpose_types[t]) || t || ''; }
+function ppTypeName(t) { return (META && ((META.purpose_names && META.purpose_names[t]) || (META.purpose_types && META.purpose_types[t]))) || t || ''; }
 
 function ppText(pp) {
     if (!pp || !pp.type) return '';
@@ -873,7 +878,7 @@ function ppText(pp) {
 /** 單頭用途的顯示 */
 function renderReqPurpose() {
     applyReqMode();
-    var t = REQPP && REQPP.type, needs = t && (PP_NEED_PICK[t] || PP_MAINT[t] || t === 'OTHER');
+    var t = REQPP && REQPP.type, needs = t && (ppNeedPick(t) || ppNoteMode(t) === 2);
     var b = '';
     $.each((META && META.purpose_types) || {}, function (k, v) {
         b += '<button type="button" class="pq-ppbtn' + (k === t ? ' on' : '') + '" data-v="' + esc(k) + '">' + esc(v) + '</button>';
@@ -888,7 +893,7 @@ function renderReqPurpose() {
 }
 // 單頭用途按鈕：不需指定對象的直接套用；要挑訂單／車輛／保養類別或寫說明的，開出視窗並預選該類別
 $(document).on('click', '#rTypeBtns .pq-ppbtn', function () {
-    var t = String($(this).data('v')), needs = PP_NEED_PICK[t] || PP_MAINT[t] || t === 'OTHER';
+    var t = String($(this).data('v')), needs = ppNeedPick(t) || ppNoteMode(t) === 2;
     if (REQPP && REQPP.type === t) { if (needs) openPurpose('req'); return; }
     if (!needs) {
         REQPP = { type: t, order_id: 0, bom: '', d_id: 0, vehicle_id: 0, equip_kind: '', equip_id: 0, maint_id: 0, note: '', label: '' };
@@ -976,6 +981,10 @@ function openPurpose(target) {
     $.each((META && META.purpose_types) || {}, function (k, v) {
         opts += '<option value="' + esc(k) + '">' + esc(v) + '</option>';
     });
+    // 這張單原本用的類別已被停用：仍列出來（否則一開視窗就被洗成空白），只是新單選不到
+    if (PP.cur.type && !((META.purpose_types || {})[PP.cur.type])) {
+        opts += '<option value="' + esc(PP.cur.type) + '">' + esc(ppTypeName(PP.cur.type)) + '（已停用）</option>';
+    }
     // label 是「對象｜保養類別」合成的；拆回來才能只改其中一邊
     PP.cur.base = PP.cur.label || ''; PP.cur.maint_name = '';
     if (PP.cur.maint_id && PP.cur.base.lastIndexOf('｜') >= 0) {
@@ -988,23 +997,23 @@ function openPurpose(target) {
     $('#ppKw').val(''); $('#ppList').empty();
     ppSyncType();
     openMask('mPurpose');
-    if (PP.cur.type === 'VEHICLE' || PP.cur.type === 'EQUIP_MAINT') ppSearch();
+    if (ppIsMaint(PP.cur.type)) ppSearch();
 }
 
 /** 依類別切換：要不要挑對象、要不要填說明 */
 function ppSyncType() {
     var t = $('#ppType').val() || '';
-    var needPick = !!PP_NEED_PICK[t];
+    var needPick = ppNeedPick(t);
     $('#ppPickWrap').toggle(needPick);
     if (needPick) {
-        $('#ppKwLabel').text(PP_PICK_CFG[t].label);
-        $('#ppPickHint').text(PP_PICK_CFG[t].hint);
+        $('#ppKwLabel').text(PP_PICK_CFG[ppBind(t)].label);
+        $('#ppPickHint').text(PP_PICK_CFG[ppBind(t)].hint);
     }
-    $('#ppVehAdd').toggle(t === 'VEHICLE' && !!(META && META.perms && META.perms.canVehicle));
-    // 只有「其他」需要文字說明，其餘類別的說明是選填備註
-    $('#ppNoteWrap').toggle(t === 'OTHER' || t === 'TOOLING' || t === 'STOCK');
+    $('#ppVehAdd').toggle(ppBind(t) === 'vehicle' && !!(META && META.perms && META.perms.canVehicle));
+    // 說明欄：由用途設定決定（不顯示／選填／必填）；綁了資料的類別一律不顯示
+    $('#ppNoteWrap').toggle(!needPick && ppNoteMode(t) > 0);
     ppMaintSync(t);
-    $('#ppNoteLabel').text(t === 'OTHER' ? '說明（必填）' : '說明（選填）');
+    $('#ppNoteLabel').text(ppNoteMode(t) === 2 ? '說明（必填）' : '說明（選填）');
     ppPreview();
 }
 
@@ -1012,14 +1021,14 @@ function ppPreview() {
     var t = $('#ppType').val() || '';
     if (!t) { $('#ppPreview').text(PP.target === 'req' ? '尚未選擇' : '沿用單頭'); return; }
     var lb = PP.cur.label || '';
-    if (PP_NEED_PICK[t] && !lb) { $('#ppPreview').text(ppTypeName(t) + '（尚未指定對象）'); return; }
+    if (ppNeedPick(t) && !lb) { $('#ppPreview').text(ppTypeName(t) + '（尚未指定對象）'); return; }
     $('#ppPreview').text(ppTypeName(t) + (lb ? '：' + lb : ''));
 }
 
 function ppSearch() {
     var t = $('#ppType').val() || '', kw = $.trim($('#ppKw').val() || '');
-    if (!PP_NEED_PICK[t]) return;
-    if (!kw && t !== 'VEHICLE' && t !== 'EQUIP_MAINT') { $('#ppList').empty(); return; }
+    if (!ppNeedPick(t)) return;
+    if (!kw && !ppIsMaint(t)) { $('#ppList').empty(); return; }
     var seq = ++ppSeq;
     $('#ppList').html('<div class="pp-row x">搜尋中…</div>');
     api('purpose_search', { type: t, kw: kw }).done(function (r) {
@@ -1058,14 +1067,14 @@ $(document).on('change', '#ppType', function () {
     PP.cur.base = ''; PP.cur.maint_name = ''; PP.cur.label = '';
     $('#ppList').empty(); $('#ppKw').val('');
     ppSyncType();
-    if (PP.cur.type === 'VEHICLE' || PP.cur.type === 'EQUIP_MAINT') ppSearch();
+    if (ppIsMaint(PP.cur.type)) ppSearch();
 });
 // 即時搜尋：邊打邊找，不必按按鈕。300ms 去抖動，並丟棄比較舊的回應避免結果亂序
 var ppT = null, ppSeq = 0;
 $(document).on('input', '#ppKw', function () {
     clearTimeout(ppT);
     var kw = $.trim($(this).val() || '');
-    if (!kw && $('#ppType').val() !== 'VEHICLE' && $('#ppType').val() !== 'EQUIP_MAINT') { $('#ppList').empty(); return; }
+    if (!kw && !ppIsMaint($('#ppType').val())) { $('#ppList').empty(); return; }
     ppT = setTimeout(ppSearch, 300);
 });
 $(document).on('keydown', '#ppKw', function (e) {
@@ -1075,11 +1084,12 @@ $(document).on('click', '.pp-pick', function () {
     var o = ($('#ppList').data('rows') || [])[$(this).data('i')];
     if (!o) return;
     var t = $('#ppType').val();
-    if (t === 'ORDER') PP.cur.order_id = o.id;
-    else if (t === 'BOM') PP.cur.bom = o.id;
-    else if (t === 'PART') PP.cur.d_id = o.id;
-    else if (t === 'VEHICLE') PP.cur.vehicle_id = o.id;
-    else if (t === 'EQUIP_MAINT') { PP.cur.equip_id = o.id; PP.cur.equip_kind = o.kind; }
+    var bk = ppBind(t);
+    if (bk === 'order') PP.cur.order_id = o.id;
+    else if (bk === 'bom') PP.cur.bom = o.id;
+    else if (bk === 'part') PP.cur.d_id = o.id;
+    else if (bk === 'vehicle') PP.cur.vehicle_id = o.id;
+    else if (bk === 'equip') { PP.cur.equip_id = o.id; PP.cur.equip_kind = o.kind; }
     PP.cur.base = o.label; ppRelabel();
     $('.pp-pick').css('background', ''); $(this).css('background', '#F7E0BD');
     ppPreview();
@@ -1102,7 +1112,7 @@ function ppRelabel() {
     ppPreview();
 }
 function ppMaintSync(t) {
-    var scope = PP_MAINT[t];
+    var scope = ppMaintScope(t);
     $('#ppMaintWrap').toggle(!!scope);
     if (!scope) return;
     $('#ppMaintAdd').toggle(!!(META && META.perms && META.perms.canMaint));
@@ -1136,10 +1146,10 @@ $(document).on('click', '.pp-maint-off', function (e) {
 $(document).on('click', '#ppMaintNewBtn', function () {
     var nm = $.trim($('#ppMaintNew').val() || '');
     if (!nm) { $('#ppMaintMsg').text('請填類別名稱').css('color', '#DD5138'); return; }
-    api('maint_save', { maint_name: nm, scope: PP_MAINT[$('#ppType').val()] || 'both', simple_form: $('#ppMaintSimple').prop('checked') ? 1 : 0 }, 'POST').done(function (r) {
+    api('maint_save', { maint_name: nm, scope: ppMaintScope($('#ppType').val()) || 'both', simple_form: $('#ppMaintSimple').prop('checked') ? 1 : 0 }, 'POST').done(function (r) {
         $('#ppMaintNew').val(''); $('#ppMaintSimple').prop('checked', false); $('#ppMaintMsg').text('');
         PP.cur.maint_id = r.maint_id; PP.cur.maint_name = nm;
-        api('maint_list', { scope: PP_MAINT[$('#ppType').val()] }).done(function (rr) {
+        api('maint_list', { scope: ppMaintScope($('#ppType').val()) }).done(function (rr) {
             PP_MAINT_ROWS = rr.rows;
             PP.cur.maint_simple = PP_MAINT_ROWS.some(function (m) { return m.maint_id == PP.cur.maint_id && parseInt(m.simple_form, 10) === 1; }) ? 1 : 0;
             ppMaintRender(); ppRelabel();
@@ -1151,9 +1161,9 @@ $(document).on('input', '#ppNote', function () { PP.cur.note = $(this).val(); pp
 $(document).on('click', '#ppOk', function () {
     var t = $('#ppType').val() || '';
     if (PP.target === 'req' && !t) { alert('請選擇用途類別'); return; }
-    if (PP_NEED_PICK[t] && !PP.cur.label) { alert('請在下方搜尋並點選要歸屬的對象'); return; }
-    if (PP_MAINT[t] && !PP.cur.maint_id) { alert('請選擇保養類別（例：定期保養、維修）'); return; }
-    if (t === 'OTHER' && !$.trim($('#ppNote').val() || '')) { alert('選「其他」請簡單寫一下用途'); return; }
+    if (ppNeedPick(t) && !PP.cur.label) { alert('請在下方搜尋並點選要歸屬的對象'); return; }
+    if (ppMaintScope(t) && !PP.cur.maint_id) { alert('請選擇保養類別（例：定期保養、維修）'); return; }
+    if (!ppNeedPick(t) && ppNoteMode(t) === 2 && !$.trim($('#ppNote').val() || '')) { alert('選「' + ppTypeName(t) + '」請簡單寫一下用途'); return; }
     PP.cur.type = t; PP.cur.note = $('#ppNote').val() || '';
     if (!t) {                                   // 品項列選「沿用單頭」
         PP.target.data('pp', null); renderPpCell(PP.target);
@@ -1918,8 +1928,8 @@ function openRecv(editKey) {
     $('#rcMileWrap').toggle(isVeh);
     // 公司車輛／設備維修保養：到貨時可新增細項（做了什麼、換了什麼）
     var pt0 = CUR.purpose_type || '';
-    var isMaint = pt0 === 'VEHICLE' || pt0 === 'EQUIP_MAINT' ||
-        CUR.items.some(function (it) { return it.purpose_type === 'VEHICLE' || it.purpose_type === 'EQUIP_MAINT'; });
+    var isMaint = ppIsMaint(pt0) ||
+        CUR.items.some(function (it) { return ppIsMaint(it.purpose_type); });
     $('#rcExtraBody').empty(); $('#rcExtraSec').toggle(isMaint);
     loadExtraNameList(isMaint ? [pt0].concat(CUR.items.map(function (it) { return it.purpose_type; })) : []);
     $('#rcMileage').val(CUR.vehicle_mileage || '');
@@ -1967,7 +1977,7 @@ function openRecv(editKey) {
         // 用途是公司車輛／設備維修保養的品項，預設「服務完成」（買的是服務，沒有東西要入庫）；到貨時仍可改
         var pt = it.purpose_type || CUR.purpose_type || '';
         var m = it.receive_mode || 'stock';
-        if (m === 'stock' && (pt === 'VEHICLE' || pt === 'EQUIP_MAINT')) m = 'service';
+        if (m === 'stock' && ppIsMaint(pt)) m = 'service';
         var rc = editRc[it.pr_item_id];
         if (rc) {   // 修改進貨：帶入這一批原本登錄的內容
             m = rc.receive_mode; $t.find('.rc-qty').val(nz(rc.qty)).prop('disabled', false);
@@ -2597,7 +2607,10 @@ function openItem(id) {
     api('item_detail', { item_id: id }).done(function (r) {
         var it = r.item;
         $('#itCat').val(it.category_id); $('#itName').val(it.item_name);
-        if (it.purpose_type) { $('#itPurp').val(it.purpose_type); setItGroup('purpose'); } else setItGroup('category');
+        if (it.purpose_type) {
+            if (!$('#itPurp option[value="' + it.purpose_type + '"]').length) $('#itPurp').append('<option value="' + esc(it.purpose_type) + '">' + esc(ppTypeName(it.purpose_type)) + '（已停用）</option>');
+            $('#itPurp').val(it.purpose_type); setItGroup('purpose');
+        } else setItGroup('category');
         $('#itUnit').val(it.default_unit_id || ''); $('#itNote').val(it.note || '');
         renderGrpPick(parseInt(it.group_id, 10) || 0);
         $('#itVendor').val(it.default_vendor_name || '').data('vid', it.default_vendor_id || '');
@@ -2777,6 +2790,63 @@ function saveSpec() {
         brand: $.trim($('#spBrand').val()), vendors: JSON.stringify(SV_ROWS) }, 'POST')
     .done(function (r) { closeMask('mSpec'); openItem(ITEMEDIT.id); }).fail(fail);
 }
+
+/* ── 用途設定（採購品主檔工具列；僅採購管理員） ── */
+var PUR_ROWS = [], PUR_KINDS = {}, PUR_CHANGED = false;
+function purSelHtml(obj, cur) {
+    return Object.keys(obj).map(function (k) { return '<option value="' + esc(k) + '"' + (String(k) === String(cur) ? ' selected' : '') + '>' + esc(obj[k]) + '</option>'; }).join('');
+}
+function renderPurposes() {
+    var h = PUR_ROWS.map(function (r, i) {
+        var used = r.use_cnt > 0;
+        return '<tr data-code="' + esc(r.code) + '">' +
+            '<td><button class="pq-btn pm-up"' + (i === 0 ? ' disabled' : '') + '>▲</button><button class="pq-btn pm-dn"' + (i === PUR_ROWS.length - 1 ? ' disabled' : '') + '>▼</button></td>' +
+            '<td class="l"><input type="text" class="pm-name" maxlength="20" value="' + esc(r.name) + '" style="width:100%;"></td>' +
+            '<td class="l"><select class="pm-bind"' + (used ? ' disabled title="已有單據使用，不能改綁定資料"' : '') + '>' + purSelHtml(PUR_KINDS, r.bind_kind) + '</select></td>' +
+            '<td><select class="pm-note"><option value="0"' + (r.note_mode === 0 ? ' selected' : '') + '>不顯示</option><option value="1"' + (r.note_mode === 1 ? ' selected' : '') + '>選填</option><option value="2"' + (r.note_mode === 2 ? ' selected' : '') + '>必填</option></select></td>' +
+            '<td><select class="pm-act"><option value="1"' + (r.is_active ? ' selected' : '') + '>啟用</option><option value="0"' + (r.is_active ? '' : ' selected') + '>停用</option></select></td>' +
+            '<td>' + (used ? r.use_cnt + ' 筆' : '<span class="hint">未使用</span>') + '</td>' +
+            '<td><button class="pq-btn warm pm-save">儲存</button> ' +
+            (used ? '<button class="pq-btn" disabled title="已被使用，不可刪除（可改停用）">不可刪除</button>' : '<button class="pq-btn danger pm-del">刪除</button>') + '</td></tr>';
+    }).join('');
+    $('#pmBody').html(h || '<tr><td colspan="7" class="pq-empty">尚未建立用途</td></tr>');
+}
+function openPurposeMgr() {
+    api('purpose_list').done(function (r) {
+        PUR_ROWS = r.rows; PUR_KINDS = r.bind_kinds; PUR_CHANGED = false;
+        $('#pmBind').html(purSelHtml(PUR_KINDS, 'none'));
+        renderPurposes(); openMask('mPurposeMgr');
+    }).fail(fail);
+}
+// 用途會影響申請畫面、採購品篩選與自動簽核設定，關閉時有改過就整頁重新載入，讓所有選單吃到最新設定
+window.closePurposeMgr = function () { closeMask('mPurposeMgr'); if (PUR_CHANGED) location.reload(); };
+function purApply(r) { PUR_ROWS = r.rows; PUR_CHANGED = true; renderPurposes(); }
+$(document).on('click', '#btnPurposes', openPurposeMgr);
+$(document).on('click', '#pmAdd', function () {
+    var n = $.trim($('#pmName').val());
+    if (!n) { alert('請輸入用途名稱'); $('#pmName').focus(); return; }
+    api('purpose_save', { name: n, bind_kind: $('#pmBind').val(), note_mode: $('#pmNote').val() }, 'POST')
+        .done(function (r) { $('#pmName').val(''); purApply(r); }).fail(fail);
+});
+$(document).on('click', '.pm-save', function () {
+    var $tr = $(this).closest('tr'), n = $.trim($tr.find('.pm-name').val());
+    if (!n) { alert('請輸入用途名稱'); return; }
+    api('purpose_save', { code: $tr.data('code'), name: n, bind_kind: $tr.find('.pm-bind').val(),
+        note_mode: $tr.find('.pm-note').val(), is_active: $tr.find('.pm-act').val() }, 'POST')
+        .done(function (r) { purApply(r); }).fail(fail);
+});
+$(document).on('click', '.pm-del', function () {
+    var $tr = $(this).closest('tr');
+    if (!confirm('刪除用途「' + $tr.find('.pm-name').val() + '」？\n（只有沒被任何單據或採購品使用過的才刪得掉）')) return;
+    api('purpose_delete', { code: $tr.data('code') }, 'POST').done(function (r) { purApply(r); }).fail(fail);
+});
+$(document).on('click', '.pm-up,.pm-dn', function () {
+    var $tr = $(this).closest('tr'), codes = PUR_ROWS.map(function (r) { return r.code; });
+    var i = codes.indexOf(String($tr.data('code'))), j = $(this).hasClass('pm-up') ? i - 1 : i + 1;
+    if (i < 0 || j < 0 || j >= codes.length) return;
+    var t = codes[i]; codes[i] = codes[j]; codes[j] = t;
+    api('purpose_sort', { codes: JSON.stringify(codes) }, 'POST').done(function (r) { purApply(r); }).fail(fail);
+});
 
 /* ── 品牌清單（採購維護）＋ 規格的供應商 ─────────────────
  * 使用者 2026-07-30 指示：品牌 ≠ 購買廠商；品牌可手動輸入或從清單選，清單由採購建立。

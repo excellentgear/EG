@@ -339,6 +339,26 @@ function purchase_ensure_schema(PDO $db): void
             $db->exec("UPDATE purchase_maint_type SET simple_form=1 WHERE maint_name='定期保養'");
         } catch (Throwable $e) { error_log('purchase ALTER maint simple_form: ' . $e->getMessage()); }
     }
+    // ── 用途類別主檔（管理員在採購品主檔「用途設定」維護；原本寫死在 PURCHASE_PURPOSE_TYPES）──
+    $db->exec("CREATE TABLE IF NOT EXISTS purchase_purpose_type (
+        code VARCHAR(20) NOT NULL PRIMARY KEY COMMENT '用途代碼（單據上存的是這個，建立後不可改）',
+        name VARCHAR(40) NOT NULL COMMENT '顯示名稱',
+        bind_kind VARCHAR(10) NOT NULL DEFAULT 'none' COMMENT '綁定資料：none／order／bom／part／vehicle／equip',
+        note_mode TINYINT NOT NULL DEFAULT 0 COMMENT '說明欄：0=不顯示 1=選填 2=必填',
+        sort_order INT NOT NULL DEFAULT 0,
+        is_active TINYINT NOT NULL DEFAULT 1,
+        is_builtin TINYINT NOT NULL DEFAULT 0 COMMENT '1=系統預設八種',
+        Created_At TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE KEY uk_name (name)
+    ) DEFAULT CHARSET=utf8mb4 COMMENT='採購用：用途類別（管理員可增修停用；已被單據使用者不可刪除）'");
+    if ((int)$db->query("SELECT COUNT(*) FROM purchase_purpose_type")->fetchColumn() === 0) {
+        $seed = $db->prepare("INSERT INTO purchase_purpose_type (code, name, bind_kind, note_mode, sort_order, is_builtin) VALUES (?,?,?,?,?,1)");
+        $bk = ['ORDER' => ['order', 0], 'BOM' => ['bom', 0], 'PART' => ['part', 0], 'STOCK' => ['none', 1],
+               'EQUIP_MAINT' => ['equip', 0], 'TOOLING' => ['none', 1], 'VEHICLE' => ['vehicle', 0], 'OTHER' => ['none', 2]];
+        $i = 0;
+        foreach (PURCHASE_PURPOSE_TYPES as $code => $nm) { $i++; $seed->execute([$code, $nm, $bk[$code][0], $bk[$code][1], $i]); }
+    }
+
     // 採購品項可改用「用途類別」歸類（與庫存類別二選一，只供採購這邊查詢用，不是建立料號）
     if (!$db->query("SHOW COLUMNS FROM purchase_item LIKE 'purpose_type'")->fetch()) {
         try { $db->exec("ALTER TABLE purchase_item ADD COLUMN purpose_type VARCHAR(20) NULL COMMENT '歸在哪個用途類別（與庫存類別二選一，僅採購查詢用）'"); }
@@ -677,9 +697,79 @@ function purchase_auto_approve_types(PDO $db): array
     $out = [];
     foreach (explode(',', $raw) as $t) {
         $t = strtoupper(trim($t));
-        if ($t !== '' && isset(PURCHASE_PURPOSE_TYPES[$t])) $out[$t] = true;
+        if ($t !== '' && isset(purchase_purpose_rows($db)[$t])) $out[$t] = true;
     }
     return array_keys($out);
+}
+
+/* ── 用途類別主檔（purchase_purpose_type）── */
+define('PURCHASE_BIND_KINDS', [
+    'none'    => '不綁定任何資料',
+    'order'   => '綁客戶訂單（挑訂單裡的料號列）',
+    'bom'     => '綁製令 BOM',
+    'part'    => '綁料號',
+    'vehicle' => '綁公司車輛（並選保養類別）',
+    'equip'   => '綁設備：機台／量具（並選保養類別）',
+]);
+
+/** 全部用途類別（含停用），key＝代碼。表不存在時退回內建八種，呼叫端不必特別處理 */
+function purchase_purpose_rows(PDO $db, bool $fresh = false): array
+{
+    static $cache = null;
+    if ($cache !== null && !$fresh) return $cache;
+    $cache = [];
+    try {
+        foreach ($db->query("SELECT code, name, bind_kind, note_mode, sort_order, is_active, is_builtin
+                             FROM purchase_purpose_type ORDER BY sort_order, code")->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $cache[strtoupper($r['code'])] = $r;
+        }
+    } catch (Throwable $e) {
+        $bk = ['ORDER' => 'order', 'BOM' => 'bom', 'PART' => 'part', 'EQUIP_MAINT' => 'equip', 'VEHICLE' => 'vehicle'];
+        foreach (PURCHASE_PURPOSE_TYPES as $c => $n) {
+            $cache[$c] = ['code' => $c, 'name' => $n, 'bind_kind' => $bk[$c] ?? 'none', 'note_mode' => $c === 'OTHER' ? 2 : 0,
+                          'sort_order' => 0, 'is_active' => 1, 'is_builtin' => 1];
+        }
+    }
+    return $cache;
+}
+/** 單頭／逐列挑選用：只含啟用中的，code => name */
+function purchase_purpose_active_names(PDO $db): array
+{
+    $o = [];
+    foreach (purchase_purpose_rows($db) as $c => $r) if ((int)$r['is_active'] === 1) $o[$c] = $r['name'];
+    return $o;
+}
+/** 顯示名稱用：含停用（舊單據上的用途仍要看得到名稱） */
+function purchase_purpose_all_names(PDO $db): array
+{
+    $o = [];
+    foreach (purchase_purpose_rows($db) as $c => $r) $o[$c] = $r['name'];
+    return $o;
+}
+/** 各用途被幾筆單據／品項使用，code => 筆數（任何一處有人用就不可刪除） */
+function purchase_purpose_usage(PDO $db): array
+{
+    $o = [];
+    foreach (['purchase_request', 'purchase_request_item', 'purchase_item'] as $t) {
+        try {
+            foreach ($db->query("SELECT purpose_type, COUNT(*) n FROM $t WHERE purpose_type IS NOT NULL AND purpose_type<>'' GROUP BY purpose_type")->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $k = strtoupper((string)$r['purpose_type']);
+                $o[$k] = ($o[$k] ?? 0) + (int)$r['n'];
+            }
+        } catch (Throwable $e) { /* 欄位尚未建立＝沒有人用 */ }
+    }
+    return $o;
+}
+/** 前端用的完整清單（設定畫面＋選擇器共用） */
+function purchase_purpose_list_for_ui(PDO $db): array
+{
+    $use = purchase_purpose_usage($db);
+    $out = [];
+    foreach (purchase_purpose_rows($db, true) as $c => $r) {
+        $out[] = ['code' => $c, 'name' => $r['name'], 'bind_kind' => $r['bind_kind'], 'note_mode' => (int)$r['note_mode'],
+                  'is_active' => (int)$r['is_active'], 'is_builtin' => (int)$r['is_builtin'], 'use_cnt' => $use[$c] ?? 0];
+    }
+    return $out;
 }
 
 /** 這張單的用途（單頭＋各品項自己另設的）是否全部屬於自動簽核類別 */
@@ -1044,15 +1134,19 @@ function purchase_mask_row(array $row, array $perms, int $uid, bool $canSign = f
 function purchase_purpose_normalize(PDO $db, array $src): array
 {
     $type = strtoupper(trim((string)($src['purpose_type'] ?? '')));
-    if ($type === '' || !isset(PURCHASE_PURPOSE_TYPES[$type])) {
+    // 已停用的類別仍可通過（舊單修改時不能把用途洗掉）；是否能「新選」由前端清單只列啟用者控制
+    $prow = $type === '' ? null : (purchase_purpose_rows($db)[$type] ?? null);
+    if (!$prow) {
         return ['type' => null, 'order_id' => null, 'bom' => null, 'd_id' => null, 'note' => null, 'label' => null, 'vehicle_id' => null, 'equip_kind' => null, 'equip_id' => null, 'maint_id' => null];
     }
     $out = ['type' => $type, 'order_id' => null, 'bom' => null, 'd_id' => null,
             'note' => trim((string)($src['purpose_note'] ?? '')) ?: null, 'label' => null, 'vehicle_id' => null, 'equip_kind' => null, 'equip_id' => null, 'maint_id' => null];
 
-    if ($type === 'ORDER') {
+    $kind = (string)$prow['bind_kind'];
+    $pnm  = (string)$prow['name'];
+    if ($kind === 'order') {
         $oid = (int)($src['purpose_order_id'] ?? 0);
-        if ($oid <= 0) throw new RuntimeException('用途選「客戶訂單」時，請指定到訂單裡的料號列');
+        if ($oid <= 0) throw new RuntimeException('用途選「' . $pnm . '」時，請指定到訂單裡的料號列');
         $st = $db->prepare("SELECT Order_oo, d_id, Client_name, Qty FROM order_track WHERE Order_id=?");
         $st->execute([$oid]);
         $r = $st->fetch(PDO::FETCH_ASSOC);
@@ -1060,9 +1154,9 @@ function purchase_purpose_normalize(PDO $db, array $src): array
         $out['order_id'] = $oid;
         $out['label'] = $r['Order_oo'] . ' / ' . $r['d_id']
                       . ($r['Client_name'] !== null && $r['Client_name'] !== '' ? '（' . $r['Client_name'] . '）' : '');
-    } elseif ($type === 'BOM') {
+    } elseif ($kind === 'bom') {
         $bom = trim((string)($src['purpose_bom'] ?? ''));
-        if ($bom === '') throw new RuntimeException('用途選「製令 BOM」時，請指定 BOM 單號');
+        if ($bom === '') throw new RuntimeException('用途選「' . $pnm . '」時，請指定 BOM 單號');
         $st = $db->prepare("SELECT bom, d_id, Client_Name FROM bom WHERE bom=?");
         $st->execute([$bom]);
         $r = $st->fetch(PDO::FETCH_ASSOC);
@@ -1070,19 +1164,19 @@ function purchase_purpose_normalize(PDO $db, array $src): array
         $out['bom'] = $r['bom'];
         $out['label'] = $r['bom'] . ' / ' . $r['d_id']
                       . ($r['Client_Name'] !== null && $r['Client_Name'] !== '' ? '（' . $r['Client_Name'] . '）' : '');
-    } elseif ($type === 'PART') {
+    } elseif ($kind === 'part') {
         $did = (int)($src['purpose_d_id'] ?? 0);
-        if ($did <= 0) throw new RuntimeException('用途選「料號」時，請指定料號');
+        if ($did <= 0) throw new RuntimeException('用途選「' . $pnm . '」時，請指定料號');
         $st = $db->prepare("SELECT d_id, D_Setting_Id FROM d_setting WHERE d_id=?");
         $st->execute([$did]);
         $r = $st->fetch(PDO::FETCH_ASSOC);
         if (!$r) throw new RuntimeException('找不到該料號，請重新選擇');
         $out['d_id'] = $did;
         $out['label'] = (string)$r['D_Setting_Id'];
-    } elseif ($type === 'VEHICLE') {
+    } elseif ($kind === 'vehicle') {
         // 車輛一律綁 purchase_vehicle.vehicle_id；顯示名稱由主檔重建（車牌日後可能換）
         $vid = (int)($src['purpose_vehicle_id'] ?? 0);
-        if ($vid <= 0) throw new RuntimeException('用途選「公司車輛」時，請指定是哪一台車');
+        if ($vid <= 0) throw new RuntimeException('用途選「' . $pnm . '」時，請指定是哪一台車');
         $st = $db->prepare("SELECT plate_no, vehicle_name FROM purchase_vehicle WHERE vehicle_id=?");
         $st->execute([$vid]);
         $r = $st->fetch(PDO::FETCH_ASSOC);
@@ -1090,14 +1184,14 @@ function purchase_purpose_normalize(PDO $db, array $src): array
         $out['vehicle_id'] = $vid;
         $out['label'] = $r['plate_no'] . ($r['vehicle_name'] !== null && $r['vehicle_name'] !== '' ? '（' . $r['vehicle_name'] . '）' : '');
         purchase_maint_apply($db, $src, $out, 'vehicle');
-    } elseif ($type === 'EQUIP_MAINT') {
-        // 設備維修保養：綁機台設備清單(machine_list)或量具設備清單(qc_tool)其中一筆
-        $kind = (string)($src['purpose_equip_kind'] ?? '');
-        $eid  = (int)($src['purpose_equip_id'] ?? 0);
-        if (!in_array($kind, ['machine', 'qc_tool'], true) || $eid <= 0) {
-            throw new RuntimeException('用途選「設備維修保養」時，請從機台或量具清單挑一台設備');
+    } elseif ($kind === 'equip') {
+        // 綁設備：機台設備清單(machine_list)或量具設備清單(qc_tool)其中一筆
+        $ekind = (string)($src['purpose_equip_kind'] ?? '');
+        $eid   = (int)($src['purpose_equip_id'] ?? 0);
+        if (!in_array($ekind, ['machine', 'qc_tool'], true) || $eid <= 0) {
+            throw new RuntimeException('用途選「' . $pnm . '」時，請從機台或量具清單挑一台設備');
         }
-        if ($kind === 'machine') {
+        if ($ekind === 'machine') {
             $st = $db->prepare("SELECT machine, field_no FROM machine_list WHERE machine_id=?");
             $st->execute([$eid]);
             $r = $st->fetch(PDO::FETCH_ASSOC);
@@ -1110,13 +1204,14 @@ function purchase_purpose_normalize(PDO $db, array $src): array
             if (!$r) throw new RuntimeException('找不到該量具，請重新選擇');
             $out['label'] = (string)($r['label'] ?: $r['tool_no']);
         }
-        $out['equip_kind'] = $kind;
+        $out['equip_kind'] = $ekind;
         $out['equip_id']   = $eid;
         purchase_maint_apply($db, $src, $out, 'equip');
     } else {
-        // STOCK / TOOLING / OTHER：不綁單據，label 就用類別名（OTHER 另接自由說明）
-        $out['label'] = PURCHASE_PURPOSE_TYPES[$type]
-                      . ($type === 'OTHER' && $out['note'] !== null ? '：' . mb_substr($out['note'], 0, 60) : '');
+        // 不綁單據：label 用類別名；說明欄設為「必填」的類別（例：其他）另接自由說明
+        $needNote = (int)$prow['note_mode'] === 2;
+        if ($needNote && $out['note'] === null) throw new RuntimeException('用途選「' . $pnm . '」時，請簡單寫一下用途');
+        $out['label'] = $pnm . ($needNote && $out['note'] !== null ? '：' . mb_substr($out['note'], 0, 60) : '');
     }
     return $out;
 }

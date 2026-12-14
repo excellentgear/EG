@@ -127,7 +127,10 @@ case 'meta': {
         'sup_mode' => purchase_setting($db, 'purchase_sup_mode', 'any'),
         'sup_level_max' => (int)purchase_setting($db, 'purchase_sup_level_max', '3'),
         'tax_types' => PURCHASE_TAX_TYPES, 'receive_modes' => PURCHASE_RECEIVE_MODES,
-        'statuses' => PURCHASE_STATUS, 'purpose_types' => PURCHASE_PURPOSE_TYPES,
+        'statuses' => PURCHASE_STATUS, 'purpose_types' => purchase_purpose_active_names($db),
+        'purpose_names' => purchase_purpose_all_names($db),
+        'purpose_binds' => array_map(fn($r) => $r['bind_kind'], purchase_purpose_rows($db)),
+        'purpose_notes' => array_map(fn($r) => (int)$r['note_mode'], purchase_purpose_rows($db)),
         'print_header' => purchase_setting($db, 'purchase_print_header', '超正齒輪科技有限公司　採購申請單'),
         'print_footer' => purchase_setting($db, 'purchase_print_footer', ''),
     ];
@@ -195,7 +198,7 @@ case 'save_settings': {
         $arr = json_decode((string)$_POST['auto_approve_types'], true);
         if (!is_array($arr)) jerr('自動簽核類別格式不正確');
         $ok = [];
-        foreach ($arr as $t) { $t = strtoupper(trim((string)$t)); if (isset(PURCHASE_PURPOSE_TYPES[$t])) $ok[$t] = true; }
+        foreach ($arr as $t) { $t = strtoupper(trim((string)$t)); if (isset(purchase_purpose_rows($db)[$t])) $ok[$t] = true; }
         purchase_set_setting($db, 'purchase_auto_approve_types', implode(',', array_keys($ok)));
     }
     // 到貨入庫可選儲位：沒送＝不動；送空陣列＝不限。id 一律對照儲位主檔過濾
@@ -291,6 +294,79 @@ case 'brand_delete': {
     }
     $db->prepare("DELETE FROM purchase_brand WHERE brand_id=?")->execute([$bid]);
     jout(['deleted' => 1, 'brands' => purchase_brand_list($db, false)]);
+}
+
+/* ============================================================
+ * 用途設定（採購品主檔工具列）：用途類別的名稱／是否啟用／要綁哪種資料／說明欄
+ *   ‧ 已被單據或採購品使用的用途不可刪除（只能停用），也不可改「綁定資料」——
+ *     舊單上存的是訂單／車輛等 ID，改了綁定種類舊單就對不起來
+ * ============================================================ */
+case 'purpose_list': {
+    if (!$perms['canAdmin']) jerr('無採購管理員權限', 403);
+    jout(['rows' => purchase_purpose_list_for_ui($db), 'bind_kinds' => PURCHASE_BIND_KINDS]);
+}
+case 'purpose_save': {
+    if (!$perms['canAdmin']) jerr('無採購管理員權限', 403);
+    $code = strtoupper(pv('code'));
+    $name = pv('name');
+    $bind = pv('bind_kind', 'none');
+    $note = pint('note_mode');
+    $act  = pint('is_active', 1) ? 1 : 0;
+    if ($name === '') jerr('請輸入用途名稱');
+    if (mb_strlen($name) > 20) jerr('用途名稱最長 20 個字（按鈕上要放得下）');
+    if (!isset(PURCHASE_BIND_KINDS[$bind])) jerr('綁定資料的種類不正確');
+    if ($note < 0 || $note > 2) jerr('說明欄設定不正確');
+    $rows = purchase_purpose_rows($db, true);
+    foreach ($rows as $c => $r) if ($r['name'] === $name && $c !== $code) jerr('已有同名的用途：' . $name);
+    if ($code !== '') {
+        if (!isset($rows[$code])) jerr('找不到這個用途，請重新整理');
+        $use = purchase_purpose_usage($db)[$code] ?? 0;
+        if ($use > 0 && $rows[$code]['bind_kind'] !== $bind) {
+            jerr('這個用途已有 ' . $use . ' 筆單據／採購品使用，不能改「綁定資料」（舊資料綁的是原本種類的 ID）。要換綁定方式請新增另一個用途，這個先停用');
+        }
+        if (!$act) {
+            $others = 0; foreach ($rows as $c => $r) if ($c !== $code && (int)$r['is_active'] === 1) $others++;
+            if ($others === 0) jerr('至少要保留一個啟用中的用途');
+        }
+        $db->prepare("UPDATE purchase_purpose_type SET name=?, bind_kind=?, note_mode=?, is_active=? WHERE code=?")
+           ->execute([$name, $bind, $note, $act, $code]);
+    } else {
+        // 代碼自動配發（U01、U02…）：單據上存的是代碼，建立後不改，所以名稱日後可以隨意改
+        $n = 1;
+        do { $code = sprintf('U%02d', $n++); } while (isset($rows[$code]));
+        $so = (int)$db->query("SELECT COALESCE(MAX(sort_order),0)+1 FROM purchase_purpose_type")->fetchColumn();
+        $db->prepare("INSERT INTO purchase_purpose_type (code, name, bind_kind, note_mode, sort_order, is_active) VALUES (?,?,?,?,?,1)")
+           ->execute([$code, $name, $bind, $note, $so]);
+    }
+    jout(['code' => $code, 'rows' => purchase_purpose_list_for_ui($db)]);
+}
+case 'purpose_sort': {
+    if (!$perms['canAdmin']) jerr('無採購管理員權限', 403);
+    $codes = array_map('strtoupper', array_map('strval', pjson('codes')));
+    $rows = purchase_purpose_rows($db, true);
+    $up = $db->prepare("UPDATE purchase_purpose_type SET sort_order=? WHERE code=?");
+    $i = 0;
+    $db->beginTransaction();
+    foreach ($codes as $c) { if (isset($rows[$c])) $up->execute([++$i, $c]); }
+    $db->commit();
+    jout(['rows' => purchase_purpose_list_for_ui($db)]);
+}
+case 'purpose_delete': {
+    if (!$perms['canAdmin']) jerr('無採購管理員權限', 403);
+    $code = strtoupper(pv('code'));
+    $rows = purchase_purpose_rows($db, true);
+    if (!isset($rows[$code])) jerr('找不到這個用途');
+    $use = purchase_purpose_usage($db)[$code] ?? 0;
+    if ($use > 0) jerr('「' . $rows[$code]['name'] . '」已有 ' . $use . ' 筆單據／採購品使用，不可刪除（可改成停用，舊單照常顯示）');
+    $others = 0; foreach ($rows as $c => $r) if ($c !== $code && (int)$r['is_active'] === 1) $others++;
+    if ($others === 0) jerr('至少要保留一個啟用中的用途');
+    $db->beginTransaction();
+    $db->prepare("DELETE FROM purchase_purpose_type WHERE code=?")->execute([$code]);
+    // 自動簽核名單裡若有它一併拿掉
+    $keep = array_values(array_diff(purchase_auto_approve_types($db), [$code]));
+    purchase_set_setting($db, 'purchase_auto_approve_types', implode(',', $keep));
+    $db->commit();
+    jout(['rows' => purchase_purpose_list_for_ui($db)]);
 }
 
 /* ---------- 規格的供應商清單（同規格可跟多家買） ---------- */
@@ -453,7 +529,7 @@ case 'item_list': {
     }
     if ($grpId > 0) { $where[] = '(i.group_id=? OR i.group_id IN (SELECT group_id FROM purchase_group WHERE parent_id=?))'; array_push($bind, $grpId, $grpId); }
     if ($catId > 0) { $where[] = 'i.category_id=? AND i.purpose_type IS NULL'; $bind[] = $catId; }
-    if ($ptypeF !== '' && isset(PURCHASE_PURPOSE_TYPES[$ptypeF])) { $where[] = 'i.purpose_type=?'; $bind[] = $ptypeF; }
+    if ($ptypeF !== '' && isset(purchase_purpose_rows($db)[$ptypeF])) { $where[] = 'i.purpose_type=?'; $bind[] = $ptypeF; }
     if ($tagId > 0) { $where[] = 'EXISTS (SELECT 1 FROM purchase_item_tag t WHERE t.item_id=i.item_id AND t.tag_id=?)'; $bind[] = $tagId; }
     $w = implode(' AND ', $where);
 
@@ -542,7 +618,7 @@ case 'item_save': {
     $ptype = null;
     if ($byPurpose) {
         $ptype = strtoupper(pv('purpose_type'));
-        if (!isset(PURCHASE_PURPOSE_TYPES[$ptype])) jerr('請選擇用途類別');
+        if (!isset(purchase_purpose_rows($db)[$ptype])) jerr('請選擇用途類別');
         $catId = purchase_fallback_category($db);   // 資料表與入庫流程需要一個類別，統一掛「其他」
         if ($catId <= 0) jerr('找不到可用的庫存類別');
     }
@@ -781,6 +857,11 @@ case 'role_matrix': {
 case 'purpose_search': {
     $type = strtoupper(trim($_GET['type'] ?? ''));
     $kw   = trim($_GET['kw'] ?? '');
+    // 用途代碼 → 綁定的資料種類（由用途設定決定）；後面的分支一律以種類判斷
+    $kindMap = ['order' => 'ORDER', 'bom' => 'BOM', 'part' => 'PART', 'vehicle' => 'VEHICLE', 'equip' => 'EQUIP_MAINT'];
+    $prow = purchase_purpose_rows($db)[$type] ?? null;
+    $type = $prow ? ($kindMap[$prow['bind_kind']] ?? '') : '';
+    if ($type === '') jout(['rows' => []]);
     if ($kw === '' && !in_array($type, ['VEHICLE', 'EQUIP_MAINT'], true)) jout(['rows' => []]);   // 車輛只有幾台，空白關鍵字＝列全部
     $rows = [];
 
@@ -1976,10 +2057,12 @@ case 'receive': {
     $extraDone = 0;
     if ($extras) {
         // 只有用途是公司車輛／設備維修保養的單，才能在到貨時加細項
-        $isMaint = in_array((string)$req['purpose_type'], ['VEHICLE', 'EQUIP_MAINT'], true);
-        if (!$isMaint) {
-            $mq = $db->prepare("SELECT 1 FROM purchase_request_item WHERE req_id=? AND purpose_type IN ('VEHICLE','EQUIP_MAINT') LIMIT 1");
-            $mq->execute([$reqId]);
+        $maintCodes = [];   // 綁車輛／設備的用途代碼（由用途設定決定，不寫死）
+        foreach (purchase_purpose_rows($db) as $pc => $pr) if (in_array($pr['bind_kind'], ['vehicle', 'equip'], true)) $maintCodes[] = $pc;
+        $isMaint = in_array(strtoupper((string)$req['purpose_type']), $maintCodes, true);
+        if (!$isMaint && $maintCodes) {
+            $mq = $db->prepare("SELECT 1 FROM purchase_request_item WHERE req_id=? AND purpose_type IN (" . implode(',', array_fill(0, count($maintCodes), '?')) . ") LIMIT 1");
+            $mq->execute(array_merge([$reqId], $maintCodes));
             $isMaint = (bool)$mq->fetchColumn();
         }
         if (!$isMaint) { $db->rollBack(); jerr('只有公司車輛或設備維修保養的單，才能在到貨時新增細項'); }
