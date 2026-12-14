@@ -1187,7 +1187,7 @@ function renderDetail(q) {
         (q.invoice_method ? fld('發票方式', esc(q.invoice_method)) : '') +
         (q.deposit_amount !== null && q.deposit_amount !== undefined && parseFloat(q.deposit_amount) > 0 ? fld('訂金', '<span class="money">' + money(q.deposit_amount) + '</span>') : '') +
         (q.quote_note ? fld('詢價備註', '<span style="white-space:pre-wrap;">' + esc(q.quote_note) + '</span>') : '') +
-        fld('發票', q.masked_vendor ? '＊＊＊' : esc(q.invoice_no || '—') + (q.invoice_date ? '（' + q.invoice_date + '）' : '')) +
+        fld('發票', q.masked_vendor ? '＊＊＊' : esc(q.invoice_no || (q.invoice_method === '無發票' ? '無發票' : '—')) + (q.invoice_date ? '（' + q.invoice_date + '）' : '')) +
         fld('付款', q.masked_vendor ? '＊＊＊'
             : '<span class="pill ' + (q.pay_status === 'paid' ? 'paid' : 'unpaid') + '">' +
               (q.pay_status === 'paid' ? '已付' : '未付') + '</span> ' + esc(q.pay_date || '') + ' ' + esc(q.pay_method || ''))) +
@@ -1649,7 +1649,8 @@ function quoteBindHints(items) {
     });
 }
 function fillInvoiceMethod(cur) {
-    var list = ((META && META.invoice_methods) || ['隨貨附發票']).slice();
+    var list = ((META && META.invoice_methods) || ['隨貨附發票', '無發票']).slice();
+    if (list.indexOf('無發票') < 0) list.push('無發票');
     if (cur && list.indexOf(cur) < 0) list.push(cur);
     $('#qInvoice').html('<option value="">（未指定）</option>' + list.map(function (m) { return '<option value="' + esc(m) + '">' + esc(m) + '</option>'; }).join('')).val(cur || '');
 }

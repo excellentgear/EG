@@ -367,7 +367,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
                     <div class="pq-fld"><label>付款方式</label><textarea id="cfgPayM" rows="6" style="width:100%;resize:both;"></textarea></div>
                     <div class="pq-fld"><label>發票方式</label><textarea id="cfgInvM" rows="6" style="width:100%;resize:both;"></textarea></div>
                 </div>
-                <p class="hint">採購詢價時的「付款方式」「發票方式」下拉會照這裡的順序顯示。「現金」固定會出現在付款方式裡。已存在單據上的舊選項不受影響。</p>
+                <p class="hint">採購詢價時的「付款方式」「發票方式」下拉會照這裡的順序顯示。「現金」固定會出現在付款方式裡，「無發票」固定會出現在發票方式裡。已存在單據上的舊選項不受影響。</p>
             </div>
             <div class="pq-sec" style="max-width:760px;">
                 <h5>列印表頭／表尾</h5>

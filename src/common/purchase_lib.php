@@ -707,7 +707,7 @@ function purchase_pay_methods(PDO $db): array
 }
 function purchase_invoice_methods(PDO $db): array
 {
-    return purchase_option_list($db, 'purchase_invoice_methods', ['隨貨附發票']);
+    return purchase_option_list($db, 'purchase_invoice_methods', ['隨貨附發票', '無發票'], ['無發票']);
 }
 
 /** 簽核金額門檻 [L1, L2] */
