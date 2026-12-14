@@ -289,6 +289,7 @@ foreach ($roleRows as $rr) {
             <button class="btn-warm" id="btnAddNotice" style="display:none;"><i class="fa fa-bullhorn"></i> 新增會議通知單</button>
             <button id="btnAdd" style="display:none;"><i class="fa fa-plus"></i> 新增會議紀錄</button>
         </div>
+        <div id="mtPager" style="display:flex;justify-content:flex-end;align-items:center;gap:6px;margin:4px 0;font-size:13px;color:#5b3a1e;"></div>
         <div class="mt-table-wrap">
             <table class="mt-table">
                 <thead><tr><th style="width:100px;">日期</th><th style="width:30%;">主題</th><th style="width:90px;">主席</th>
@@ -339,6 +340,7 @@ foreach ($roleRows as $rr) {
                 <select id="attDept" style="width:150px;height:28px;border:1px solid #D8BE93;border-radius:4px;"><option value="">選部門載入人員…</option></select>
                 <button type="button" class="b-att" onclick="attAddChecked()"><i class="fa fa-user-plus"></i> 加入勾選人員</button>
                 <label style="margin:0;font-size:12px;color:#8a6d45;"><input type="checkbox" id="attPickAll"> 全選</label>
+                <button type="button" class="b-att" style="margin-left:auto;" onclick="edOpenSign()" title="跳窗檢視出席人員／簽到（會先自動存草稿）"><i class="fa fa-pencil-square-o"></i> 簽章／簽到</button>
             </div>
             <div id="attPeopleBox" class="att-people"></div>
             <div class="att-list-wrap">
@@ -1048,11 +1050,30 @@ function renderStatFilter(){
 $(document).on('click', '#statFilter .sf-btn', function(){
     var v = $(this).data('v');
     if (STAT_FILTER.has(v)) STAT_FILTER.delete(v); else STAT_FILTER.add(v);
-    renderStatFilter(); renderList();
+    MT_PAGE = 1; renderStatFilter(); renderList();
 });
+/* 分頁：預設每頁 10 筆，翻頁鈕在列表右上角 */
+var MT_PAGE = 1, MT_PER = 10;
+function renderPager(total){
+    var pages = Math.max(1, Math.ceil(total / MT_PER));
+    if (MT_PAGE > pages) MT_PAGE = pages;
+    var h = '<span>共 '+total+' 筆</span><select id="mtPer" style="height:26px;border:1px solid #D8BE93;border-radius:4px;">'
+          + [5,10,20,50].map(function(n){ return '<option value="'+n+'"'+(n===MT_PER?' selected':'')+'>每頁 '+n+' 筆</option>'; }).join('') + '</select>'
+          + '<button type="button" class="b-att" data-pg="prev"'+(MT_PAGE<=1?' disabled':'')+'>‹ 上一頁</button>'
+          + '<span>第 '+MT_PAGE+' / '+pages+' 頁</span>'
+          + '<button type="button" class="b-att" data-pg="next"'+(MT_PAGE>=pages?' disabled':'')+'>下一頁 ›</button>';
+    $('#mtPager').html(h);
+}
+$(document).on('click', '#mtPager [data-pg]', function(){
+    MT_PAGE += ($(this).data('pg')==='next' ? 1 : -1); if (MT_PAGE < 1) MT_PAGE = 1; renderList();
+});
+$(document).on('change', '#mtPer', function(){ MT_PER = +$(this).val() || 10; MT_PAGE = 1; renderList(); });
+$('#yearSel').on('change', function(){ MT_PAGE = 1; });
 function renderList(){
     var h = '';
     var rows = MEETINGS.filter(function(m){ return !STAT_FILTER.size || STAT_FILTER.has(m.approval_status); });
+    renderPager(rows.length);
+    rows = rows.slice((MT_PAGE-1)*MT_PER, MT_PAGE*MT_PER);
     rows.forEach(function(m){
         h += '<tr><td>'+dispDate(m.meeting_date)+'</td><td class="t-left">'+esc(m.subject)+'</td>'
            + '<td>'+esc(m.chair_name||'—')+'</td><td>'+esc(m.recorder_name||'')+'</td>'
@@ -2191,6 +2212,8 @@ function edRenderState(){
     if (ED_DIRTY) h = '<b style="color:#DD5138;font-size:15px;">● 尚有未存檔的變更</b>' + (ED_SAVED_AT ? '　<span style="color:#DD5138;font-size:13px;">上次存檔：'+ED_SAVED_AT+'</span>' : '');
     else if (ED_SAVED_AT) h = '<b style="color:#2E8B3D;font-size:15px;">✔ 已於 '+ED_SAVED_AT+' 存檔</b>';
     else h = '<span>尚未修改</span>';
+    if (ED_AUTO_ERR) h += '　<b style="color:#DD5138;font-size:12px;">'+esc(ED_AUTO_ERR)+'</b>';
+    else if (ED_DIRTY && !ED_NOTICE_MODE) h += '　<span style="font-size:12px;">（停止輸入後會自動存成草稿）</span>';
     $('#edSaveState').html(h);
 }
 function edMarkClean(){ ED_BASE = edSig(); ED_DIRTY = false; edRenderState(); }
@@ -2198,6 +2221,53 @@ function edCheckDirty(){
     if ($('#edMask').css('display') === 'none') return;
     var d = edSig() !== ED_BASE;
     if (d !== ED_DIRTY){ ED_DIRTY = d; edRenderState(); }
+    if (d) edAutoSchedule();
+}
+/* 自動存草稿（2026-12-14 使用者要求：新增/編輯會議紀錄有修改就自動存檔）。
+   停止修改 1.5 秒後靜默存成草稿，不關窗、不重畫畫面（不會打斷輸入）；通知單模式（基本資料不齊）不自動存。
+   存檔後只把後端重發的 item_id 對回畫面項目（item_id 每次存檔都會重編，不對回去下次存檔會當成新項目）。 */
+var ED_AUTO_TIMER = null, ED_AUTO_BUSY = false, ED_AUTO_ERR = '';
+function edAutoSchedule(){
+    if (ED_AUTO_TIMER || ED_NOTICE_MODE) return;
+    ED_AUTO_TIMER = setTimeout(function(){ ED_AUTO_TIMER = null; edAutoSave(); }, 1500);
+}
+function edAutoSave(cb){
+    cb = cb || function(){};
+    if ($('#edMask').css('display') === 'none' || ED_NOTICE_MODE || !ED_DIRTY){ cb(!ED_DIRTY); return; }
+    if (ED_AUTO_BUSY){ setTimeout(function(){ edAutoSave(cb); }, 600); return; }
+    if (!$.trim($('#edSubject').val()) || !$('#edDate').val() || !edTimeValidate()){ cb(false); return; }
+    ED_AUTO_BUSY = true;
+    var payload = gatherPayload(), sent = edSig(), wasNew = !EDIT_ID && TPL_ID > 0 && mrIsMr();
+    $.post(API, payload, function(res){
+        if (!res.ok){ ED_AUTO_BUSY = false; ED_AUTO_ERR = res.error || '自動存檔失敗'; edRenderState(); cb(false); return; }
+        EDIT_ID = res.meeting_id; TEMP_ATTACH_IDS = []; ED_AUTO_ERR = '';
+        $.getJSON(API, {action:'get_detail', meeting_id:EDIT_ID}, function(d){
+            if (d && d.ok) {
+                var by = {announce:[], directive:[], general:[]};
+                (d.items||[]).forEach(function(it){ if (by[it.kind]) by[it.kind].push(+it.item_id); });
+                [['announce',ITEMS_A],['directive',ITEMS_D],['general',ITEMS_G]].forEach(function(p){
+                    p[1].forEach(function(row, i){ if (by[p[0]][i]) row.item_id = by[p[0]][i]; });
+                });
+            }
+        }).always(function(){
+            ED_SAVED_AT = edNow();
+            if (edSig().replace(/"item_id":\d+,?/g,'') === sent.replace(/"item_id":\d+,?/g,'')) edMarkClean();
+            else edRenderState();
+            ED_AUTO_BUSY = false; loadList();
+            if (wasNew) mrAttachImportAuto(EDIT_ID);
+            cb(true);
+        });
+    }, 'json').fail(function(x){
+        ED_AUTO_BUSY = false; ED_AUTO_ERR = '自動存檔失敗：' + ((x.responseJSON&&x.responseJSON.error)||('HTTP '+x.status)); edRenderState(); cb(false);
+    });
+}
+/* 出席人員旁的「簽章」鈕：快速跳窗看出席人員／簽到（先把尚未存的修改自動存好再開） */
+function edOpenSign(){
+    if (!EDIT_ID && (!$.trim($('#edSubject').val()) || !$('#edDate').val())){ alert('請先填會議主題與日期，系統會自動存成草稿後再顯示簽到畫面。'); return; }
+    edAutoSave(function(ok){
+        if (!EDIT_ID){ alert('尚未能存檔，請先修正欄位錯誤。'); return; }
+        openView(EDIT_ID);
+    });
 }
 function edClose(){
     edCheckDirty();
