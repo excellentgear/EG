@@ -518,6 +518,7 @@ function acc_sheet_build(PDO $db, string $side, string $partyId, string $bm, arr
             $st = $db->prepare("SELECT l.src_type, l.src_id
                                 FROM acc_recon_line l JOIN acc_recon_sheet s ON s.sheet_id = l.sheet_id
                                 WHERE s.side = ? AND s.party_id = ? AND s.billing_month <> ?
+                                  AND s.status <> 'reopened'   /* 已退回重對的底稿＝上次鎖錯，明細不再佔用，否則退回後在正確月份永遠找不到 */
                                   AND l.src_id > 0 AND l.src_type <> 'SPLIT'");
             $st->execute([$side, $partyId, $bm]);
             foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $excl[$r['src_type'] . '-' . (int)$r['src_id']] = true;
@@ -555,7 +556,7 @@ function acc_sheet_build(PDO $db, string $side, string $partyId, string $bm, arr
         $exF = [];
         try {
             $st = $db->prepare("SELECT l.src_type, l.src_id FROM acc_recon_line l JOIN acc_recon_sheet s ON s.sheet_id = l.sheet_id
-                                WHERE s.side = ? AND s.party_id = ? AND s.billing_month <> ? AND l.src_id > 0 AND l.src_type <> 'SPLIT'");
+                                WHERE s.side = ? AND s.party_id = ? AND s.billing_month <> ? AND s.status <> 'reopened' AND l.src_id > 0 AND l.src_type <> 'SPLIT'");
             $st->execute([$side, $partyId, $bm]);
             foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $exF[$r['src_type'] . '-' . (int)$r['src_id']] = true;
         } catch (Throwable $e) {}
@@ -586,7 +587,7 @@ function acc_sheet_build(PDO $db, string $side, string $partyId, string $bm, arr
             $exW = [];
             try {
                 $st = $db->prepare("SELECT l.src_type, l.src_id FROM acc_recon_line l JOIN acc_recon_sheet s ON s.sheet_id = l.sheet_id
-                                    WHERE s.side = ? AND s.party_id = ? AND s.billing_month <> ? AND l.src_id > 0 AND l.src_type <> 'SPLIT'");
+                                    WHERE s.side = ? AND s.party_id = ? AND s.billing_month <> ? AND s.status <> 'reopened' AND l.src_id > 0 AND l.src_type <> 'SPLIT'");
                 $st->execute([$side, $partyId, $bm]);
                 foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $exW[$r['src_type'] . '-' . (int)$r['src_id']] = true;
             } catch (Throwable $e) {}
