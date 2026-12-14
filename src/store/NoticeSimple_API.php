@@ -55,6 +55,12 @@ function ns_visible_sql(PDO $db, int $uid, bool $isAdmin): string
             (ed.editor_type='user' AND ed.editor_id = $uid) OR (ed.editor_type='dept' AND ed.editor_id IN ($dIn)))))";
 }
 
+/** 全站超級管理員（id=1 或 state=99）：不納入已閱／未閱統計 */
+function ns_super_ids(PDO $db): array
+{
+    return array_map('intval', $db->query("SELECT id FROM `user` WHERE id = 1 OR state = 99")->fetchAll(PDO::FETCH_COLUMN));
+}
+
 /** 人工發出＝沒有系統來源單據(ref_type)、不是訂單變更、有發布人；聯絡單另有專屬頁面不列 */
 const NS_MANUAL_SQL = "le.ref_type IS NULL AND (le.source IS NULL OR le.source <> '訂單變更') AND le.created_by IS NOT NULL AND le.kind IN ('announce','notice')";
 
@@ -132,7 +138,7 @@ if ($action === 'list') {
         ];
         if ($mine || $isAdmin) {   // 已閱人數只給發布人與管理員看
             $item['read'] = $reads[$id] ?? 0;
-            try { require_once __DIR__ . '/../push/push_send.php'; $item['should'] = count(eg_push_event_recipients($db, $id)); }
+            try { require_once __DIR__ . '/../push/push_send.php'; $item['should'] = count(array_diff(array_map('intval', eg_push_event_recipients($db, $id)), ns_super_ids($db))); }
             catch (Throwable $e) { $item['should'] = null; }
         }
         $out[] = $item;
@@ -160,7 +166,8 @@ if ($action === 'readers') {
     }
     try { require_once __DIR__ . '/../push/push_send.php'; $should = array_map('intval', array_keys(array_flip(array_map(function ($x) { return is_array($x) ? ($x['id'] ?? 0) : $x; }, eg_push_event_recipients($db, $id))))); }
     catch (Throwable $e) { $should = []; }
-    $all = array_values(array_unique(array_merge($should, array_keys($by))));
+    // 全站超級管理員（id=1／state=99）不是一般收件人，不列入已閱／未閱
+    $all = array_values(array_diff(array_unique(array_merge($should, array_keys($by))), ns_super_ids($db)));
     $info = [];
     if ($all) {
         foreach ($db->query("SELECT u.id, u.user_cname, d.name AS dept FROM `user` u
