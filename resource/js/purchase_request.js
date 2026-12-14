@@ -440,9 +440,9 @@ function renderList(r) {
             '<td class="l">' + esc(x.title || '') + (urg ? ' <span class="urg">急</span>' : '') + '</td>' +
             '<td class="l">' + (x.purpose_type
                 ? '<span class="hint">' + esc(ppTypeName(x.purpose_type)) + '</span>' +
-                  (x.purpose_label ? '<br>' + esc(x.purpose_label) : '')
+                  (x.purpose_label ? '：' + esc(x.purpose_label) : '')
                 : '<span class="hint">—</span>') + '</td>' +
-            '<td>' + esc(x.requester_name || '') + ((META && META.me && String(x.requester_id) !== String(META.me.id) && String(x.proxy_by_id || '') !== String(META.me.id)) ? '<div class="hint" style="color:#8A5A2B;">使用部門</div>' : '') + (x.proxy_by_name ? '<div class="hint">' + esc(x.proxy_by_name) + ' 補單</div>' : '') + '</td><td>' + esc(x.dept_name || '') + '</td>' +
+            '<td>' + esc(x.requester_name || '') + ((META && META.me && String(x.requester_id) !== String(META.me.id) && String(x.proxy_by_id || '') !== String(META.me.id)) ? ' <span class="hint" style="color:#8A5A2B;">(使用部門)</span>' : '') + (x.proxy_by_name ? ' <span class="hint">(' + esc(x.proxy_by_name) + ' 補單)</span>' : '') + '</td><td>' + esc(x.dept_name || '') + '</td>' +
             '<td>' + esc(x.item_cnt) + '</td>' +
             '<td class="l">' + (x.masked_vendor ? '＊＊＊' : esc(x.vendor_name || '')) + '</td>' +
             (PURE ? '' : '<td class="r money">' + (x.masked_amount ? '＊＊＊'

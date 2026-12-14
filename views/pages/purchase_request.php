@@ -93,6 +93,11 @@ table.pq-table{width:100%;border-collapse:collapse;font-size:13px;}
 table.pq-table th,table.pq-table td{border:1px solid #EADFC8;padding:5px 8px;text-align:center;white-space:nowrap;}
 table.pq-table th{background:var(--pq-soft);color:var(--pq-ink);font-weight:bold;}
 table.pq-table tbody tr:hover{background:#FFFBF3;}
+/* 單據清單：緊湊列高，單號欄只佔內容寬 */
+#listTable th,#listTable td{padding:2px 6px;line-height:1.35;}
+#listTable th:first-child,#listTable td:first-child{width:1%;}
+#listTable .pq-btn{height:22px;padding:0 8px;line-height:20px;}
+#listTable .pill{padding:0 8px;line-height:18px;}
 table.pq-table td.l{text-align:left;} table.pq-table td.r{text-align:right;}
 .pq-empty{padding:22px;color:var(--pq-ink2);text-align:center;}
 /* 狀態 pill：顏色不是唯一資訊，一律配文字 */
