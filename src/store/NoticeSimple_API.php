@@ -102,7 +102,11 @@ if ($action === 'list') {
         $sn = []; foreach ($db->query("SELECT id,title FROM user_status")->fetchAll(PDO::FETCH_ASSOC) as $r) $sn[$r['id']] = $r['title'];
         $un = []; foreach ($db->query("SELECT id,user_cname FROM `user`")->fetchAll(PDO::FETCH_ASSOC) as $r) $un[$r['id']] = $r['user_cname'];
         foreach ($db->query("SELECT live_event_id, target_type, target_id FROM live_event_target WHERE live_event_id IN ($in) ORDER BY id")->fetchAll(PDO::FETCH_ASSOC) as $t) {
-            $lab = $t['target_type'] === 'all' ? '全體' : ($t['target_type'] === 'dept' ? ($dn[$t['target_id']] ?? '') : ($t['target_type'] === 'status' ? ($sn[$t['target_id']] ?? '') : ($un[$t['target_id']] ?? '')));
+            // 標明是部門、身分還是人員：「身分」（如生管組）的成員可分散在不同部門，不標會被誤認成部門
+            if ($t['target_type'] === 'all') $lab = '全體';
+            elseif ($t['target_type'] === 'dept') $lab = isset($dn[$t['target_id']]) ? '部門：' . $dn[$t['target_id']] : '';
+            elseif ($t['target_type'] === 'status') $lab = isset($sn[$t['target_id']]) ? '身分：' . $sn[$t['target_id']] : '';
+            else $lab = isset($un[$t['target_id']]) ? '人員：' . $un[$t['target_id']] : '';
             if ($lab !== '') $tg[$t['live_event_id']][] = $lab;
         }
         foreach ($db->query("SELECT id, live_event_id, file_name FROM live_event_file WHERE live_event_id IN ($in) ORDER BY id")->fetchAll(PDO::FETCH_ASSOC) as $f) {
@@ -166,9 +170,26 @@ if ($action === 'readers') {
             $info[(int)$r['id']] = ['name' => $r['user_cname'], 'dept' => $r['dept'] ?: ''];
         }
     }
+    // 收到原因：該人符合哪一個對象（全體／部門／身分／指定人員）
+    $why = [];
+    $tq = $db->prepare("SELECT target_type, target_id FROM live_event_target WHERE live_event_id = ?"); $tq->execute([$id]);
+    $dn2 = []; foreach ($db->query("SELECT id,name FROM department")->fetchAll(PDO::FETCH_ASSOC) as $r) $dn2[(int)$r['id']] = $r['name'];
+    $sn2 = []; foreach ($db->query("SELECT id,title FROM user_status")->fetchAll(PDO::FETCH_ASSOC) as $r) $sn2[(int)$r['id']] = $r['title'];
+    foreach ($tq->fetchAll(PDO::FETCH_ASSOC) as $t) {
+        $tid = (int)$t['target_id'];
+        if ($t['target_type'] === 'all') { foreach ($all as $u) $why[$u][] = '全體'; }
+        elseif ($t['target_type'] === 'user') { $why[$tid][] = '指定人員'; }
+        elseif ($t['target_type'] === 'dept') {
+            $q = $db->prepare("SELECT DISTINCT user_id FROM user_department_position_map WHERE department_id = ?"); $q->execute([$tid]);
+            foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $u) $why[(int)$u][] = '部門：' . ($dn2[$tid] ?? $tid);
+        } elseif ($t['target_type'] === 'status') {
+            $q = $db->prepare("SELECT id FROM `user` WHERE ? IN (user_status, user_status2, user_status3)"); $q->execute([$tid]);
+            foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $u) $why[(int)$u][] = '身分：' . ($sn2[$tid] ?? $tid);
+        }
+    }
     $read = []; $unread = [];
     foreach ($all as $u) {
-        $row = ['name' => $info[$u]['name'] ?? '（未知）', 'dept' => $info[$u]['dept'] ?? ''];
+        $row = ['name' => $info[$u]['name'] ?? '（未知）', 'dept' => $info[$u]['dept'] ?? '', 'why' => implode('、', array_unique($why[$u] ?? []))];
         if (isset($by[$u]) && ($by[$u]['read_at'] || $by[$u]['signed_at'] || $by[$u]['replied_at'])) $read[] = $row + $by[$u];
         else $unread[] = $row;
     }

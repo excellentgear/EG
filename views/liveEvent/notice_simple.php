@@ -333,17 +333,17 @@ $(document).ready(function(){
             var h = '<div style="font-size:12.5px;color:var(--eg-muted);margin-bottom:8px;">發布時間：' + (ft(r.published_at) || '—') + '</div>';
             h += '<div style="font-weight:700;color:var(--eg-dark);margin-bottom:4px;">已閱（' + r.read.length + ' 人）</div>';
             if (r.read.length) {
-                h += '<table class="ns-rd"><thead><tr><th>部門</th><th>姓名</th><th>閱讀時間</th><th>回簽／回覆</th></tr></thead><tbody>';
+                h += '<table class="ns-rd"><thead><tr><th>部門</th><th>姓名</th><th>收到原因</th><th>閱讀時間</th><th>回簽／回覆</th></tr></thead><tbody>';
                 r.read.forEach(function (p) {
                     var more = [];
                     if (p.signed_at) more.push('回簽 ' + ft(p.signed_at));
                     if (p.replied_at) more.push('回覆 ' + ft(p.replied_at));
-                    h += '<tr><td>' + esc(p.dept) + '</td><td>' + esc(p.name) + '</td><td>' + (ft(p.read_at) || '—') + '</td><td>' + (more.join('<br>') || '') + '</td></tr>';
+                    h += '<tr><td>' + esc(p.dept) + '</td><td>' + esc(p.name) + '</td><td>' + esc(p.why || '') + '</td><td>' + (ft(p.read_at) || '—') + '</td><td>' + (more.join('<br>') || '') + '</td></tr>';
                 });
                 h += '</tbody></table>';
             } else h += '<div style="color:var(--eg-muted);margin-bottom:12px;">還沒有人已閱</div>';
             h += '<div style="font-weight:700;color:var(--eg-dark);margin-bottom:4px;">尚未閱讀（' + r.unread.length + ' 人）</div><div class="ns-un">';
-            r.unread.forEach(function (p) { h += '<span>' + (p.dept ? esc(p.dept) + ' ' : '') + esc(p.name) + '</span>'; });
+            r.unread.forEach(function (p) { h += '<span>' + (p.dept ? esc(p.dept) + ' ' : '') + esc(p.name) + (p.why ? '（' + esc(p.why) + '）' : '') + '</span>'; });
             h += r.unread.length ? '</div>' : '<span style="color:var(--eg-muted);">全部已閱</span></div>';
             $('#rdTitle').text(r.title); $('#rdBody').html(h); $('#rdMask').addClass('on');
         }, 'json').fail(fail);
