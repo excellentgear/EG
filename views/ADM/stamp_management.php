@@ -96,9 +96,9 @@ try {
     <span id="addKindWrap">
       對象別 <select id="addKind" class="form-control input-sm" style="width:96px;display:inline-block;" title="此種類允許的持有對象"></select>
     </span>
-    <select id="addUser" class="form-control input-sm" style="width:140px;display:none;"></select>
-    <select id="addDept" class="form-control input-sm" style="width:140px;display:none;"></select>
-    <select id="addDeptUser" class="form-control input-sm" style="width:140px;display:none;" title="僅列出該部門的在職人員"></select>
+    <span id="wrapAddUser" style="display:none;vertical-align:top;"><select id="addUser" class="form-control input-sm" style="width:140px;" data-eg-filter="輸入姓名篩選…"></select></span>
+    <span id="wrapAddDept" style="display:none;vertical-align:top;"><select id="addDept" class="form-control input-sm" style="width:140px;" data-eg-filter="輸入課室篩選…"></select></span>
+    <span id="wrapAddDeptUser" style="display:none;vertical-align:top;"><select id="addDeptUser" class="form-control input-sm" style="width:140px;" title="僅列出該部門的在職人員" data-eg-filter="輸入姓名篩選…"></select></span>
     <select id="addPosition" class="form-control input-sm" style="width:120px;display:none;" title="該部門的職稱（現任者異動蓋章自動帶新任者）"></select>
     <input type="date" id="addDate" class="form-control input-sm" style="width:150px;display:inline-block;" max="9999-12-31">
     <input type="text" id="addNote" class="form-control input-sm" style="width:180px;display:inline-block;" placeholder="備註（選填）">
@@ -543,6 +543,7 @@ try {
 <script src="../../resource/js/nprogress.js"></script>
 <script src="../../resource/js/custom.min.js"></script>
 <script>window.__ownCompany = <?= json_encode($ownCompany, JSON_UNESCAPED_UNICODE) ?>;</script>
+<script src="../../resource/js/eg_input_rules.js?v=<?php echo @filemtime(__DIR__.'/../../resource/js/eg_input_rules.js'); ?>"></script>
 <script src="../../resource/js/eg_date_fmt.js?v=<?php echo @filemtime(__DIR__.'/../../resource/js/eg_date_fmt.js'); ?>"></script>
 <script src="../../resource/js/eg_stamp.js?v=<?php echo @filemtime(__DIR__.'/../../resource/js/eg_stamp.js'); ?>"></script>
 <script src="../../resource/js/eg_stamp_tpl.js?v=<?php echo @filemtime(__DIR__.'/../../resource/js/eg_stamp_tpl.js'); ?>"></script>
@@ -558,6 +559,13 @@ function dot(d){return (d||'').substring(0,10).replace(/-/g,'.');}
 function today(){const t=new Date();return t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0');}
 const KIND_LABEL={user:'個人持有',dept:'課室持有',position:'職稱持有',user_dept:'部門所屬人員'};
 
+// API 以 HTTP 400 回錯誤時 jQuery 不會呼叫 success，原本畫面完全沒反應；統一把後端的錯誤原因顯示出來
+$(document).ajaxError(function(e,xhr,settings){
+  if(settings && settings.type==='GET' && /action=meta|action=list/.test(settings.url||'')) return;
+  let msg='';
+  try{ msg=(xhr.responseJSON&&xhr.responseJSON.error)||JSON.parse(xhr.responseText).error; }catch(x){}
+  alert(msg||('操作失敗（HTTP '+xhr.status+'），請重新整理後再試'));
+});
 // ── 通用輸入互動（雙擊清空/聚焦全選/Enter 逐欄）──
 $(document).on('dblclick','input[type=text],input[type=date]',function(){ $(this).val(''); if(this.id==='fltName'){loadList(1);} });
 $(document).on('focus','input[type=text]',function(){ this.select(); });
@@ -593,9 +601,9 @@ function updateAddKindUI(){
 }
 function updateAddTargetSelects(){
   const k=$('#addKind').val();
-  $('#addUser').toggle(k==='user');
-  $('#addDept').toggle(k==='dept'||k==='position'||k==='user_dept');
-  $('#addDeptUser').toggle(k==='user_dept');
+  $('#wrapAddUser').toggle(k==='user');
+  $('#wrapAddDept').toggle(k==='dept'||k==='position'||k==='user_dept');
+  $('#wrapAddDeptUser').toggle(k==='user_dept');
   $('#addPosition').toggle(k==='position');
   if(k==='user_dept'){ $('#addDept').val(''); populateDeptUserOptions(); }
   if(k==='position'){ $('#addDept').val(''); populatePositionOptions(); }
