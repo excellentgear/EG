@@ -1444,7 +1444,7 @@ function renderDetail(q) {
     $('#dtBody').html(h);
 
     var f = '<button class="pq-btn" onclick="closeMask(\'mDetail\')">關閉</button> ';
-    f += '<button class="pq-btn" id="dtPrint"><i class="fa fa-print"></i> 列印</button> ';
+    if (!q.applicant_view) f += '<button class="pq-btn" id="dtPrint"><i class="fa fa-print"></i> 列印</button> ';   // 單純申請人不提供列印
     if (q.can.edit)    f += '<button class="pq-btn" id="dtEdit">修改申請</button> ';
     if (q.can.delete)  f += '<button class="pq-btn danger" id="dtDel">刪除</button> ';
     if (q.can.quote_send) f += '<button class="pq-btn warm" id="dtQuoteSend" title="所有廠商都詢完後，把詢價資料一次送最高主管，由主管挑選採用哪一家"><i class="fa fa-paper-plane"></i> 詢價送簽</button> ';

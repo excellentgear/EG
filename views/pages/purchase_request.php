@@ -254,7 +254,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
                 <input type="text" id="fKw" placeholder="單號/品名/廠商/發票號" style="width:190px;">
                 <button class="pq-btn" id="btnSearch"><i class="fa fa-search"></i> 查詢</button>
                 <button class="pq-btn" id="btnCsv"><i class="fa fa-file-text-o"></i> 匯出CSV</button>
-                <button class="pq-btn" onclick="window.print()"><i class="fa fa-print"></i> 列印</button>
+                <?php if (!$pureApplicant): ?><button class="pq-btn" onclick="window.print()"><i class="fa fa-print"></i> 列印</button><?php endif; ?>
             </div>
 
             <div class="pq-phase" id="phaseBar" style="display:none;">
