@@ -1047,8 +1047,13 @@ case 'req_export': {
         $phaseCounts = ['active' => (int)$pr['a'], 'done' => (int)$pr['d']];
     }
     // 可視內容遮蔽：一律後端挖掉，前端隱藏擋不住直接看 API 回應的人
-    $rows = array_map(function ($r) use ($db, $perms, $uid) {
-        return purchase_mask_row($r, $perms, $uid, purchase_can_sign($db, $r, $uid, $perms));
+    // 部門主管在「我的申請」看到的下屬單／使用部門單：廠商要看得到、金額不給（與單據明細 use_dept_view 同一規則）
+    $rows = array_map(function ($r) use ($db, $perms, $uid, $scope) {
+        $p = $perms;
+        if ($scope === 'mine' && !$perms['canView'] && (int)$r['requester_id'] !== $uid && (int)($r['proxy_by_id'] ?? 0) !== $uid) {
+            $p['canViewAmount'] = false; $p['canViewVendor'] = true;
+        }
+        return purchase_mask_row($r, $p, $uid, purchase_can_sign($db, $r, $uid, $perms));
     }, $rows);
     if (!$perms['canViewAmount']) {
         // 統計卡的金額也要一起蓋掉，否則從總額還是推得出來

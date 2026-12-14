@@ -425,6 +425,7 @@ function renderPhaseBar(r) {
 function renderList(r) {
     renderPhaseBar(r);
     var PURE = !!(META && META.pure_applicant), NC = PURE ? 10 : 12;
+    $('.pq-stat').toggle(TAB !== 'mine');   // 我的申請不需要筆數／合計列（分頁列已有「共 N 筆」）
     $('#stCnt').text(r.stats.cnt || 0);
     if (!PURE) $('#stSum').text(money(r.stats.sum_total));
     $('#stUnpaid').text(money(r.stats.sum_unpaid));
