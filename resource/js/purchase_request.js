@@ -442,7 +442,7 @@ function renderList(r) {
                 ? '<span class="hint">' + esc(ppTypeName(x.purpose_type)) + '</span>' +
                   (x.purpose_label ? '：' + esc(x.purpose_label) : '')
                 : '<span class="hint">—</span>') + '</td>' +
-            '<td>' + esc(x.requester_name || '') + ((META && META.me && String(x.requester_id) !== String(META.me.id) && String(x.proxy_by_id || '') !== String(META.me.id)) ? ' <span class="hint" style="color:#8A5A2B;">(使用部門)</span>' : '') + (x.proxy_by_name ? ' <span class="hint">(' + esc(x.proxy_by_name) + ' 補單)</span>' : '') + '</td><td>' + esc(x.dept_name || '') + '</td>' +
+            '<td>' + esc(x.requester_name || '') + ((META && META.me && String(x.requester_id) !== String(META.me.id) && String(x.proxy_by_id || '') !== String(META.me.id)) ? ' <span class="hint" style="color:#8A5A2B;">(部門單)</span>' : '') + (x.proxy_by_name ? ' <span class="hint">(' + esc(x.proxy_by_name) + ' 補單)</span>' : '') + '</td><td>' + esc(x.dept_name || '') + '</td>' +
             '<td>' + esc(x.item_cnt) + '</td>' +
             '<td class="l">' + (x.masked_vendor ? '＊＊＊' : esc(x.vendor_name || '')) + '</td>' +
             (PURE ? '' : '<td class="r money">' + (x.masked_amount ? '＊＊＊'

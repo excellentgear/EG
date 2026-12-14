@@ -953,7 +953,13 @@ case 'req_export': {
     if ($scope === 'mine')       {
         // 自己申請的單，加上「被設為使用部門、而我是該部門主管」的單
         $md = purchase_managed_dept_ids($db, $uid);
-        $udSql = $md ? ' OR r.req_id IN (SELECT ud.req_id FROM purchase_use_dept ud WHERE ud.dept_id IN (' . implode(',', array_map('intval', $md)) . '))' : '';
+        $sc = purchase_team_scope($db, $uid);
+        $teamSql = '';
+        if ($sc['depts']) {
+            $teamSql = ' OR (r.dept_id IN (' . implode(',', array_map('intval', $sc['depts'])) . ')' .
+                       ($sc['exclude'] ? ' AND r.requester_id NOT IN (' . implode(',', array_map('intval', $sc['exclude'])) . ')' : '') . ')';
+        }
+        $udSql = $teamSql . ($md ? ' OR r.req_id IN (SELECT ud.req_id FROM purchase_use_dept ud WHERE ud.dept_id IN (' . implode(',', array_map('intval', $md)) . '))' : '');
         $where[] = '(r.requester_id=? OR r.proxy_by_id=?' . $udSql . ')'; array_push($bind, $uid, $uid);
     }
     elseif ($scope === 'buy')    { if (!$perms['canBuy']) jerr('無採購作業權限', 403);
@@ -1167,6 +1173,7 @@ case 'req_detail': {
     $udv = null;
     if (!$isOwner && !$perms['canView'] && !$req['can']['sign']) {
         $udv = purchase_use_dept_visible($db, $reqId, $uid);
+        if (!$udv && purchase_is_my_subordinate_req($db, $req, $uid)) $udv = ['all' => true];   // 部門主管看下屬的單
         if (!$udv) jerr('無權檢視此單據', 403);
         if (!$udv['all']) $req['items'] = array_values(array_filter($req['items'], fn($x) => in_array((int)$x['pr_item_id'], $udv['items'], true)));
         $req['use_dept_view'] = 1;

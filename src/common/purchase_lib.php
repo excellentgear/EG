@@ -1435,6 +1435,45 @@ function purchase_managed_dept_ids(PDO $db, int $uid): array
     return array_keys($out);
 }
 
+/**
+ * 部門主管可看到的「下屬申請單」範圍：自己擔任主管的部門＋其底下所有子部門裡的申請人（多層主管＝上層看得到下層）。
+ * 自己直屬那個部門裡，職位不低於自己的人（同階、上司）不算下屬，所以排除
+ * 回 ['depts'=>[部門 id…], 'exclude'=>[不算下屬的 user id…]]；非主管回 depts 空陣列
+ */
+function purchase_team_scope(PDO $db, int $uid): array
+{
+    $depts = purchase_managed_dept_ids($db, $uid);
+    if (!$depts) return ['depts' => [], 'exclude' => []];
+    $exclude = [];
+    try {
+        $lvMap = eg_unit_position_levels($db);
+        $posts = eg_unit_posts($db, '');
+        $mySort = []; // 我直屬部門 => 我在該部門最高（數字最小）的職位編號
+        foreach ($posts as $p) {
+            if ((int)$p['id'] !== $uid) continue;
+            $lv = $lvMap[(int)($p['position_id'] ?? 0)] ?? null;
+            if ($lv === null || $lv < 1 || $lv >= 99) continue;
+            $d = (int)($p['dept_id'] ?? 0); $ps = (int)($p['position_sort'] ?? 999);
+            if (!isset($mySort[$d]) || $ps < $mySort[$d]) $mySort[$d] = $ps;
+        }
+        foreach ($posts as $p) {
+            $d = (int)($p['dept_id'] ?? 0);
+            if (isset($mySort[$d]) && (int)($p['position_sort'] ?? 999) <= $mySort[$d]) $exclude[(int)$p['id']] = true;
+        }
+    } catch (Throwable $e) { error_log('[purchase] team_scope: ' . $e->getMessage()); }
+    unset($exclude[$uid]);
+    return ['depts' => $depts, 'exclude' => array_keys($exclude)];
+}
+
+/** 這張單的申請人是不是我（部門主管）的下屬 */
+function purchase_is_my_subordinate_req(PDO $db, array $req, int $uid): bool
+{
+    $sc = purchase_team_scope($db, $uid);
+    $rid = (int)($req['requester_id'] ?? 0);
+    return $sc['depts'] && $rid !== $uid && $rid > 0
+        && in_array((int)($req['dept_id'] ?? 0), $sc['depts'], true) && !in_array($rid, $sc['exclude'], true);
+}
+
 /** 存使用部門：header＝整張單的部門 id 陣列，itemMap＝[pr_item_id => 部門 id 陣列]；部門 id 一律驗證存在 */
 function purchase_use_dept_save(PDO $db, int $reqId, array $header, array $itemMap): void
 {
