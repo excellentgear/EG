@@ -1692,8 +1692,8 @@ function openQuote(quoteId) {
                 nz(qi ? qi.buy_qty : it.buy_qty) + '"></td>' +
             '<td><input type="number" class="q-price" step="0.0001" style="width:100%;text-align:right;" value="' +
                 (qi ? nz(qi.unit_price) : (it.est_price === null ? '' : nz(it.est_price))) + '"></td>' +
-            '<td><select class="q-mode">' + modes + '</select></td>' +
-            '<td><select class="q-loc">' + optList(META.locations, 'location_id', 'location_code', qi ? qi.location_id : it.location_id, '（未指定）') + '</select></td>' +
+            '<td style="display:none"><select class="q-mode">' + modes + '</select></td>' +
+            '<td style="display:none"><select class="q-loc">' + optList(META.locations, 'location_id', 'location_code', qi ? qi.location_id : it.location_id, '（未指定）') + '</select></td>' +
             '<td><textarea class="q-bremark" rows="2" style="width:100%;min-width:200px;min-height:48px;resize:both;" placeholder="選填（可多行，右下角可拖曳放大）">' +
                 esc(qi ? (qi.buy_remark || '') : '') + '</textarea></td>' +
             '<td class="r money q-amt">0</td></tr>';
