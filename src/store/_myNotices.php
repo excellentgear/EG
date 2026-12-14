@@ -131,6 +131,13 @@ try {
 
     $today = date('Y-m-d');
     $data = [];
+    // 流程型通知：任何人（含其他收件人）已回簽／回覆／已閱的事件
+    $anyDone = [];
+    if (!empty($ids) && $hasRef) {
+        $in2 = implode(',', array_map('intval', $ids));
+        foreach ($db->query("SELECT DISTINCT live_event_id FROM live_event_response
+                             WHERE live_event_id IN ($in2) AND (signed_at IS NOT NULL OR replied_at IS NOT NULL)")->fetchAll(PDO::FETCH_COLUMN) as $x) $anyDone[(int)$x] = true;
+    }
     // 越南籍：有越南文版本的公告改用越南文標題／摘要（沒翻譯維持中文）
     $viTr = [];
     try {
@@ -150,6 +157,13 @@ try {
         $done = (($mode === 'read' || $mode === 'autoread') && $hasRead)
              || ($mode === 'sign' && $rp && !empty($rp['signed_at']))
              || ($mode === 'reply' && $rp && !empty($rp['replied_at']));
+        // 流程型通知（有 ref_type，如簽呈、異常單）是「一件事、任一人處理即可」：
+        // ① 流程端已處理而把通知結束（enddate 已過）→ 已處理（簽呈批示後只關通知、不寫回簽時間）
+        // ② 同一則通知的其他收件人已回簽／回覆／已閱 → 這件事已有人處理，我這邊也算已處理
+        if (!$done && !empty($r['ref_type'])) {
+            if (!empty($r['enddate']) && $r['enddate'] < $today) $done = true;
+            elseif (isset($anyDone[$eid])) $done = true;
+        }
         $expired = !empty($r['reply_deadline']) && $r['reply_deadline'] < $today;
         $data[] = [
             'id'        => $eid,
