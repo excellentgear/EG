@@ -416,7 +416,7 @@ function renderList(r) {
         var urg = parseInt(x.is_urgent, 10) || parseInt(x.urgent_cnt, 10);
         h += '<tr>' +
             '<td><a href="javascript:;" class="op-detail" data-id="' + x.req_id + '">' + esc(x.req_no) + '</a></td>' +
-            '<td class="l">' + esc(x.title || '') + (urg ? ' <span class="urg">急</span>' : '') + kwTags(x.item_names) + '</td>' +
+            '<td class="l">' + esc(x.title || '') + (urg ? ' <span class="urg">急</span>' : '') + '</td>' +
             '<td class="l">' + (x.purpose_type
                 ? '<span class="hint">' + esc(ppTypeName(x.purpose_type)) + '</span>' +
                   (x.purpose_label ? '<br>' + esc(x.purpose_label) : '')
