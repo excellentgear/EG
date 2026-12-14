@@ -5,7 +5,7 @@
 'use strict';
 
 var API = '../../src/store/Purchase_API.php';
-var META = null, TAB = 'mine', PAGE = 1, PS = 10, MPAGE = 1, MPS = 20;
+var META = null, PHASE = 'active', TAB = 'mine', PAGE = 1, PS = 10, MPAGE = 1, MPS = 20;
 var CUR = null;                 // 目前開啟的單據
 var EDIT = { id: 0, items: [], atts: [], tempAtts: [] };
 var ITEMEDIT = { id: 0, specs: [], attrs: [], tags: [] };
@@ -206,7 +206,7 @@ function applyFormMode() {
 function bindAll() {
     $('#tabs').on('click', '.pq-tab', function () {
         $('.pq-tab').removeClass('on'); $(this).addClass('on');
-        TAB = $(this).data('tab'); PAGE = 1;
+        TAB = $(this).data('tab'); PAGE = 1; PHASE = 'active';
         $('#view-list').toggle(['mine', 'buy', 'sign', 'unpaid', 'all'].indexOf(TAB) > -1);
         $('#view-master').toggle(TAB === 'master');
         $('#view-setting').toggle(TAB === 'setting');
@@ -215,6 +215,12 @@ function bindAll() {
         else reload();
     });
     $('#btnSearch').on('click', function () { PAGE = 1; reload(); });
+    // 進行中／已完成卡片＋「顯示已完成」勾選（我的申請、待我簽核、全部單據）
+    $('#phaseBar').on('click', '.pq-card', function () {
+        var p = $(this).data('phase');
+        PHASE = (PHASE === p) ? (p === 'done' ? 'active' : PHASE) : p; PAGE = 1; reload();
+    });
+    $('#chkDone').on('change', function () { PHASE = this.checked ? 'all' : 'active'; PAGE = 1; reload(); });
     $('#pageSize').on('change', function () { PS = parseInt(this.value, 10) || 10; PAGE = 1; reload(); });
     $('#btnCsv').on('click', exportCsv);
     $('#btnRoleHelp').on('click', function () { openMask('mRole'); loadRoleHelp(); });
@@ -387,7 +393,8 @@ function bindSearch(inputSel, listSel, action, labelFn, pickFn) {
 function listParams() {
     return { scope: TAB, status: $('#fStatus').val() || '', pay_status: $('#fPay').val() || '',
              date_from: $('#fFrom').val() || '', date_to: $('#fTo').val() || '',
-             kw: $('#fKw').val() || '', page: PAGE, page_size: PS };
+             kw: $('#fKw').val() || '', page: PAGE, page_size: PS,
+             phase: (['mine', 'sign', 'all'].indexOf(TAB) > -1 ? PHASE : '') };
 }
 function reload() {
     if (['mine', 'buy', 'sign', 'unpaid', 'all'].indexOf(TAB) < 0) return;
@@ -403,13 +410,26 @@ function kwTags(names) {
     var h = '<br>' + a.slice(0, 4).map(function (n) { return '<span class="kw-tag" data-kw="' + esc(n) + '" title="點選以此品名篩選">#' + esc(n) + '</span>'; }).join('');
     return h + (a.length > 4 ? '<span class="hint">＋' + (a.length - 4) + '</span>' : '');
 }
+function renderPhaseBar(r) {
+    var on = ['mine', 'sign', 'all'].indexOf(TAB) > -1 && r.phase_counts;
+    $('#phaseBar').toggle(!!on);
+    if (!on) return;
+    var sg = TAB === 'sign';
+    $('#phActive').text(r.phase_counts.active); $('#phDone').text(r.phase_counts.done);
+    $('#phActiveL').text(sg ? '待我簽核' : '進行中'); $('#phDoneL').text(sg ? '我簽過的' : '已完成');
+    $('#phaseBar .pq-card').removeClass('on').filter('[data-phase="' + (r.phase === 'all' ? '' : r.phase) + '"]').addClass('on');
+    $('#chkDone').prop('checked', r.phase !== 'active');
+    $('#phHint').text(sg ? '' : '（含已結案／已駁回／已取消，以及已到貨滿 7 天的單）');
+}
 function renderList(r) {
+    renderPhaseBar(r);
+    var PURE = !!(META && META.pure_applicant), NC = PURE ? 11 : 12;
     $('#stCnt').text(r.stats.cnt || 0);
     $('#stSum').text(money(r.stats.sum_total));
     $('#stUnpaid').text(money(r.stats.sum_unpaid));
     $('#stHint').text(TAB === 'sign' ? '只列出目前輪到您簽核的單' :
                      (TAB === 'buy' ? '簽核中（僅供查看）／待詢價／待下單／待到貨的單' : '統計為所有符合篩選條件的資料，不只本頁'));
-    if (!r.rows.length) { $('#listBody').html('<tr><td colspan="12" class="pq-empty">沒有符合條件的單據</td></tr>');
+    if (!r.rows.length) { $('#listBody').html('<tr><td colspan="' + NC + '" class="pq-empty">沒有符合條件的單據</td></tr>');
         renderPager(r); return; }
     var h = '';
     r.rows.forEach(function (x) {
@@ -427,8 +447,8 @@ function renderList(r) {
             '<td class="r money">' + (x.masked_amount ? '＊＊＊'
                 : (parseFloat(x.grand_total) ? money(x.grand_total) : '—')) + '</td>' +
             '<td>' + pill(x.status) + '</td>' +
-            '<td><span class="pill ' + (x.pay_status === 'paid' ? 'paid' : 'unpaid') + '">' +
-                (x.pay_status === 'paid' ? '已付' : '未付') + '</span></td>' +
+            (PURE ? '' : '<td><span class="pill ' + (x.pay_status === 'paid' ? 'paid' : 'unpaid') + '">' +
+                (x.pay_status === 'paid' ? '已付' : '未付') + '</span></td>') +
             '<td>' + (parseInt(x.no_doc, 10) === 1
                 ? '<button type="button" class="pq-btn op-detail" data-id="' + x.req_id + '" title="ERP 進貨單補登（' + esc(applyDateOf(x)) + '），沒有對應的採購申請單據；點開檢視" style="background:#F0A24B;color:#fff;border-color:#F0A24B;height:24px;padding:0 10px;">無單據</button>'
                 : esc(applyDateOf(x)) + backTagHtml(x)) + '</td>' +

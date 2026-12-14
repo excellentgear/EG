@@ -21,6 +21,8 @@ purchase_ensure_schema($db);
 $pqUser = purchase_current_user($db);
 $perms  = purchase_perms($db, $pqUser);
 $roleLabel = purchase_role_names($db, (int)($pqUser['id'] ?? 0), $perms);   // 顯示管理員自訂的角色名稱
+$pureApplicant = purchase_is_pure_applicant($perms);
+$showSignTab = purchase_sign_tab_visible($db, (int)($pqUser['id'] ?? 0), $perms);
 $av = @filemtime(__FILE__) ?: time();
 ?>
 <!DOCTYPE html>
@@ -64,6 +66,14 @@ $av = @filemtime(__FILE__) ?: time();
 .pq-role .fa-question-circle{cursor:pointer;color:#b5762a;margin-left:5px;}
 .pq-stat{display:flex;flex-wrap:wrap;gap:20px;align-items:center;margin-bottom:8px;
   border:1.5px solid var(--pq-line);border-radius:8px;padding:10px 14px;background:var(--pq-bg2);}
+.pq-phase{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:8px;}
+.pq-card{border:1.5px solid var(--pq-line);background:#fff;color:var(--pq-ink);border-radius:8px;padding:6px 16px;cursor:pointer;display:flex;align-items:baseline;gap:8px;}
+.pq-card .n{font-size:20px;font-weight:bold;color:var(--pq-deep);}
+.pq-card .l{font-size:13px;}
+.pq-card.on{background:#F0A24B;border-color:#D98A2E;color:#fff;}
+.pq-card.on .n{color:#fff;}
+.pq-chk{margin:0 0 0 6px;font-size:13px;color:var(--pq-ink);cursor:pointer;font-weight:normal;}
+.pq-chk input{margin-right:4px;vertical-align:-2px;}
 .pq-stat .n{font-size:20px;font-weight:bold;color:var(--pq-deep);}
 .pq-stat .l{font-size:12px;color:var(--pq-ink2);}
 .pq-pager{display:flex;justify-content:flex-end;align-items:center;gap:6px;margin-bottom:6px;font-size:13px;color:var(--pq-ink);}
@@ -180,6 +190,8 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <div class="page-title" style="display:flex;align-items:center;flex-wrap:wrap;">
             <h2 style="margin:6px 0;">申請採購
                 <small style="color:#8a6d45;">申請 → 採購詢價 → 依金額簽核 → 下單 → 到貨入帳入庫</small></h2>
+            <span class="pq-role" id="pqRoleTop">目前角色：<b><?= htmlspecialchars($roleLabel) ?></b>
+                <i class="fa fa-question-circle" id="btnRoleHelp" title="角色權限說明"></i></span>
         </div>
         <div class="clearfix"></div>
         <div class="print-only" id="printHead" style="text-align:center;font-size:16px;font-weight:bold;margin-bottom:6px;"></div>
@@ -195,14 +207,18 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
             <?php if ($perms['canBuy']): ?>
             <button class="pq-tab" data-tab="buy">🛒 採購作業 <span class="badge-n" id="bg-buy" style="display:none;"></span></button>
             <?php endif; ?>
+            <?php if ($showSignTab): ?>
             <button class="pq-tab" data-tab="sign">✍️ 待我簽核 <span class="badge-n" id="bg-sign" style="display:none;"></span></button>
+            <?php endif; ?>
             <?php if ($perms['canBuy']): ?>
             <button class="pq-tab" data-tab="unpaid">💰 未付款 <span class="badge-n" id="bg-unpaid" style="display:none;"></span></button>
             <?php endif; ?>
             <?php if ($perms['canView']): ?>
             <button class="pq-tab" data-tab="all">📚 全部單據</button>
             <?php endif; ?>
+            <?php if (!$pureApplicant): ?>
             <button class="pq-tab" data-tab="master">🏷️ 採購品主檔</button>
+            <?php endif; ?>
             <?php if ($perms['canAdmin']): ?>
             <button class="pq-tab" data-tab="setting">⚙️ 設定</button>
             <?php endif; ?>
@@ -214,24 +230,30 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
                 <?php if ($perms['canApply']): ?>
                 <button class="pq-btn warm" id="btnNew"><i class="fa fa-plus"></i> 提出採購申請</button>
                 <?php endif; ?>
+<?php if (!$pureApplicant): ?>
                 <label>狀態</label>
                 <select id="fStatus"><option value="">全部</option></select>
                 <label>付款</label>
                 <select id="fPay"><option value="">全部</option><option value="unpaid">未付</option><option value="paid">已付</option></select>
+<?php endif; ?>
                 <label>申請日</label>
                 <input type="date" id="fFrom" title="起日"> ~ <input type="date" id="fTo" title="迄日">
                 <input type="text" id="fKw" placeholder="單號/品名/廠商/發票號" style="width:190px;">
                 <button class="pq-btn" id="btnSearch"><i class="fa fa-search"></i> 查詢</button>
                 <button class="pq-btn" id="btnCsv"><i class="fa fa-file-text-o"></i> 匯出CSV</button>
                 <button class="pq-btn" onclick="window.print()"><i class="fa fa-print"></i> 列印</button>
-                <span class="pq-role">目前角色：<b><?= htmlspecialchars($roleLabel) ?></b>
-                    <i class="fa fa-question-circle" id="btnRoleHelp" title="角色權限說明"></i></span>
+            </div>
+
+            <div class="pq-phase" id="phaseBar" style="display:none;">
+                <button type="button" class="pq-card on" data-phase="active"><span class="n" id="phActive">—</span><span class="l" id="phActiveL">進行中</span></button>
+                <button type="button" class="pq-card" data-phase="done"><span class="n" id="phDone">—</span><span class="l" id="phDoneL">已完成</span></button>
+                <label class="pq-chk"><input type="checkbox" id="chkDone"> 顯示已完成<span class="hint" id="phHint"></span></label>
             </div>
 
             <div class="pq-stat">
                 <div><span class="n" id="stCnt">—</span> <span class="l">筆數</span></div>
                 <div><span class="n money" id="stSum">—</span> <span class="l">含稅總額合計</span></div>
-                <div><span class="n money" id="stUnpaid">—</span> <span class="l">其中未付款</span></div>
+                <?php if (!$pureApplicant): ?><div><span class="n money" id="stUnpaid">—</span> <span class="l">其中未付款</span></div><?php endif; ?>
                 <div class="l" style="margin-left:auto;" id="stHint"></div>
             </div>
 
@@ -248,7 +270,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
                 <table class="pq-table" id="listTable">
                     <thead><tr>
                         <th>單號</th><th>標題</th><th>用途</th><th>申請人</th><th>部門</th><th>品項</th>
-                        <th>廠商</th><th>含稅總額</th><th>狀態</th><th>付款</th><th>申請日</th><th class="no-print">操作</th>
+                        <th>廠商</th><th>含稅總額</th><th>狀態</th><?php if (!$pureApplicant): ?><th>付款</th><?php endif; ?><th>申請日</th><th class="no-print">操作</th>
                     </tr></thead>
                     <tbody id="listBody"><tr><td colspan="12" class="pq-empty">載入中…</td></tr></tbody>
                 </table>

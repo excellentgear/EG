@@ -1385,6 +1385,32 @@ function purchase_can_sign(PDO $db, array $req, int $uid, array $perms): bool
     return in_array($uid, purchase_level_signers($db, $req, $st === 'quoted' ? 2 : $level), true);
 }
 
+/** 是否為「單純申請採購者」：只有申請權，沒有採購／到貨／檢閱／管理／最高主管簽核任何一項 */
+function purchase_is_pure_applicant(array $perms): bool
+{
+    return !$perms['canReceive'] && !$perms['canView'] && !$perms['canAdmin'] && !$perms['canApproveTop'];
+}
+
+/**
+ * 「待我簽核」分頁要不要顯示：管理者／最高主管簽核者／擔任主管職者（職級 1~98）一定顯示；
+ * 非主管職但目前正好輪到他簽（代理人等）也顯示，免得待簽的單看不到
+ */
+function purchase_sign_tab_visible(PDO $db, int $uid, array $perms): bool
+{
+    if ($perms['isAdmin'] || $perms['canAdmin'] || $perms['canApproveTop']) return true;
+    try {
+        $lvMap = eg_unit_position_levels($db);
+        foreach (eg_unit_posts($db, '') as $p) {
+            if ((int)$p['id'] !== $uid) continue;
+            $lv = $lvMap[(int)($p['position_id'] ?? 0)] ?? null;
+            if ($lv !== null && $lv >= 1 && $lv < 99) return true;
+        }
+    } catch (Throwable $e) { error_log('[purchase] sign_tab: ' . $e->getMessage()); }
+    $q = $db->query("SELECT * FROM purchase_request WHERE is_active=1 AND status IN ('pending_sup','pending_top','quoted')")->fetchAll(PDO::FETCH_ASSOC);
+    foreach ($q as $r) if (purchase_can_sign($db, $r, $uid, $perms)) return true;
+    return false;
+}
+
 /** 設定「不須給最高主管簽核」：申請人的主管（第1關簽核人）或採購管理員，限簽核尚未完成時 */
 function purchase_can_waive_top(PDO $db, array $req, int $uid, array $perms): bool
 {

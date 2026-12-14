@@ -107,7 +107,8 @@ case 'meta': {
     $tags  = $db->query("SELECT tag_id, tag_name, color FROM purchase_tag WHERE is_active=1
                          ORDER BY sort_order, tag_id")->fetchAll(PDO::FETCH_ASSOC);
     $resp = [
-        'perms' => $perms, 'role_label' => purchase_role_names($db, $uid, $perms),
+        'perms' => $perms, 'pure_applicant' => purchase_is_pure_applicant($perms),
+        'sign_tab' => purchase_sign_tab_visible($db, $uid, $perms), 'role_label' => purchase_role_names($db, $uid, $perms),
         'features' => PURCHASE_FEATURES,
         'me' => ['id' => $uid, 'name' => $uname, 'dept_id' => $u['dept_id'], 'dept_name' => $u['dept_name']],
         'today' => (string)$db->query("SELECT CURDATE()")->fetchColumn(),   // 用資料庫時間：PHP 是 UTC，凌晨會差一天
@@ -951,12 +952,20 @@ case 'req_export': {
     if ($scope === 'mine')       { $where[] = '(r.requester_id=? OR r.proxy_by_id=?)'; array_push($bind, $uid, $uid); }
     elseif ($scope === 'buy')    { if (!$perms['canBuy']) jerr('無採購作業權限', 403);
                                    $where[] = "r.status IN ('pending_sup','pending_top','submitted','quoting','approved','ordered','partial')"; }
-    elseif ($scope === 'sign')   { $where[] = "r.status IN ('pending_sup','pending_top','quoted')"; }
+    elseif ($scope === 'sign')   { /* 條件在下方依 phase 組：待我簽(進行中)＋我簽過的(已完成) */ }
     elseif ($scope === 'unpaid') { if (!$perms['canBuy']) jerr('無採購作業權限', 403);
                                    $where[] = "r.pay_status='unpaid' AND r.status IN ('ordered','partial','received','closed')"; }
     elseif ($scope === 'all')    { if (!$perms['canView']) jerr('無「檢閱全部單據」權限', 403); }
     // 認不出來的 scope 一律退回只看自己的（fail-closed，不可變成看全部）
     else                         { $where[] = '(r.requester_id=? OR r.proxy_by_id=?)'; array_push($bind, $uid, $uid); }
+    // 進行中／已完成：我的申請、待我簽核、全部單據預設只看進行中，勾「顯示已完成」才一起列出。
+    // 已完成＝已結案／已駁回／已取消，或已到貨滿 7 天；待我簽核的「已完成」＝我簽過的單
+    $phase = trim($_GET['phase'] ?? '');
+    $hasPhase = in_array($scope, ['mine', 'sign', 'all'], true);
+    if (!in_array($phase, ['active', 'done', 'all'], true)) $phase = ($status !== '') ? 'all' : 'active';
+    $doneSql = "(r.status IN ('closed','rejected','canceled') OR (r.status='received' AND COALESCE((SELECT MAX(pc.rcpt_date) FROM purchase_receipt pc WHERE pc.req_id=r.req_id), DATE(r.Modified_At)) <= DATE_SUB(CURDATE(), INTERVAL 7 DAY)))";
+    $signedSql = "r.req_id IN (SELECT ar.entity_id FROM approval_record ar WHERE ar.module='purchase' AND ar.approver_id=" . (int)$uid . ")";
+    if ($scope === 'sign') $where[] = "(r.status IN ('pending_sup','pending_top','quoted') OR $signedSql)";
     if ($status !== '' && isset(PURCHASE_STATUS[$status])) { $where[] = 'r.status=?'; $bind[] = $status; }
     if ($pay !== '')  { $where[] = 'r.pay_status=?'; $bind[] = $pay; }
     if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $df)) { $where[] = 'DATE(r.Created_At)>=?'; $bind[] = $df; }
@@ -968,6 +977,11 @@ case 'req_export': {
                                 AND (pi.item_name LIKE ? OR pi.spec_text LIKE ? OR pi.purpose_label LIKE ?)))";
         $lk = '%' . $kw . '%';
         array_push($bind, $lk, $lk, $lk, $lk, $lk, $lk, $lk, $lk, $lk, $lk);
+    }
+    $wNoPhase = implode(' AND ', $where);   // 卡片上的進行中／已完成筆數不受 phase 影響
+    if ($hasPhase && $scope !== 'sign') {
+        if ($phase === 'active') $where[] = "NOT $doneSql";
+        elseif ($phase === 'done') $where[] = $doneSql;
     }
     $w = implode(' AND ', $where);
 
@@ -988,8 +1002,13 @@ case 'req_export': {
     if ($scope === 'sign') {
         $st = $db->prepare($sql);
         $st->execute($bind);
-        $all = array_values(array_filter($st->fetchAll(PDO::FETCH_ASSOC),
-                    fn($r) => purchase_can_sign($db, $r, $uid, $perms)));
+        $mineNow = []; $signedDone = [];
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            if (purchase_can_sign($db, $r, $uid, $perms)) $mineNow[] = $r; else $signedDone[] = $r;
+        }
+        $phaseCounts = ['active' => count($mineNow), 'done' => count($signedDone)];
+        $all = $phase === 'active' ? $mineNow : ($phase === 'done' ? $signedDone : array_merge($mineNow, $signedDone));
+        if ($phase === 'all') usort($all, fn($a, $b) => strcmp((string)$b['Created_At'], (string)$a['Created_At']));
         $total = count($all);
         $stats = ['cnt' => $total,
                   'sum_total' => array_sum(array_map(fn($r) => (float)$r['grand_total'], $all)),
@@ -1009,6 +1028,12 @@ case 'req_export': {
         $st->execute($bind);
         $rows = $st->fetchAll(PDO::FETCH_ASSOC);
     }
+    if ($hasPhase && $scope !== 'sign') {
+        $pc = $db->prepare("SELECT COALESCE(SUM($doneSql),0) d, COALESCE(SUM(NOT $doneSql),0) a FROM purchase_request r WHERE $wNoPhase");
+        $pc->execute($bind);
+        $pr = $pc->fetch(PDO::FETCH_ASSOC);
+        $phaseCounts = ['active' => (int)$pr['a'], 'done' => (int)$pr['d']];
+    }
     // 可視內容遮蔽：一律後端挖掉，前端隱藏擋不住直接看 API 回應的人
     $rows = array_map(function ($r) use ($db, $perms, $uid) {
         return purchase_mask_row($r, $perms, $uid, purchase_can_sign($db, $r, $uid, $perms));
@@ -1019,7 +1044,7 @@ case 'req_export': {
     }
     jout($isExport
         ? ['rows' => $rows, 'stats' => $stats]
-        : ['rows' => $rows, 'stats' => $stats, 'total' => $total,
+        : ['rows' => $rows, 'stats' => $stats, 'total' => $total, 'phase' => $phase, 'phase_counts' => $phaseCounts ?? null,
            'pages' => (int)max(1, ceil($total / $ps)), 'page' => $page]);
 }
 
