@@ -66,6 +66,10 @@ $av = @filemtime(__FILE__) ?: time();
 .pq-role .fa-question-circle{cursor:pointer;color:#b5762a;margin-left:5px;}
 .pq-stat{display:flex;flex-wrap:wrap;gap:20px;align-items:center;margin-bottom:8px;
   border:1.5px solid var(--pq-line);border-radius:8px;padding:10px 14px;background:var(--pq-bg2);}
+.pq-ppbtns{display:flex;flex-wrap:wrap;gap:8px;}
+.pq-ppbtn{border:1.5px solid var(--pq-line);background:#fff;color:var(--pq-ink);border-radius:6px;padding:7px 16px;font-size:14px;cursor:pointer;}
+.pq-ppbtn:hover{background:var(--pq-bg2);}
+.pq-ppbtn.on{background:#F0A24B;border-color:#D98A2E;color:#fff;font-weight:bold;}
 .pq-phase{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:8px;}
 .pq-card{border:1.5px solid var(--pq-line);background:#fff;color:var(--pq-ink);border-radius:8px;padding:6px 16px;cursor:pointer;display:flex;align-items:baseline;gap:8px;}
 .pq-card .n{font-size:20px;font-weight:bold;color:var(--pq-deep);}
@@ -547,7 +551,8 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
     <div class="m-body">
         <div class="pq-fld" style="margin-bottom:10px;">
             <label>用途類別</label>
-            <select id="ppType"></select>
+            <div id="ppTypeBtns" class="pq-ppbtns"></div>
+            <select id="ppType" style="display:none;"></select>
         </div>
         <div id="ppPickWrap" style="display:none;">
             <div class="pq-fld">

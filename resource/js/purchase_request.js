@@ -927,6 +927,7 @@ function openPurpose(target) {
         PP.cur.maint_name = PP.cur.base.slice(ix + 1); PP.cur.base = PP.cur.base.slice(0, ix);
     }
     $('#ppType').html(opts).val(PP.cur.type || '');
+    ppTypeBtns();
     $('#ppNote').val(PP.cur.note || '');
     $('#ppKw').val(''); $('#ppList').empty();
     ppSyncType();
@@ -979,6 +980,21 @@ function ppSearch() {
     }).fail(fail);
 }
 
+// 用途類別：按鈕式點選（底層仍是 #ppType，沿用原本的 change 處理）；逐列用途可再點一次已選的＝改回沿用單頭
+function ppTypeBtns() {
+    var cur = $('#ppType').val() || '', h = '';
+    $('#ppType option').each(function () {
+        var v = this.value;
+        if (v === '') return;
+        h += '<button type="button" class="pq-ppbtn' + (v === cur ? ' on' : '') + '" data-v="' + esc(v) + '">' + esc($(this).text()) + '</button>';
+    });
+    $('#ppTypeBtns').html(h);
+}
+$(document).on('click', '#ppTypeBtns .pq-ppbtn', function () {
+    var v = String($(this).data('v')), canClear = $('#ppType option[value=""]').text().indexOf('沿用') >= 0;
+    $('#ppType').val(($('#ppType').val() === v && canClear) ? '' : v).trigger('change');
+    ppTypeBtns();
+});
 $(document).on('change', '#ppType', function () {
     // 換類別＝先前挑的對象作廢，免得殘留舊 ID
     PP.cur.type = $(this).val() || '';
