@@ -104,7 +104,7 @@ if ($action === 'list') {
             // 標明是部門、身分還是人員：「身分」（如生管組）的成員可分散在不同部門，不標會被誤認成部門
             if ($t['target_type'] === 'all') $lab = '全體';
             elseif ($t['target_type'] === 'dept') $lab = isset($dn[$t['target_id']]) ? '部門：' . $dn[$t['target_id']] : '';
-            elseif ($t['target_type'] === 'status') $lab = isset($sn[$t['target_id']]) ? '身分：' . $sn[$t['target_id']] : '';
+            elseif ($t['target_type'] === 'status') $lab = isset($sn[$t['target_id']]) ? '（已停用的身分：' . $sn[$t['target_id']] . '）' : '';
             else $lab = isset($un[$t['target_id']]) ? '人員：' . $un[$t['target_id']] : '';
             if ($lab !== '') $tg[$t['live_event_id']][] = $lab;
         }
@@ -181,10 +181,7 @@ if ($action === 'readers') {
         elseif ($t['target_type'] === 'dept') {
             $q = $db->prepare("SELECT DISTINCT user_id FROM user_department_position_map WHERE department_id = ?"); $q->execute([$tid]);
             foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $u) $why[(int)$u][] = '部門：' . ($dn2[$tid] ?? $tid);
-        } elseif ($t['target_type'] === 'status') {
-            $q = $db->prepare("SELECT id FROM `user` WHERE ? IN (user_status, user_status2, user_status3)"); $q->execute([$tid]);
-            foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $u) $why[(int)$u][] = '身分：' . ($sn2[$tid] ?? $tid);
-        }
+        }   // 'status'（user_status 身分）已停用：不再展開收件人
     }
     $read = []; $unread = [];
     foreach ($all as $u) {
