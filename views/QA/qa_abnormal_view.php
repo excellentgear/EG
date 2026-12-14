@@ -311,10 +311,21 @@ $statusMap  = ['Pending'=>['待送交','#8a9bab'], 'Received'=>['處理中','#c7
                 $decPanel = ['show' => true, 'mode' => 'normal', 'opts' => array_values(array_filter(qab_options($db, 'disp'), function ($x) { return empty($x['is_escalate']); })), 'gm' => qab_gm_label($db)];
             }
         }
+        // 主管已轉呈最終裁示者、還沒裁示：裁示者看到的通知要有「去裁示」的入口（2026-12-14 使用者回報：待裁示通知進來只有確認已閱、沒得決策）
+        if (!$decPanel['show'] && $qoD && empty($qoD['is_closed']) && empty($qoD['split_children']) && !empty($qoD['escalate_gm']) && empty($qoD['gm_ids'])
+            && !empty($permsD['canGm'])) {
+            $decPanel = ['show' => true, 'mode' => 'gm', 'gm' => qab_gm_label($db), 'url' => 'qa_abnormal_form.php?id=' . (int)$order['id']];
+        }
     } catch (Throwable $e) { $decPanel = ['show' => false]; }
     if (!isset($_SESSION['qab_csrf']) || $_SESSION['qab_csrf'] === '') $_SESSION['qab_csrf'] = bin2hex(random_bytes(16));
     ?>
-    <?php if ($decPanel['show']): ?>
+    <?php if ($decPanel['show'] && $decPanel['mode'] === 'gm'): ?>
+    <div class="sec" id="sec-decide">
+        <h3><i class="fa fa-gavel"></i> 待<?= h($decPanel['gm']) ?>裁示</h3>
+        <p style="margin:0 0 10px;">主管已將本單轉呈<?= h($decPanel['gm']) ?>最終裁示，請進入異常單選擇裁示項目。裁示完成後，這則通知才會結束。</p>
+        <a class="m-btn m-btn-primary" href="<?= h($decPanel['url']) ?>" target="_blank" style="text-decoration:none;display:inline-block;"><i class="fa fa-gavel"></i> 前往異常單進行裁示</a>
+    </div>
+    <?php elseif ($decPanel['show']): ?>
     <div class="sec" id="sec-decide">
         <h3><i class="fa fa-gavel"></i> 決策 <small style="color:var(--muted);font-weight:400;">（在這裡決策會直接回寫到異常單；要拆分數量請到異常單處理頁）</small></h3>
         <div id="dec-opts" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
@@ -460,7 +471,7 @@ $(function(){
         }
 
         // 對象進頁自動標記已閱（讓鈴鐺消失；回簽/回覆義務不受影響）
-        if (IS_TARGET && !(res.my_status && res.my_status.read_at)){
+        if (IS_TARGET && !DECIDE_PENDING && !(res.my_status && res.my_status.read_at)){
             $.post(API_RESPOND, { eventid: EVENT_ID, action: 'read' });
         }
     }
@@ -479,6 +490,10 @@ $(function(){
         h += '<div class="mstatus">' + line + '</div>';
 
         var done = s && ((mode==='read' && s.read_at) || (mode==='sign' && s.signed_at) || (mode==='reply' && s.replied_at));
+        if (DECIDE_PENDING && mode !== 'reply'){
+            // 輪到我決策／裁示：已閱、回簽都不算完成，通知要掛著直到真的決策（決策後後端自動收掉）
+            return h + '<div class="todo">這是待決策／待裁示通知，請在上方「決策」區完成決策；決策前這則通知會一直保留（已閱不等於決策）。</div>';
+        }
         if (res.deadline_passed && (mode==='sign' || mode==='reply')){
             h += '<div class="expired"><i class="fa fa-clock-o"></i> 已超過回覆／回簽期限</div>';
         } else if (mode === 'read'){
