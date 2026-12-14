@@ -442,7 +442,7 @@ function renderList(r) {
             '<td class="l">' + esc(x.title || '') + (urg ? ' <span class="urg">急</span>' : '') + '</td>' +
             '<td class="l">' + (x.purpose_type
                 ? '<span class="hint">' + esc(ppTypeName(x.purpose_type)) + '</span>' +
-                  (x.purpose_label ? '：' + esc(x.purpose_label) : '')
+                  (ppRest(x.purpose_type, x.purpose_label) ? '：' + esc(ppRest(x.purpose_type, x.purpose_label)) : '')
                 : '<span class="hint">—</span>') + '</td>' +
             '<td>' + esc(x.requester_name || '') + ((META && META.me && String(x.requester_id) !== String(META.me.id) && String(x.proxy_by_id || '') !== String(META.me.id)) ? ' <span class="hint" style="color:#8A5A2B;">(部門單)</span>' : '') + (x.proxy_by_name ? ' <span class="hint">(' + esc(x.proxy_by_name) + ' 補單)</span>' : '') + '</td><td>' + esc(x.dept_name || '') + '</td>' +
             '<td>' + esc(x.item_cnt) + '</td>' +
@@ -488,7 +488,7 @@ function exportCsv() {
                     '狀態', '發票號碼', '發票日期', '付款狀態', '付款日', '付款方式', '申請日', '核准日', '下單日'];
         var lines = [head.join(',')];
         r.rows.forEach(function (x) {
-            lines.push([x.req_no, x.title, ppTypeName(x.purpose_type), x.purpose_label,
+            lines.push([x.req_no, x.title, ppTypeName(x.purpose_type), ppRest(x.purpose_type, x.purpose_label),
                 x.requester_name, x.dept_name, x.item_cnt, x.vendor_name,
                 (META.tax_types[x.tax_type] || x.tax_type), x.subtotal, x.tax_amount, x.grand_total,
                 (META.statuses[x.status] || x.status), x.invoice_no, x.invoice_date,
@@ -868,11 +868,13 @@ var PP_PICK_CFG = {
     vehicle: { label: '搜尋車輛（車牌／車型，不打字＝列出全部）', hint: '點選是哪一台車；車子不在清單時，採購人員可在下方直接新增。' }
 };
 
+/** 用途標籤去掉與類別名稱重複的部分（不綁資料的類別標籤就是類別名，直接接會顯示成「治工具　治工具」） */
+function ppRest(t, lb) { var nm = ppTypeName(t); lb = lb == null ? '' : String(lb); if (!lb || lb === nm) return ''; return lb.indexOf(nm + '：') === 0 ? lb.slice(nm.length + 1) : lb; }
 function ppTypeName(t) { return (META && ((META.purpose_names && META.purpose_names[t]) || (META.purpose_types && META.purpose_types[t]))) || t || ''; }
 
 function ppText(pp) {
     if (!pp || !pp.type) return '';
-    return ppTypeName(pp.type) + (pp.label ? '：' + pp.label : '');
+    return ppTypeName(pp.type) + (ppRest(pp.type, pp.label) ? '：' + ppRest(pp.type, pp.label) : '');
 }
 
 /** 單頭用途的顯示 */
@@ -885,7 +887,7 @@ function renderReqPurpose() {
     });
     $('#rTypeBtns').html(b);
     if (t && REQPP.label) {
-        $('#rPurposeShow').replaceWith('<span id="rPurposeShow" class="pq-purpose-tag"><span class="k">' + esc(ppTypeName(t)) + '</span>' + esc(REQPP.label) + '</span>');
+        $('#rPurposeShow').replaceWith('<span id="rPurposeShow" class="pq-purpose-tag"><span class="k">' + esc(ppTypeName(t)) + '</span>' + esc(ppRest(t, REQPP.label)) + '</span>');
     } else {
         $('#rPurposeShow').replaceWith('<span id="rPurposeShow" class="pq-purpose-none">' + (t ? '' : '請點選上方用途') + '</span>');
     }
@@ -1022,7 +1024,7 @@ function ppPreview() {
     if (!t) { $('#ppPreview').text(PP.target === 'req' ? '尚未選擇' : '沿用單頭'); return; }
     var lb = PP.cur.label || '';
     if (ppNeedPick(t) && !lb) { $('#ppPreview').text(ppTypeName(t) + '（尚未指定對象）'); return; }
-    $('#ppPreview').text(ppTypeName(t) + (lb ? '：' + lb : ''));
+    $('#ppPreview').text(ppTypeName(t) + (ppRest(t, lb) ? '：' + ppRest(t, lb) : ''));
 }
 
 function ppSearch() {
@@ -1269,7 +1271,7 @@ function renderDetail(q) {
     h += '<div class="pq-sec"><div class="pq-grid" style="margin:0;">' +
         fld('狀態', (parseInt(q.skip_quote, 10) === 1 && q.status === 'approved' ? '<span class="pill approved">免詢價</span>' : pill(q.status)) + (parseInt(q.is_urgent, 10) ? ' <span class="urg">急件</span>' : '')) +
         fld('用途', q.purpose_type
-            ? '<b>' + esc(ppTypeName(q.purpose_type)) + '</b>' + (q.purpose_label ? '　' + esc(q.purpose_label) : '')
+            ? '<b>' + esc(ppTypeName(q.purpose_type)) + '</b>' + (ppRest(q.purpose_type, q.purpose_label) ? '　' + esc(ppRest(q.purpose_type, q.purpose_label)) : '')
             : '<span class="hint">未指定</span>') +
         (q.vehicle_mileage ? fld('里程數', esc(String(q.vehicle_mileage).replace(/\B(?=(\d{3})+(?!\d))/g, ',')) + ' 公里' + (q.vehicle_mileage_date ? '　(' + esc(q.vehicle_mileage_date.replace(/-/g, '.')) + ')' : '')) : '') +
         fld('申請人', esc(q.requester_name) + '／' + esc(q.dept_name || '') + (q.proxy_by_name ? ' <span class="urg" style="background:#F0A24B;color:#fff;">補單：' + esc(q.proxy_by_name) + '</span>' : '')) +
@@ -1315,7 +1317,7 @@ function renderDetail(q) {
     } else if (simple) {
         // 簽核人檢視：只列申請內容；單價／小計有填才顯示；用途「同單頭」直接帶出表頭用途與事由
         var hasPrice = q.items.some(function (it) { return it.unit_price !== null && it.unit_price !== undefined && parseFloat(it.unit_price) > 0; });
-        var hdrPurpose = (q.purpose_type ? esc(ppTypeName(q.purpose_type)) + (q.purpose_label ? '　' + esc(q.purpose_label) : '') : '')
+        var hdrPurpose = (q.purpose_type ? esc(ppTypeName(q.purpose_type)) + (ppRest(q.purpose_type, q.purpose_label) ? '　' + esc(ppRest(q.purpose_type, q.purpose_label)) : '') : '')
                        + (q.reason ? '<div class="hint">備註：' + esc(q.reason) + '</div>' : '');
         h += '<div class="pq-wrap"><table class="pq-table"><thead><tr><th>品名</th><th>規格</th><th>數量</th><th>單位</th>' +
              (hasPrice ? '<th>單價</th><th>小計</th>' : '') + '<th>備註</th><th>用途</th></tr></thead><tbody>';
@@ -1325,7 +1327,7 @@ function renderDetail(q) {
                  (hasPrice ? '<td class="r money">' + (it.unit_price === null || !parseFloat(it.unit_price) ? '—' : money(it.unit_price)) + '</td>' +
                              '<td class="r money">' + (it.amount === null || !parseFloat(it.amount) ? '—' : money(it.amount)) + '</td>' : '') +
                  '<td class="l">' + esc(it.remark || '') + '</td>' +
-                 '<td class="l">' + (it.purpose_type ? esc(ppTypeName(it.purpose_type) + (it.purpose_label ? '：' + it.purpose_label : '')) : hdrPurpose) + '</td></tr>';
+                 '<td class="l">' + (it.purpose_type ? esc(ppTypeName(it.purpose_type) + (ppRest(it.purpose_type, it.purpose_label) ? '：' + ppRest(it.purpose_type, it.purpose_label) : '')) : hdrPurpose) + '</td></tr>';
         });
         h += '</tbody></table></div>';
         if (hasPrice && q.grand_total !== null && parseFloat(q.grand_total) > 0)
@@ -1357,7 +1359,7 @@ function renderDetail(q) {
              '<td class="l">' + esc(it.remark || '') +
                  (it.buy_remark ? '<br><span class="hint">採購：' + esc(it.buy_remark) + '</span>' : '') + '</td>' +
              '<td class="l">' + (it.purpose_type
-                 ? esc(ppTypeName(it.purpose_type) + (it.purpose_label ? '：' + it.purpose_label : ''))
+                 ? esc(ppTypeName(it.purpose_type) + (ppRest(it.purpose_type, it.purpose_label) ? '：' + ppRest(it.purpose_type, it.purpose_label) : ''))
                  : '<span class="hint">同單頭</span>') + '</td></tr>';
     });
     h += '</tbody></table></div>';
@@ -2500,7 +2502,7 @@ function openSign() {
         fld('單號', esc(q.req_no) + (parseInt(q.is_urgent, 10) ? ' <span class="urg">急件</span>' : '')) +
         fld('申請人', esc(q.requester_name) + '／' + esc(q.dept_name || '') + (q.proxy_by_name ? ' <span class="urg" style="background:#F0A24B;color:#fff;">補單：' + esc(q.proxy_by_name) + '</span>' : '')) +
         fld('用途', q.purpose_type
-            ? '<b>' + esc(ppTypeName(q.purpose_type)) + '</b>' + (q.purpose_label ? '　' + esc(q.purpose_label) : '')
+            ? '<b>' + esc(ppTypeName(q.purpose_type)) + '</b>' + (ppRest(q.purpose_type, q.purpose_label) ? '　' + esc(ppRest(q.purpose_type, q.purpose_label)) : '')
             : '<span class="hint">未指定</span>') +
         (q.vehicle_mileage ? fld('里程數', esc(String(q.vehicle_mileage).replace(/\B(?=(\d{3})+(?!\d))/g, ',')) + ' 公里' + (q.vehicle_mileage_date ? '　(' + esc(q.vehicle_mileage_date.replace(/-/g, '.')) + ')' : '')) : '') +
         fld('廠商', esc(q.vendor_name || '—')) +
