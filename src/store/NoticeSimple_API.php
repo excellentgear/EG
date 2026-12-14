@@ -89,7 +89,7 @@ if ($action === 'list') {
     $from = "FROM live_event le LEFT JOIN `user` u ON u.id = le.created_by WHERE $where";
     $st = $db->prepare("SELECT COUNT(*) $from"); $st->execute($bind);
     $total = (int)$st->fetchColumn();
-    $st = $db->prepare("SELECT le.id, le.eventdate, le.enddate, le.title, le.content, le.content_html, le.post_until, le.created_by, le.kind,
+    $st = $db->prepare("SELECT le.id, le.eventdate, le.enddate, le.title, le.content, le.content_html, le.post_until, le.created_by, le.kind, le.created_at,
                                u.user_cname AS creator $from ORDER BY le.eventdate DESC, le.id DESC LIMIT $per OFFSET " . (($page - 1) * $per));
     $st->execute($bind);
     $rows = $st->fetchAll(PDO::FETCH_ASSOC);
@@ -120,7 +120,7 @@ if ($action === 'list') {
         $id = (int)$r['id'];
         $mine = ((int)$r['created_by'] === $uid);
         $item = [
-            'id' => $id, 'date' => $r['eventdate'], 'title' => $r['title'], 'creator' => $r['creator'],
+            'id' => $id, 'date' => $r['eventdate'], 'created_at' => $r['created_at'], 'title' => $r['title'], 'creator' => $r['creator'],
             'targets' => $tg[$id] ?? [], 'files' => $files[$id] ?? [],
             'until' => $r['post_until'], 'expired' => ($r['post_until'] && $r['post_until'] < $today),
             'html' => $r['content_html'] ? ndoc_hydrate((string)$r['content_html']) : null,
@@ -137,6 +137,45 @@ if ($action === 'list') {
     nsOut(['rows' => $out, 'total' => $total, 'page' => $page, 'per' => $per]);
 }
 
+/* 已閱／未閱名單（只有發布人與管理員）：已閱含時間；回簽／回覆另列 */
+if ($action === 'readers') {
+    $id = (int)($_GET['id'] ?? 0);
+    $st = $db->prepare("SELECT created_by, created_at, eventdate, title FROM live_event le WHERE id = ? AND " . NS_MANUAL_SQL);
+    $st->execute([$id]);
+    $ev = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$ev) nsErr('找不到這則', 404);
+    if (!$isAdmin && (int)$ev['created_by'] !== $uid) nsErr('只有發布人可以查看已閱名單', 403);
+    $by = [];
+    $q = $db->prepare("SELECT f.user_id, f.read_at FROM live_event_for_user f WHERE f.live_event_id = ? AND f.oready_read = 1");
+    $q->execute([$id]);
+    foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $by[(int)$r['user_id']] = ['read_at' => $r['read_at'], 'signed_at' => null, 'replied_at' => null];
+    $q = $db->prepare("SELECT user_id, read_at, signed_at, replied_at FROM live_event_response WHERE live_event_id = ?");
+    $q->execute([$id]);
+    foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        $u = (int)$r['user_id'];
+        $by[$u] = ['read_at' => $r['read_at'] ?: ($by[$u]['read_at'] ?? null), 'signed_at' => $r['signed_at'], 'replied_at' => $r['replied_at']];
+    }
+    try { require_once __DIR__ . '/../push/push_send.php'; $should = array_map('intval', array_keys(array_flip(array_map(function ($x) { return is_array($x) ? ($x['id'] ?? 0) : $x; }, eg_push_event_recipients($db, $id))))); }
+    catch (Throwable $e) { $should = []; }
+    $all = array_values(array_unique(array_merge($should, array_keys($by))));
+    $info = [];
+    if ($all) {
+        foreach ($db->query("SELECT u.id, u.user_cname, d.name AS dept FROM `user` u
+                LEFT JOIN user_department_position_map m ON m.user_id = u.id AND m.is_main = 1
+                LEFT JOIN department d ON d.id = m.department_id WHERE u.id IN (" . implode(',', array_map('intval', $all)) . ")")->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $info[(int)$r['id']] = ['name' => $r['user_cname'], 'dept' => $r['dept'] ?: ''];
+        }
+    }
+    $read = []; $unread = [];
+    foreach ($all as $u) {
+        $row = ['name' => $info[$u]['name'] ?? '（未知）', 'dept' => $info[$u]['dept'] ?? ''];
+        if (isset($by[$u]) && ($by[$u]['read_at'] || $by[$u]['signed_at'] || $by[$u]['replied_at'])) $read[] = $row + $by[$u];
+        else $unread[] = $row;
+    }
+    usort($read, function ($a, $b) { return strcmp((string)($b['read_at'] ?? ''), (string)($a['read_at'] ?? '')); });
+    nsOut(['title' => $ev['title'], 'published_at' => $ev['created_at'] ?: $ev['eventdate'], 'read' => $read, 'unread' => $unread]);
+}
+
 /* 以下為寫入：驗 CSRF */
 $tok = $_POST['csrf'] ?? '';
 if (!is_string($tok) || $tok === '' || !hash_equals((string)$_SESSION['ndoc_csrf'], $tok)) {
@@ -147,11 +186,9 @@ if ($action === 'post') {
     if (!$canPost) nsErr('您沒有發布公告／通知的權限，請洽管理員', 403);
     $kind  = ($_POST['kind'] ?? '') === 'notice' ? 'notice' : 'announce';
     $title = trim((string)($_POST['title'] ?? ''));
-    $text  = trim((string)($_POST['body'] ?? ''));
+    $rawHtml = (string)($_POST['content_html'] ?? '');
     if ($title === '') nsErr('請輸入標題');
     if (mb_strlen($title, 'UTF-8') > 100) nsErr('標題最多 100 字');
-    if ($text === '') nsErr('請輸入內容');
-    if (mb_strlen($text, 'UTF-8') > 2000) nsErr('內容最多 2000 字');
 
     // 對象：全體（預設）／指定部門／指定人員
     $targets = [];
@@ -160,9 +197,12 @@ if ($action === 'post') {
     }
     if (!$targets) $targets = ['all'];
 
-    // 內文：純文字轉成段落 HTML，再走同一支清洗，純文字欄由清洗結果重算（推播／鈴鐺讀純文字）
-    $html = '<p>' . implode('</p><p>', array_map(function ($l) { return htmlspecialchars($l, ENT_QUOTES, 'UTF-8'); }, preg_split('/\r\n|\r|\n/', $text))) . '</p>';
-    [$cleanHtml, $cleanText] = ndoc_clean_content($html);
+    // 內文：圖文 HTML 走共用清洗，純文字欄由清洗結果重算（推播／鈴鐺讀純文字）
+    [$cleanHtml, $cleanText] = ndoc_clean_content($rawHtml);
+    $cleanText = trim($cleanText);
+    if ($cleanText === '' && stripos($cleanHtml, '<img') === false) nsErr('請輸入內容');
+    if ($cleanText === '') $cleanText = '（圖文內容）';
+    if (mb_strlen($cleanText, 'UTF-8') > 2000) nsErr('內容最多 2000 字（目前 ' . mb_strlen($cleanText, 'UTF-8') . ' 字）');
 
     $today = $db->query("SELECT CURDATE()")->fetchColumn();
     $until = (string)($_POST['until'] ?? '');
