@@ -228,10 +228,7 @@ if (!function_exists('eg_push_event_recipients')) {
                 case 'all':
                     foreach ($db->query("SELECT id FROM user WHERE $active")->fetchAll(PDO::FETCH_COLUMN) as $u) $ids[(int)$u] = 1;
                     break 2; // 全體已涵蓋所有人，無需再看其他對象
-                case 'status':
-                    $st = $db->prepare("SELECT id FROM user WHERE $active AND (user_status = :s OR user_status2 = :s OR user_status3 = :s)");
-                    $st->execute([':s' => (int)$t['target_id']]);
-                    foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $u) $ids[(int)$u] = 1;
+                case 'status':   // user_status 已停用：不依身分展開收件人
                     break;
                 case 'dept':
                     $st = $db->prepare("SELECT DISTINCT m.user_id FROM user_department_position_map m JOIN user u ON u.id = m.user_id WHERE u.$active AND m.department_id = ?");

@@ -67,7 +67,6 @@ if (!function_exists('eg_notice_recipient_modes')) {
             foreach ($targets as $t) {
                 $tid = (int)$t['target_id'];
                 $hit = ($t['target_type'] === 'all')
-                    || ($t['target_type'] === 'status' && in_array($tid, $myStatus, true))
                     || ($t['target_type'] === 'dept'   && in_array($tid, $myDept, true))
                     || ($t['target_type'] === 'user'   && $tid === $uid);
                 if ($hit) $modes[] = $t['mode'];
@@ -218,7 +217,6 @@ if (!function_exists('eg_notice_autoread_sync')) {
                       JOIN live_event_target t ON t.live_event_id = le.id
                      WHERE (" . implode(' OR ', $srcSql) . ")
                        AND ( t.target_type = 'all'
-                          OR (t.target_type = 'status' AND t.target_id IN ($statusIn))
                           OR (t.target_type = 'dept'   AND t.target_id IN ($deptIn))
                           OR (t.target_type = 'user'   AND t.target_id = ?) )
                        AND NOT EXISTS (SELECT 1 FROM live_event_for_user fu

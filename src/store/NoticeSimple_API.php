@@ -49,7 +49,6 @@ function ns_visible_sql(PDO $db, int $uid, bool $isAdmin): string
     return "(le.created_by = $uid OR EXISTS (
         SELECT 1 FROM live_event_target t WHERE t.live_event_id = le.id AND (
             t.target_type='all'
-            OR (t.target_type='status' AND t.target_id IN ($sIn))
             OR (t.target_type='dept'   AND t.target_id IN ($dIn))
             OR (t.target_type='user'   AND t.target_id = $uid)))
       OR EXISTS (SELECT 1 FROM live_event_editor ed WHERE ed.live_event_id = le.id AND (

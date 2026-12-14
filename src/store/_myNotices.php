@@ -50,7 +50,6 @@ try {
 
     // 對象符合我的條件
     $match = "( t.target_type='all'
-             OR (t.target_type='status' AND t.target_id IN ($statusIn))
              OR (t.target_type='dept'   AND t.target_id IN ($deptIn))
              OR (t.target_type='user'   AND t.target_id IN ($viewIn)) )";
 

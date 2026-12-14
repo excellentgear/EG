@@ -257,7 +257,7 @@ function ndoc_draft_save(PDO $db, int $uid, int $draftId, array $in): array
         'post_until' => $date($in['post_until'] ?? ''),
         'show_status_to_others' => !empty($in['show_status_to_others']) ? 1 : 0,
         'title' => mb_substr($title, 0, 100, 'UTF-8'),
-        'targets' => array_values(array_filter(array_map('strval', (array)($in['targets'] ?? [])), function ($s) { return preg_match('/^(all|(dept|status|user)-\d+)$/', $s); })),
+        'targets' => array_values(array_filter(array_map('strval', (array)($in['targets'] ?? [])), function ($s) { return preg_match('/^(all|(dept|user)-\d+)$/', $s); })),
         'target_modes' => (object)(json_decode((string)($in['target_modes'] ?? '{}'), true) ?: []),
         'co_editors' => (string)($in['co_editors'] ?? ''),
     ];

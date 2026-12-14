@@ -461,7 +461,6 @@ function nc_people(PDO $db, int $eventId, string $asof): array
                 if ($r['target_type'] === 'all') $hit = true;
                 elseif ($r['target_type'] === 'user')   $hit = ($tid === $uid);
                 elseif ($r['target_type'] === 'dept')   $hit = in_array($tid, $deptOf[$uid] ?? [], true);
-                elseif ($r['target_type'] === 'status') $hit = in_array($tid, $stOf[$uid] ?? [], true);
                 if ($hit) $ms[] = (string)$r['mode'];
             }
             $modeOf[$uid] = $ms ? eg_notice_mode_pick($ms) : 'read';

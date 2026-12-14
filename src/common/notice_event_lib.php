@@ -22,7 +22,7 @@ if (!function_exists('eg_save_event_targets')) {
         foreach ($targets as $tv) {
             if ($tv === 'all') { $hasAll = true; }
             elseif (strpos($tv, 'dept-') === 0)   { $rows[] = ['dept',   (int)substr($tv, 5)]; }
-            elseif (strpos($tv, 'status-') === 0) { $rows[] = ['status', (int)substr($tv, 7)]; }
+            // 'status-*'（user_status 身分）已停用：一律忽略，不寫入對象
             elseif (strpos($tv, 'user-') === 0)   { $rows[] = ['user',   (int)substr($tv, 5)]; }
         }
         if ($hasAll || empty($rows)) { $rows = [['all', 0]]; } // 含全體或未選任何項，視為全體

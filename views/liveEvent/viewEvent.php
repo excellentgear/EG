@@ -45,7 +45,6 @@ if (!$allowed) {
     $dpIn = implode(',', array_unique($deptIds));
     $chk = $db->prepare("SELECT 1 FROM live_event_target t WHERE t.live_event_id = ? AND (
                             t.target_type = 'all'
-                            OR (t.target_type = 'status' AND t.target_id IN ($stIn))
                             OR (t.target_type = 'dept'   AND t.target_id IN ($dpIn))
                             OR (t.target_type = 'user'   AND t.target_id = $uid)) LIMIT 1");
     $chk->execute([$eventId]);

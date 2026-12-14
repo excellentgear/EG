@@ -94,7 +94,6 @@ if ($readState !== '') {
          WHERE u2.state IN (1,99)
            AND EXISTS (SELECT 1 FROM live_event_target t3 WHERE t3.live_event_id = le.id AND (
                     t3.target_type='all'
-                 OR (t3.target_type='status' AND (u2.user_status=t3.target_id OR u2.user_status2=t3.target_id OR u2.user_status3=t3.target_id))
                  OR (t3.target_type='dept'   AND EXISTS (SELECT 1 FROM user_department_position_map m3 WHERE m3.user_id=u2.id AND m3.department_id=t3.target_id))
                  OR (t3.target_type='user'   AND t3.target_id=u2.id)))
            AND NOT EXISTS (SELECT 1 FROM live_event_for_user f3 WHERE f3.live_event_id=le.id AND f3.user_id=u2.id AND f3.oready_read=1)
@@ -148,7 +147,6 @@ if (!$is_admin) {
         SELECT 1 FROM live_event_target t
         WHERE t.live_event_id = le.id AND (
             t.target_type = 'all'
-            OR (t.target_type = 'status' AND t.target_id IN ($statusIn))
             OR (t.target_type = 'dept'   AND t.target_id IN ($deptIn))
             OR (t.target_type = 'user'   AND t.target_id = $uid)
         )

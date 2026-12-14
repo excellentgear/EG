@@ -831,11 +831,6 @@ if (isset($_POST['btn_go_events'])) {
                                                             <option value="dept-<?= $d['id'] ?>" <?= in_array('dept-' . $d['id'], $selected_targets) ? 'selected' : '' ?>><?= htmlspecialchars($path) ?></option>
                                                         <?php endforeach; ?>
                                                     </optgroup>
-                                                    <optgroup label="職稱">
-                                                        <?php foreach ($statuses as $s) : ?>
-                                                            <option value="status-<?= $s['id'] ?>" <?= in_array('status-' . $s['id'], $selected_targets) ? 'selected' : '' ?>><?= htmlspecialchars($s['title']) ?></option>
-                                                        <?php endforeach; ?>
-                                                    </optgroup>
                                                     <optgroup label="人員">
                                                         <?php foreach ($users as $u) :
                                                             $upath = getDeptPath($u['department_id'] ?? 0, $deptMap);
@@ -1238,11 +1233,6 @@ if (isset($_POST['btn_go_events'])) {
                                 <optgroup label="部門">
                                     <?php foreach ($departments as $d) : $path = getDeptPath($d['id'], $deptMap); ?>
                                         <option value="dept-<?= $d['id'] ?>"><?= htmlspecialchars($path) ?></option>
-                                    <?php endforeach; ?>
-                                </optgroup>
-                                <optgroup label="職稱">
-                                    <?php foreach ($statuses as $s) : ?>
-                                        <option value="status-<?= $s['id'] ?>"><?= htmlspecialchars($s['title']) ?></option>
                                     <?php endforeach; ?>
                                 </optgroup>
                                 <optgroup label="人員">
@@ -3620,7 +3610,6 @@ if (isset($_POST['btn_go_events'])) {
                     // 受文者：第一個就是「全體員工」（使用者明確要求要有這個選項）
                     var h = '<option value="all">全體員工</option>';
                     (t.depts || []).forEach(function (d) { h += '<option value="dept-' + d.id + '">部門：' + esc(d.name) + '</option>'; });
-                    (t.statuses || []).forEach(function (s) { h += '<option value="status-' + s.id + '">身分：' + esc(s.title) + '</option>'; });
                     (t.people || []).forEach(function (p) {
                         h += '<option value="user-' + p.id + '">人員：' + esc((p.dept ? p.dept + ' ' : '') + p.name) + '</option>';
                     });
