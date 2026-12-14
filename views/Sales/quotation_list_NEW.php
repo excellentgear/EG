@@ -1265,7 +1265,7 @@ body { background:var(--bg); }
                       <i class="fa fa-save"></i> 儲存必備設定
                     </button>
                     <small class="text-muted" style="display:block;margin-top:4px;">
-                      儲存報價單時檢查每個料號是否具備勾選的類別；必備類別附件預設僅能連結單一料號，點類別旁的「單一料號」可改成「可多選／全部」（仍必須選料號，「全部料號」也算）；<b>議價單豁免</b>。
+                      儲存報價單時檢查每個料號是否具備勾選的類別；必備類別附件預設僅能連結單一料號；要改成可多選／全部料號，請到「附件類別」分頁編輯該類別的「料號綁定」；<b>議價單豁免</b>。
                     </small>
                   </div>
                 </div>
@@ -1330,6 +1330,20 @@ body { background:var(--bg); }
                         勾選後：報價單這邊把附件掛上<b>這個類別</b>時一定要選廠商，沒選不給存。<br>
                         <b>已經上傳好、沒填廠商的舊附件不受影響</b>——只在附件列上標「未填廠商」提醒，不會擋住報價單存檔。<br>
                         料號附件（料號主檔管理）那邊維持選填，不受此設定影響。
+                      </small>
+                    </div>
+                    <!-- 2026-12-14 使用者要求：每個類別可設定附件是否需要綁定料號、單選或多選 -->
+                    <div class="form-group" style="margin-bottom:6px;">
+                      <label style="margin-bottom:2px;"><b>料號綁定</b></label>
+                      <select id="cat-bindmode-sel" class="form-control input-sm" data-eg-skip>
+                        <option value="">不要求綁定料號</option>
+                        <option value="single">需綁定料號：僅單一料號</option>
+                        <option value="multi">需綁定料號：可多選，也可選「全部料號」</option>
+                      </select>
+                      <small class="text-muted">
+                        設定後：報價單附件掛到<b>這個類別</b>時必須連結料號，沒選好不給存報價單。<br>
+                        一個附件掛多個類別時，<b>每個類別可各自連結不同料號</b>（附件的標籤面板每個類別一列，也可按「全部標籤用這組」一起設定）。<br>
+                        「必備類別」仍照舊＝每個料號都要有這類附件，與這裡互不影響；沒設定過的必備類別維持「僅單一料號」。
                       </small>
                     </div>
                     <button class="btn btn-success btn-sm" onclick="saveCategorySettings()">
@@ -2072,7 +2086,6 @@ let fileCategories = [];        // 本頁適用的附件類別（依本頁排序
 let allFileCategories = [];     // 全部啟用中的附件類別（跨頁共用主檔，供名稱查找）
 let pageAttachCatIds = null;    // 本頁適用類別 ID 順序（QUOTATION/page_attach_cats；null=全部）
 let requiredAttachCats = [];    // 每個料號必備的附件類別 ID 清單
-let requiredMultiCats  = [];    // 必備類別中「可多選／可選全部料號」者（未列入＝沿用舊規則：僅單一料號）
 let processTagTree = [];        // 製程標籤樹 [{group_id,group_name,sub_tags:[...]}]
 let allYearsData   = null;      // （舊）全年份快取；清單改分頁後不再使用，保留變數避免其他呼叫端出錯
 let isAllYearsMode = false;
@@ -3385,12 +3398,16 @@ function renderSettingCategoryTable(cats) {
         const suppBadge = c.supp_no_review == 1
             ? ` <span class="label" style="background:#8A6A45;" title="已核准報價單追加此類別附件時免重新審核，直接成為正式附件">補件免審</span>`
             : '';
+        const bindBadge = c.part_bind_mode === 'single'
+            ? ` <span class="label" style="background:#8e44ad;" title="附件掛此類別時必須連結單一料號">綁單一料號</span>`
+            : c.part_bind_mode === 'multi'
+            ? ` <span class="label" style="background:#8e44ad;" title="附件掛此類別時必須連結料號，可多選或選全部料號">綁料號(可多選)</span>` : '';
         const makerBadge = c.need_maker == 1
             ? ` <span class="label" style="background:#C77C1A;" title="${c.maker_required_quote == 1 ? '報價單附件掛此標籤時一定要選廠商' : '此標籤的附件會有廠商欄位（選填）'}">${c.maker_required_quote == 1 ? '廠商必填' : '要填廠商'}</span>`
             : '';
         html += `<tr data-cat-id="${c.id}" draggable="false">
             <td style="width:24px;cursor:grab;color:#bbb;text-align:center;" class="cat-drag-handle">&#9776;</td>
-            <td>${escapeHtml(c.category_name)} ${badge}${extBadge}${suppBadge}${makerBadge}</td>
+            <td>${escapeHtml(c.category_name)} ${badge}${extBadge}${suppBadge}${makerBadge}${bindBadge}</td>
             <td>
                 <button class="btn btn-xs btn-warning" onclick="editCategorySettings(${c.id})">
                     <i class="fa fa-pencil"></i>
@@ -3442,7 +3459,8 @@ function saveCategorySettings() {
     const mkReq   = (needMk && $('#cat-makerreq-chk').is(':checked')) ? 1 : 0;   // 沒有廠商欄位就談不上必填
     $.post(FILE_API_URL, { action:'save_category', cat_id:id, category_name:name, sort_order:ord,
                            is_external_doc:isExt, external_doc_name:extName, supp_no_review:suppFree,
-                           need_maker:needMk, maker_required_quote:mkReq }, res => {
+                           need_maker:needMk, maker_required_quote:mkReq,
+                           part_bind_mode: $('#cat-bindmode-sel').val() || '' }, res => {
         if (res.success) {
             Swal.fire({ toast:true, position:'top-end', icon:'success', title:res.message, showConfirmButton:false, timer:1800 });
             resetCategoryForm();
@@ -3463,6 +3481,7 @@ function editCategorySettings(id) {
     $('#cat-needmaker-chk').prop('checked', c.need_maker == 1);
     $('#cat-makerreq-chk').prop('checked', c.maker_required_quote == 1);
     $('#cat-makerreq-group').toggle(c.need_maker == 1);
+    $('#cat-bindmode-sel').val(c.part_bind_mode || '');
     $('#cat-form-title').text('修改類別');
 }
 function resetCategoryForm() {
@@ -3476,6 +3495,7 @@ function resetCategoryForm() {
     $('#cat-needmaker-chk').prop('checked', false);
     $('#cat-makerreq-chk').prop('checked', false);
     $('#cat-makerreq-group').hide();
+    $('#cat-bindmode-sel').val('');
     $('#cat-form-title').text('新增類別');
 }
 function deactivateCategorySettings(id) {
@@ -5868,18 +5888,14 @@ function _doSaveQuote(onSuccess) {
     qd.is_draft = 0; // 預設非草稿；檢查通過或議價單皆存為正式單
     if (qd.is_negotiation !== 1) {
         // 含必備類別的附件必須連結「單一」料號（不可共用、不可多料號）
-        const reqCats = effectiveRequiredCats();
         const badReqFiles = collectAttachMeta().filter(f =>
             f.attachId &&
-            f.cats.some(c => reqCats.some(r => Number(r) === Number(c))) &&
-            (catsNeedSinglePart(f.cats)
-                ? (!Array.isArray(f.parts) || f.parts.length !== 1)        // 單一料號型
-                : (Array.isArray(f.parts) && f.parts.length === 0))        // 多選型：全部料號(null)或至少一個料號
+            f.cats.some(c => catBindMode(c) !== '' && !catPartsValid(c, f.partsByCat ? f.partsByCat[c] : f.parts))
         );
         if (badReqFiles.length) {
             Swal.fire({
                 icon: 'error', title: '必備附件未連結料號',
-                html: '下列附件含必備類別，必須連結料號（單一料號型須只選一個；多選型須選「全部料號」或至少一個料號）：<br>' +
+                html: '下列附件的類別設定了「料號綁定」：單一料號型須只選一個料號；可多選型須選「全部料號」或至少一個料號（請點附件左側標籤鈕，逐類別設定）：<br>' +
                       badReqFiles.map(f => escapeHtml(f.name)).join('<br>')
             });
             return;
@@ -6255,7 +6271,7 @@ function _suppValidate() {
         const cats = $(this).find('.supp-cat:checked').map((i, el) => el.value).get();
         if (!cats.length) { ok = false; return; }
         const hasReq = cats.some(c => reqCats.some(r => Number(r) === Number(c)));
-        if (hasReq && catsNeedSinglePart(cats) && $(this).find('.supp-part').val() === 'all') ok = false;
+        if (catsNeedSinglePart(cats) && $(this).find('.supp-part').val() === 'all') ok = false;
         // 廠商必填（標籤設定可勾；後端 submit_supplement 會同規則再擋一次＝鐵律8）
         if (catsMakerRequired(cats) && !($(this).find('.qmaker-no').val() || '').trim()) ok = false;
     });
@@ -6328,7 +6344,7 @@ function submitSupplement() {
         const maker = ($(this).find('.qmaker-no').val() || '').trim();
         if (!cats.length) { noCat = true; return; }
         const hasReq = cats.some(c => reqCats.some(r => Number(r) === Number(c)));
-        if (hasReq && catsNeedSinglePart(cats) && part === 'all') { needPart = true; }
+        if (catsNeedSinglePart(cats) && part === 'all') { needPart = true; }
         if (catsMakerRequired(cats) && !maker) { needMaker = true; }
         plan.push({ attId, cats, linked: (part === 'all') ? 'all' : JSON.stringify([part]),
                     maker: catsNeedMaker(cats) ? maker : '' });
@@ -8965,21 +8981,70 @@ function loadFileList(quoteNo, isViewMode) {
         refreshPartAttachBadges();
     });
 }
-// 含必備類別的附件：只有單一料號時不需要使用者手動選，直接自動綁定該料號（多料號仍必須手動選）。
-// 會直接改寫 f.linked_parts；若有 attachment_id 一併存回 DB。回傳（可能更新過的）linked_parts JSON 字串或 null。
+// ── 各類別各自的連結料號（2026-12-14）──
+// f.cat_parts = {類別id: null(全部料號) | [料號…]}；f.linked_parts 維持「各類別的聯集」，舊讀取端不受影響。
+function normCatParts(v) {
+    if (!v) return null;
+    if (typeof v === 'string') { try { v = JSON.parse(v); } catch (e) { return null; } }
+    return (v && typeof v === 'object' && !Array.isArray(v)) ? v : null;
+}
+function legacyParts(f) {
+    try { const a = f.linked_parts ? JSON.parse(f.linked_parts) : null; return Array.isArray(a) ? a.map(String) : null; }
+    catch (e) { return null; }
+}
+function catIdsOf(f) {
+    return (f.category_ids || (f.category_id ? String(f.category_id) : '')).split(',').map(s => s.trim()).filter(Boolean).map(Number);
+}
+// 整理 f.cat_parts：只留目前勾選的類別、新勾的類別給預設值；單一料號型且報價單只有一個料號時自動綁定。回傳是否發生自動綁定。
+function ensureCatParts(f) {
+    const ids = catIdsOf(f), old = normCatParts(f.cat_parts) || {}, legacy = legacyParts(f), qp = getQuoteParts();
+    const out = {};
+    let autobound = false;
+    ids.forEach(c => {
+        const has = Object.prototype.hasOwnProperty.call(old, String(c));
+        let v;
+        if (has) v = Array.isArray(old[c]) ? old[c].map(String) : null;
+        else if (catBindMode(c) === 'single') v = (Array.isArray(legacy) && legacy.length) ? legacy : [];
+        else v = legacy;
+        if (catBindMode(c) === 'single' && qp.length === 1 && !(Array.isArray(v) && v.length === 1 && String(v[0]) === String(qp[0]))) {
+            v = [String(qp[0])]; autobound = true;
+        }
+        out[c] = v;
+    });
+    f.cat_parts = out;
+    return autobound;
+}
+// 各類別連結料號的聯集（任一類別是「全部料號」＝全部；沒有類別時沿用原本的連結）
+function unionLinkedParts(f) {
+    const ids = catIdsOf(f), m = f.cat_parts || {};
+    if (!ids.length) return legacyParts(f);
+    const u = [];
+    for (const c of ids) {
+        const v = m[c];
+        if (v === null || v === undefined) return null;
+        v.forEach(x => { if (!u.includes(String(x))) u.push(String(x)); });
+    }
+    return u.length ? u : null;
+}
+// 把 f 的狀態同步到附件列（徽章／儲存檢查讀的 data）
+function syncWrapParts($wrap, f) {
+    ensureCatParts(f);
+    const u = unionLinkedParts(f);
+    f.linked_parts = u ? JSON.stringify(u) : null;
+    $wrap.data('linked-parts', f.linked_parts || '');
+    $wrap.data('cat-parts', f.cat_parts);
+    updateFilePartBadge($wrap, u);
+}
+// 含「須單一料號」類別的附件：只有單一料號時不需要使用者手動選，直接自動綁定該料號（多料號仍必須手動選）。
+// 會直接改寫 f.cat_parts／f.linked_parts；若有 attachment_id 且內容改變一併存回 DB。回傳 linked_parts JSON 字串或 null。
 function autoBindSinglePartLinkedParts(f) {
-    const catIds = (f.category_ids || (f.category_id ? String(f.category_id) : '')).split(',').map(s => s.trim()).filter(Boolean);
-    const reqCats = effectiveRequiredCats();
-    const hasReq = catIds.some(id => reqCats.some(r => Number(r) === Number(id)));
-    if (!hasReq || !catsNeedSinglePart(catIds)) return f.linked_parts || null;   // 多選型必備類別不強制自動綁單一料號
-    const quoteParts = getQuoteParts();
-    if (quoteParts.length !== 1) return f.linked_parts || null;
-    const cur = f.linked_parts ? JSON.parse(f.linked_parts) : null;
-    if (cur && cur.length === 1 && String(cur[0]) === String(quoteParts[0])) return f.linked_parts;
-    const newVal = JSON.stringify([quoteParts[0]]);
-    f.linked_parts = newVal;
-    if (f.attachment_id) saveAttachmentMeta(f.attachment_id, catIds.join(','), newVal);
-    return newVal;
+    const before = f.linked_parts || '';
+    const autobound = ensureCatParts(f);
+    const u = unionLinkedParts(f);
+    f.linked_parts = u ? JSON.stringify(u) : null;
+    if ((autobound || (f.linked_parts || '') !== before) && f.attachment_id)
+        saveAttachmentMeta(f.attachment_id, catIdsOf(f).join(','), f.linked_parts || 'all', undefined, null, f);
+    return f.linked_parts || null;
 }
 function appendFileItem(f, quoteNo) {
     autoBindSinglePartLinkedParts(f);
@@ -9035,6 +9100,7 @@ function appendFileItem(f, quoteNo) {
     </div>`);
     // 連結料號狀態（''=共用附件；JSON 陣列=指定料號）— 供徽章與儲存檢查使用
     $wrap.attr('data-linked-parts', f.linked_parts || '');
+    $wrap.data('cat-parts', normCatParts(f.cat_parts) || null);
 
     // 展開/收合標籤面板
     $wrap.find('.file-tag-toggle-btn').on('click', function () {
@@ -9238,46 +9304,41 @@ function renderFileTagPanel($wrap, f, quoteNo) {
         catHtml = '<span class="text-muted" style="font-size:11px;">（類別載入中...）</span>';
     }
 
-    // 含必備類別的附件：不可為「全部料號」，必須連結單一料號
-    const reqCats    = effectiveRequiredCats();
-    const hasReqCat  = curCatIds.some(id => reqCats.some(r => Number(r) === Number(id)));
-    // 其中只要有一個「單一料號型」必備類別就維持單選＋無「全部料號」；全是多選型則可多選並保留「全部料號」
-    const singleOnly = hasReqCat && catsNeedSinglePart(curCatIds);
-
-    // 只有單一料號時不需要使用者手動選，直接自動綁定該料號（多料號情況仍必須手動選）
-    const autoBound = autoBindSinglePartLinkedParts(f);
-    if (autoBound !== (linkedParts ? JSON.stringify(linkedParts) : null)) {
-        linkedParts = autoBound ? JSON.parse(autoBound) : null;
-        allLinked = !linkedParts;
-        $wrap.data('linked-parts', autoBound || '');
-    }
-
-    // 料號按鈕
-    let partsHtml = '';
-    if (singleOnly) {
-        partsHtml = `<span class="text-danger" style="font-size:11px;margin-right:6px;">
-            <i class="fa fa-asterisk"></i> 含必備類別，須連結單一料號</span>`;
-    } else {
-        partsHtml = `<button type="button" class="btn btn-xs file-parts-all ${allLinked ? 'active' : 'btn-default'}">
-            <i class="fa fa-check-square-o"></i> 全部料號
-        </button>`;
-    }
-    quoteParts.forEach(pid => {
-        const linked = !allLinked && linkedParts.map(String).includes(String(pid));
-        partsHtml += ` <button type="button" class="btn btn-xs file-part-btn ${linked ? 'active' : 'btn-default'}"
-            data-part-id="${escapeHtml(pid)}">${escapeHtml(pid)}</button>`;
-    });
-    // 組合件的子件：附件也可以連結到子件（子件的附件會出現在子件自己的料號附件裡，主件／子件在圖面查閱互看）
-    getQuoteChildParts().forEach(c => {
-        if (quoteParts.map(String).includes(String(c.part_no))) return;   // 子件本身也是報價項目時已有按鈕
-        const linked = !allLinked && linkedParts.map(String).includes(String(c.part_no));
-        partsHtml += ` <button type="button" class="btn btn-xs file-part-btn ${linked ? 'active' : 'btn-default'}"
-            data-part-id="${escapeHtml(c.part_no)}" title="組合件 ${escapeHtml(c.parent)} 的子件"
-            style="border-style:dashed;"><i class="fa fa-sitemap" style="opacity:.6;"></i> 子件 ${escapeHtml(c.part_no)}</button>`;
-    });
-    if (!quoteParts.length) {
-        partsHtml += ' <span class="text-muted" style="font-size:11px;">（尚未填寫料號）</span>';
-    }
+    // 各類別各自連結料號：有「料號綁定」設定的類別各自一列，其餘類別共用一列（與原本一致）
+    autoBindSinglePartLinkedParts(f);
+    syncWrapParts($wrap, f);
+    const ids       = catIdsOf(f);
+    const bindIds   = ids.filter(c => catBindMode(c) !== '');
+    const otherIds  = ids.filter(c => catBindMode(c) === '');
+    const groups = bindIds.map(c => ({ key: 'c' + c, mode: catBindMode(c), cats: [c], label: (getCatById(c) || {}).category_name || '' }));
+    if (otherIds.length || !ids.length) groups.push({ key: 'other', mode: '', cats: otherIds, label: groups.length ? '其他類別' : '' });
+    const childParts = getQuoteChildParts().filter(c => !quoteParts.map(String).includes(String(c.part_no)));
+    const grpVal = g => g.cats.length ? (f.cat_parts || {})[g.cats[0]] : legacyParts(f);
+    const partsRowsHtml = groups.map(g => {
+        const val = grpVal(g);
+        const isAll = (val === null || val === undefined);
+        const sel = pid => !isAll && Array.isArray(val) && val.map(String).includes(String(pid));
+        let h = '';
+        if (g.mode === 'single') {
+            h += `<span class="text-danger" style="font-size:11px;margin-right:6px;"><i class="fa fa-asterisk"></i> 須單一料號</span>`;
+        } else {
+            h += `<button type="button" class="btn btn-xs file-parts-all ${isAll ? 'active' : 'btn-default'}" data-grp="${g.key}">
+                <i class="fa fa-check-square-o"></i> 全部料號</button>`;
+        }
+        quoteParts.forEach(pid => {
+            h += ` <button type="button" class="btn btn-xs file-part-btn ${sel(pid) ? 'active' : 'btn-default'}" data-grp="${g.key}"
+                data-part-id="${escapeHtml(pid)}">${escapeHtml(pid)}</button>`;
+        });
+        childParts.forEach(c => {
+            h += ` <button type="button" class="btn btn-xs file-part-btn ${sel(c.part_no) ? 'active' : 'btn-default'}" data-grp="${g.key}"
+                data-part-id="${escapeHtml(c.part_no)}" title="組合件 ${escapeHtml(c.parent)} 的子件"
+                style="border-style:dashed;"><i class="fa fa-sitemap" style="opacity:.6;"></i> 子件 ${escapeHtml(c.part_no)}</button>`;
+        });
+        if (!quoteParts.length) h += ' <span class="text-muted" style="font-size:11px;">（尚未填寫料號）</span>';
+        if (groups.length > 1) h += ` <button type="button" class="btn btn-xs btn-link ftp-apply-all" data-grp="${g.key}" style="font-size:10px;padding:1px 4px;" title="把這一列的料號選擇套用到其他標籤">全部標籤用這組</button>`;
+        const lab = g.label ? `連結料號<span style="color:#8e44ad;">【${escapeHtml(g.label)}】</span>：` : '連結料號：';
+        return `<div class="ftp-row" data-grp-row="${g.key}"><span class="ftp-label">${lab}</span><div class="ftp-btns part-btns">${h}</div></div>`;
+    }).join('');
 
     // 廠商（2026-09-15）：標籤有勾 need_maker 才出現；有勾 maker_required_quote 才是必填
     const needMaker = catsNeedMaker(curCatIds);
@@ -9290,10 +9351,7 @@ function renderFileTagPanel($wrap, f, quoteNo) {
             <span class="ftp-label">類別：</span>
             <div class="ftp-btns cat-btns">${catHtml}</div>
         </div>
-        <div class="ftp-row">
-            <span class="ftp-label">連結料號：</span>
-            <div class="ftp-btns part-btns">${partsHtml}</div>
-        </div>
+        ${partsRowsHtml}
         ${needMaker ? `<div class="ftp-row">
             <span class="ftp-label">廠商${reqMaker ? '<span style="color:#DD5138;" title="此類別已設定廠商必填">*</span>' : ''}：</span>
             <div class="ftp-btns">${quotMakerBoxHtml(curMaker, curMakerNm, reqMaker)}
@@ -9324,6 +9382,7 @@ function renderFileTagPanel($wrap, f, quoteNo) {
         const idsStr = selIds.join(',');
         f.category_ids = idsStr;
         f.category_id  = selIds[0] ? parseInt(selIds[0]) : null;
+        syncWrapParts($wrap, f);          // 新勾的類別給預設料號、拿掉的類別移除，並更新聯集
         // 更新 badge
         const names = selIds.map(id => {
             const c = getCatById(id);
@@ -9349,6 +9408,7 @@ function renderFileTagPanel($wrap, f, quoteNo) {
         $wrap.find('.file-cat-btn.active').removeClass('active').addClass('btn-default');
         f.category_ids = '';
         f.category_id  = null;
+        syncWrapParts($wrap, f);
         $wrap.data('cat-ids', '');
         updateFileCatBadge($wrap, null);
         $wrap.find('.file-cat-clear').remove();
@@ -9358,40 +9418,67 @@ function renderFileTagPanel($wrap, f, quoteNo) {
         renderFileTagPanel($wrap, f, quoteNo);
     });
 
-    // ── 全部料號（必備模式下無此按鈕）──
+    // ── 料號按鈕（依分組：單一料號型＝單選且無「全部料號」；其餘可多選，沒選＝全部料號）──
+    const grpOf   = el => String($(el).attr('data-grp'));
+    const grpDef  = key => groups.find(g => g.key === key);
+    const readGrp = key => {
+        const $r = $wrap.find(`[data-grp-row="${key}"]`);
+        if ($r.find('.file-parts-all').hasClass('active')) return null;
+        const arr = [];
+        $r.find('.file-part-btn.active').each(function () { arr.push(String($(this).attr('data-part-id'))); });
+        return arr;
+    };
+    const commitGrp = (key, val) => {
+        const g = grpDef(key);
+        if (!g) return;
+        if (g.cats.length) g.cats.forEach(c => { f.cat_parts[c] = (val === null) ? null : val.slice(); });
+        else f.linked_parts = (val === null || !val.length) ? null : JSON.stringify(val);   // 還沒選任何類別：直接是附件的連結料號
+        syncWrapParts($wrap, f);
+        if (attachId) saveAttachmentMeta(attachId, f.category_ids || '', getLinkedPartsFromWrap($wrap), undefined, $wrap, f);
+        refreshPartAttachBadges();
+    };
     $wrap.find('.file-parts-all').off('click').on('click', function () {
-        $wrap.find('.file-part-btn').removeClass('active').addClass('btn-default');
+        const key = grpOf(this);
+        $wrap.find(`.file-part-btn[data-grp="${key}"]`).removeClass('active').addClass('btn-default');
         $(this).addClass('active').removeClass('btn-default');
-        f.linked_parts = null;
-        $wrap.data('linked-parts', '');
-        updateFilePartBadge($wrap, null);
-        if (attachId) saveAttachmentMeta(attachId, f.category_ids || '', 'all');
-        refreshPartAttachBadges();
+        commitGrp(key, null);
     });
-
-    // ── 個別料號（必備模式＝單選）──
     $wrap.find('.file-part-btn').off('click').on('click', function () {
-        $wrap.find('.file-parts-all').removeClass('active').addClass('btn-default');
-        if (singleOnly) {
-            $wrap.find('.file-part-btn').not(this).removeClass('active').addClass('btn-default');
-        }
+        const key = grpOf(this), g = grpDef(key);
+        if (g && g.mode === 'single') $wrap.find(`.file-part-btn[data-grp="${key}"]`).not(this).removeClass('active').addClass('btn-default');
+        $wrap.find(`.file-parts-all[data-grp="${key}"]`).removeClass('active').addClass('btn-default');
         $(this).toggleClass('active btn-default');
-        const parts = getLinkedPartsFromWrap($wrap);
-        f.linked_parts = parts === 'all' ? null : parts;
-        $wrap.data('linked-parts', parts === 'all' ? '' : parts);
-        updateFilePartBadge($wrap, parts === 'all' ? null : JSON.parse(parts));
-        if (attachId) saveAttachmentMeta(attachId, f.category_ids || '', parts);
+        let val = readGrp(key);
+        if (g && g.mode !== 'single' && !val.length) {          // 一個都沒選＝全部料號
+            $wrap.find(`.file-parts-all[data-grp="${key}"]`).addClass('active').removeClass('btn-default');
+            val = null;
+        }
+        commitGrp(key, val);
+    });
+    $wrap.find('.ftp-apply-all').off('click').on('click', function () {
+        const src = readGrp(grpOf(this));
+        let skipped = 0;
+        groups.forEach(g => {
+            if (g.key === grpOf(this) || !g.cats.length) return;
+            if (g.mode === 'single') {
+                if (Array.isArray(src) && src.length === 1) g.cats.forEach(c => { f.cat_parts[c] = src.slice(); });
+                else skipped++;
+            } else g.cats.forEach(c => { f.cat_parts[c] = (src === null) ? null : src.slice(); });
+        });
+        syncWrapParts($wrap, f);
+        if (attachId) saveAttachmentMeta(attachId, f.category_ids || '', getLinkedPartsFromWrap($wrap), undefined, $wrap, f);
         refreshPartAttachBadges();
+        renderFileTagPanel($wrap, f, quoteNo);
+        if (skipped) Swal.fire({ toast: true, position: 'top-end', icon: 'info', title: `有 ${skipped} 個「單一料號」標籤需要各自只選一個料號，未被套用`, showConfirmButton: false, timer: 3200 });
     });
 }
 
 // 取得目前勾選的料號（回傳 JSON string 或 'all'）
 function getLinkedPartsFromWrap($wrap) {
-    if ($wrap.find('.file-parts-all').hasClass('active')) return 'all';
-    const parts = [];
-    // 用 attr 讀避免 jQuery 把純數字料號自動轉成 number（造成與字串料號比對不到）
-    $wrap.find('.file-part-btn.active').each(function() { parts.push(String($(this).attr('data-part-id'))); });
-    return parts.length ? JSON.stringify(parts) : 'all';
+    const lp = $wrap.data('linked-parts');
+    if (Array.isArray(lp)) return lp.length ? JSON.stringify(lp.map(String)) : 'all';
+    if (typeof lp === 'string' && lp.trim()) return lp;
+    return 'all';
 }
 
 // 已連結料號徽章 HTML（parts=null/空陣列 → 共用附件，不顯示徽章）
@@ -9442,6 +9529,8 @@ function updateFileCatBadge($wrap, catName) {
 function saveAttachmentMeta(attachId, categoryIds, linkedParts, makerNo, $wrap, f) {
     const data = { action:'update_attachment', attachment_id:attachId, category_ids:categoryIds, linked_parts:linkedParts };
     if (typeof makerNo !== 'undefined' && makerNo !== null) data.maker_no = makerNo;
+    const cpSrc = (f && f.cat_parts) ? f.cat_parts : ($wrap && $wrap.length ? normCatParts($wrap.data('cat-parts')) : null);
+    if (cpSrc && Object.keys(cpSrc).length) data.cat_parts = JSON.stringify(cpSrc);
     return $.post(FILE_API_URL, data, res => {
         if (res && res.success === false) {
             Swal.fire('無法儲存', res.message || '請稍後再試', 'warning');
@@ -9497,10 +9586,16 @@ function collectAttachMeta() {
         if (Array.isArray(lp)) parts = lp;
         else if (typeof lp === 'string' && lp.trim()) { try { parts = JSON.parse(lp); } catch (e) { parts = null; } }
         if (Array.isArray(parts)) parts = parts.map(String);   // 舊資料可能存成數字陣列，統一轉字串比對
+        const cp = normCatParts($w.data('cat-parts'));
+        const partsByCat = {};
+        cats.forEach(c => {
+            partsByCat[c] = (cp && Object.prototype.hasOwnProperty.call(cp, String(c)))
+                ? (Array.isArray(cp[c]) ? cp[c].map(String) : null) : parts;
+        });
         files.push({
             name: $w.find('.file-item-name').first().text(),
             attachId: String($w.data('attach-id') || ''),
-            cats, parts
+            cats, parts, partsByCat
         });
     });
     return files;
@@ -9512,9 +9607,10 @@ function _catSetForPart(pid, files) {
     const reqCats = effectiveRequiredCats();
     const set = new Set();
     files.forEach(f => {
-        const explicit = Array.isArray(f.parts) && f.parts.map(String).includes(String(pid));
-        const shared   = !f.parts;
         f.cats.forEach(c => {
+            const pc = (f.partsByCat && f.partsByCat[c] !== undefined) ? f.partsByCat[c] : f.parts;
+            const explicit = Array.isArray(pc) && pc.map(String).includes(String(pid));
+            const shared   = !pc;
             const isReq = reqCats.some(r => Number(r) === Number(c));
             if (explicit || (shared && (!isReq || isMultiReqCat(c)))) set.add(Number(c));
         });
@@ -9592,12 +9688,24 @@ function getCatById(id) {
 function effectiveRequiredCats() {
     return requiredAttachCats.filter(cid => fileCategories.some(c => Number(c.id) === Number(cid)));
 }
-// 必備類別是否允許「多選／全部料號」（設定頁逐類別勾選；預設否＝維持原本僅單一料號）
-function isMultiReqCat(cid) { return requiredMultiCats.some(r => Number(r) === Number(cid)); }
-// 這組類別中是否含「必須單一料號」的必備類別（只有多選型必備類別者回 false）
-function catsNeedSinglePart(cats) {
-    const reqCats = effectiveRequiredCats();
-    return (cats || []).some(c => reqCats.some(r => Number(r) === Number(c)) && !isMultiReqCat(c));
+// ── 料號綁定方式（2026-12-14）──
+// 類別設定的 part_bind_mode：''＝不要求／single＝須單一料號／multi＝可多選且可選「全部料號」。
+// 沒設定過的類別沿用舊規則：必備類別一律視為 single（現有使用者行為不變）。
+function catBindMode(cid) {
+    const c = getCatById(cid);
+    const m = c ? String(c.part_bind_mode || '') : '';
+    if (m === 'single' || m === 'multi') return m;
+    return requiredAttachCats.some(r => Number(r) === Number(cid)) ? 'single' : '';
+}
+function isMultiReqCat(cid) { return catBindMode(cid) === 'multi'; }
+// 這組類別中是否有「必須單一料號」的類別
+function catsNeedSinglePart(cats) { return (cats || []).some(c => catBindMode(c) === 'single'); }
+// 這個類別的料號選擇是否合格（null＝全部料號）
+function catPartsValid(cid, parts) {
+    const m = catBindMode(cid);
+    if (m === 'single') return Array.isArray(parts) && parts.length === 1;
+    if (m === 'multi')  return !(Array.isArray(parts) && parts.length === 0);
+    return true;
 }
 // 載入本頁適用類別設定
 function loadPageAttachCats() {
@@ -9617,14 +9725,6 @@ function loadRequiredAttachCats() {
         if (typeof v === 'string') { try { v = JSON.parse(v); } catch (e) { v = null; } }
         requiredAttachCats = Array.isArray(v) ? v.map(Number).filter(Boolean) : [];
         refreshPartAttachBadges();
-        // 多選型必備類別（另存一個參數；沒設定過＝空＝全部維持舊的單一料號規則）
-        $.get(API_URL, { action: 'get_param', param_group: 'QUOTATION', param_key: 'required_attach_cat_multi' }, r2 => {
-            let m = r2.success ? r2.value : null;
-            if (typeof m === 'string') { try { m = JSON.parse(m); } catch (e) { m = null; } }
-            requiredMultiCats = Array.isArray(m) ? m.map(Number).filter(Boolean) : [];
-            renderRequiredCatsSetting();
-            refreshPartAttachBadges();
-        });
     });
 }
 
@@ -9635,29 +9735,18 @@ function renderRequiredCatsSetting() {
     if (!fileCategories.length) { $box.html('<span class="text-muted" style="font-size:12px;">尚無啟用中的附件類別</span>'); return; }
     $box.html(fileCategories.map(c => {
         const active = requiredAttachCats.some(r => Number(r) === Number(c.id));
-        const multi  = active && isMultiReqCat(c.id);
-        return `<span style="display:inline-block;margin:0 6px 4px 0;white-space:nowrap;">
-            <button type="button" class="btn btn-xs qs-req-cat-btn ${active ? 'btn-danger' : 'btn-default'}"
-                data-cat-id="${c.id}">${active ? '<i class="fa fa-asterisk"></i> ' : ''}${escapeHtml(c.category_name)}</button>${active
-            ? `<button type="button" class="btn btn-xs qs-req-multi-btn ${multi ? 'btn-warning' : 'btn-default'}" data-cat-id="${c.id}"
-                title="${multi ? '目前：可多選料號，也可選「全部料號」（點一下改回僅單一料號）' : '目前：僅能連結單一料號（點一下改為可多選／全部料號）'}"
-                style="margin-left:-1px;">${multi ? '可多選／全部' : '單一料號'}</button>` : ''}</span>`;
+        return `<button type="button" class="btn btn-xs qs-req-cat-btn ${active ? 'btn-danger' : 'btn-default'}"
+            data-cat-id="${c.id}" style="margin:0 4px 4px 0;">
+            ${active ? '<i class="fa fa-asterisk"></i> ' : ''}${escapeHtml(c.category_name)}</button>`;
     }).join(''));
 }
 $(document).on('click', '.qs-req-cat-btn', function () {
     const id = Number($(this).data('cat-id'));
     if (requiredAttachCats.some(r => Number(r) === id)) {
         requiredAttachCats = requiredAttachCats.filter(r => Number(r) !== id);
-        requiredMultiCats  = requiredMultiCats.filter(r => Number(r) !== id);
     } else {
         requiredAttachCats.push(id);
     }
-    renderRequiredCatsSetting();
-});
-$(document).on('click', '.qs-req-multi-btn', function () {
-    const id = Number($(this).data('cat-id'));
-    if (isMultiReqCat(id)) requiredMultiCats = requiredMultiCats.filter(r => Number(r) !== id);
-    else requiredMultiCats.push(id);
     renderRequiredCatsSetting();
 });
 // 設定頁：本頁適用類別與排序（勾選＋拖曳排序）
@@ -9730,11 +9819,6 @@ function savePageAttachCats() {
     });
 }
 function saveRequiredCats() {
-    const multiIds = requiredMultiCats.map(Number).filter(id => requiredAttachCats.some(r => Number(r) === id));
-    $.post(API_URL, {
-        action: 'save_param', param_group: 'QUOTATION', param_key: 'required_attach_cat_multi',
-        param_value: JSON.stringify(multiIds), description: '必備附件類別中可多選／全部料號者'
-    });
     $.post(API_URL, {
         action: 'save_param', param_group: 'QUOTATION', param_key: 'required_attach_cats',
         param_value: JSON.stringify(requiredAttachCats.map(Number)), description: '每個料號必備的附件類別ID'

@@ -172,6 +172,10 @@ function initTables(PDO $pdo): void {
     try { $pdo->exec("ALTER TABLE quotation_file_categories ADD COLUMN external_doc_name VARCHAR(100) NULL COMMENT '外來文件類別名稱(空=用標籤名)'"); } catch(PDOException $e){}
     // 暫存/補件/垃圾狀態機（2026-07-22）：temp=未存檔暫存 active=正式 pending=補件待審 trash=已否決待清
     try { $pdo->exec("ALTER TABLE quotation_attachments ADD COLUMN status VARCHAR(16) NOT NULL DEFAULT 'active' COMMENT 'temp/active/pending/trash' AFTER linked_parts"); } catch(PDOException $e){}
+    // 2026-12-14 使用者要求：附件類別可設定「料號綁定方式」（''=不要求／single=單一料號／multi=可多選含全部料號），
+    // 且同一附件的各類別可各自綁不同料號（cat_parts JSON：{類別id: null=全部料號 | [料號…]}；linked_parts 維持各類別的聯集，舊讀取端不受影響）
+    try { $pdo->exec("ALTER TABLE quotation_file_categories ADD COLUMN part_bind_mode VARCHAR(10) NOT NULL DEFAULT '' COMMENT '料號綁定方式 空=不要求 single=單一 multi=可多選含全部'"); } catch(PDOException $e){}
+    try { $pdo->exec("ALTER TABLE quotation_attachments ADD COLUMN cat_parts TEXT NULL COMMENT '各類別各自的連結料號JSON，NULL=各類別沿用linked_parts'"); } catch(PDOException $e){}
     // 2026-09-08 使用者要求：已核准報價單補附件不一定每次都要重新審核
     try { $pdo->exec("ALTER TABLE quotation_file_categories ADD COLUMN supp_no_review TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1=此類別的附件補件時免重新審核，直接成為正式附件'"); } catch(PDOException $e){}
     try { $pdo->exec("ALTER TABLE quotation_attachments ADD COLUMN expire_at DATETIME NULL COMMENT 'temp/trash 自動清除到期時間，NULL=不清' AFTER updated_at"); } catch(PDOException $e){}
@@ -211,7 +215,8 @@ switch ($action) {
                     COALESCE(is_external_doc,0) AS is_external_doc, external_doc_name,
                     COALESCE(supp_no_review,0) AS supp_no_review,
                     COALESCE(need_maker,0) AS need_maker,
-                    COALESCE(maker_required_quote,0) AS maker_required_quote
+                    COALESCE(maker_required_quote,0) AS maker_required_quote,
+                    COALESCE(part_bind_mode,'') AS part_bind_mode
              FROM quotation_file_categories WHERE is_active=1 ORDER BY sort_order, id"
         )->fetchAll(PDO::FETCH_ASSOC);
         echo json_encode(['success' => true, 'categories' => $rows]);
@@ -225,7 +230,8 @@ switch ($action) {
                     COALESCE(is_external_doc,0) AS is_external_doc, external_doc_name,
                     COALESCE(supp_no_review,0) AS supp_no_review,
                     COALESCE(need_maker,0) AS need_maker,
-                    COALESCE(maker_required_quote,0) AS maker_required_quote
+                    COALESCE(maker_required_quote,0) AS maker_required_quote,
+                    COALESCE(part_bind_mode,'') AS part_bind_mode
              FROM quotation_file_categories ORDER BY sort_order, id"
         )->fetchAll(PDO::FETCH_ASSOC);
         echo json_encode(['success' => true, 'categories' => $rows]);
@@ -277,6 +283,16 @@ switch ($action) {
                 pal_ensure_quote_schema($pdo);
                 if (isset($_POST['need_maker']))           { $sets[]='need_maker=?';           $vals[]=(intval($_POST['need_maker']) ? 1 : 0); }
                 if (isset($_POST['maker_required_quote'])) { $sets[]='maker_required_quote=?'; $vals[]=(intval($_POST['maker_required_quote']) ? 1 : 0); }
+            }
+            // 料號綁定方式（2026-12-14）：會改變報價單附件的必填規則，同樣要報價單設定權限；沒送的頁面不受影響
+            if (isset($_POST['part_bind_mode'])) {
+                $_bf = _quotFeats($pdo);
+                if (!rbac_has($_bf, 'all') && !rbac_has($_bf, 'quotation_settings')) {
+                    echo json_encode(['success'=>false,'message'=>'沒有報價單設定權限，不能變更料號綁定方式']); exit;
+                }
+                $pbm = (string)$_POST['part_bind_mode'];
+                if (!in_array($pbm, ['', 'single', 'multi'], true)) { echo json_encode(['success'=>false,'message'=>'料號綁定方式不合法']); exit; }
+                $sets[]='part_bind_mode=?'; $vals[]=$pbm;
             }
             $vals[] = $catId;
             $pdo->prepare("UPDATE quotation_file_categories SET ".implode(',', $sets)." WHERE id=?")
@@ -393,7 +409,7 @@ switch ($action) {
                 // 但不顯示 trash（已否決，實體檔已搬到 _att_trash）。
                 $stmt = $pdo->prepare("
                     SELECT a.id, a.filename, a.original_name, a.category_id, a.category_ids,
-                           a.linked_parts, a.file_size, a.status,
+                           a.linked_parts, a.cat_parts, a.file_size, a.status,
                            DATE_FORMAT(a.uploaded_at,'%Y-%m-%d %H:%i') AS mtime,
                            c.category_name,
                            COALESCE(a.maker_no,'') AS maker_no,
@@ -426,6 +442,7 @@ switch ($action) {
                         'category_ids'  => $db ? ($db['category_ids'] ?: ($db['category_id'] ? (string)$db['category_id'] : null)) : null,
                         'category_name' => $db ? $db['category_name'] : null,
                         'linked_parts'  => $db ? $db['linked_parts']  : null,
+                        'cat_parts'     => $db ? $db['cat_parts']     : null,
                         'maker_no'      => $db ? (string)($db['maker_no'] ?? '')   : '',
                         'maker_name'    => $db ? (string)($db['maker_name'] ?? '') : '',
                         'status'        => $db ? ($db['status'] ?? 'active') : 'active',
@@ -476,6 +493,19 @@ switch ($action) {
         $firstCatId  = $catIdArr[0] ?? null;
         $rawParts    = $_POST['linked_parts'] ?? 'all';
         $linkedParts = ($rawParts === 'all' || $rawParts === '') ? null : $rawParts;
+        // 各類別各自的料號（沒送＝舊呼叫端，存成 NULL＝各類別沿用 linked_parts，避免舊的 cat_parts 蓋過新的 linked_parts）
+        $catPartsJson = null;
+        if (isset($_POST['cat_parts']) && $_POST['cat_parts'] !== '') {
+            $cpIn = json_decode((string)$_POST['cat_parts'], true);
+            if (!is_array($cpIn)) { echo json_encode(['success'=>false,'message'=>'cat_parts 格式不正確']); exit; }
+            $cpOut = [];
+            foreach ($cpIn as $k => $v) {
+                $k = intval($k);
+                if (!$k || !in_array($k, $catIdArr, true)) continue;      // 只收這個附件實際勾選的類別
+                $cpOut[$k] = is_array($v) ? array_values(array_unique(array_map('strval', $v))) : null;
+            }
+            $catPartsJson = $cpOut ? json_encode($cpOut, JSON_UNESCAPED_UNICODE) : null;
+        }
 
         if (!$attachId) {
             echo json_encode(['success' => false, 'message' => '缺少 attachment_id']); exit;
@@ -526,9 +556,9 @@ switch ($action) {
 
         $pdo->prepare("
             UPDATE quotation_attachments
-            SET category_id=?, category_ids=?, linked_parts=?, maker_no=?, dl_is_customer=?, updated_at=NOW()
+            SET category_id=?, category_ids=?, linked_parts=?, cat_parts=?, maker_no=?, dl_is_customer=?, updated_at=NOW()
             WHERE id=?
-        ")->execute([$firstCatId, $catIdsStr, $linkedParts, ($makerNo !== '' ? $makerNo : null), $lockChkQ['new_is_customer'], $attachId]);
+        ")->execute([$firstCatId, $catIdsStr, $linkedParts, $catPartsJson, ($makerNo !== '' ? $makerNo : null), $lockChkQ['new_is_customer'], $attachId]);
         $mkName = '';
         if ($makerNo !== '') {
             $nm = pal_maker_names($pdo, [$makerNo]);

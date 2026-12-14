@@ -137,15 +137,21 @@ if (!function_exists('eg_quotation_missing_required_attach')) {
         }
         if (empty($reqCats)) return [];
 
-        // 必備類別中「可多選／全部料號」者：共用(全部料號)附件也算有（未設定＝空＝維持原規則，僅明確連結才算）
-        $mRaw = $pdo->prepare("SELECT param_value FROM system_parameters WHERE param_group='QUOTATION' AND param_key='required_attach_cat_multi'");
-        $mRaw->execute();
-        $multiCats = json_decode((string)$mRaw->fetchColumn(), true);
-        $multiCats = is_array($multiCats) ? array_map('intval', $multiCats) : [];
+        // 料號綁定方式為「可多選／全部」(multi) 的類別：共用(全部料號)附件也算有；其餘必備類別仍只認明確連結
+        $multiCats = [];
+        try {
+            $multiCats = array_map('intval', $pdo->query("SELECT id FROM quotation_file_categories WHERE part_bind_mode='multi'")->fetchAll(PDO::FETCH_COLUMN));
+        } catch (Throwable $e) { $multiCats = []; }
 
         // 必備附件檢查：計入本張單自己的暫存(temp，存檔當下)與正式(active)附件，排除補件待審(pending)與已否決(trash)
-        $atts = $pdo->prepare("SELECT category_ids, linked_parts FROM quotation_attachments WHERE quote_no = ? AND status IN ('temp','active')");
-        $atts->execute([$quoteNo]);
+        // 各類別各自的連結料號 cat_parts（沒有該類別的鍵就沿用整個附件的 linked_parts）
+        try {
+            $atts = $pdo->prepare("SELECT category_ids, linked_parts, cat_parts FROM quotation_attachments WHERE quote_no = ? AND status IN ('temp','active')");
+            $atts->execute([$quoteNo]);
+        } catch (Throwable $e) {
+            $atts = $pdo->prepare("SELECT category_ids, linked_parts, NULL AS cat_parts FROM quotation_attachments WHERE quote_no = ? AND status IN ('temp','active')");
+            $atts->execute([$quoteNo]);
+        }
         $files = [];
         foreach ($atts->fetchAll(PDO::FETCH_ASSOC) as $a) {
             $cats = array_values(array_filter(array_map('intval', explode(',', (string)$a['category_ids']))));
@@ -154,16 +160,26 @@ if (!function_exists('eg_quotation_missing_required_attach')) {
                 $decoded = json_decode($a['linked_parts'], true);
                 if (is_array($decoded)) $parts = array_map('strval', $decoded);
             }
-            $files[] = ['cats' => $cats, 'parts' => $parts];
+            $cp = !empty($a['cat_parts']) ? json_decode($a['cat_parts'], true) : null;
+            $partsByCat = [];
+            foreach ($cats as $c) {
+                if (is_array($cp) && array_key_exists((string)$c, $cp)) {
+                    $partsByCat[$c] = is_array($cp[(string)$c]) ? array_map('strval', $cp[(string)$c]) : null;
+                } else {
+                    $partsByCat[$c] = $parts;
+                }
+            }
+            $files[] = ['cats' => $cats, 'partsByCat' => $partsByCat];
         }
 
         $missing = [];
         foreach ($productIds as $pid) {
             $have = [];
             foreach ($files as $f) {
-                $explicit = $f['parts'] !== null && in_array($pid, $f['parts'], true);
-                $shared   = $f['parts'] === null;
                 foreach ($f['cats'] as $c) {
+                    $pc = $f['partsByCat'][$c] ?? null;
+                    $explicit = $pc !== null && in_array($pid, $pc, true);
+                    $shared   = $pc === null;
                     $isReq = in_array($c, $reqCats, true);
                     if ($explicit || ($shared && (!$isReq || in_array($c, $multiCats, true)))) $have[$c] = true;
                 }
