@@ -66,6 +66,10 @@ $av = @filemtime(__FILE__) ?: time();
 .pq-role .fa-question-circle{cursor:pointer;color:#b5762a;margin-left:5px;}
 .pq-stat{display:flex;flex-wrap:wrap;gap:20px;align-items:center;margin-bottom:8px;
   border:1.5px solid var(--pq-line);border-radius:8px;padding:10px 14px;background:var(--pq-bg2);}
+.pq-udlist{display:grid;grid-template-columns:repeat(2,1fr);gap:4px 12px;max-height:340px;overflow:auto;}
+.pq-udrow{display:flex;align-items:center;gap:6px;margin:0;font-weight:normal;font-size:14px;cursor:pointer;padding:3px 4px;border-radius:4px;}
+.pq-udrow:hover{background:var(--pq-bg2);}
+.pq-udchip{display:inline-block;background:#F7E0BD;color:#5b3a1e;border-radius:10px;padding:1px 10px;font-size:12px;margin:0 4px 2px 0;}
 .pq-ppbtns{display:flex;flex-wrap:wrap;gap:8px;}
 .pq-ppbtn{border:1.5px solid var(--pq-line);background:#fff;color:var(--pq-ink);border-radius:6px;padding:7px 16px;font-size:14px;cursor:pointer;}
 .pq-ppbtn:hover{background:var(--pq-bg2);}
@@ -462,11 +466,20 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
     <div class="m-body">
         <div class="pq-purpose">
             <label class="pq-purpose-lb">這筆採購是為了什麼？ <span style="color:#DD5138;">*</span></label>
+            <div id="rTypeBtns" class="pq-ppbtns" style="margin-bottom:6px;"></div>
             <div class="pq-purpose-box">
-                <span id="rPurposeShow" class="pq-purpose-none">尚未選擇</span>
-                <button class="pq-btn warm" id="btnPickPurpose"><i class="fa fa-crosshairs"></i> 選擇用途</button>
+                <span id="rPurposeShow" class="pq-purpose-none">請點選上方用途</span>
+                <button class="pq-btn warm" id="btnPickPurpose" style="display:none;"><i class="fa fa-crosshairs"></i> 選擇用途</button>
             </div>
             <p class="hint" style="margin:4px 0 0;">選了訂單／BOM／料號，這筆花費才算得進該筆的成本；耗材、辦公用品請選「常備品補貨」。</p>
+        </div>
+        <div class="pq-purpose" style="background:#fff;">
+            <label class="pq-purpose-lb">使用部門（選填，可複選）</label>
+            <div class="pq-purpose-box">
+                <span id="rUdShow" class="pq-purpose-none">未指定</span>
+                <button class="pq-btn" type="button" id="btnPickUd"><i class="fa fa-sitemap"></i> 選擇使用部門</button>
+            </div>
+            <p class="hint" style="margin:4px 0 0;">被選到的部門，其主管可在「我的申請」看到這筆採購的品項與進度。個別品項的使用部門不同時，在下方品項的「使用部門」欄另設。</p>
         </div>
         <div class="pq-fld" style="margin-bottom:10px;"><label>指定廠商（選填）</label>
             <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
@@ -542,6 +555,20 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
     <div class="m-foot">
         <button class="pq-btn" onclick="closeMask('mReq')">取消</button>
         <button class="pq-btn warm" id="btnSaveReq"><i class="fa fa-save"></i> 送出申請</button>
+    </div>
+</div></div>
+
+<!-- ══ 使用部門選擇（單頭與逐列共用） ══ -->
+<div class="pq-mask" id="mUseDept"><div class="pq-modal">
+    <div class="m-head"><span id="udTitle">選擇使用部門</span><span class="m-close" onclick="closeMask('mUseDept')">✕</span></div>
+    <div class="m-body">
+        <input type="text" id="udKw" placeholder="輸入部門名稱篩選" autocomplete="off" style="width:100%;margin-bottom:8px;">
+        <div id="udList" class="pq-udlist"></div>
+    </div>
+    <div class="m-foot">
+        <button class="pq-btn" id="udClear" type="button">清除</button>
+        <button class="pq-btn" onclick="closeMask('mUseDept')">取消</button>
+        <button class="pq-btn warm" id="udOk"><i class="fa fa-check"></i> 確定</button>
     </div>
 </div></div>
 

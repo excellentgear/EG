@@ -248,6 +248,13 @@ function purchase_ensure_schema(PDO $db): void
         KEY idx_req (req_id)
     ) DEFAULT CHARSET=utf8mb4 COMMENT='採購單簽核人逐項備註'");
 
+    // 使用部門（可複選）：pr_item_id 為 NULL＝整張單的使用部門，有值＝該品項自己的使用部門
+    $db->exec("CREATE TABLE IF NOT EXISTS purchase_use_dept (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        req_id INT NOT NULL, pr_item_id INT NULL, dept_id INT NOT NULL,
+        KEY idx_req (req_id), KEY idx_dept (dept_id)
+    ) DEFAULT CHARSET=utf8mb4 COMMENT='採購申請的使用部門'");
+
     $db->exec("CREATE TABLE IF NOT EXISTS purchase_request_item (
         pr_item_id INT AUTO_INCREMENT PRIMARY KEY,
         req_id INT NOT NULL,
@@ -1410,6 +1417,65 @@ function purchase_sign_tab_visible(PDO $db, int $uid, array $perms): bool
     $q = $db->query("SELECT * FROM purchase_request WHERE is_active=1 AND status IN ('pending_sup','pending_top','quoted')")->fetchAll(PDO::FETCH_ASSOC);
     foreach ($q as $r) if (purchase_can_sign($db, $r, $uid, $perms)) return true;
     return false;
+}
+
+/** 這位使用者擔任主管職（職級 1~98）的部門＋其底下子部門 id；非主管回空陣列 */
+function purchase_managed_dept_ids(PDO $db, int $uid): array
+{
+    $out = [];
+    try {
+        $lvMap = eg_unit_position_levels($db);
+        foreach (eg_unit_posts($db, '') as $p) {
+            if ((int)$p['id'] !== $uid) continue;
+            $lv = $lvMap[(int)($p['position_id'] ?? 0)] ?? null;
+            if ($lv === null || $lv < 1 || $lv >= 99) continue;
+            foreach (eg_dept_subtree_ids($db, (int)($p['dept_id'] ?? 0)) as $d) $out[$d] = true;
+        }
+    } catch (Throwable $e) { error_log('[purchase] managed_depts: ' . $e->getMessage()); }
+    return array_keys($out);
+}
+
+/** 存使用部門：header＝整張單的部門 id 陣列，itemMap＝[pr_item_id => 部門 id 陣列]；部門 id 一律驗證存在 */
+function purchase_use_dept_save(PDO $db, int $reqId, array $header, array $itemMap): void
+{
+    $valid = array_map('intval', $db->query("SELECT id FROM department")->fetchAll(PDO::FETCH_COLUMN));
+    $db->prepare("DELETE FROM purchase_use_dept WHERE req_id=?")->execute([$reqId]);
+    $ins = $db->prepare("INSERT INTO purchase_use_dept (req_id, pr_item_id, dept_id) VALUES (?,?,?)");
+    foreach (array_unique(array_map('intval', $header)) as $d) if (in_array($d, $valid, true)) $ins->execute([$reqId, null, $d]);
+    foreach ($itemMap as $iid => $ds)
+        foreach (array_unique(array_map('intval', (array)$ds)) as $d) if (in_array($d, $valid, true)) $ins->execute([$reqId, (int)$iid, $d]);
+}
+
+/** 讀使用部門：['header'=>[[id,name]…], 'items'=>[pr_item_id=>[[id,name]…]]] */
+function purchase_use_dept_load(PDO $db, int $reqId): array
+{
+    $st = $db->prepare("SELECT u.pr_item_id, u.dept_id, d.name FROM purchase_use_dept u JOIN department d ON d.id=u.dept_id
+                        WHERE u.req_id=? ORDER BY COALESCE(d.sort_order,999), d.id");
+    $st->execute([$reqId]);
+    $out = ['header' => [], 'items' => []];
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        $o = ['id' => (int)$r['dept_id'], 'name' => (string)$r['name']];
+        if ($r['pr_item_id'] === null) $out['header'][] = $o; else $out['items'][(int)$r['pr_item_id']][] = $o;
+    }
+    return $out;
+}
+
+/**
+ * 這位使用者（部門主管）能不能因「被設為使用部門」看到這張單：
+ * 回 null＝不能；['all'=>true]＝整張單；['all'=>false,'items'=>[pr_item_id…]]＝只有那幾項
+ */
+function purchase_use_dept_visible(PDO $db, int $reqId, int $uid): ?array
+{
+    $mine = purchase_managed_dept_ids($db, $uid);
+    if (!$mine) return null;
+    $in = implode(',', array_fill(0, count($mine), '?'));
+    $st = $db->prepare("SELECT pr_item_id FROM purchase_use_dept WHERE req_id=? AND dept_id IN ($in)");
+    $st->execute(array_merge([$reqId], $mine));
+    $rows = $st->fetchAll(PDO::FETCH_COLUMN);
+    if (!$rows) return null;
+    $items = [];
+    foreach ($rows as $r) { if ($r === null) return ['all' => true]; $items[] = (int)$r; }
+    return ['all' => false, 'items' => $items];
 }
 
 /** 設定「不須給最高主管簽核」：申請人的主管（第1關簽核人）或採購管理員，限簽核尚未完成時 */

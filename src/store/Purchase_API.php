@@ -107,6 +107,7 @@ case 'meta': {
     $tags  = $db->query("SELECT tag_id, tag_name, color FROM purchase_tag WHERE is_active=1
                          ORDER BY sort_order, tag_id")->fetchAll(PDO::FETCH_ASSOC);
     $resp = [
+        'departments' => array_values(array_map(fn($d) => ['id' => $d['id'], 'name' => $d['name']], eg_unit_dept_map($db))),
         'perms' => $perms, 'pure_applicant' => purchase_is_pure_applicant($perms),
         'sign_tab' => purchase_sign_tab_visible($db, $uid, $perms), 'role_label' => purchase_role_names($db, $uid, $perms),
         'features' => PURCHASE_FEATURES,
@@ -949,7 +950,12 @@ case 'req_export': {
     $ps     = in_array((int)($_GET['page_size'] ?? 10), [5, 10, 20, 50], true) ? (int)$_GET['page_size'] : 10;
 
     $where = ['r.is_active=1']; $bind = [];
-    if ($scope === 'mine')       { $where[] = '(r.requester_id=? OR r.proxy_by_id=?)'; array_push($bind, $uid, $uid); }
+    if ($scope === 'mine')       {
+        // 自己申請的單，加上「被設為使用部門、而我是該部門主管」的單
+        $md = purchase_managed_dept_ids($db, $uid);
+        $udSql = $md ? ' OR r.req_id IN (SELECT ud.req_id FROM purchase_use_dept ud WHERE ud.dept_id IN (' . implode(',', array_map('intval', $md)) . '))' : '';
+        $where[] = '(r.requester_id=? OR r.proxy_by_id=?' . $udSql . ')'; array_push($bind, $uid, $uid);
+    }
     elseif ($scope === 'buy')    { if (!$perms['canBuy']) jerr('無採購作業權限', 403);
                                    $where[] = "r.status IN ('pending_sup','pending_top','submitted','quoting','approved','ordered','partial')"; }
     elseif ($scope === 'sign')   { /* 條件在下方依 phase 組：待我簽(進行中)＋我簽過的(已完成) */ }
@@ -1153,7 +1159,19 @@ case 'req_detail': {
         && in_array($req['status'], ['approved', 'ordered', 'partial', 'received'], true) && !$req['acc_locked'];
     // 只有申請權的人不該看得到別人的單——列表擋住了，這裡也要擋，
     // 否則換個 req_id 就把別人的單撈出來了
-    if (!$isOwner && !$perms['canView'] && !$req['can']['sign']) jerr('無權檢視此單據', 403);
+    $ud = purchase_use_dept_load($db, $reqId);
+    $req['use_depts'] = $ud['header'];
+    foreach ($req['items'] as &$uit) $uit['use_depts'] = $ud['items'][(int)$uit['pr_item_id']] ?? [];
+    unset($uit);
+    // 使用部門的主管：只看得到被設為使用部門的那張單／那幾項，且只看進度（比照單純申請人，不含金額與詢價）
+    $udv = null;
+    if (!$isOwner && !$perms['canView'] && !$req['can']['sign']) {
+        $udv = purchase_use_dept_visible($db, $reqId, $uid);
+        if (!$udv) jerr('無權檢視此單據', 403);
+        if (!$udv['all']) $req['items'] = array_values(array_filter($req['items'], fn($x) => in_array((int)$x['pr_item_id'], $udv['items'], true)));
+        $req['use_dept_view'] = 1;
+        $perms['canViewAmount'] = false; $perms['canViewVendor'] = true;   // 廠商要看得到，金額不給
+    }
     if (in_array($req['status'], ['pending_sup', 'pending_top', 'quoted'], true)) {
         $lv = $req['status'] === 'pending_sup' ? 1 : 2;   // 詢價後簽核（quoted）也只給最高主管
         $signers = purchase_level_signers($db, $req, $lv);
@@ -1168,7 +1186,7 @@ case 'req_detail': {
     // 可視內容遮蔽：沒勾「看得到金額／廠商」就挖掉（自己的單、輪到自己簽的單例外）
     $req = purchase_mask_row($req, $perms, $uid, (bool)$req['can']['sign']);
     // 單純申請採購者（非簽核人）只看進度：詢價紀錄、簽核人逐項備註、到貨明細、其他金額資料一律後端挖掉
-    if (purchase_is_pure_applicant($perms) && !$req['can']['sign']) {
+    if ((purchase_is_pure_applicant($perms) || $udv) && !$req['can']['sign']) {
         $req['quotes'] = []; $req['sign_notes'] = []; $req['receipts'] = [];
         foreach (['quote_note', 'deposit_amount', 'total_adjust', 'quote_valid_until', 'pay_status', 'invoice_method'] as $k) if (array_key_exists($k, $req)) $req[$k] = null;
         $req['applicant_view'] = 1;
@@ -1297,7 +1315,7 @@ case 'req_save': {
                          unit_id, qty_requested, est_price, receive_mode, location_id, remark, is_urgent, sort_order,
                          " . implode(', ', purchase_purpose_cols()) . ", designated_vendor_id, designated_vendor_name)
                          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?," . str_repeat('?,', count(purchase_purpose_cols())) . "?,?)");
-    $sort = 0;
+    $sort = 0; $udItems = [];
     foreach ($items as $i => $it) {
         $specId = (int)($it['spec_id'] ?? 0) ?: null;
         $name   = trim((string)($it['item_name'] ?? ''));
@@ -1320,7 +1338,9 @@ case 'req_save': {
             ...purchase_purpose_vals($ip),
             $dvI['id'] ?? null, $dvI['name'] ?? null,
         ]);
+        if (!empty($it['use_depts']) && is_array($it['use_depts'])) $udItems[(int)$db->lastInsertId()] = $it['use_depts'];
     }
+    purchase_use_dept_save($db, $reqId, pjson('use_depts'), $udItems);
     // 單頭急件旗標＝任一項急件（列表、通知都看這個），一律由品項回推才不會兩邊不一致
     $db->prepare("UPDATE purchase_request r SET r.is_urgent =
                   COALESCE((SELECT MAX(pi.is_urgent) FROM purchase_request_item pi WHERE pi.req_id=r.req_id),0)
