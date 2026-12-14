@@ -1623,7 +1623,40 @@ case 'sign': {
         // 有詢價紀錄：依主管挑的採用報價帶回品項；沒挑的項目預設採最便宜的。不同廠商自動拆單
         $cnt = $db->prepare("SELECT COUNT(*) FROM purchase_quote WHERE req_id=?"); $cnt->execute([$reqId]);
         if ((int)$cnt->fetchColumn() > 0) {
+            // 逐項特殊決定：-1＝退回重新詢價、-2＝不採購（僅該品項只有一家報價時可選）
+            $special = [];
+            foreach ($adoptIn as $iid => $pk) if ((int)$pk < 0) $special[(int)$iid] = (int)$pk;
             $cheapMap = purchase_quote_cheapest($db, $reqId);
+            foreach ($special as $iid => $pk) {
+                if (!isset($cheapMap[$iid])) { $db->rollBack(); jerr('品項不屬於這張單或沒有報價'); }
+                if ($pk === -2) {
+                    $oc = $db->prepare("SELECT COUNT(*) FROM purchase_quote_item WHERE pr_item_id=?"); $oc->execute([$iid]);
+                    if ((int)$oc->fetchColumn() > 1) { $db->rollBack(); jerr('有多家報價的品項請挑一家，或選退回重新詢價'); }
+                } elseif ($pk !== -1) { $db->rollBack(); jerr('決定值不正確'); }
+            }
+            $reqIt = array_keys(array_filter($special, fn($v) => $v === -1));
+            $noIt  = array_keys(array_filter($special, fn($v) => $v === -2));
+            $allCnt = $db->prepare("SELECT COUNT(*) FROM purchase_request_item WHERE req_id=?"); $allCnt->execute([$reqId]);
+            $allCnt = (int)$allCnt->fetchColumn();
+            $partMsg = [];
+            if (count($special) >= $allCnt) {
+                // 全部都沒有採用：本單直接回到待詢價，或整張不採購
+                if ($noIt) { $partMsg[] = '不採購：' . purchase_split_items($db, $reqId, $noIt, 'canceled', $uid, '最高主管決定不採購'); }
+                if ($reqIt) {
+                    $db->prepare("DELETE FROM purchase_quote_item WHERE pr_item_id IN (" . implode(',', array_map('intval', $reqIt)) . ")")->execute();
+                    $db->prepare("UPDATE purchase_request SET status='submitted', need_levels=0, level_done=0, reject_reason=NULL, Modified_By=? WHERE req_id=?")->execute([$uid, $reqId]);
+                    $newStatus = 'submitted'; $requoteOnly = true;
+                } else {
+                    $db->prepare("UPDATE purchase_request SET status='canceled', reject_reason='最高主管決定不採購', Modified_By=? WHERE req_id=?")->execute([$uid, $reqId]);
+                    $newStatus = 'canceled';
+                }
+                $special = null;
+            } else {
+                if ($reqIt) $partMsg[] = '退回重新詢價：' . purchase_split_items($db, $reqId, $reqIt, 'submitted', $uid);
+                if ($noIt)  $partMsg[] = '不採購：' . purchase_split_items($db, $reqId, $noIt, 'canceled', $uid, '最高主管決定不採購');
+                $cheapMap = purchase_quote_cheapest($db, $reqId);
+            }
+            if ($special === null) $cheapMap = [];
             $final = [];
             foreach ($cheapMap as $iid => $cq) {
                 $pick = (int)($adoptIn[$iid] ?? $adoptIn[(string)$iid] ?? 0);
@@ -1633,7 +1666,8 @@ case 'sign': {
                     $final[$iid] = $pick;
                 } else $final[$iid] = $cq;
             }
-            $adoptRes = purchase_apply_adoption($db, $reqId, $final, $uid);
+            if ($final) $adoptRes = purchase_apply_adoption($db, $reqId, $final, $uid);
+            if ($partMsg) $adoptRes['split'] = array_merge($adoptRes['split'] ?? [], $partMsg);
         }
     } else {
         $db->prepare("UPDATE purchase_request SET level_done=?, Modified_By=? WHERE req_id=?")->execute([$level, $uid, $reqId]);
@@ -1658,6 +1692,8 @@ case 'sign': {
         $body  = $ok ? $uname . ' 已核准 ' . $req['req_no'] . ($pre ? '，已通知採購詢價。' : '，採購可下單。')
                        . ($waivedNow ? '（已設定不須最高主管簽核）' : '') . ($note ? '（意見：' . $note . '）' : '')
                      : $uname . ' 駁回 ' . $req['req_no'] . '，原因：' . $note . ($pre ? '。請修改後重新送出。' : '');
+        if (!$pre && !empty($requoteOnly)) { $title = '採購單退回重新詢價：' . $req['req_no']; $body = $uname . ' 要求 ' . $req['req_no'] . ' 重新詢價。' . ($note ? '（意見：' . $note . '）' : ''); }
+        elseif (!$pre && $newStatus === 'canceled') { $title = '採購單不採購：' . $req['req_no']; $body = $uname . ' 決定 ' . $req['req_no'] . ' 不採購。' . ($note ? '（意見：' . $note . '）' : ''); }
         $targets = $pre ? [(int)$req['requester_id']] : array_merge([(int)$req['requester_id']], $req['buyer_id'] ? [(int)$req['buyer_id']] : []);
         purchase_notify($db, $targets, 'PURCHASE_RESULT', $reqId, $title, $body, 'read', $uid);
         if ($pre && $newStatus === 'submitted') purchase_notify_approved($db, $req2, $uid);

@@ -1726,3 +1726,34 @@ function purchase_commit_temp_atts(PDO $db, array $attIds, int $reqId, string $r
 }
 
 } // PURCHASE_LIB_LOADED
+
+/**
+ * 把指定品項拆成一張新單（沿用申請人／用途／申請後簽核紀錄）。詢價簽核時最高主管選「退回重新詢價」或「不採購」用。
+ * @param string $status 新單狀態：submitted＝回到待詢價，canceled＝不採購
+ * @return string 新單單號
+ */
+function purchase_split_items(PDO $db, int $reqId, array $iids, string $status, int $uid, string $reason = ''): string
+{
+    $no = purchase_next_req_no($db);
+    $pc = implode(', ', purchase_purpose_cols());
+    $db->prepare("INSERT INTO purchase_request (req_no, title, dept_id, dept_name, requester_id, requester_name, need_date, reason, apply_date,
+                  $pc, designated_vendor_id, designated_vendor_name, is_urgent, status, approved_at, reject_reason,
+                  top_waived_by, top_waived_name, top_waived_at, proxy_by_id, proxy_by_name, Created_By, split_from_req_id)
+                  SELECT ?, title, dept_id, dept_name, requester_id, requester_name, need_date, reason, apply_date,
+                  $pc, designated_vendor_id, designated_vendor_name, is_urgent, ?, approved_at, ?,
+                  top_waived_by, top_waived_name, top_waived_at, proxy_by_id, proxy_by_name, ?, req_id
+                  FROM purchase_request WHERE req_id=?")
+       ->execute([$no, $status, $reason !== '' ? $reason : null, $uid, $reqId]);
+    $newId = (int)$db->lastInsertId();
+    $in = implode(',', array_fill(0, count($iids), '?'));
+    $mv = array_merge([$newId, $reqId], $iids);
+    $db->prepare("UPDATE purchase_request_item SET req_id=? WHERE req_id=? AND pr_item_id IN ($in)")->execute($mv);
+    $db->prepare("UPDATE purchase_sign_note SET req_id=? WHERE req_id=? AND pr_item_id IN ($in)")->execute($mv);
+    $db->prepare("DELETE FROM purchase_quote_item WHERE pr_item_id IN ($in)")->execute($iids);
+    $db->prepare("INSERT INTO approval_record (module, entity_id, level, status, submitted_by, submitted_by_name, submitted_at,
+                  approver_id, approver_name, note, decided_at)
+                  SELECT module, ?, level, status, submitted_by, submitted_by_name, submitted_at, approver_id, approver_name, note, decided_at
+                  FROM approval_record WHERE module='purchase' AND entity_id=? AND level IN ('S1','S2')")
+       ->execute([$newId, $reqId]);
+    return $no;
+}

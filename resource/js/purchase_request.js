@@ -2386,10 +2386,13 @@ function openSign() {
                  offers.map(function (o, i) {
                      return '<label style="display:block;margin:2px 0;font-weight:normal;cursor:pointer;"><input type="radio" class="adopt-radio" name="adopt_' + it.pr_item_id + '" data-item="' + it.pr_item_id + '" value="' + o.q.quote_id + '"' + (i === 0 ? ' checked' : '') + '> ' +
                             '<span class="' + (i === 0 ? 'q-cheap' : '') + '">' + esc(o.q.vendor_name || '') + '　單價 ' + money(o.qi.unit_price) + '　小計 ' + money(o.qi.amount) + (i === 0 ? '（最低）' : '') + '</span></label>';
-                 }).join('') + '</td>' +
+                 }).join('') +
+                 (offers.length === 1 ? '<label style="display:block;margin:2px 0;font-weight:normal;cursor:pointer;"><input type="radio" class="adopt-radio" name="adopt_' + it.pr_item_id + '" data-item="' + it.pr_item_id + '" value="-2"> 不採購</label>' : '') +
+                 '<label style="display:block;margin:2px 0;font-weight:normal;cursor:pointer;"><input type="radio" class="adopt-radio" name="adopt_' + it.pr_item_id + '" data-item="' + it.pr_item_id + '" value="-1"> 退回重新詢價</label>' +
+                 '</td>' +
                  '<td><input type="text" class="signItemNote" data-id="' + it.pr_item_id + '" maxlength="500" style="width:100%;min-width:160px;" autocomplete="off"></td></tr>';
         });
-        h += '</tbody></table></div><div class="hint" style="margin-top:4px;">選了不同廠商的品項，核准後會自動拆成各廠商一張單。各家報價與附件請看單據詳情的「詢價紀錄」。</div>' +
+        h += '</tbody></table></div><div class="hint" style="margin-top:4px;">選了不同廠商的品項，核准後會自動拆成各廠商一張單；選「退回重新詢價」或「不採購」的品項會拆成另一張單（前者回到待詢價）。各家報價與附件請看單據詳情的「詢價紀錄」。</div>' +
              '<div class="pq-fld" style="margin-top:10px;"><label>整張單據的簽核意見（駁回必填）</label><textarea id="signNote"></textarea></div>';
         $('#signBody').html(h);
         openMask('mSign');
@@ -2413,11 +2416,12 @@ function openSign() {
 function doSign(decision) {
     var note = $('#signNote').val().trim();
     if (decision === 'rejected' && !note) { alert('駁回必須填寫原因'); return; }
+    var wasQuoted = CUR.status === 'quoted';
     if (!confirm(decision === 'approved' ? '確認核准這張採購單？' : '確認駁回？')) return;
     var itemNotes = $('.signItemNote').map(function () { var v = $.trim(this.value); return v ? { pr_item_id: $(this).data('id'), note: v } : null; }).get();
     api('sign', { req_id: CUR.req_id, decision: decision, note: note, item_notes: JSON.stringify(itemNotes), adopt: JSON.stringify((function () { var m = {}; $('.adopt-radio:checked').each(function () { m[$(this).data('item')] = parseInt(this.value, 10); }); return m; })()), skip_top: $('#signSkipTop').is(':checked') ? 1 : 0 }, 'POST').done(function (r) {
         closeMask('mSign'); reload(); loadBadges();
-        alert(r.status === 'submitted' ? '已簽核完成，已通知採購詢價' : r.status === 'approved' ? '已核准，採購可下單' :
+        alert((r.split || []).length && wasQuoted ? '已送出決定，並拆出新單：' + r.split.join('、') : r.status === 'canceled' ? '已決定不採購' : r.status === 'submitted' && wasQuoted ? '已退回重新詢價' : r.status === 'submitted' ? '已簽核完成，已通知採購詢價' : r.status === 'approved' ? '已核准，採購可下單' :
               r.status === 'rejected' ? '已駁回' : r.status === 'pending_top' ? '主管已核准，已轉送最高主管簽核' : '已核准第一關，已轉送下一關簽核');
     }).fail(fail);
 }
