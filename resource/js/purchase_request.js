@@ -1340,7 +1340,19 @@ function renderDetail(q) {
         });
         h += '</tbody></table></div></div>';
     }
-    if (q.approvals && q.approvals.length) {
+    if (APPL && q.approvals && q.approvals.length) {
+        // 單純申請人：簽核紀錄只用一行行簡述（關卡／簽核人／結果／日期），駁回才附原因
+        h += '<div class="pq-sec"><h5>簽核紀錄</h5>';
+        q.approvals.forEach(function (a) {
+            var ok = a.status === 'approved', rj = a.status === 'rejected';
+            h += '<div style="font-size:13px;color:#5b3a1e;padding:2px 0;">' +
+                 (ok ? '✔' : rj ? '✘' : '⏳') + ' ' + esc(apprLvName(a.level)) + '：' +
+                 (a.approver_name ? esc(a.approver_name) + ' ' : '') + (ok ? '已核准' : rj ? '已駁回' : '待簽核') +
+                 (a.decided_at ? '　<span class="hint">' + esc(dotDate(a.decided_at)) + '</span>' : '') +
+                 (rj && a.note ? '　<span style="color:#DD5138;">' + esc(a.note) + '</span>' : '') + '</div>';
+        });
+        h += '</div>';
+    } else if (q.approvals && q.approvals.length) {
         h += '<div class="pq-sec"><h5>簽核紀錄</h5><div class="pq-wrap"><table class="pq-table">' +
              '<thead><tr><th>關卡</th><th>結果</th><th>簽核人</th><th>時間</th><th>意見</th></tr></thead><tbody>';
         q.approvals.forEach(function (a) {
