@@ -471,7 +471,9 @@ function shortScope(sc){
     return '<span title="'+esc(sc)+'">'+esc(parts.slice(0, MAX).join('、'))+'… <b>等 '+parts.length+' 項</b></span>';
 }
 function filesHtml(type, files){
-    return (files||[]).map(function(f){ return '<a class="ai-file" href="'+FILE_URL[type](f)+'" target="_blank" rel="noopener"><i class="fa fa-file-o"></i> '+esc(f.name)+'</a>'; }).join('') || '<span class="text-muted">—</span>';
+    var h = (files||[]).map(function(f){ var nm = String(f.name||'').replace(/\.[A-Za-z0-9]{1,5}$/, '');
+        return '<a class="ai-file" title="'+esc(f.name)+'" href="'+FILE_URL[type](f)+'" target="_blank" rel="noopener"><i class="fa fa-file-o"></i> '+esc(nm)+'</a>'; }).join('');
+    return h ? '<div style="max-width:340px;">'+h+'</div>' : '<span class="text-muted">—</span>';
 }
 function renderList(rows){
     var t = LST.type, head, fn;
