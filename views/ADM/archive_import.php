@@ -554,7 +554,7 @@ $(document).on('click', '.pk-sel', function(){
         var from = PK.from, toId = $(this).data('id'), toName = String($(this).data('name'));
         if (!confirm('把「'+from.name+'」併入「'+toName+'」？\n\n它的檔案會原檔名保留、成為「'+toName+'」的追加資料；「'+from.name+'」這一筆本身會消失（無法復原，會留紀錄）。')) return;
         $.post(API, {action:'imp_merge', csrf:CSRF, type:PK.type, from_id:from.id, to_id:toId}, null, 'json')
-          .done(function(res){ $('#pickMask').removeClass('show'); PK.from = null; loadList(); loadCounts(); alert('已併入，加入 '+res.count+' 個檔案'); })
+          .done(function(res){ $('#pickMask').removeClass('show'); PK.from = null; loadList(); loadCounts(); })
           .fail(function(x){ alert((x.responseJSON && x.responseJSON.error) || '併入失敗'); });
         return;
     }
