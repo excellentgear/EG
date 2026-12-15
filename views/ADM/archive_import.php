@@ -59,6 +59,13 @@ if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16)
         .ai-tbl input[type=text], .ai-tbl input[type=date], .ai-tbl select { width:100%; height:28px; padding:2px 6px; font-size:13px; }
         .ai-tbl select[multiple] { height:84px; }
         .ai-fn { word-break:break-all; max-width:210px; }
+        .ai-fn a.f-prev { cursor:pointer; text-decoration:underline; }
+        .dept-btns { display:flex; flex-wrap:wrap; gap:4px; margin-top:3px; max-width:340px; }
+        .dp-btn { border:1px solid #D9B98A; background:#fff; color:#5b3a1e; border-radius:14px; padding:1px 10px; font-size:12px; cursor:pointer; user-select:none; }
+        .dp-btn:hover { background:#FBF0DC; }
+        .dp-btn.on { background:#F0A24B; border-color:#C77F25; color:#3a2410; font-weight:bold; }
+        .dp-btn.on::before { content:'✓ '; }
+        .dp-sel { font-size:11.5px; color:#5b3a1e; margin-top:2px; }
         .ai-msg { font-size:12px; margin-top:3px; }
         .ai-msg.bad { color:#DD5138; } .ai-msg.good { color:#4f7a2a; }
         .ai-err { border-color:#DD5138 !important; background:#FDEBE6 !important; }
@@ -116,7 +123,7 @@ if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16)
                 <label>日期 <input type="date" id="bkDate" class="form-control input-sm" style="width:150px;display:inline-block;" max="9999-12-31"></label>
                 <label>對象 <select id="bkTarget" class="form-control input-sm" style="width:120px;display:inline-block;">
                     <option value="all">全體</option><option value="dept">指定部門</option></select></label>
-                <span id="bkDeptWrap" style="display:none;"><select id="bkDepts" multiple class="form-control input-sm" style="width:200px;height:70px;display:inline-block;"></select></span>
+                <span id="bkDeptWrap" style="display:none;"><span id="bkDepts" class="dept-btns" style="display:inline-flex;vertical-align:top;"></span></span>
                 <label>公告到期日 <input type="date" id="bkEnd" class="form-control input-sm" style="width:150px;display:inline-block;" max="9999-12-31" title="留空＝不變更；各列可再個別修改，到期日留空＝長期"></label>
                 <label>會議可看範圍 <select id="bkPreset" class="form-control input-sm" style="width:190px;display:inline-block;"><option value="">套用已存名單…</option></select>
                     <button type="button" class="btn btn-default btn-xs" id="bkScope"><i class="fa fa-users"></i> 自行選擇</button> <span id="bkScopeTxt" class="text-muted" style="font-size:12px;"></span></label>
@@ -144,6 +151,11 @@ if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16)
     </div>
 </div>
 </div>
+
+<div class="m-mask" id="prevMask"><div class="m-box" style="width:980px;height:88vh;">
+    <div class="m-head"><span id="prevTitle">檔案預覽</span><span class="x" onclick="closePrev()"><i class="fa fa-times"></i></span></div>
+    <div class="m-body" id="prevBody" style="flex:1 1 auto;padding:0;background:#f4efe6;display:flex;align-items:center;justify-content:center;overflow:auto;"></div>
+</div></div>
 
 <div class="m-mask" id="pickMask"><div class="m-box" style="width:820px;">
     <div class="m-head"><span id="pickTitle">選擇要併入的已匯入資料</span><span class="x" onclick="$('#pickMask').removeClass('show')"><i class="fa fa-times"></i></span></div>
@@ -306,6 +318,15 @@ function scopeText(toks){
     return t.length>46 ? t.substring(0,46)+'…' : t;
 }
 
+function deptBtns(sel){
+    return META.depts.map(function(d){ return '<span class="dp-btn'+((sel||[]).indexOf(String(d.id))>-1?' on':'')+'" data-d="'+d.id+'">'+esc(d.name)+'</span>'; }).join('');
+}
+function btnVals($c){ return $c.find('.dp-btn.on').map(function(){ return String($(this).data('d')); }).get(); }
+function deptSelText(ids){ return ids.length ? '已選 '+ids.length+' 個：'+ids.map(deptName).join('、') : '尚未選擇部門'; }
+$(document).on('click', '.dp-btn', function(){
+    var $w = $(this).closest('.dept-btns'); if ($w.hasClass('dis')) return;
+    $(this).toggleClass('on'); $w.next('.dp-sel').text(deptSelText(btnVals($w)));
+});
 function deptOpts(sel){
     return META.depts.map(function(d){ return '<option value="'+d.id+'"'+((sel||[]).indexOf(String(d.id))>-1?' selected':'')+'>'+esc(d.name)+'</option>'; }).join('');
 }
@@ -321,7 +342,7 @@ function render(){
         var dis = (r.state==='ok') ? ' disabled' : '';
         var tr = '<tr class="'+cls+'" data-i="'+i+'">'
           + '<td style="text-align:center;">'+(i>0 ? '<input type="checkbox" class="f-merge"'+(r.merge?' checked':'')+dis+'>' : '')+'</td>'
-          + '<td class="ai-fn">'+esc(r.file.name)+' <span class="text-muted">('+Math.round(r.file.size/1024)+' KB)</span>'
+          + '<td class="ai-fn"><a class="f-prev" title="點擊開啟預覽">'+esc(r.file.name)+'</a> <span class="text-muted">('+Math.round(r.file.size/1024)+' KB)</span>'
           + (r.msg ? '<div class="ai-msg '+(r.state==='ok'?'good':'bad')+'">'+esc(r.msg)+'</div>' : '')+'</td>';
         if (r.merge) {
             tr += '<td colspan="4" class="text-muted">併入上一筆（與上一筆同一份文件）</td>';
@@ -340,7 +361,7 @@ function render(){
     });
     $('#bulkCard,#listCard').toggle(ROWS.length>0);
     $('#bkType').html(allowedTypes().map(function(k){ return '<option value="'+k+'">'+TYPE_NAME[k]+'</option>'; }).join(''));
-    $('#bkDepts').html(deptOpts([]));
+    if (!$('#bkDepts .dp-btn').length) $('#bkDepts').html(deptBtns([]));
     $('#bkPurpose').html('<option value="">（不變更）</option>' + Object.keys(META.purposes||{}).map(function(k){ return '<option value="'+k+'">'+esc(META.purposes[k])+'</option>'; }).join(''));
 }
 function cellTarget(r, dis){
@@ -365,8 +386,7 @@ function cellTarget(r, dis){
         ? '<div style="font-size:12px;color:#5b3a1e;">聯絡單單號（與日期不同，自檔名帶入或自行輸入）</div><input type="text" class="f-cno" maxlength="12" placeholder="IO1130105001" value="'+esc(r.cno||'')+'" style="text-transform:uppercase;margin-bottom:4px;"'+dis+'>' : '')
         + '<select class="f-target"'+dis+'><option value="all"'+(r.target==='all'?' selected':'')+'>全體</option>'
         + '<option value="dept"'+(r.target==='dept'?' selected':'')+'>指定部門</option></select>';
-    if (r.target === 'dept') tgt += '<select class="f-depts" multiple style="margin-top:3px;"'+dis+'>'+deptOpts(r.depts)+'</select>'
-        + '<div class="text-muted" style="font-size:11px;">按住 Ctrl 可複選</div>';
+    if (r.target === 'dept') tgt += '<div class="dept-btns f-depts'+(dis?' dis':'')+'">'+deptBtns(r.depts)+'</div><div class="dp-sel">'+esc(deptSelText(r.depts||[]))+'</div>';
     tgt += '<div style="margin-top:4px;font-size:12px;color:#5b3a1e;">到期日（留空＝長期）</div>'
         + '<input type="date" class="f-end" max="9999-12-31" value="'+esc(r.end||'')+'"'+dis+'>';
     return tgt;
@@ -388,7 +408,7 @@ function collect(){
         else if (r.type==='announce' || r.type==='contact') {
             if (r.type==='contact') r.cno = ($(this).find('.f-cno').val() || '').toUpperCase().replace(/\s+/g, '');
             r.target = $(this).find('.f-target').val() || r.target;
-            var dv = $(this).find('.f-depts').val(); if (dv) r.depts = dv;
+            if ($(this).find('.f-depts').length) r.depts = btnVals($(this).find('.f-depts'));
             r.end = $(this).find('.f-end').val() || '';
         }
     });
@@ -571,6 +591,20 @@ function loadPick(){
             || '<tr><td colspan="4" class="text-muted">'+(PK.kw?'沒有符合的資料':'這個類型還沒有已匯入的資料')+'</td></tr>');
     });
 }
+/* 檔案預覽：直接用瀏覽器本機的 File 物件（尚未上傳也能看）；PDF 用內建檢視、圖片直接顯示 */
+var PREV_URL = null;
+function closePrev(){ $('#prevMask').removeClass('show'); $('#prevBody').empty(); if (PREV_URL) { URL.revokeObjectURL(PREV_URL); PREV_URL = null; } }
+$(document).on('click', '.f-prev', function(e){
+    e.preventDefault();
+    var r = ROWS[+$(this).closest('tr').data('i')]; if (!r) return;
+    closePrev(); PREV_URL = URL.createObjectURL(r.file);
+    $('#prevTitle').text(r.file.name);
+    $('#prevBody').html(/\.pdf$/i.test(r.file.name)
+        ? '<iframe src="'+PREV_URL+'" style="width:100%;height:100%;border:0;background:#fff;"></iframe>'
+        : '<img src="'+PREV_URL+'" style="max-width:100%;max-height:100%;object-fit:contain;">');
+    $('#prevMask').addClass('show');
+});
+$(document).on('keydown', function(e){ if (e.which===27 && $('#prevMask').hasClass('show')) closePrev(); });
 $(document).on('click', '.f-pick', function(e){ e.preventDefault(); openPick(+$(this).closest('tr').data('i')); });
 $(document).on('click', '.f-unappend', function(e){ e.preventDefault(); collect(); ROWS[+$(this).closest('tr').data('i')].appendTo = null; render(); });
 /* 已匯入分頁：把這一筆併入另一筆已匯入的（檔案原檔名保留，這一筆表頭刪除） */
@@ -705,7 +739,7 @@ $('#btnPageHelp').on('click', function(){ $('#helpUseMask').addClass('show'); })
 $('#bkTarget').on('change', function(){ $('#bkDeptWrap').toggle(this.value==='dept'); });
 $('#btnBulk').on('click', function(){
     collect();
-    var t = $('#bkType').val(), d = $('#bkDate').val(), tg = $('#bkTarget').val(), dp = $('#bkDepts').val() || [], en = $('#bkEnd').val();
+    var t = $('#bkType').val(), d = $('#bkDate').val(), tg = $('#bkTarget').val(), dp = btnVals($('#bkDepts')), en = $('#bkEnd').val();
     if (d && d >= TODAY) { alert('日期必須早於今天'); return; }
     ROWS.forEach(function(r){
         if (r.state==='ok' || r.merge) return;
