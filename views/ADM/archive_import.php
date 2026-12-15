@@ -281,6 +281,18 @@ function parseName(fn){
     }
     return [base.substring(0,100), ''];
 }
+/* 類型為 AS文件時：檔名開頭若是「AS文件編號 版次 日期」，自動對應文件並記下版次（只填空白欄位，不蓋掉手動選的） */
+function autoAsdoc(r){
+    if (r.type !== 'asdoc') return;
+    var t = parseName(r.file.name)[0];
+    var m = t.match(/^([A-Za-z0-9]+(?:-[A-Za-z0-9]+)+)(?:[\s_　]+(\S{1,30}))?/);
+    if (!m) return;
+    var no = m[1].toUpperCase();
+    var d = (META.as_docs || []).filter(function(x){ return String(x.doc_no).toUpperCase() === no; })[0];
+    if (!d) return;
+    if (!r.doc_id) r.doc_id = String(d.id);
+    if (!r.ver && m[2]) r.ver = m[2];
+}
 function deptName(id){ var r=META.depts.filter(function(d){return String(d.id)===String(id);})[0]; return r?r.name:('#'+id); }
 function posName(did,pid){ var r=((META.positions||{})[did]||[]).filter(function(p){return String(p.id)===String(pid);})[0]; return r?r.name:('#'+pid); }
 function scopeText(toks){
@@ -398,8 +410,10 @@ function addFiles(){
         cand = cand.filter(function(f){ return !dupDb || !dupDb[f.name]; });
         cand.forEach(function(f){
             var p = parseName(f.name);
-            ROWS.push({file:f, type:guessType(f.name), title:p[0], date:p[1], merge:false,
-                       target: 'all', depts:[], end:'', mt:[], ia:/稽核/.test(f.name), purpose:'', doc_id:'', ver:'', state:'', msg:''});
+            var nr = {file:f, type:guessType(f.name), title:p[0], date:p[1], merge:false,
+                       target: 'all', depts:[], end:'', mt:[], ia:/稽核/.test(f.name), purpose:'', doc_id:'', ver:'', state:'', msg:''};
+            autoAsdoc(nr);
+            ROWS.push(nr);
         });
         // 清單一律依檔名排序（數字依大小：2 排在 10 前面）；排序後第一列不可「併入上一筆」
         ROWS.sort(function(x,y){ return x.file.name.localeCompare(y.file.name, 'zh-Hant', {numeric:true}); });
@@ -422,6 +436,7 @@ function addFiles(){
 $(document).on('change', '.f-type', function(){
     collect(); var r = ROWS[+$(this).closest('tr').data('i')];
     if (r.type==='announce' && r.target==='none') r.target='all';
+    autoAsdoc(r);
     render();
 });
 $(document).on('change', '.f-target', function(){ collect(); render(); });
@@ -683,6 +698,7 @@ $('#btnBulk').on('click', function(){
         if (d) r.date = d;
         if (r.type==='announce') { r.target = tg==='dept' ? 'dept' : 'all'; if (tg==='dept') r.depts = dp; if (en) r.end = en; }
         else if (r.type==='meeting' && BK_MT.length) { r.mt = BK_MT.slice(); }
+        autoAsdoc(r);
         if (r.type==='asdoc' && $('#bkPurpose').val()) r.purpose = $('#bkPurpose').val();
     });
     render();
