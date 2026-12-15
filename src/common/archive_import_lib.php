@@ -61,6 +61,8 @@ function ai_ensure(PDO $db): void {
         $ty = (string)$db->query("SHOW COLUMNS FROM meeting_record LIKE 'archive_depts'")->fetch(PDO::FETCH_ASSOC)['Type'];
         if (stripos($ty, 'varchar') === 0) $db->exec("ALTER TABLE meeting_record MODIFY archive_depts TEXT NULL COMMENT '歷史會議可看範圍：部門id 或 部門id:職稱id，逗號分隔'");
     }
+    if (!in_array('non_meeting', $have, true))
+        $db->exec("ALTER TABLE meeting_record ADD COLUMN non_meeting TINYINT(1) NOT NULL DEFAULT 0 COMMENT '歷史匯入：1=不是會議（附屬文件），不列在會議記錄頁'");
     if (!in_array('ia_flag', $have, true))
         $db->exec("ALTER TABLE meeting_record ADD COLUMN ia_flag TINYINT(1) NOT NULL DEFAULT 0 COMMENT '歷史匯入：同時列入內部稽核查詢'");
     $hh = $db->query("SHOW COLUMNS FROM as_doc_history_file")->fetchAll(PDO::FETCH_COLUMN);
@@ -284,9 +286,10 @@ function ai_import_meeting(PDO $db, int $uid, string $uname, string $title, stri
     try {
         foreach ($files as $f) $saved[] = ['file' => ai_move($f, $dir, 'm'), 'src' => $f];
         $db->beginTransaction();
-        $db->prepare("INSERT INTO meeting_record (subject, meeting_date, recorder_user_id, recorder_name, status, created_by, created_by_name, updated_at, is_archive, archive_depts, ia_flag)
-                      VALUES (?,?,?,?, 'done', ?,?, NOW(), 1, ?, ?)")
-           ->execute([$title, $date, $uid, '歷史檔案', $uid, '歷史檔案', $deptIds ? implode(',', $deptIds) : null, $inIa ? 1 : 0]);   // 記錄人/建立人顯示「歷史檔案」（id 仍記匯入者，供管理員修改權限用）
+        $db->prepare("INSERT INTO meeting_record (subject, meeting_date, recorder_user_id, recorder_name, status, created_by, created_by_name, updated_at, is_archive, archive_depts, ia_flag, non_meeting)
+                      VALUES (?,?,?,?, 'done', ?,?, NOW(), 1, ?, ?, ?)")
+           ->execute([$title, $date, $uid, '歷史檔案', $uid, '歷史檔案', $deptIds ? implode(',', $deptIds) : null, $inIa ? 1 : 0,
+                      preg_match('/紀錄表|記錄表|計畫表|計劃表|審查表|查核表|查檢表/u', $title) ? 1 : 0]);   // 檔名像表單而非會議者預設標為「非會議」，可在已匯入分頁改   // 記錄人/建立人顯示「歷史檔案」（id 仍記匯入者，供管理員修改權限用）
         $mid = (int)$db->lastInsertId();
         $ins = $db->prepare("INSERT INTO meeting_attach (meeting_id, file_name, original_name, attach_type, file_size, status, created_by, created_by_name)
                              VALUES (?,?,?,?,?,'active',?,?)");
@@ -378,7 +381,7 @@ function ai_imp_list(PDO $db, string $type, string $kw, int $page, int $size): a
     } elseif ($type === 'meeting') {
         $w = "m.is_archive=1" . ($has ? " AND (m.subject LIKE :k OR EXISTS (SELECT 1 FROM meeting_attach a WHERE a.meeting_id=m.meeting_id AND a.original_name LIKE :k))" : '');
         $st = $db->prepare("SELECT COUNT(*) FROM meeting_record m WHERE $w"); $has ? $st->execute([':k' => $like]) : $st->execute(); $total = (int)$st->fetchColumn();
-        $st = $db->prepare("SELECT m.meeting_id AS id, m.subject AS title, m.meeting_date, m.archive_depts, m.ia_flag, m.created_at FROM meeting_record m WHERE $w ORDER BY m.meeting_date DESC, m.meeting_id DESC LIMIT $size OFFSET $off");
+        $st = $db->prepare("SELECT m.meeting_id AS id, m.subject AS title, m.meeting_date, m.archive_depts, m.ia_flag, m.non_meeting, m.created_at FROM meeting_record m WHERE $w ORDER BY m.meeting_date DESC, m.meeting_id DESC LIMIT $size OFFSET $off");
         $has ? $st->execute([':k' => $like]) : $st->execute(); $rows = $st->fetchAll(PDO::FETCH_ASSOC);
         $presets = [];
         foreach ($db->query("SELECT name, tokens FROM archive_scope_preset ORDER BY id")->fetchAll(PDO::FETCH_ASSOC) as $p) {

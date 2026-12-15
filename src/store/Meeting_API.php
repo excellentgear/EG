@@ -14,7 +14,6 @@ include_once $document_root . '/EGsystem/src/common/meeting_lib.php';
 include_once $document_root . '/EGsystem/src/common/people_lib.php';
 include_once $document_root . '/EGsystem/src/common/person_schedule_lib.php';
 include_once $document_root . '/EGsystem/src/common/place_lib.php';
-
 function jout($a){ echo json_encode(array_merge(['ok'=>true], $a), JSON_UNESCAPED_UNICODE); exit; }
 function jerr($msg, $code=400){ http_response_code($code); echo json_encode(['ok'=>false,'error'=>$msg], JSON_UNESCAPED_UNICODE); exit; }
 
@@ -23,6 +22,11 @@ try {
     meeting_ensure_schema($db);
     eg_place_ensure($db);
 } catch (Throwable $e) { jerr('DB連線失敗：'.$e->getMessage(), 500); }
+// 歷史匯入的「非會議」旗標：欄位通常由歷史檔案匯入頁建立，這裡先確認，免得清單查詢因欄位不存在而壞掉
+try {
+    if (!$db->query("SHOW COLUMNS FROM meeting_record LIKE 'non_meeting'")->fetch())
+        $db->exec("ALTER TABLE meeting_record ADD COLUMN non_meeting TINYINT(1) NOT NULL DEFAULT 0 COMMENT '歷史匯入：1=不是會議（附屬文件），不列在會議記錄頁'");
+} catch (Throwable $e) { error_log('[meeting] non_meeting column ' . $e->getMessage()); }
 
 $u = meeting_current_user($db);
 if (!$u) jerr('未登入', 401);
@@ -117,7 +121,7 @@ switch ($action) {
 
 case 'meta': {
     $depts = $db->query("SELECT id, name, parent_id, level FROM department ORDER BY sort_order, id")->fetchAll(PDO::FETCH_ASSOC);
-    $years = $db->query("SELECT DISTINCT YEAR(meeting_date) FROM meeting_record ORDER BY 1 DESC")->fetchAll(PDO::FETCH_COLUMN);
+    $years = $db->query("SELECT DISTINCT YEAR(meeting_date) FROM meeting_record WHERE COALESCE(non_meeting,0)=0 ORDER BY 1 DESC")->fetchAll(PDO::FETCH_COLUMN);
     $cy = (int)date('Y');
     $years = array_values(array_unique(array_merge([$cy], array_map('intval', $years))));
     rsort($years);
@@ -335,7 +339,7 @@ case 'resolve_people': {
 /* 會議記錄列表：只回傳目前使用者有權看到的（草稿僅本人／管理員；其餘依 meeting_can_view 逐筆判斷） */
 case 'list': {
     $year = (int)($_GET['year'] ?? date('Y'));
-    $st = $db->prepare("SELECT * FROM meeting_record WHERE YEAR(meeting_date)=? ORDER BY meeting_date DESC, meeting_id DESC");
+    $st = $db->prepare("SELECT * FROM meeting_record WHERE YEAR(meeting_date)=? AND COALESCE(non_meeting,0)=0 ORDER BY meeting_date DESC, meeting_id DESC");
     $st->execute([$year]);
     $rows = $st->fetchAll(PDO::FETCH_ASSOC);
     $out = [];

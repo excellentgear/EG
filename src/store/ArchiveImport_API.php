@@ -154,11 +154,12 @@ if ($action === 'imp_merge') {
 if ($action === 'imp_ia_flag') {
     if (!$P['meeting']) jerr('沒有會議記錄匯入權限', 403);
     $id = (int)($_POST['id'] ?? 0); $v = !empty($_POST['on']) ? 1 : 0;
-    $st = $db->prepare("UPDATE meeting_record SET ia_flag=? WHERE meeting_id=? AND is_archive=1");
+    $col = ($_POST['col'] ?? '') === 'non_meeting' ? 'non_meeting' : 'ia_flag';
+    $st = $db->prepare("UPDATE meeting_record SET $col=? WHERE meeting_id=? AND is_archive=1");
     $st->execute([$v, $id]);
     $chk = $db->prepare("SELECT COUNT(*) FROM meeting_record WHERE meeting_id=? AND is_archive=1"); $chk->execute([$id]);
     if (!(int)$chk->fetchColumn()) jerr('找不到這筆已匯入的會議記錄', 404);
-    try { $db->prepare("INSERT INTO audit_log (action_type,target_type,target_id,target_name,changes,user_id,operator) VALUES ('update','archive_ia_flag',?,?,?,?,?)")->execute([$id, '', '內稽旗標=' . $v, $uid, $P['uname']]); }
+    try { $db->prepare("INSERT INTO audit_log (action_type,target_type,target_id,target_name,changes,user_id,operator) VALUES ('update','archive_ia_flag',?,?,?,?,?)")->execute([$id, '', $col . '=' . $v, $uid, $P['uname']]); }
     catch (Throwable $e) { error_log('[archive_import] ia_flag audit ' . $e->getMessage()); }
     jout(['ia_flag' => $v]);
 }
