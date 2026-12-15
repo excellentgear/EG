@@ -61,7 +61,17 @@ function ai_ensure(PDO $db): void {
         $ty = (string)$db->query("SHOW COLUMNS FROM meeting_record LIKE 'archive_depts'")->fetch(PDO::FETCH_ASSOC)['Type'];
         if (stripos($ty, 'varchar') === 0) $db->exec("ALTER TABLE meeting_record MODIFY archive_depts TEXT NULL COMMENT '歷史會議可看範圍：部門id 或 部門id:職稱id，逗號分隔'");
     }
+    if (!in_array('ia_flag', $have, true))
+        $db->exec("ALTER TABLE meeting_record ADD COLUMN ia_flag TINYINT(1) NOT NULL DEFAULT 0 COMMENT '歷史匯入：同時列入內部稽核查詢'");
+    $hh = $db->query("SHOW COLUMNS FROM as_doc_history_file")->fetchAll(PDO::FETCH_COLUMN);
+    if (!in_array('purpose', $hh, true))
+        $db->exec("ALTER TABLE as_doc_history_file ADD COLUMN purpose VARCHAR(20) NULL COMMENT '用途：obsolete/record/old_proc'");
     $done = true;
+}
+
+/** AS 文件歷史掃描檔的用途（不一定是舊版；使用者定義的三種） */
+function ai_purposes(): array {
+    return ['obsolete' => '已作廢舊文件', 'record' => '文件紀錄', 'old_proc' => '舊程序書（含已作廢）'];
 }
 
 function ai_dir(PDO $db): string {
@@ -263,7 +273,7 @@ function ai_import_announce(PDO $db, int $uid, string $title, string $date, bool
 }
 
 /* ───────────── 會議記錄 ───────────── */
-function ai_import_meeting(PDO $db, int $uid, string $uname, string $title, string $date, array $deptIds, array $files): array {
+function ai_import_meeting(PDO $db, int $uid, string $uname, string $title, string $date, array $deptIds, array $files, bool $inIa = false): array {
     require_once __DIR__ . '/meeting_lib.php';
     $title = trim($title);
     if ($title === '' || mb_strlen($title) > 100) throw new RuntimeException('名稱必填且不可超過 100 字');
@@ -274,9 +284,9 @@ function ai_import_meeting(PDO $db, int $uid, string $uname, string $title, stri
     try {
         foreach ($files as $f) $saved[] = ['file' => ai_move($f, $dir, 'm'), 'src' => $f];
         $db->beginTransaction();
-        $db->prepare("INSERT INTO meeting_record (subject, meeting_date, recorder_user_id, recorder_name, status, created_by, created_by_name, updated_at, is_archive, archive_depts)
-                      VALUES (?,?,?,?, 'done', ?,?, NOW(), 1, ?)")
-           ->execute([$title, $date, $uid, '歷史檔案', $uid, '歷史檔案', $deptIds ? implode(',', $deptIds) : null]);   // 記錄人/建立人顯示「歷史檔案」（id 仍記匯入者，供管理員修改權限用）
+        $db->prepare("INSERT INTO meeting_record (subject, meeting_date, recorder_user_id, recorder_name, status, created_by, created_by_name, updated_at, is_archive, archive_depts, ia_flag)
+                      VALUES (?,?,?,?, 'done', ?,?, NOW(), 1, ?, ?)")
+           ->execute([$title, $date, $uid, '歷史檔案', $uid, '歷史檔案', $deptIds ? implode(',', $deptIds) : null, $inIa ? 1 : 0]);   // 記錄人/建立人顯示「歷史檔案」（id 仍記匯入者，供管理員修改權限用）
         $mid = (int)$db->lastInsertId();
         $ins = $db->prepare("INSERT INTO meeting_attach (meeting_id, file_name, original_name, attach_type, file_size, status, created_by, created_by_name)
                              VALUES (?,?,?,?,?,'active',?,?)");
@@ -291,10 +301,11 @@ function ai_import_meeting(PDO $db, int $uid, string $uname, string $title, stri
 }
 
 /* ───────────── AS 舊版 ───────────── */
-function ai_import_asdoc(PDO $db, int $uid, int $docId, string $verLabel, ?string $date, string $title, array $files): array {
+function ai_import_asdoc(PDO $db, int $uid, int $docId, string $verLabel, ?string $date, string $title, array $files, string $purpose = ''): array {
     $st = $db->prepare("SELECT id FROM as_document WHERE id=? AND is_deleted=0");
     $st->execute([$docId]);
-    if (!$st->fetchColumn()) throw new RuntimeException('請選擇要對應的 AS 文件');
+    if (!$st->fetchColumn()) throw new RuntimeException('請選擇要對應的 AS 文件編號（程序書／表單）');
+    if (!isset(ai_purposes()[$purpose])) throw new RuntimeException('請選擇用途（已作廢舊文件／文件紀錄／舊程序書）');
     $verLabel = mb_substr(trim($verLabel), 0, 30);
     if ($date !== null && trim($date) !== '') {
         $date = ai_valid_past_date($date, '舊版日期');
@@ -306,10 +317,10 @@ function ai_import_asdoc(PDO $db, int $uid, int $docId, string $verLabel, ?strin
         foreach ($files as $f) $saved[] = ['file' => ai_move($f, $dir, 'h'), 'src' => $f];
         $gk = count($files) > 1 ? substr(md5(uniqid('', true)), 0, 16) : null;
         $db->beginTransaction();
-        $ins = $db->prepare("INSERT INTO as_doc_history_file (doc_id, version_label, file_date, title, group_key, sort_no, file_name, original_name, file_size, created_by, created_at)
-                             VALUES (?,?,?,?,?,?,?,?,?,?,NOW())");
+        $ins = $db->prepare("INSERT INTO as_doc_history_file (doc_id, version_label, file_date, title, group_key, sort_no, file_name, original_name, file_size, created_by, purpose, created_at)
+                             VALUES (?,?,?,?,?,?,?,?,?,?,?,NOW())");
         foreach ($saved as $i => $s)
-            $ins->execute([$docId, $verLabel ?: null, $date, $title ?: null, $gk, $i, $s['file'], $s['src']['name'], $s['src']['size'], $uid]);
+            $ins->execute([$docId, $verLabel ?: null, $date, $title ?: null, $gk, $i, $s['file'], $s['src']['name'], $s['src']['size'], $uid, $purpose]);
         $db->commit();
     } catch (Throwable $e) {
         if ($db->inTransaction()) $db->rollBack();
@@ -367,7 +378,7 @@ function ai_imp_list(PDO $db, string $type, string $kw, int $page, int $size): a
     } elseif ($type === 'meeting') {
         $w = "m.is_archive=1" . ($has ? " AND (m.subject LIKE :k OR EXISTS (SELECT 1 FROM meeting_attach a WHERE a.meeting_id=m.meeting_id AND a.original_name LIKE :k))" : '');
         $st = $db->prepare("SELECT COUNT(*) FROM meeting_record m WHERE $w"); $has ? $st->execute([':k' => $like]) : $st->execute(); $total = (int)$st->fetchColumn();
-        $st = $db->prepare("SELECT m.meeting_id AS id, m.subject AS title, m.meeting_date, m.archive_depts, m.created_at FROM meeting_record m WHERE $w ORDER BY m.meeting_date DESC, m.meeting_id DESC LIMIT $size OFFSET $off");
+        $st = $db->prepare("SELECT m.meeting_id AS id, m.subject AS title, m.meeting_date, m.archive_depts, m.ia_flag, m.created_at FROM meeting_record m WHERE $w ORDER BY m.meeting_date DESC, m.meeting_id DESC LIMIT $size OFFSET $off");
         $has ? $st->execute([':k' => $like]) : $st->execute(); $rows = $st->fetchAll(PDO::FETCH_ASSOC);
         foreach ($rows as &$r) {
             $r['scope'] = ai_scope_text($db, (string)$r['archive_depts']);
@@ -380,7 +391,7 @@ function ai_imp_list(PDO $db, string $type, string $kw, int $page, int $size): a
         $w = $has ? "WHERE (h.title LIKE :k OR h.version_label LIKE :k OR d.doc_no LIKE :k OR d.doc_name LIKE :k OR h.original_name LIKE :k)" : '';
         $st = $db->prepare("SELECT COUNT(*) FROM (SELECT 1 FROM as_doc_history_file h LEFT JOIN as_document d ON d.id=h.doc_id $w GROUP BY h.doc_id, $gk) x");
         $has ? $st->execute([':k' => $like]) : $st->execute(); $total = (int)$st->fetchColumn();
-        $st = $db->prepare("SELECT MIN(h.id) AS id, h.doc_id, d.doc_no, d.doc_name, MAX(h.version_label) AS version_label, MAX(h.file_date) AS file_date, MAX(h.title) AS title, MAX(h.created_at) AS created_at, $gk AS gk
+        $st = $db->prepare("SELECT MIN(h.id) AS id, h.doc_id, d.doc_no, d.doc_name, MAX(h.version_label) AS version_label, MAX(h.file_date) AS file_date, MAX(h.title) AS title, MAX(h.purpose) AS purpose, MAX(h.created_at) AS created_at, $gk AS gk
                             FROM as_doc_history_file h LEFT JOIN as_document d ON d.id=h.doc_id $w
                             GROUP BY h.doc_id, d.doc_no, d.doc_name, $gk ORDER BY file_date DESC, id DESC LIMIT $size OFFSET $off");
         $has ? $st->execute([':k' => $like]) : $st->execute(); $rows = $st->fetchAll(PDO::FETCH_ASSOC);
@@ -444,4 +455,45 @@ function ai_imp_delete(PDO $db, string $type, int $id, int $uid, string $uname):
            ->execute(['delete', 'archive_' . $type, $id, mb_substr($name, 0, 190), '刪除歷史檔案匯入資料（含實體檔）', $uid, $uname]);
     } catch (Throwable $e) { error_log('[archive_import] audit failed: ' . $e->getMessage()); }
     return $name;
+}
+
+/**
+ * 內部稽核頁的「歷史掃描檔」：
+ *  ① 歷史匯入且勾了「列入內部稽核查詢」的會議記錄（管理審查／內部稽核的舊掃描檔）
+ *  ② 內部稽核案件（事前／結束會議）所連結的電子化會議上，已有的附件（例：稽核報告附在會議上）
+ * 兩者合併成一份清單，可依年度、關鍵字（名稱／檔名）查。
+ * @return array [total, rows, years]
+ */
+function ai_ia_hist_list(PDO $db, string $kw, int $year, int $page, int $size): array {
+    $page = max(1, $page); $size = in_array($size, [10, 20, 50], true) ? $size : 10;
+    $rows = []; $seen = [];
+    $addFiles = function (int $mid) use ($db): array {
+        $f = $db->prepare("SELECT attach_id AS id, COALESCE(original_name, file_name) AS name FROM meeting_attach WHERE meeting_id=? AND status='active' ORDER BY attach_id");
+        $f->execute([$mid]); return $f->fetchAll(PDO::FETCH_ASSOC);
+    };
+    foreach ($db->query("SELECT meeting_id, subject, meeting_date FROM meeting_record WHERE is_archive=1 AND ia_flag=1")->fetchAll(PDO::FETCH_ASSOC) as $m) {
+        $seen[(int)$m['meeting_id']] = true;
+        $rows[] = ['id' => (int)$m['meeting_id'], 'title' => $m['subject'], 'date' => $m['meeting_date'], 'year' => (int)substr($m['meeting_date'], 0, 4),
+                   'source' => '歷史掃描檔', 'files' => $addFiles((int)$m['meeting_id'])];
+    }
+    $q = $db->query("SELECT c.year AS iy, m.meeting_id, m.subject, m.meeting_date,
+                            CASE WHEN m.meeting_id = c.pre_meeting_id THEN '事前會議' ELSE '結束會議' END AS kind
+                     FROM ia_case c JOIN meeting_record m ON m.meeting_id IN (c.pre_meeting_id, c.end_meeting_id)
+                     WHERE m.is_archive = 0 AND EXISTS (SELECT 1 FROM meeting_attach a WHERE a.meeting_id = m.meeting_id AND a.status='active')");
+    foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $m) {
+        if (isset($seen[(int)$m['meeting_id']])) continue;
+        $seen[(int)$m['meeting_id']] = true;
+        $rows[] = ['id' => (int)$m['meeting_id'], 'title' => $m['subject'], 'date' => $m['meeting_date'], 'year' => (int)$m['iy'],
+                   'source' => '內稽' . $m['kind'] . '附件', 'files' => $addFiles((int)$m['meeting_id'])];
+    }
+    $years = array_values(array_unique(array_column($rows, 'year'))); rsort($years);
+    $rows = array_values(array_filter($rows, function ($r) use ($kw, $year) {
+        if ($year && $r['year'] !== $year) return false;
+        if ($kw === '') return true;
+        if (mb_stripos($r['title'], $kw) !== false || mb_stripos($r['source'], $kw) !== false) return true;
+        foreach ($r['files'] as $f) if (mb_stripos((string)$f['name'], $kw) !== false) return true;
+        return false;
+    }));
+    usort($rows, fn($a, $b) => [$b['year'], $b['date'], $b['id']] <=> [$a['year'], $a['date'], $a['id']]);
+    return [count($rows), array_slice($rows, ($page - 1) * $size, $size), $years];
 }

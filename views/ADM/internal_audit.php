@@ -421,6 +421,7 @@ $roleLabel = ia_role_label($perms);
             <div class="ia-tab" data-pane="check">查檢表<small>（06-03·04·06）</small></div>
             <div class="ia-tab" data-pane="nc">不符合通知單<small>（06-07）</small></div>
             <div class="ia-tab" data-pane="report">稽核報告表<small>（06-08）</small></div>
+            <div class="ia-tab" data-pane="hist">歷史掃描檔</div>
         </div>
 
         <!-- ============ 總覽 ============ -->
@@ -577,6 +578,25 @@ $roleLabel = ia_role_label($perms);
             </div>
             <!-- 2026-09-17 使用者拍板：稽核報告表**不要核准、也不要製表人**（紙本本來就沒有這兩格），
                  改成一顆「送出」，送出後自動通知管理員設定好的那些部門的那些職位。 -->
+        </div>
+
+        <!-- ============ 歷史掃描檔（2026-12-15）：內稽／管理審查舊文件的掃描檔＋內稽會議上的附件 ============ -->
+        <div class="ia-pane" id="pane-hist">
+            <div class="ia-hint">這裡列出：①<b>歷史匯入</b>且勾了「同時列入內部稽核查詢」的會議記錄（舊的內稽、管理審查文件掃描檔）；②稽核通知單連結的<b>事前／結束會議上已附的檔案</b>（例如稽核報告附在會議上）。
+                匯入與刪除請到「歷史檔案匯入」頁。</div>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin:6px 0;">
+                <div>
+                    <input type="text" id="histKw" class="form-control input-sm" placeholder="搜尋名稱、檔名…" style="width:240px;display:inline-block;" data-eg-skip>
+                    <select id="histYear" class="form-control input-sm" style="width:110px;display:inline-block;"><option value="0">全部年度</option></select>
+                    <button class="btn btn-warning btn-sm" id="histSearch"><i class="fa fa-search"></i> 查詢</button>
+                </div>
+                <div style="font-size:13px;color:#5b3a1e;"><span id="histTotal"></span>
+                    每頁 <select id="histSize" class="form-control input-sm" style="width:70px;display:inline-block;"><option>10</option><option>20</option><option>50</option></select>
+                    <button class="btn btn-default btn-xs" id="histPrev">‹ 上一頁</button><span id="histPg"></span><button class="btn btn-default btn-xs" id="histNext">下一頁 ›</button></div>
+            </div>
+            <div class="ia-table-wrap"><table class="ia-table">
+                <thead><tr><th>年度</th><th>來源</th><th>會議日期</th><th>名稱</th><th>檔案</th></tr></thead>
+                <tbody id="histBody"></tbody></table></div>
         </div>
 <?php endif; ?>
 
@@ -2145,8 +2165,34 @@ function loadPane(p){
     if (p==='check')  loadChecks();
     if (p==='nc')     loadNcs();
     if (p==='report') loadReport();
+    if (p==='hist')   loadHist();
 }
 function currentPane(){ return $('.ia-tab.on').data('pane') || 'dash'; }
+/* ---------- 歷史掃描檔（2026-12-15）：資料由「歷史檔案匯入」的 ia_hist_list 提供（唯讀） ---------- */
+var HIST = {page:1, size:10, kw:'', year:0, yearsLoaded:false};
+function loadHist(){
+    $('#histBody').html('<tr><td colspan="5" style="color:#8a6d45;">載入中…</td></tr>');
+    $.getJSON('../../src/store/ArchiveImport_API.php', {action:'ia_hist_list', kw:HIST.kw, year:HIST.year, page:HIST.page, size:HIST.size}).done(function(res){
+        var pages = Math.max(1, Math.ceil(res.total / HIST.size));
+        if (HIST.page > pages) { HIST.page = pages; loadHist(); return; }
+        if (!HIST.yearsLoaded || (res.years||[]).length) {
+            var cur = String(HIST.year), h = '<option value="0">全部年度</option>' + (res.years||[]).map(function(y){ return '<option value="'+y+'">'+y+' 年</option>'; }).join('');
+            if (!HIST.year) { $('#histYear').html(h); HIST.yearsLoaded = true; }
+        }
+        $('#histTotal').text('共 '+res.total+' 筆　'); $('#histPg').text(' 第 '+HIST.page+' / '+pages+' 頁 ');
+        $('#histPrev').prop('disabled', HIST.page<=1); $('#histNext').prop('disabled', HIST.page>=pages);
+        $('#histBody').html((res.rows||[]).map(function(r){
+            var files = (r.files||[]).map(function(f){ return '<a href="../../src/store/Meeting_API.php?action=download_attach&attach_id='+(+f.id)+'" target="_blank" rel="noopener" style="margin-right:8px;word-break:break-all;"><i class="fa fa-file-o"></i> '+esc(f.name)+'</a>'; }).join('') || '—';
+            return '<tr><td>'+esc(r.year)+'</td><td>'+esc(r.source)+'</td><td>'+(r.date?esc(egFmtDate(r.date)):'—')+'</td><td class="l">'+esc(r.title)+'</td><td class="l">'+files+'</td></tr>';
+        }).join('') || '<tr><td colspan="5" style="color:#8a6d45;">'+((HIST.kw||HIST.year)?'沒有符合的資料':'尚無歷史掃描檔')+'</td></tr>');
+    }).fail(function(x){ $('#histBody').html('<tr><td colspan="5" style="color:#DD5138;">'+esc((x.responseJSON&&x.responseJSON.error)||'載入失敗')+'</td></tr>'); });
+}
+$('#histSearch').on('click', function(){ HIST.kw = $.trim($('#histKw').val()); HIST.year = +$('#histYear').val() || 0; HIST.page = 1; loadHist(); });
+$('#histKw').on('keydown', function(e){ if (e.which===13) { e.preventDefault(); $('#histSearch').click(); } });
+$('#histYear').on('change', function(){ $('#histSearch').click(); });
+$('#histSize').on('change', function(){ HIST.size = +this.value; HIST.page = 1; loadHist(); });
+$('#histPrev').on('click', function(){ if (HIST.page>1) { HIST.page--; loadHist(); } });
+$('#histNext').on('click', function(){ HIST.page++; loadHist(); });
 /** 切到某個分頁（走分頁鈕自己的 click，不另寫一套切換邏輯） */
 function switchPane(p){ $('.ia-tab[data-pane="'+p+'"]').trigger('click'); }
 

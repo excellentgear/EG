@@ -41,6 +41,7 @@ if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16)
         .ai-tab { padding:7px 16px; border:1px solid #F0D9B5; border-bottom:none; border-radius:6px 6px 0 0; background:#FFF7E8; color:#5b3a1e; cursor:pointer; font-size:13px; text-decoration:none !important; }
         .ai-tab:hover { background:#F7E0BD; }
         .ai-tab.on { background:#F0A24B; color:#fff; font-weight:bold; border-color:#F0A24B; }
+        .ai-tag { display:inline-block; font-size:11px; line-height:16px; padding:0 6px; border-radius:8px; background:#F0A24B; color:#fff; }
         .ai-cnt { font-size:12px; opacity:.9; }
         .ai-bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; margin-bottom:8px; }
         .ai-pager { display:flex; align-items:center; gap:6px; font-size:13px; color:#5b3a1e; }
@@ -119,8 +120,9 @@ if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16)
                 <label>公告到期日 <input type="date" id="bkEnd" class="form-control input-sm" style="width:150px;display:inline-block;" max="9999-12-31" title="留空＝不變更；各列可再個別修改，到期日留空＝長期"></label>
                 <label>會議可看範圍 <select id="bkPreset" class="form-control input-sm" style="width:190px;display:inline-block;"><option value="">套用已存名單…</option></select>
                     <button type="button" class="btn btn-default btn-xs" id="bkScope"><i class="fa fa-users"></i> 自行選擇</button> <span id="bkScopeTxt" class="text-muted" style="font-size:12px;"></span></label>
+                <label>AS 用途 <select id="bkPurpose" class="form-control input-sm" style="width:190px;display:inline-block;"><option value="">（不變更）</option></select></label>
                 <button class="btn btn-default btn-sm" id="btnBulk">套用</button>
-                <span class="text-muted" style="font-size:12px;">AS 文件舊版要逐列選對應的文件；「對象」只影響公告，會議用右邊的範圍。</span>
+                <span class="text-muted" style="font-size:12px;">AS 文件要逐列選對應的文件編號；「對象」只影響公告，會議用右邊的範圍。</span>
             </div>
         </div>
 
@@ -173,7 +175,8 @@ if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16)
         <ul>
             <li><b>公告</b>：出現在公告清單，標題前來源顯示「歷史檔案」，可用關鍵字、對象搜尋，點開看附件。</li>
             <li><b>會議記錄</b>：出現在會議紀錄管理清單，內容是掃描檔附件。</li>
-            <li><b>AS 文件舊版</b>：出現在該份文件的「歷史版本」跳窗最下方「舊版掃描檔」，不影響現行版次與列印版次。</li>
+            <li><b>AS 文件</b>：要選<b>對應的 AS 文件編號（程序書／表單）</b>與<b>用途</b>（已作廢舊文件／文件紀錄／舊程序書含已作廢），版次標籤選填。出現在該份文件的「歷史版本」跳窗最下方「歷史掃描檔」，不影響現行版次與列印版次。</li>
+            <li><b>內部稽核、管理審查的舊文件</b>（稽核報告、管理審查表、通知單、查檢表…）：選「會議記錄」。勾「同時列入內部稽核查詢」的（檔名含「稽核」預設會勾），也會出現在<b>內部稽核頁的「歷史掃描檔」</b>分頁；內稽事前／結束會議上的附件也一併列在那裡。</li>
         </ul>
         <h4>查看已匯入的資料</h4>
         <ul><li>頁面上方的分頁：<b>匯入</b>／<b>已匯入公告</b>／<b>已匯入會議記錄</b>／<b>已匯入 AS 文件舊版</b>（只顯示你有權限的類型，括號是筆數）。</li>
@@ -184,7 +187,7 @@ if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16)
             <li>選好檔案按「加入清單」，每個檔案一列。</li>
             <li>逐列選<b>類型</b>、確認<b>名稱</b>與<b>日期</b>；公告與會議要選<b>對象（全體或部門）</b>，AS 舊版要選<b>對應文件</b>與版次標籤。</li>
             <li>同一份文件掃成多張圖片時，第 2 張起勾「併入上一筆」，會歸入同一份。</li>
-            <li>檔名含「公告」會自動設成公告、含「會議」自動設成會議記錄（可再改）；清單依檔名排序。</li>
+            <li>檔名含「公告」會自動設成公告、含「會議」「管理審查」「稽核」自動設成會議記錄（可再改）；清單依檔名排序。</li>
             <li><b>檔名完全相同（含日期相同）會被擋下並跳出提示</b>：清單裡已有、或先前已匯入過的同名檔案都不會再加入；要重新匯入請先把舊的那筆刪掉。</li>
             <li>檔案多、類型相同時，用「套用到全部」一次設定。</li>
             <li>按「開始匯入」，每筆結果會顯示在該列；失敗的可修正後再按一次（成功的不會重複匯入）。</li>
@@ -221,7 +224,7 @@ var API = '../../src/store/ArchiveImport_API.php';
 var CSRF = <?= json_encode($_SESSION['ai_csrf']) ?>;
 var META = null;
 var ROWS = [];          // {file, type, title, date, merge, target, depts[], doc_id, ver, state:'', msg:''}
-var TYPE_NAME = {announce:'公告', meeting:'會議記錄', asdoc:'AS文件舊版'};
+var TYPE_NAME = {announce:'公告', meeting:'會議記錄', asdoc:'AS文件'};
 var TODAY = new Date().toISOString().substring(0,10);
 
 function esc(s){ return $('<div>').text(s==null?'':String(s)).html(); }
@@ -287,13 +290,16 @@ function render(){
     $('#bulkCard,#listCard').toggle(ROWS.length>0);
     $('#bkType').html(allowedTypes().map(function(k){ return '<option value="'+k+'">'+TYPE_NAME[k]+'</option>'; }).join(''));
     $('#bkDepts').html(deptOpts([]));
+    $('#bkPurpose').html('<option value="">（不變更）</option>' + Object.keys(META.purposes||{}).map(function(k){ return '<option value="'+k+'">'+esc(META.purposes[k])+'</option>'; }).join(''));
 }
 function cellTarget(r, dis){
     if (r.type === 'asdoc') {
-        var opts = '<option value="">— 選擇 AS 文件 —</option>' + META.as_docs.map(function(d){
+        var opts = '<option value="">— 選擇對應的 AS 文件編號（程序書／表單）—</option>' + META.as_docs.map(function(d){
             return '<option value="'+d.id+'"'+(String(r.doc_id)===String(d.id)?' selected':'')+'>'+esc(d.doc_no+'　'+d.doc_name)+'</option>'; }).join('');
-        return '<select class="f-doc" data-eg-filter="輸入文件編號或名稱篩選…"'+dis+'>'+opts+'</select>'
-             + '<input type="text" class="f-ver" maxlength="30" placeholder="舊版版次標籤（如 A、第2版）" value="'+esc(r.ver)+'" style="margin-top:3px;"'+dis+'>';
+        var pu = '<select class="f-purpose" style="margin-top:3px;"'+dis+'><option value="">— 選擇用途 —</option>'
+            + Object.keys(META.purposes||{}).map(function(k){ return '<option value="'+k+'"'+(r.purpose===k?' selected':'')+'>'+esc(META.purposes[k])+'</option>'; }).join('') + '</select>';
+        return '<select class="f-doc" data-eg-filter="輸入文件編號或名稱篩選…"'+dis+'>'+opts+'</select>' + pu
+             + '<input type="text" class="f-ver" maxlength="30" placeholder="版次標籤（選填，如 A、第2版）" value="'+esc(r.ver)+'" style="margin-top:3px;"'+dis+'>';
     }
     if (r.type === 'meeting') {
         var n = (r.mt||[]).length;
@@ -301,7 +307,8 @@ function cellTarget(r, dis){
              + (PRESETS||[]).map(function(p){ return '<option value="'+p.id+'">'+esc(p.name)+'（'+p.tokens.length+' 項）</option>'; }).join('') + '</select>'
              + '<button type="button" class="btn btn-default btn-xs f-scope" style="margin-top:3px;"'+dis+'><i class="fa fa-users"></i> '
              + (n ? '已選 '+n+' 項，調整' : '自行選擇部門／職稱') + '</button>'
-             + '<div class="text-muted" style="font-size:11px;">' + (n ? esc(scopeText(r.mt)) : '未選＝只有管理員與具「檢視全部會議」權限者看得到') + '</div>';
+             + '<div class="text-muted" style="font-size:11px;">' + (n ? esc(scopeText(r.mt)) : '未選＝只有管理員與具「檢視全部會議」權限者看得到') + '</div>'
+             + '<label style="margin:4px 0 0;font-weight:normal;font-size:12px;color:#5b3a1e;"><input type="checkbox" class="f-ia"'+(r.ia?' checked':'')+dis+'> 同時列入內部稽核查詢</label>';
     }
     var tgt = '<select class="f-target"'+dis+'><option value="all"'+(r.target==='all'?' selected':'')+'>全體</option>'
         + '<option value="dept"'+(r.target==='dept'?' selected':'')+'>指定部門</option></select>';
@@ -320,7 +327,8 @@ function collect(){
         r.type = $(this).find('.f-type').val() || r.type;
         r.title = $(this).find('.f-title').val();
         r.date = $(this).find('.f-date').val();
-        if (r.type==='asdoc') { r.doc_id = $(this).find('.f-doc').val(); r.ver = $(this).find('.f-ver').val(); }
+        if (r.type==='asdoc') { r.doc_id = $(this).find('.f-doc').val(); r.ver = $(this).find('.f-ver').val(); r.purpose = $(this).find('.f-purpose').val() || ''; }
+        else if (r.type==='meeting') { r.ia = $(this).find('.f-ia').prop('checked'); }
         else if (r.type==='announce') {
             r.target = $(this).find('.f-target').val() || r.target;
             var dv = $(this).find('.f-depts').val(); if (dv) r.depts = dv;
@@ -329,11 +337,11 @@ function collect(){
     });
 }
 
-/* 檔名含「公告」→公告；含「會議」→會議記錄（兩者都有以公告優先）；其餘用你有權限的第一個類型。只會選到你有權限的類型。 */
+/* 檔名含「公告」→公告；含「會議／管理審查／稽核」→會議記錄（兩者都有以公告優先）；其餘用你有權限的第一個類型。只會選到你有權限的類型。 */
 function guessType(fn){
     var a = allowedTypes();
     if (/公告/.test(fn) && a.indexOf('announce') > -1) return 'announce';
-    if (/會議/.test(fn) && a.indexOf('meeting') > -1) return 'meeting';
+    if (/會議|管理審查|稽核/.test(fn) && a.indexOf('meeting') > -1) return 'meeting';   // 內稽與管理審查的舊文件歸在會議記錄底下
     return a[0];
 }
 function addFiles(){
@@ -355,7 +363,7 @@ function addFiles(){
         cand.forEach(function(f){
             var p = parseName(f.name);
             ROWS.push({file:f, type:guessType(f.name), title:p[0], date:p[1], merge:false,
-                       target: 'all', depts:[], end:'', mt:[], doc_id:'', ver:'', state:'', msg:''});
+                       target: 'all', depts:[], end:'', mt:[], ia:/稽核/.test(f.name), purpose:'', doc_id:'', ver:'', state:'', msg:''});
         });
         // 清單一律依檔名排序（數字依大小：2 排在 10 前面）；排序後第一列不可「併入上一筆」
         ROWS.sort(function(x,y){ return x.file.name.localeCompare(y.file.name, 'zh-Hant', {numeric:true}); });
@@ -437,10 +445,10 @@ function renderList(rows){
         fn = function(r){ return '<td>'+esc(r.event_no)+'</td><td>'+D(r.eventdate)+'</td><td>'+esc(r.title)+'</td><td>'+esc(r.scope)+'</td><td>'+(r.enddate?D(r.enddate):'長期')+'</td><td>'+filesHtml(t,r.files)+'</td><td>'+DT(r.created_at)+'</td>'; };
     } else if (t === 'meeting') {
         head = '<tr><th>會議日期</th><th>名稱</th><th>可看範圍（部門／職稱）</th><th>檔案</th><th>匯入時間</th><th></th></tr>';
-        fn = function(r){ return '<td>'+D(r.meeting_date)+'</td><td>'+esc(r.title)+'</td><td>'+shortScope(r.scope)+'</td><td>'+filesHtml(t,r.files)+'</td><td>'+DT(r.created_at)+'</td>'; };
+        fn = function(r){ return '<td>'+D(r.meeting_date)+'</td><td>'+esc(r.title)+(+r.ia_flag?' <span class="ai-tag">內稽</span>':'')+'</td><td>'+shortScope(r.scope)+'</td><td>'+filesHtml(t,r.files)+'</td><td>'+DT(r.created_at)+'</td>'; };
     } else {
-        head = '<tr><th>對應 AS 文件</th><th>舊版版次</th><th>日期</th><th>名稱</th><th>檔案</th><th>匯入時間</th><th></th></tr>';
-        fn = function(r){ return '<td>'+esc((r.doc_no||'')+' '+(r.doc_name||''))+'</td><td>'+esc(r.version_label||'—')+'</td><td>'+D(r.file_date)+'</td><td>'+esc(r.title||'')+'</td><td>'+filesHtml(t,r.files)+'</td><td>'+DT(r.created_at)+'</td>'; };
+        head = '<tr><th>對應 AS 文件</th><th>用途</th><th>版次</th><th>日期</th><th>名稱</th><th>檔案</th><th>匯入時間</th><th></th></tr>';
+        fn = function(r){ return '<td>'+esc((r.doc_no||'')+' '+(r.doc_name||''))+'</td><td>'+esc((META.purposes||{})[r.purpose]||'—')+'</td><td>'+esc(r.version_label||'—')+'</td><td>'+D(r.file_date)+'</td><td>'+esc(r.title||'')+'</td><td>'+filesHtml(t,r.files)+'</td><td>'+DT(r.created_at)+'</td>'; };
     }
     $('#impHead').html(head);
     var h = rows.map(function(r){
@@ -561,6 +569,7 @@ $('#btnBulk').on('click', function(){
         if (d) r.date = d;
         if (r.type==='announce') { r.target = tg==='dept' ? 'dept' : 'all'; if (tg==='dept') r.depts = dp; if (en) r.end = en; }
         else if (r.type==='meeting' && BK_MT.length) { r.mt = BK_MT.slice(); }
+        if (r.type==='asdoc' && $('#bkPurpose').val()) r.purpose = $('#bkPurpose').val();
     });
     render();
 });
@@ -583,7 +592,8 @@ function validate(rec){
     if (rec.orphan) return '上一筆已匯入，這張不能再併入，請取消勾選「併入上一筆」';
     if (!r.title || !r.title.trim()) return '名稱必填';
     if (r.type==='asdoc') {
-        if (!r.doc_id) return '請選擇對應的 AS 文件';
+        if (!r.doc_id) return '請選擇對應的 AS 文件編號（程序書／表單）';
+        if (!r.purpose) return '請選擇用途（已作廢舊文件／文件紀錄／舊程序書）';
         if (r.date && r.date >= TODAY) return '日期必須早於今天';
         return '';
     }
@@ -617,9 +627,9 @@ $('#btnImport').on('click', function(){
         fd.append('title', r.title.trim()); fd.append('date', r.date || '');
         rec.items.forEach(function(ix, k){ fd.append('files[]', ROWS[ix].file); });
         fd.append('idx', rec.items.map(function(x,k){return k;}).join(','));
-        if (r.type==='asdoc') { fd.append('doc_id', r.doc_id); fd.append('version_label', r.ver||''); }
+        if (r.type==='asdoc') { fd.append('doc_id', r.doc_id); fd.append('version_label', r.ver||''); fd.append('purpose', r.purpose||''); }
         else if (r.type==='announce') { fd.append('target', r.target==='all' ? 'all' : 'dept'); fd.append('depts', r.target==='dept' ? (r.depts||[]).join(',') : ''); fd.append('end_date', r.end || ''); }
-        else { fd.append('target', 'dept'); fd.append('depts', (r.mt||[]).join(',')); }
+        else { fd.append('target', 'dept'); fd.append('depts', (r.mt||[]).join(',')); if (r.ia) fd.append('in_ia', '1'); }
         $.ajax({url:API, type:'POST', data:fd, processData:false, contentType:false, dataType:'json'})
           .done(function(res){
               rec.items.forEach(function(ix){ ROWS[ix].state='ok'; ROWS[ix].msg = (ix===rec.head ? '已匯入' : '已併入'); });

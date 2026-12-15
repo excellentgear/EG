@@ -52,10 +52,10 @@ $action = $_GET['action'] ?? $_POST['action'] ?? '';
 if ($action === 'as_hist_list' || $action === 'as_hist_file') {
     if (!eg_asdoc_user_can($db, $uid, 'view')) jerr('無 AS 文件檢視權限', 403);
     if ($action === 'as_hist_list') {
-        $st = $db->prepare("SELECT h.id, h.version_label, h.file_date, h.title, h.group_key, h.sort_no, h.original_name, h.file_size
+        $st = $db->prepare("SELECT h.id, h.version_label, h.purpose, h.file_date, h.title, h.group_key, h.sort_no, h.original_name, h.file_size
                             FROM as_doc_history_file h WHERE h.doc_id=? ORDER BY h.file_date DESC, h.id ASC");
         $st->execute([(int)($_GET['doc_id'] ?? 0)]);
-        jout(['rows' => $st->fetchAll(PDO::FETCH_ASSOC), 'can_del' => $P['asdoc'], 'csrf' => $_SESSION['ai_csrf']]);
+        jout(['rows' => $st->fetchAll(PDO::FETCH_ASSOC), 'can_del' => $P['asdoc'], 'csrf' => $_SESSION['ai_csrf'], 'purposes' => ai_purposes()]);
     }
     $st = $db->prepare("SELECT file_name, original_name FROM as_doc_history_file WHERE id=?");
     $st->execute([(int)($_GET['id'] ?? 0)]);
@@ -73,6 +73,15 @@ if ($action === 'as_hist_list' || $action === 'as_hist_file') {
     exit;
 }
 
+/* ── 內部稽核頁的「歷史掃描檔」：有內部稽核檢視權即可（唯讀）── */
+if ($action === 'ia_hist_list') {
+    require_once $document_root . '/EGsystem/src/common/internal_audit_lib.php';
+    $iaP = ia_perms($db, ia_current_user($db));
+    if (empty($iaP['canView'])) jerr('無內部稽核檢視權限', 403);
+    [$total, $rows, $years] = ai_ia_hist_list($db, trim((string)($_GET['kw'] ?? '')), (int)($_GET['year'] ?? 0), (int)($_GET['page'] ?? 1), (int)($_GET['size'] ?? 10));
+    jout(['total' => $total, 'rows' => $rows, 'years' => $years]);
+}
+
 /* ── 以下都是匯入作業：至少要有一種匯入權限 ── */
 if (!$P['announce'] && !$P['meeting'] && !$P['asdoc']) jerr('沒有歷史檔案匯入權限', 403);
 
@@ -86,7 +95,7 @@ if ($action === 'meta') {
                            ORDER BY ps.sort_order, ps.id")->fetchAll(PDO::FETCH_ASSOC);
     $positions = [];
     foreach ($posRows as $r) $positions[(int)$r['d']][] = ['id' => (int)$r['p'], 'name' => $r['pname']];
-    jout(['perms' => $P, 'depts' => $depts, 'positions' => $positions, 'as_docs' => $P['asdoc'] ? eg_asdoc_list($db) : [], 'csrf' => $_SESSION['ai_csrf']]);
+    jout(['perms' => $P, 'purposes' => ai_purposes(), 'depts' => $depts, 'positions' => $positions, 'as_docs' => $P['asdoc'] ? eg_asdoc_list($db) : [], 'csrf' => $_SESSION['ai_csrf']]);
 }
 
 /* 已匯入資料（頁內分頁）：只看得到自己有權限匯入的類型 */
@@ -173,9 +182,9 @@ if ($action === 'import') {
         if ($type === 'announce')
             $r = ai_import_announce($db, $uid, $title, $date, ($_POST['target'] ?? '') === 'all', $depts, $files, (string)($_POST['end_date'] ?? ''));
         elseif ($type === 'meeting')
-            $r = ai_import_meeting($db, $uid, $P['uname'], $title, $date, $depts, $files);
+            $r = ai_import_meeting($db, $uid, $P['uname'], $title, $date, $depts, $files, !empty($_POST['in_ia']));
         else
-            $r = ai_import_asdoc($db, $uid, (int)($_POST['doc_id'] ?? 0), (string)($_POST['version_label'] ?? ''), $date, $title, $files);
+            $r = ai_import_asdoc($db, $uid, (int)($_POST['doc_id'] ?? 0), (string)($_POST['version_label'] ?? ''), $date, $title, $files, (string)($_POST['purpose'] ?? ''));
     } catch (RuntimeException $e) { jerr($e->getMessage()); }
     catch (Throwable $e) { error_log('[archive_import] ' . $e->getMessage()); jerr('匯入失敗：' . $e->getMessage(), 500); }
     jout($r);
