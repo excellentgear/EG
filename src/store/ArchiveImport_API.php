@@ -89,11 +89,37 @@ if ($action === 'meta') {
     jout(['perms' => $P, 'depts' => $depts, 'positions' => $positions, 'as_docs' => $P['asdoc'] ? eg_asdoc_list($db) : [], 'csrf' => $_SESSION['ai_csrf']]);
 }
 
-$WRITE = ['import', 'as_hist_delete'];
+/* 範圍名單（會議可看的部門／職稱）：所有有會議匯入權限者共用；同名＝覆蓋。讀出時一律過濾已不存在的部門／職稱 */
+if ($action === 'preset_list') {
+    if (!$P['meeting']) jerr('沒有會議記錄匯入權限', 403);
+    $rows = $db->query("SELECT id, name, tokens FROM archive_scope_preset ORDER BY name")->fetchAll(PDO::FETCH_ASSOC);
+    foreach ($rows as &$r) $r['tokens'] = ai_clean_targets($db, explode(',', (string)$r['tokens']));
+    unset($r);
+    jout(['presets' => $rows]);
+}
+
+$WRITE = ['import', 'as_hist_delete', 'preset_save', 'preset_delete'];
 if (in_array($action, $WRITE, true)) {
     $tok = $_POST['csrf'] ?? '';
     if (!is_string($tok) || $tok === '' || !hash_equals((string)$_SESSION['ai_csrf'], $tok))
         jerr('連線憑證失效，請重新整理頁面後再試 (CSRF)', 400, ['code' => 'CSRF']);
+}
+
+if ($action === 'preset_save') {
+    if (!$P['meeting']) jerr('沒有會議記錄匯入權限', 403);
+    $name = trim((string)($_POST['name'] ?? ''));
+    if ($name === '' || mb_strlen($name) > 60) jerr('請輸入名單名稱（60 字以內）');
+    $toks = ai_clean_targets($db, array_filter(explode(',', (string)($_POST['tokens'] ?? '')), 'strlen'));
+    if (!$toks) jerr('請至少選擇一個部門或職稱');
+    $db->prepare("INSERT INTO archive_scope_preset (name, tokens, created_by, created_at) VALUES (?,?,?,NOW())
+                  ON DUPLICATE KEY UPDATE tokens=VALUES(tokens), created_by=VALUES(created_by), created_at=NOW()")
+       ->execute([$name, implode(',', $toks), $uid]);
+    jout(['saved' => count($toks)]);
+}
+if ($action === 'preset_delete') {
+    if (!$P['meeting']) jerr('沒有會議記錄匯入權限', 403);
+    $db->prepare("DELETE FROM archive_scope_preset WHERE id=?")->execute([(int)($_POST['id'] ?? 0)]);
+    jout();
 }
 
 if ($action === 'as_hist_delete') {

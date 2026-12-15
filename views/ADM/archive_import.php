@@ -60,6 +60,8 @@ if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16)
         .m-head .x { cursor:pointer; }
         .m-body { padding:12px 16px; overflow:auto; }
         .m-foot { padding:8px 14px; text-align:right; border-top:1px solid #F0D9B5; }
+        .sc-preset { background:#FFF7E8; border:1px dashed #F0A24B; border-radius:6px; padding:6px 10px; margin-bottom:8px; font-size:13px; color:#5b3a1e; }
+        .sc-preset b { margin-right:4px; }
         .sc-dept { border:1px solid #F0D9B5; border-radius:6px; padding:6px 10px; margin-bottom:6px; }
         .sc-dept label { font-weight:normal; margin:0 12px 0 0; color:#5b3a1e; }
         .sc-pos { margin:4px 0 0 18px; display:flex; flex-wrap:wrap; gap:2px 0; }
@@ -121,6 +123,16 @@ if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16)
     <div class="m-head">選擇可看這份會議記錄的部門／職稱<span class="x" onclick="$('#scopeMask').removeClass('show')"><i class="fa fa-times"></i></span></div>
     <div class="m-body">
         <div class="text-muted" style="font-size:12px;margin-bottom:6px;">勾「全部職稱」＝該部門所有人；只勾職稱＝<b>該部門</b>且<b>是那個職稱</b>的人才看得到（兼任逐一判定）。管理員與具「檢視全部會議」權限者一律看得到。</div>
+        <div class="sc-preset">
+            <b>已存名單</b>
+            <select id="scopePreset" class="form-control input-sm" style="width:200px;display:inline-block;"><option value="">— 選擇名單 —</option></select>
+            <button class="btn btn-default btn-xs" id="presetApply">套用</button>
+            <button class="btn btn-default btn-xs" id="presetDel" title="刪除所選名單"><i class="fa fa-trash"></i></button>
+            <span style="margin-left:14px;">目前勾選另存為</span>
+            <input type="text" id="presetName" class="form-control input-sm" maxlength="60" placeholder="名單名稱（自行命名，同名會覆蓋）" style="width:230px;display:inline-block;">
+            <button class="btn btn-success btn-xs" id="presetSave"><i class="fa fa-save"></i> 儲存名單</button>
+            <span id="presetMsg" style="font-size:12px;margin-left:6px;"></span>
+        </div>
         <input type="text" id="scopeFilter" class="form-control input-sm" placeholder="輸入部門名稱篩選…" style="margin-bottom:8px;">
         <div id="scopeList"></div>
     </div>
@@ -151,6 +163,7 @@ if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16)
         <div class="tip">日期必須早於今天（這裡是匯入歷史檔案，不是發新公告）。歷史公告不會觸發通知、也不會在任何人身上顯示為未閱。</div>
         <ul>
             <li>會議記錄的可看範圍＝「部門＋職稱」：按「選擇可看的部門／職稱」，勾<b>全部職稱</b>＝該部門所有人；只勾某職稱＝該部門<b>且</b>是那個職稱的人（兼任逐一判定）。沒選＝只有管理員與具「檢視全部會議」權限者看得到。</li>
+            <li>範圍視窗上方可把目前勾選<b>另存成名單</b>（名稱自取），之後從「已存名單」一鍵套用再微調；名單所有匯入者共用，同名會覆蓋。</li>
             <li>公告的<b>到期日</b>＝公告的結束日期，<b>留空＝長期</b>；不可早於公告日期。</li>
             <li>匯入的公告與會議，<b>發布人／記錄人一律顯示「歷史檔案」</b>。</li>
             <li>你只會看到自己有權限匯入的類型（公告管理員／會議紀錄管理員／AS 文件管理員）。</li>
@@ -315,8 +328,43 @@ var SC = {which:null, tok:{}}, BK_MT = [];
 function openScope(which){
     collect(); SC.which = which; SC.tok = {};
     (which==='bulk' ? BK_MT : (ROWS[which].mt||[])).forEach(function(t){ SC.tok[t] = true; });
-    $('#scopeFilter').val(''); renderScope(); $('#scopeMask').addClass('show');
+    $('#scopeFilter').val(''); $('#presetName').val(''); $('#presetMsg').text(''); renderScope(); $('#scopeMask').addClass('show');
+    loadPresets();
 }
+var PRESETS = [];
+function loadPresets(selId){
+    $.getJSON(API, {action:'preset_list'}).done(function(res){
+        PRESETS = res.presets || [];
+        $('#scopePreset').html('<option value="">— 選擇名單 —</option>' + PRESETS.map(function(p){
+            return '<option value="'+p.id+'">'+esc(p.name)+'（'+p.tokens.length+' 項）</option>'; }).join(''));
+        if (selId) $('#scopePreset').val(String(selId));
+    });
+}
+function presetMsg(t, bad){ $('#presetMsg').text(t).css('color', bad ? '#DD5138' : '#4f7a2a'); }
+$('#presetApply').on('click', function(){
+    var p = PRESETS.filter(function(x){ return String(x.id)===$('#scopePreset').val(); })[0];
+    if (!p) { presetMsg('請先選擇名單', true); return; }
+    SC.tok = {}; p.tokens.forEach(function(t){ SC.tok[t] = true; });
+    renderScope(); presetMsg('已套用「'+p.name+'」（'+p.tokens.length+' 項），可再調整後按確定', false);
+});
+$('#presetSave').on('click', function(){
+    var name = $.trim($('#presetName').val()), toks = Object.keys(SC.tok);
+    if (!name) { presetMsg('請輸入名單名稱', true); return; }
+    if (!toks.length) { presetMsg('請先勾選至少一個部門或職稱', true); return; }
+    var dup = PRESETS.filter(function(x){ return x.name===name; })[0];
+    if (dup && !confirm('已有名為「'+name+'」的名單，要用目前的勾選覆蓋它嗎？')) return;
+    $.post(API, {action:'preset_save', csrf:CSRF, name:name, tokens:toks.join(',')}, null, 'json')
+      .done(function(){ presetMsg('已儲存「'+name+'」（'+toks.length+' 項）', false); $('#presetName').val(''); loadPresets(); })
+      .fail(function(x){ presetMsg((x.responseJSON && x.responseJSON.error) || '儲存失敗', true); });
+});
+$('#presetDel').on('click', function(){
+    var id = $('#scopePreset').val(); if (!id) { presetMsg('請先選擇要刪除的名單', true); return; }
+    var p = PRESETS.filter(function(x){ return String(x.id)===id; })[0];
+    if (!confirm('確定刪除名單「'+(p?p.name:'')+'」？（已匯入的會議不受影響）')) return;
+    $.post(API, {action:'preset_delete', csrf:CSRF, id:id}, null, 'json')
+      .done(function(){ presetMsg('已刪除', false); loadPresets(); })
+      .fail(function(x){ presetMsg((x.responseJSON && x.responseJSON.error) || '刪除失敗', true); });
+});
 function renderScope(){
     var kw = ($('#scopeFilter').val()||'').trim(), h = '';
     META.depts.forEach(function(d){

@@ -43,6 +43,14 @@ function ai_ensure(PDO $db): void {
         created_at DATETIME NULL,
         KEY idx_doc (doc_id)
     ) DEFAULT CHARSET=utf8mb4 COMMENT='舊版 AS 文件掃描檔（歷史檔案匯入）'");
+    $db->exec("CREATE TABLE IF NOT EXISTS archive_scope_preset (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        name VARCHAR(60) NOT NULL,
+        tokens TEXT NOT NULL COMMENT '部門id 或 部門id:職稱id，逗號分隔',
+        created_by INT NULL,
+        created_at DATETIME NULL,
+        UNIQUE KEY uk_name (name)
+    ) DEFAULT CHARSET=utf8mb4 COMMENT='歷史會議可看範圍的命名名單（部門／職稱），匯入時快速套用'");
     // 加欄位前先查（本機 MySQL 9.4 沒有 ADD COLUMN IF NOT EXISTS）
     $have = $db->query("SHOW COLUMNS FROM meeting_record")->fetchAll(PDO::FETCH_COLUMN);
     if (!in_array('is_archive', $have, true))
