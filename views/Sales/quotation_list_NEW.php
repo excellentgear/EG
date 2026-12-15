@@ -529,6 +529,10 @@ body { background:var(--bg); }
 #quoteItemsTable > tbody > tr.item-row:not(.nego-row) .nego-item-btn { display:none; }
 .nego-item-chk, #nego-all-chk { width:16px; height:16px; cursor:pointer; margin:0; }
 #quoteItemsTable.nego-on > tbody > tr.item-row.nego-row > td { background:#FFF3E0; }
+/* 階梯各階逐階議價勾選：僅議價單且該項被勾為議價項目時才顯示該欄 */
+#quoteItemsTable:not(.nego-on) .tier-nego-col,
+#quoteItemsTable tr.tier-row.tier-nego-off .tier-nego-col { display:none; }
+.tier-nego-chk { width:16px; height:16px; cursor:pointer; margin:0; }
 #quoteItemsTable.nego-on > tbody > tr.item-row.nego-row.dup-row > td { background:#F8DCD5 !important; }
 .nego-item-btn {
     margin-top:3px; padding:0 8px; font-size:10px; line-height:16px;
@@ -5068,7 +5072,7 @@ function renderViewPanel(q, contact, detail) {
                         <td rowspan="${it.tiers.length}" style="vertical-align:middle;font-size:11px;">${descHtml}<div style="font-size:10px;color:#888;">（階梯報價，單價依訂購數量區間）</div></td>` : ''}
                     <td class="text-right" style="white-space:nowrap;">${rangeTxt(t)}${tolTxt(t)}</td>
                     <td class="text-center">${esc(it.unit||'PCS')}</td>
-                    <td class="text-right">${negLabel}${fmtNum(t.unit_price)}</td>
+                    <td class="text-right">${t.is_nego == 0 ? '' : negLabel}${fmtNum(t.unit_price)}</td>
                     <td></td>
                 </tr>`;
             });
@@ -5862,6 +5866,7 @@ function _doSaveQuote(onSuccess) {
                     tolerance_value: $tr.find('.tier-tol-value').val(),
                     tolerance_unit:  $tr.find('.tier-tol-unit').val(),
                     tolerance_note:  $tr.find('.tier-tol-note').val(),
+                    is_nego:         $tr.find('.tier-nego-chk').is(':checked') ? 1 : 0,
                 });
             });
         }
@@ -6091,6 +6096,7 @@ function tempSaveQuote() {
                     tolerance_value: $tr.find('.tier-tol-value').val(),
                     tolerance_unit:  $tr.find('.tier-tol-unit').val(),
                     tolerance_note:  $tr.find('.tier-tol-note').val(),
+                    is_nego:         $tr.find('.tier-nego-chk').is(':checked') ? 1 : 0,
                 });
             });
         }
@@ -6715,7 +6721,7 @@ function buildPrintHtml(q, cust, contact, co, formNo) {
                     + `
                     <td class="right">${rangeTxt(t)}${uniformTol ? '' : tolTxt(t)}</td>
                     <td class="center">${esc(unit)}</td>
-                    <td class="right">${negoTag}${fmtNum(t.unit_price || 0)}</td>
+                    <td class="right">${t.is_nego == 0 ? '' : negoTag}${fmtNum(t.unit_price || 0)}</td>
                     <td></td>
                 </tr>`;
             });
@@ -7218,7 +7224,11 @@ function syncNegoUI() {
     const on = $('#is_negotiation').is(':checked');
     $tbl.toggleClass('nego-on', on);
     const $chks = $tbl.find('> tbody > tr.item-row .nego-item-chk');
-    $chks.each(function () { $(this).closest('tr.item-row').toggleClass('nego-row', this.checked); });
+    $chks.each(function () {
+        const $r = $(this).closest('tr.item-row');
+        $r.toggleClass('nego-row', this.checked);
+        $r.next('tr.tier-row').toggleClass('tier-nego-off', !this.checked);   // 階梯逐階議價欄只在該項為議價項目時顯示
+    });
     const total = $chks.length, n = $chks.filter(':checked').length;
     const all = document.getElementById('nego-all-chk');
     if (all) { all.checked = total > 0 && n === total; all.indeterminate = n > 0 && n < total; }
@@ -8113,7 +8123,8 @@ function renderTierSection($itemRow, tiers) {
                         <th style="width:13%">門檻小計</th>
                         <th style="width:8%">容差值</th>
                         <th style="width:8%">容差單位</th>
-                        <th style="width:16%">容差備註</th>
+                        <th style="width:12%">容差備註</th>
+                        <th class="tier-nego-col" style="width:4%" title="議價單：此階是否為議價">議價</th>
                         <th style="width:9%">刪除</th>
                     </tr></thead>
                     <tbody class="tier-tbody">${tiersHtml}</tbody>
@@ -8125,6 +8136,7 @@ function renderTierSection($itemRow, tiers) {
         </td>
     </tr>`);
     $itemRow.after($tierTr);
+    if (typeof syncNegoUI === 'function') syncNegoUI();
 }
 function buildTierInputRow(t, idx) {
     const qmin  = (t.qty_min  !== undefined && t.qty_min  !== '') ? Math.round(Number(t.qty_min))  : '';
@@ -8149,6 +8161,7 @@ function buildTierInputRow(t, idx) {
             </select>
         </td>
         <td><input type="text" class="form-control tier-tol-note" value="${escapeHtml(tn)}" placeholder="容差說明..."></td>
+        <td class="tier-nego-col" style="text-align:center;"><input type="checkbox" class="tier-nego-chk" title="此階為議價" ${(t.is_nego === 0 || t.is_nego === '0') ? '' : 'checked'}></td>
         <td style="text-align:center;">
             <button type="button" class="btn btn-danger btn-xs btn-del-tier" onclick="deleteTierRow(this)">
                 <i class="fa fa-times"></i>

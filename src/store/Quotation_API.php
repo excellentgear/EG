@@ -50,6 +50,11 @@ try { $pdo->query("SELECT is_nego FROM quotation_item LIMIT 1"); }
 catch (PDOException $e) {
     try { $pdo->exec("ALTER TABLE quotation_item ADD COLUMN is_nego TINYINT NOT NULL DEFAULT 1 COMMENT '議價單內此項是否為議價項目(1=是)'"); } catch (PDOException $e2) {}
 }
+// 階梯各階議價旗標 quotation_item_tier.is_nego（預設 1＝沿用舊行為：議價項目的各階全部視為議價）
+try { $pdo->query("SELECT is_nego FROM quotation_item_tier LIMIT 1"); }
+catch (PDOException $e) {
+    try { $pdo->exec("ALTER TABLE quotation_item_tier ADD COLUMN is_nego TINYINT NOT NULL DEFAULT 1 COMMENT '議價項目內此階是否議價(1=是)'"); } catch (PDOException $e2) {}
+}
 
 $action = $_POST['action'] ?? $_GET['action'] ?? '';
 
@@ -797,14 +802,22 @@ function qsedit_tier_write(PDO $pdo, int $keepId, array $dropIds, array $tiers,
                            ?string $spec, ?string $unit, ?int $dsid, $userId): array
 {
     // 1) 階距：先全刪再整批寫（與報價單管理頁 save 的做法一致）
+    // 先記下原本各階（以最小量對應）的議價旗標，重寫後沿用，避免這支編輯功能把逐階議價勾選洗回全部議價
+    $oldNego = [];
+    try {
+        $so = $pdo->prepare("SELECT qty_min, is_nego FROM quotation_item_tier WHERE item_id=?");
+        $so->execute([$keepId]);
+        foreach ($so->fetchAll(PDO::FETCH_ASSOC) as $r) $oldNego[(string)(float)$r['qty_min']] = (int)$r['is_nego'];
+    } catch (PDOException $e) {}
     $pdo->prepare("DELETE FROM quotation_item_tier WHERE item_id=?")->execute([$keepId]);
     $ins = $pdo->prepare("INSERT INTO quotation_item_tier
-        (item_id,qty_min,qty_max,unit_price,amount,tolerance_value,tolerance_unit,tolerance_note,sort_order)
-        VALUES (?,?,?,?,?,?,?,?,?)");
+        (item_id,qty_min,qty_max,unit_price,amount,tolerance_value,tolerance_unit,tolerance_note,sort_order,is_nego)
+        VALUES (?,?,?,?,?,?,?,?,?,?)");
     $sum = 0.0;
     foreach ($tiers as $i => $t) {
         $ins->execute([$keepId, $t['qty_min'], $t['qty_max'], $t['unit_price'], $t['amount'],
-                       $t['tolerance_value'], $t['tolerance_unit'], $t['tolerance_note'], $i]);
+                       $t['tolerance_value'], $t['tolerance_unit'], $t['tolerance_note'], $i,
+                       $oldNego[(string)(float)$t['qty_min']] ?? 1]);
         $sum += (float)$t['amount'];
     }
     // 金額＝各階小計加總（＝報價單管理頁 calculateTotal() 對階梯列的同一套算法）
@@ -1459,8 +1472,10 @@ try {
                 // 4. Tiers：先全刪再整批 insert
                 $pdo->prepare("DELETE FROM quotation_item_tier WHERE item_id=?")->execute([$item_id]);
                 if ($is_tiered && !empty($item['tiers'])) {
-                    $ins_t = $pdo->prepare("INSERT INTO quotation_item_tier (item_id,qty_min,qty_max,unit_price,amount,tolerance_value,tolerance_unit,tolerance_note,sort_order) VALUES (?,?,?,?,?,?,?,?,?)");
+                    $ins_t = $pdo->prepare("INSERT INTO quotation_item_tier (item_id,qty_min,qty_max,unit_price,amount,tolerance_value,tolerance_unit,tolerance_note,sort_order,is_nego) VALUES (?,?,?,?,?,?,?,?,?,?)");
                     foreach ($item['tiers'] as $idx => $tier) {
+                        // 沒送 is_nego（舊前端）＝預設 1
+                        $tNego  = (array_key_exists('is_nego', $tier) && !$tier['is_nego']) ? 0 : 1;
                         $qmin   = intval(round(floatval($tier['qty_min'] ?? 1))); // ★ 整數
                         $qmax   = (isset($tier['qty_max']) && $tier['qty_max'] !== '' && $tier['qty_max'] !== null)
                                     ? intval(round(floatval($tier['qty_max']))) : null;      // ★ 整數
@@ -1469,7 +1484,7 @@ try {
                         $tv     = (isset($tier['tolerance_value']) && $tier['tolerance_value'] !== '') ? floatval($tier['tolerance_value']) : null;
                         $tu     = in_array($tier['tolerance_unit'] ?? '', ['%','PCS']) ? $tier['tolerance_unit'] : null;
                         $tn     = trim($tier['tolerance_note'] ?? '') ?: null;
-                        $ins_t->execute([$item_id, $qmin, $qmax, $tprice, $tamount, $tv, $tu, $tn, $idx]);
+                        $ins_t->execute([$item_id, $qmin, $qmax, $tprice, $tamount, $tv, $tu, $tn, $idx, $tNego]);
                     }
                 }
             }
@@ -1689,8 +1704,8 @@ try {
             $ins_tier = $pdo->prepare("
                 INSERT INTO quotation_item_tier
                     (item_id,qty_min,qty_max,unit_price,amount,
-                     tolerance_value,tolerance_unit,tolerance_note,sort_order)
-                VALUES (?,?,?,?,?,?,?,?,?)
+                     tolerance_value,tolerance_unit,tolerance_note,sort_order,is_nego)
+                VALUES (?,?,?,?,?,?,?,?,?,?)
             ");
 
             foreach ($src_items as $item) {
@@ -1730,6 +1745,7 @@ try {
                         $tier['tolerance_unit'],
                         $tier['tolerance_note'],
                         $idx,
+                        $tier['is_nego'] ?? 1,
                     ]);
                 }
             }
