@@ -27,8 +27,12 @@ If dotPos > 0 Then
     If InStr(rawExt, "?") > 0 Then rawExt = Left(rawExt, InStr(rawExt, "?") - 1)
     If Len(rawExt) <= 5 Then ext = rawExt
 End If
-Dim tempPath : tempPath = oShell.ExpandEnvironmentStrings("%TEMP%") & "\eg_paint_tmp." & ext
+' 暫存檔放獨立資料夾、檔名含時間，並設為唯讀（避免在小畫家按儲存／另存覆蓋到原檔；原檔只供檢視）
+Dim fso : Set fso = CreateObject("Scripting.FileSystemObject")
+Dim tmpDir : tmpDir = oShell.ExpandEnvironmentStrings("%TEMP%") & "\EG_paint_view"
 On Error Resume Next
+If Not fso.FolderExists(tmpDir) Then fso.CreateFolder tmpDir
+Dim tempPath : tempPath = tmpDir & "\view_" & Replace(Replace(Replace(CStr(Now), "/", ""), ":", ""), " ", "_") & "." & ext
 Dim oHTTP : Set oHTTP = CreateObject("MSXML2.ServerXMLHTTP.6.0")
 oHTTP.Open "GET", url, False
 oHTTP.setOption 2, 13056
@@ -44,6 +48,8 @@ oStream.SaveToFile tempPath, 2
 oStream.Close
 Set oHTTP = Nothing : Set oStream = Nothing
 If Err.Number = 0 Then
+    fso.GetFile(tempPath).Attributes = 1
+    Err.Clear
     oShell.Run "mspaint.exe " & Chr(34) & tempPath & Chr(34), 1, False
 Else
     MsgBox "Save error: " & Err.Description, 48, "Open with Paint"

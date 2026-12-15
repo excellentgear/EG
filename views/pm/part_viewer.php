@@ -490,6 +490,7 @@ $bom_safe = htmlspecialchars($bom,  ENT_QUOTES, 'UTF-8');
             已呼叫小畫家。<strong>若未正常開啟</strong>，請
             <a href="install_paint_handler.php" style="color:#533f03; font-weight:bold; text-decoration:underline;">下載安裝程式</a>
             並雙擊執行（一次性安裝，之後即可直接使用）。
+            <strong style="color:#a33;">注意：小畫家開啟的只是暫存副本，請勿「另存新檔」到 NAS 或 BOM 資料夾覆蓋原圖；修改圖面請用批圖編輯器。</strong>
             <button type="button" onclick="document.getElementById('paint-install-hint').style.display='none';"
                 style="background:none; border:none; cursor:pointer; font-size:15px; line-height:1; color:#856404; margin-left:8px; padding:0; vertical-align:middle;">&times;</button>
         </div>
