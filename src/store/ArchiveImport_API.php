@@ -117,7 +117,7 @@ if ($action === 'preset_list') {
     jout(['presets' => $rows]);
 }
 
-$WRITE = ['import', 'as_hist_delete', 'preset_save', 'preset_delete', 'imp_delete'];
+$WRITE = ['import', 'as_hist_delete', 'preset_save', 'preset_delete', 'imp_delete', 'imp_append'];
 if (in_array($action, $WRITE, true)) {
     $tok = $_POST['csrf'] ?? '';
     if (!is_string($tok) || $tok === '' || !hash_equals((string)$_SESSION['ai_csrf'], $tok))
@@ -128,6 +128,18 @@ if (in_array($action, $WRITE, true)) {
 if ($action === 'dup_check') {
     $names = json_decode((string)($_POST['names'] ?? '[]'), true);
     jout(['dups' => ai_find_dups($db, is_array($names) ? $names : [])]);
+}
+
+if ($action === 'imp_append') {
+    $type = $_POST['type'] ?? '';
+    if (!in_array($type, ai_types($P), true)) jerr('沒有此類型的權限', 403);
+    $idx = array_values(array_filter(explode(',', (string)($_POST['idx'] ?? '')), 'strlen'));
+    try {
+        $files = ai_pick_files($_FILES['files'] ?? [], $idx);
+        $r = ai_imp_append($db, $type, (int)($_POST['id'] ?? 0), $uid, $P['uname'], $files);
+    } catch (RuntimeException $e) { jerr($e->getMessage()); }
+    catch (Throwable $e) { error_log('[archive_import] append ' . $e->getMessage()); jerr('追加失敗：' . $e->getMessage(), 500); }
+    jout($r);
 }
 
 if ($action === 'imp_delete') {

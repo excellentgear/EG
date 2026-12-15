@@ -497,3 +497,64 @@ function ai_ia_hist_list(PDO $db, string $kw, int $year, int $page, int $size): 
     usort($rows, fn($a, $b) => [$b['year'], $b['date'], $b['id']] <=> [$a['year'], $a['date'], $a['id']]);
     return [count($rows), array_slice($rows, ($page - 1) * $size, $size), $years];
 }
+
+/**
+ * 把檔案「追加」到已匯入的一筆（同一份文件的附件不是同一次上傳時用）。
+ * announce／meeting：$id＝公告／會議 id；asdoc：$id＝列表裡該筆的第一個檔案 id（同一份的多張圖共用 group_key）。
+ * 只能加到「本功能匯入」的資料；檔名重複一律擋下；留稽核紀錄。
+ * @return array ['count'=>追加幾個檔案, 'name'=>該筆名稱]
+ */
+function ai_imp_append(PDO $db, string $type, int $id, int $uid, string $uname, array $files): array {
+    ai_assert_no_dups($db, $files);
+    $saved = []; $dir = ''; $name = '';
+    try {
+        if ($type === 'announce') {
+            $st = $db->prepare("SELECT id, event_no, title FROM live_event WHERE id=? AND source='歷史檔案'"); $st->execute([$id]);
+            $e = $st->fetch(PDO::FETCH_ASSOC); if (!$e) throw new RuntimeException('找不到這筆歷史公告（可能已被刪除）');
+            $name = $e['event_no'] . ' ' . $e['title'];
+            $dir = eg_notice_event_dir($db, $e['event_no']); eg_attach_ensure_dir($dir);
+            foreach ($files as $f) {
+                $safe = uniqid('f', true) . '.' . $f['ext'];
+                $dest = rtrim($dir, '\\/') . DIRECTORY_SEPARATOR . $safe;
+                if (!@move_uploaded_file($f['tmp'], $dest)) throw new RuntimeException("「{$f['name']}」存檔失敗（NAS 無法寫入？）");
+                $saved[] = ['path' => $dest, 'name' => $f['name'], 'size' => $f['size']];
+            }
+            $db->beginTransaction();
+            $ins = $db->prepare("INSERT INTO live_event_file (live_event_id, file_name, file_path, original_filename, file_size, uploaded_by, uploaded_at) VALUES (?,?,?,?,?,?,NOW())");
+            foreach ($saved as $x) $ins->execute([$id, $x['name'], $x['path'], $x['name'], $x['size'], $uid]);
+            $db->commit();
+        } elseif ($type === 'meeting') {
+            require_once __DIR__ . '/meeting_lib.php';
+            $st = $db->prepare("SELECT meeting_id, subject FROM meeting_record WHERE meeting_id=? AND is_archive=1"); $st->execute([$id]);
+            $m = $st->fetch(PDO::FETCH_ASSOC); if (!$m) throw new RuntimeException('找不到這筆歷史會議記錄（可能已被刪除）');
+            $name = $m['subject']; $dir = meeting_attach_dir($db);
+            foreach ($files as $f) $saved[] = ['path' => rtrim($dir, '\\/') . DIRECTORY_SEPARATOR . ai_move($f, $dir, 'm'), 'src' => $f];
+            $db->beginTransaction();
+            $ins = $db->prepare("INSERT INTO meeting_attach (meeting_id, file_name, original_name, attach_type, file_size, status, created_by, created_by_name) VALUES (?,?,?,?,?,'active',?,?)");
+            foreach ($saved as $x) $ins->execute([$id, basename($x['path']), $x['src']['name'], '歷史掃描檔', $x['src']['size'], $uid, '歷史檔案']);
+            $db->commit();
+        } else {
+            $st = $db->prepare("SELECT * FROM as_doc_history_file WHERE id=?"); $st->execute([$id]);
+            $h = $st->fetch(PDO::FETCH_ASSOC); if (!$h) throw new RuntimeException('找不到這筆 AS 文件歷史掃描檔（可能已被刪除）');
+            $name = trim(($h['title'] ?: '') . ' ' . ($h['version_label'] ?: '')); $dir = ai_dir($db);
+            foreach ($files as $f) $saved[] = ['path' => rtrim($dir, '\\/') . DIRECTORY_SEPARATOR . ai_move($f, $dir, 'h'), 'src' => $f];
+            $gk = $h['group_key'] ?: substr(md5(uniqid('', true)), 0, 16);
+            $db->beginTransaction();
+            if (!$h['group_key']) $db->prepare("UPDATE as_doc_history_file SET group_key=? WHERE id=?")->execute([$gk, $id]);
+            $mx = $db->prepare("SELECT COALESCE(MAX(sort_no), 0) FROM as_doc_history_file WHERE doc_id=? AND group_key=?"); $mx->execute([$h['doc_id'], $gk]);
+            $no = (int)$mx->fetchColumn();
+            $ins = $db->prepare("INSERT INTO as_doc_history_file (doc_id, version_label, file_date, title, group_key, sort_no, file_name, original_name, file_size, created_by, purpose, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,NOW())");
+            foreach ($saved as $x) $ins->execute([$h['doc_id'], $h['version_label'], $h['file_date'], $h['title'], $gk, ++$no, basename($x['path']), $x['src']['name'], $x['src']['size'], $uid, $h['purpose']]);
+            $db->commit();
+        }
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) $db->rollBack();
+        foreach ($saved as $x) @unlink($x['path']);
+        throw $e;
+    }
+    try {
+        $db->prepare("INSERT INTO audit_log (action_type,target_type,target_id,target_name,changes,user_id,operator) VALUES (?,?,?,?,?,?,?)")
+           ->execute(['update', 'archive_' . $type, $id, mb_substr($name, 0, 190), '追加歷史檔案 ' . count($files) . ' 個', $uid, $uname]);
+    } catch (Throwable $e) { error_log('[archive_import] audit failed: ' . $e->getMessage()); }
+    return ['count' => count($files), 'name' => $name];
+}

@@ -145,6 +145,30 @@ if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16)
 </div>
 </div>
 
+<div class="m-mask" id="pickMask"><div class="m-box" style="width:820px;">
+    <div class="m-head"><span id="pickTitle">選擇要併入的已匯入資料</span><span class="x" onclick="$('#pickMask').removeClass('show')"><i class="fa fa-times"></i></span></div>
+    <div class="m-body">
+        <div style="display:flex;gap:8px;margin-bottom:8px;">
+            <input type="text" id="pickKw" class="form-control input-sm" placeholder="搜尋名稱、編號、檔名…" data-eg-skip>
+            <button class="btn btn-default btn-sm" id="pickSearch"><i class="fa fa-search"></i></button></div>
+        <table class="ai-tbl"><thead id="pickHead"></thead><tbody id="pickBody"></tbody></table>
+        <div class="ai-pager" style="justify-content:flex-end;margin-top:6px;"><span id="pickTotal"></span>
+            <button class="btn btn-default btn-xs" id="pickPrev">‹ 上一頁</button><span id="pickPg"></span><button class="btn btn-default btn-xs" id="pickNext">下一頁 ›</button></div>
+    </div>
+</div></div>
+
+<div class="m-mask" id="appendMask"><div class="m-box" style="width:620px;">
+    <div class="m-head"><span>追加檔案到已匯入的資料</span><span class="x" onclick="$('#appendMask').removeClass('show')"><i class="fa fa-times"></i></span></div>
+    <div class="m-body">
+        <div style="margin-bottom:8px;">加入到：<b id="appendName"></b></div>
+        <input type="file" id="appendFile" multiple accept=".pdf,.jpg,.jpeg,.png,.gif,.webp,.bmp">
+        <div class="text-muted" style="font-size:12px;margin-top:6px;">可一次選多個檔案（PDF 或圖片，單檔 50MB）。檔名與已匯入過的完全相同者會被擋下。</div>
+        <div id="appendMsg" class="ai-msg" style="margin-top:8px;"></div>
+    </div>
+    <div class="m-foot"><button class="btn btn-default btn-sm" onclick="$('#appendMask').removeClass('show')">關閉</button>
+        <button class="btn btn-success btn-sm" id="appendGo"><i class="fa fa-upload"></i> 上傳並加入</button></div>
+</div></div>
+
 <div class="m-mask" id="scopeMask"><div class="m-box" style="width:760px;">
     <div class="m-head">選擇可看這份會議記錄的部門／職稱<span class="x" onclick="$('#scopeMask').removeClass('show')"><i class="fa fa-times"></i></span></div>
     <div class="m-body">
@@ -181,11 +205,12 @@ if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16)
         <h4>查看已匯入的資料</h4>
         <ul><li>頁面上方的分頁：<b>匯入</b>／<b>已匯入公告</b>／<b>已匯入會議記錄</b>／<b>已匯入 AS 文件舊版</b>（只顯示你有權限的類型，括號是筆數）。</li>
             <li>可用關鍵字搜尋名稱、編號、檔名；點檔名直接開啟預覽；每頁 10／20／50 筆。</li>
-            <li>最右邊的垃圾桶可刪除該筆（含檔案，會留下刪除紀錄）；刪除後可以重新匯入同名檔案。</li></ul>
+            <li>最右邊的 <b>＋</b> 可以<b>追加檔案</b>到那一筆（同一份文件的檔案不是同一次上傳時用）；垃圾桶可刪除該筆（含檔案，會留下刪除紀錄）；刪除後可以重新匯入同名檔案。</li></ul>
         <h4>操作步驟</h4>
         <ul>
             <li>選好檔案按「加入清單」，每個檔案一列。</li>
             <li>逐列選<b>類型</b>、確認<b>名稱</b>與<b>日期</b>；公告與會議要選<b>對象（全體或部門）</b>，AS 舊版要選<b>對應文件</b>與版次標籤。</li>
+            <li>檔案要加到<b>先前已匯入的那一筆</b>（不是同一次上傳的）：在列上按類型下方的「併入已匯入的…」挑一筆，匯入時就會加到它的附件，不另建新的一筆。</li>
             <li>同一份文件掃成多張圖片時，第 2 張起勾「併入上一筆」，會歸入同一份。</li>
             <li>檔名含「公告」會自動設成公告、含「會議」「管理審查」「稽核」自動設成會議記錄（可再改）；清單依檔名排序。</li>
             <li><b>檔名完全相同（含日期相同）會被擋下並跳出提示</b>：清單裡已有、或先前已匯入過的同名檔案都不會再加入；要重新匯入請先把舊的那筆刪掉。</li>
@@ -267,6 +292,10 @@ function deptOpts(sel){
     return META.depts.map(function(d){ return '<option value="'+d.id+'"'+((sel||[]).indexOf(String(d.id))>-1?' selected':'')+'>'+esc(d.name)+'</option>'; }).join('');
 }
 
+function typeCell(r, dis){
+    return '<td><select class="f-type"'+dis+'>'+allowedTypes().map(function(k){ return '<option value="'+k+'"'+(r.type===k?' selected':'')+'>'+TYPE_NAME[k]+'</option>'; }).join('')+'</select>'
+        + (dis ? '' : '<div style="margin-top:3px;"><a href="#" class="f-pick" style="font-size:11px;"><i class="fa fa-link"></i> 併入已匯入的…</a></div>') + '</td>';
+}
 function render(){
     var $tb = $('#rows').empty();
     ROWS.forEach(function(r, i){
@@ -278,8 +307,12 @@ function render(){
           + (r.msg ? '<div class="ai-msg '+(r.state==='ok'?'good':'bad')+'">'+esc(r.msg)+'</div>' : '')+'</td>';
         if (r.merge) {
             tr += '<td colspan="4" class="text-muted">併入上一筆（與上一筆同一份文件）</td>';
+        } else if (r.appendTo) {
+            tr += typeCell(r, dis) + '<td colspan="3"><i class="fa fa-link"></i> 將<b>加入已匯入的資料</b>：<b>'+esc(r.appendTo.name)+'</b>'
+                + (r.state==='ok' ? '' : ' <a href="#" class="f-unappend">取消</a>')
+                + '<div class="text-muted" style="font-size:11px;">不另建新的一筆；檔案會加到那一筆的附件裡（名稱、日期、對象沿用原本的）。</div></td>';
         } else {
-            tr += '<td><select class="f-type"'+dis+'>'+allowedTypes().map(function(k){ return '<option value="'+k+'"'+(r.type===k?' selected':'')+'>'+TYPE_NAME[k]+'</option>'; }).join('')+'</select></td>'
+            tr += typeCell(r, dis)
               + '<td><input type="text" class="f-title" maxlength="100" value="'+esc(r.title)+'"'+dis+'></td>'
               + '<td><input type="date" class="f-date" max="9999-12-31" value="'+esc(r.date)+'"'+dis+'></td>'
               + '<td>'+cellTarget(r, dis)+'</td>';
@@ -324,7 +357,10 @@ function collect(){
     $('#rows tr').each(function(){
         var i = +$(this).data('i'), r = ROWS[i]; if (!r || r.state==='ok') return;
         if (r.merge) return;
-        r.type = $(this).find('.f-type').val() || r.type;
+        var nt = $(this).find('.f-type').val() || r.type;
+        if (r.appendTo && nt !== r.type) r.appendTo = null;     // 換了類型，原本選的已匯入資料就不適用
+        r.type = nt;
+        if (r.appendTo) return;
         r.title = $(this).find('.f-title').val();
         r.date = $(this).find('.f-date').val();
         if (r.type==='asdoc') { r.doc_id = $(this).find('.f-doc').val(); r.ver = $(this).find('.f-ver').val(); r.purpose = $(this).find('.f-purpose').val() || ''; }
@@ -453,7 +489,8 @@ function renderList(rows){
     $('#impHead').html(head);
     var h = rows.map(function(r){
         return '<tr data-id="'+r.id+'" data-name="'+esc(r.title||r.doc_no||'')+'">'+fn(r)
-            + '<td style="text-align:center;"><a href="#" class="imp-del text-danger" title="刪除（含檔案）"><i class="fa fa-trash"></i></a></td></tr>'; }).join('');
+            + '<td style="text-align:center;white-space:nowrap;"><a href="#" class="imp-add text-success" title="追加檔案到這一筆"><i class="fa fa-plus-circle"></i></a> '
+            + '<a href="#" class="imp-del text-danger" title="刪除（含檔案）"><i class="fa fa-trash"></i></a></td></tr>'; }).join('');
     $('#impBody').html(h || '<tr><td colspan="9" class="text-muted">'+(LST.kw?'沒有符合的資料':'尚無已匯入的資料')+'</td></tr>');
 }
 $(document).on('click', '.ai-tab', function(e){ e.preventDefault(); switchTab($(this).data('k')); });
@@ -469,6 +506,58 @@ $(document).on('click', '.imp-del', function(e){
     $.post(API, {action:'imp_delete', csrf:CSRF, type:LST.type, id:id}, null, 'json')
       .done(function(){ loadList(); loadCounts(); })
       .fail(function(x){ alert((x.responseJSON && x.responseJSON.error) || '刪除失敗'); loadList(); });
+});
+
+/* ───── 併入已匯入的資料（匯入列用）：挑一筆已匯入的，之後這列的檔案會加到它的附件裡 ───── */
+var PK = {i:null, type:'', page:1, kw:''};
+function pickLabel(type, r){ return type==='asdoc' ? ((r.doc_no||'')+' '+(r.title||'')+(r.version_label?'（'+r.version_label+'）':'')).trim() : (r.title||''); }
+function openPick(i){
+    collect(); PK = {i:i, type:ROWS[i].type, page:1, kw:''};
+    $('#pickTitle').text('選擇要併入的已匯入'+TYPE_NAME[PK.type]); $('#pickKw').val(''); $('#pickMask').addClass('show'); loadPick();
+}
+function loadPick(){
+    $('#pickBody').html('<tr><td colspan="4" class="text-muted">載入中…</td></tr>');
+    $.getJSON(API, {action:'imp_list', type:PK.type, kw:PK.kw, page:PK.page, size:10}).done(function(res){
+        var pages = Math.max(1, Math.ceil(res.total/10));
+        if (PK.page > pages) { PK.page = pages; loadPick(); return; }
+        $('#pickTotal').text('共 '+res.total+' 筆　'); $('#pickPg').text(' 第 '+PK.page+' / '+pages+' 頁 ');
+        $('#pickPrev').prop('disabled', PK.page<=1); $('#pickNext').prop('disabled', PK.page>=pages);
+        $('#pickHead').html('<tr><th>日期</th><th>名稱</th><th>檔案數</th><th></th></tr>');
+        $('#pickBody').html(res.rows.map(function(r){
+            var d = r.eventdate || r.meeting_date || r.file_date;
+            return '<tr><td>'+(d?esc(egFmtDate(d)):'—')+'</td><td>'+esc(pickLabel(PK.type, r))+'</td><td>'+(r.files||[]).length+'</td>'
+                 + '<td><button class="btn btn-warning btn-xs pk-sel" data-id="'+r.id+'" data-name="'+esc(pickLabel(PK.type, r))+'">選取</button></td></tr>'; }).join('')
+            || '<tr><td colspan="4" class="text-muted">'+(PK.kw?'沒有符合的資料':'這個類型還沒有已匯入的資料')+'</td></tr>');
+    });
+}
+$(document).on('click', '.f-pick', function(e){ e.preventDefault(); openPick(+$(this).closest('tr').data('i')); });
+$(document).on('click', '.f-unappend', function(e){ e.preventDefault(); collect(); ROWS[+$(this).closest('tr').data('i')].appendTo = null; render(); });
+$(document).on('click', '.pk-sel', function(){
+    ROWS[PK.i].appendTo = {id:$(this).data('id'), name:String($(this).data('name'))};
+    ROWS[PK.i].merge = false; $('#pickMask').removeClass('show'); render();
+});
+$('#pickSearch').on('click', function(){ PK.kw = $.trim($('#pickKw').val()); PK.page = 1; loadPick(); });
+$('#pickKw').on('keydown', function(e){ if (e.which===13) { e.preventDefault(); $('#pickSearch').click(); } });
+$('#pickPrev').on('click', function(){ if (PK.page>1) { PK.page--; loadPick(); } });
+$('#pickNext').on('click', function(){ PK.page++; loadPick(); });
+
+/* ───── 已匯入分頁的「追加檔案」 ───── */
+var AP = {type:'', id:0};
+$(document).on('click', '.imp-add', function(e){
+    e.preventDefault(); var $tr = $(this).closest('tr');
+    AP = {type:LST.type, id:$tr.data('id')}; $('#appendName').text($tr.data('name')); $('#appendFile').val(''); $('#appendMsg').text('').removeClass('good bad');
+    $('#appendMask').addClass('show');
+});
+$('#appendGo').on('click', function(){
+    var fl = $('#appendFile')[0].files;      // 直接讀 input.files，不依賴 change 事件
+    if (!fl || !fl.length) { $('#appendMsg').text('請先選擇檔案').addClass('bad'); return; }
+    var fd = new FormData(); fd.append('action','imp_append'); fd.append('csrf', CSRF); fd.append('type', AP.type); fd.append('id', AP.id);
+    var idx = []; Array.prototype.forEach.call(fl, function(f, k){ fd.append('files[]', f); idx.push(k); }); fd.append('idx', idx.join(','));
+    $('#appendGo').prop('disabled', true); $('#appendMsg').text('上傳中…').removeClass('good bad');
+    $.ajax({url:API, type:'POST', data:fd, processData:false, contentType:false, dataType:'json'})
+      .done(function(res){ $('#appendMsg').text('已加入 '+res.count+' 個檔案').removeClass('bad').addClass('good'); $('#appendFile').val(''); loadList(); })
+      .fail(function(x){ $('#appendMsg').text((x.responseJSON && x.responseJSON.error) || '追加失敗').removeClass('good').addClass('bad'); })
+      .always(function(){ $('#appendGo').prop('disabled', false); });
 });
 
 var SC = {which:null, tok:{}}, BK_MT = [];
@@ -589,6 +678,7 @@ function buildRecords(){
 }
 function validate(rec){
     var r = ROWS[rec.head];
+    if (r.appendTo && !rec.orphan) return '';
     if (rec.orphan) return '上一筆已匯入，這張不能再併入，請取消勾選「併入上一筆」';
     if (!r.title || !r.title.trim()) return '名稱必填';
     if (r.type==='asdoc') {
@@ -623,6 +713,16 @@ $('#btnImport').on('click', function(){
         }
         var rec = recs[n++], r = ROWS[rec.head];
         var fd = new FormData();
+        if (r.appendTo) {
+            fd.append('action','imp_append'); fd.append('csrf', CSRF); fd.append('type', r.type); fd.append('id', r.appendTo.id);
+            rec.items.forEach(function(ix){ fd.append('files[]', ROWS[ix].file); });
+            fd.append('idx', rec.items.map(function(x,k){return k;}).join(','));
+            $.ajax({url:API, type:'POST', data:fd, processData:false, contentType:false, dataType:'json'})
+              .done(function(){ rec.items.forEach(function(ix){ ROWS[ix].state='ok'; ROWS[ix].msg = '已加入「'+r.appendTo.name+'」'; }); ok++; })
+              .fail(function(x){ ROWS[rec.head].state='err'; ROWS[rec.head].msg = (x.responseJSON && x.responseJSON.error) || '追加失敗'; fail++; })
+              .always(function(){ $('#sumMsg').text('進行中… ' + n + ' / ' + recs.length); next(); });
+            return;
+        }
         fd.append('action','import'); fd.append('csrf', CSRF); fd.append('type', r.type);
         fd.append('title', r.title.trim()); fd.append('date', r.date || '');
         rec.items.forEach(function(ix, k){ fd.append('files[]', ROWS[ix].file); });
