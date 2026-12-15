@@ -9176,7 +9176,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>主檔管理 — 料號 / 客戶 / 廠商</title>
+<title>基本設定 — 料號 / 客戶 / 廠商</title>
 <link href="../../resource/css/bootstrap.css" rel="stylesheet">
 <link href="../../resource/css/font-awesome.css" rel="stylesheet">
 <link href="../../resource/css/custom.css" rel="stylesheet">
@@ -9637,7 +9637,7 @@ html, body { background:transparent !important; }
                 elseif (!empty($_mdRoleNames)) { $_mdRoleDisp = implode('、', $_mdRoleNames); }
                 else { $_mdRoleDisp = '尚未指派角色（本頁所有功能將無法使用）'; }
                 ?>
-                <h3>主檔管理 <small>料號 / 客戶 / 廠商 &nbsp;（角色：<?= safe_html($_mdRoleDisp) ?>）</small><i class="fa fa-question-circle perm-help-icon" onclick="showPermHelp()" title="權限說明" style="cursor:pointer;color:#aaa;font-size:13px;margin-left:5px;vertical-align:middle;"></i></h3>
+                <h3>基本設定 <small>料號 / 客戶 / 廠商 &nbsp;（角色：<?= safe_html($_mdRoleDisp) ?>）</small><i class="fa fa-question-circle perm-help-icon" onclick="showPermHelp()" title="權限說明" style="cursor:pointer;color:#aaa;font-size:13px;margin-left:5px;vertical-align:middle;"></i></h3>
             </div>
             <div class="title_right text-right">
                 <button class="btn btn-info btn-sm" onclick="openDictModal()"><i class="fa fa-book"></i> 類別字典設定</button>
