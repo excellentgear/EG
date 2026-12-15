@@ -1028,11 +1028,12 @@ $.post('', { action: 'get_files_by_did', d_id: _d_id, bom: _bom }, function(res)
                     + ' data-type="' + escapeHtml(att.ext) + '"'
                     + ' data-can-dl="' + (att.can_dl === 0 ? '0' : '1') + '"'
                     + ' data-name="' + escapeHtml(att.display_name) + '"'
+                    + ' title="' + escapeHtml(att.display_name) + '"'
                     + ' data-obsolete="' + (isObs ? '1' : '0') + '"'
                     + ' style="' + attItemStyle + '">'
                     + (isObs ? '<div style="display:inline-block;background:#e74c3c;color:#fff;font-size:10px;font-weight:700;padding:0 7px;border-radius:3px;letter-spacing:1px;margin-bottom:3px;">⊘ 作廢</div><br>' : '')
                     + '<p class="list-group-item-text" style="' + (isObs ? 'color:#c0392b;text-decoration:line-through;' : '') + '">'
-                    + extBadge + catBadges + escapeHtml(att.display_name)
+                    + extBadge + catBadges
                     + (info ? '<br><small style="color:#aaa;font-size:10px;">' + escapeHtml(info) + '</small>' : '')
                     + '</p></a>';
             });
