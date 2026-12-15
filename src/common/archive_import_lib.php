@@ -458,6 +458,60 @@ function ai_imp_delete(PDO $db, string $type, int $id, int $uid, string $uname):
 }
 
 /**
+ * 把「已匯入的一筆」併入「另一筆已匯入的」當追加資料：來源的檔案原樣搬過去（保留原檔名＝資料名稱），
+ * 來源那一筆（表頭）刪除，實體檔不動。兩筆都必須是「本功能匯入」的；AS 文件必須屬於同一份文件。
+ * @return array ['count'=>搬了幾個檔案, 'from'=>來源名稱, 'to'=>目標名稱]
+ */
+function ai_imp_merge(PDO $db, string $type, int $fromId, int $toId, int $uid, string $uname): array {
+    if ($fromId <= 0 || $toId <= 0 || $fromId === $toId) throw new RuntimeException('請選擇另一筆已匯入的資料');
+    $db->beginTransaction();
+    try {
+        if ($type === 'announce') {
+            $q = $db->prepare("SELECT id, event_no, title FROM live_event WHERE id=? AND source='歷史檔案' FOR UPDATE");
+            $q->execute([$fromId]); $a = $q->fetch(PDO::FETCH_ASSOC);
+            $q->execute([$toId]);   $b = $q->fetch(PDO::FETCH_ASSOC);
+            if (!$a || !$b) throw new RuntimeException('找不到其中一筆歷史公告（可能已被刪除）');
+            $nm = $db->prepare("SELECT COUNT(*) FROM live_event_file WHERE live_event_id=?"); $nm->execute([$fromId]); $cnt = (int)$nm->fetchColumn();
+            $db->prepare("UPDATE live_event_file SET live_event_id=? WHERE live_event_id=?")->execute([$toId, $fromId]);
+            foreach (['live_event_for_user', 'live_event_target'] as $t) $db->prepare("DELETE FROM $t WHERE live_event_id=?")->execute([$fromId]);
+            $db->prepare("DELETE FROM live_event WHERE id=? AND source='歷史檔案'")->execute([$fromId]);
+            $fromN = $a['event_no'] . ' ' . $a['title']; $toN = $b['event_no'] . ' ' . $b['title'];
+        } elseif ($type === 'meeting') {
+            $q = $db->prepare("SELECT meeting_id, subject FROM meeting_record WHERE meeting_id=? AND is_archive=1 FOR UPDATE");
+            $q->execute([$fromId]); $a = $q->fetch(PDO::FETCH_ASSOC);
+            $q->execute([$toId]);   $b = $q->fetch(PDO::FETCH_ASSOC);
+            if (!$a || !$b) throw new RuntimeException('找不到其中一筆歷史會議記錄（可能已被刪除）');
+            $nm = $db->prepare("SELECT COUNT(*) FROM meeting_attach WHERE meeting_id=?"); $nm->execute([$fromId]); $cnt = (int)$nm->fetchColumn();
+            $db->prepare("UPDATE meeting_attach SET meeting_id=? WHERE meeting_id=?")->execute([$toId, $fromId]);
+            $db->prepare("DELETE FROM meeting_record WHERE meeting_id=? AND is_archive=1")->execute([$fromId]);
+            $fromN = $a['subject']; $toN = $b['subject'];
+        } else {
+            $q = $db->prepare("SELECT * FROM as_doc_history_file WHERE id=? FOR UPDATE");
+            $q->execute([$fromId]); $a = $q->fetch(PDO::FETCH_ASSOC);
+            $q->execute([$toId]);   $b = $q->fetch(PDO::FETCH_ASSOC);
+            if (!$a || !$b) throw new RuntimeException('找不到其中一筆 AS 文件歷史掃描檔（可能已被刪除）');
+            if ((int)$a['doc_id'] !== (int)$b['doc_id']) throw new RuntimeException('只能併入「同一份 AS 文件」底下的已匯入資料');
+            $gkB = $b['group_key'] ?: substr(md5(uniqid('', true)), 0, 16);
+            if (!$b['group_key']) $db->prepare("UPDATE as_doc_history_file SET group_key=? WHERE id=?")->execute([$gkB, $toId]);
+            if ($a['group_key']) { $f = $db->prepare("SELECT id FROM as_doc_history_file WHERE doc_id=? AND group_key=? ORDER BY sort_no, id"); $f->execute([$a['doc_id'], $a['group_key']]); }
+            else { $f = $db->prepare("SELECT id FROM as_doc_history_file WHERE id=?"); $f->execute([$fromId]); }
+            $ids = $f->fetchAll(PDO::FETCH_COLUMN); $cnt = count($ids);
+            $mx = $db->prepare("SELECT COALESCE(MAX(sort_no), 0) FROM as_doc_history_file WHERE doc_id=? AND group_key=?"); $mx->execute([$b['doc_id'], $gkB]);
+            $no = (int)$mx->fetchColumn();
+            $up = $db->prepare("UPDATE as_doc_history_file SET group_key=?, sort_no=?, version_label=?, file_date=?, title=?, purpose=? WHERE id=?");
+            foreach ($ids as $id) $up->execute([$gkB, ++$no, $b['version_label'], $b['file_date'], $b['title'], $b['purpose'], $id]);
+            $fromN = trim(($a['title'] ?: '') . ' ' . ($a['version_label'] ?: '')); $toN = trim(($b['title'] ?: '') . ' ' . ($b['version_label'] ?: ''));
+        }
+        $db->commit();
+    } catch (Throwable $e) { if ($db->inTransaction()) $db->rollBack(); throw $e; }
+    try {
+        $db->prepare("INSERT INTO audit_log (action_type,target_type,target_id,target_name,changes,user_id,operator) VALUES (?,?,?,?,?,?,?)")
+           ->execute(['update', 'archive_' . $type, $toId, mb_substr($toN, 0, 190), '併入已匯入資料「' . mb_substr($fromN, 0, 80) . "」（{$cnt} 個檔案，檔名保留）", $uid, $uname]);
+    } catch (Throwable $e) { error_log('[archive_import] audit failed: ' . $e->getMessage()); }
+    return ['count' => $cnt, 'from' => $fromN, 'to' => $toN];
+}
+
+/**
  * 內部稽核頁的「歷史掃描檔」：
  *  ① 歷史匯入且勾了「列入內部稽核查詢」的會議記錄（管理審查／內部稽核的舊掃描檔）
  *  ② 內部稽核案件（事前／結束會議）所連結的電子化會議上，已有的附件（例：稽核報告附在會議上）

@@ -490,6 +490,7 @@ function renderList(rows){
     var h = rows.map(function(r){
         return '<tr data-id="'+r.id+'" data-name="'+esc(r.title||r.doc_no||'')+'">'+fn(r)
             + '<td style="text-align:center;white-space:nowrap;"><a href="#" class="imp-add text-success" title="追加檔案到這一筆"><i class="fa fa-plus-circle"></i></a> '
+            + '<a href="#" class="imp-merge text-warning" title="併入其他已匯入的資料（檔名保留）"><i class="fa fa-compress"></i></a> '
             + '<a href="#" class="imp-del text-danger" title="刪除（含檔案）"><i class="fa fa-trash"></i></a></td></tr>'; }).join('');
     $('#impBody').html(h || '<tr><td colspan="9" class="text-muted">'+(LST.kw?'沒有符合的資料':'尚無已匯入的資料')+'</td></tr>');
 }
@@ -512,7 +513,7 @@ $(document).on('click', '.imp-del', function(e){
 var PK = {i:null, type:'', page:1, kw:''};
 function pickLabel(type, r){ return type==='asdoc' ? ((r.doc_no||'')+' '+(r.title||'')+(r.version_label?'（'+r.version_label+'）':'')).trim() : (r.title||''); }
 function openPick(i){
-    collect(); PK = {i:i, type:ROWS[i].type, page:1, kw:''};
+    collect(); PK = {i:i, from:null, type:ROWS[i].type, page:1, kw:''};
     $('#pickTitle').text('選擇要併入的已匯入'+TYPE_NAME[PK.type]); $('#pickKw').val(''); $('#pickMask').addClass('show'); loadPick();
 }
 function loadPick(){
@@ -526,13 +527,28 @@ function loadPick(){
         $('#pickBody').html(res.rows.map(function(r){
             var d = r.eventdate || r.meeting_date || r.file_date;
             return '<tr><td>'+(d?esc(egFmtDate(d)):'—')+'</td><td>'+esc(pickLabel(PK.type, r))+'</td><td>'+(r.files||[]).length+'</td>'
-                 + '<td><button class="btn btn-warning btn-xs pk-sel" data-id="'+r.id+'" data-name="'+esc(pickLabel(PK.type, r))+'">選取</button></td></tr>'; }).join('')
+                 + '<td>'+(PK.from && +PK.from.id===+r.id ? '<span class="text-muted">（本筆）</span>'
+                     : '<button class="btn btn-warning btn-xs pk-sel" data-id="'+r.id+'" data-name="'+esc(pickLabel(PK.type, r))+'">選取</button>')+'</td></tr>'; }).join('')
             || '<tr><td colspan="4" class="text-muted">'+(PK.kw?'沒有符合的資料':'這個類型還沒有已匯入的資料')+'</td></tr>');
     });
 }
 $(document).on('click', '.f-pick', function(e){ e.preventDefault(); openPick(+$(this).closest('tr').data('i')); });
 $(document).on('click', '.f-unappend', function(e){ e.preventDefault(); collect(); ROWS[+$(this).closest('tr').data('i')].appendTo = null; render(); });
+/* 已匯入分頁：把這一筆併入另一筆已匯入的（檔案原檔名保留，這一筆表頭刪除） */
+$(document).on('click', '.imp-merge', function(e){
+    e.preventDefault(); var $tr = $(this).closest('tr');
+    PK = {i:null, type:LST.type, page:1, kw:'', from:{id:$tr.data('id'), name:String($tr.data('name'))}};
+    $('#pickTitle').text('把「'+PK.from.name+'」併入哪一筆已匯入'+TYPE_NAME[PK.type]+'？'); $('#pickKw').val(''); $('#pickMask').addClass('show'); loadPick();
+});
 $(document).on('click', '.pk-sel', function(){
+    if (PK.from) {
+        var from = PK.from, toId = $(this).data('id'), toName = String($(this).data('name'));
+        if (!confirm('把「'+from.name+'」併入「'+toName+'」？\n\n它的檔案會原檔名保留、成為「'+toName+'」的追加資料；「'+from.name+'」這一筆本身會消失（無法復原，會留紀錄）。')) return;
+        $.post(API, {action:'imp_merge', csrf:CSRF, type:PK.type, from_id:from.id, to_id:toId}, null, 'json')
+          .done(function(res){ $('#pickMask').removeClass('show'); PK.from = null; loadList(); loadCounts(); alert('已併入，加入 '+res.count+' 個檔案'); })
+          .fail(function(x){ alert((x.responseJSON && x.responseJSON.error) || '併入失敗'); });
+        return;
+    }
     ROWS[PK.i].appendTo = {id:$(this).data('id'), name:String($(this).data('name'))};
     ROWS[PK.i].merge = false; $('#pickMask').removeClass('show'); render();
 });
