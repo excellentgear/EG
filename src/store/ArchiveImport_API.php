@@ -118,6 +118,12 @@ if ($action === 'preset_list') {
     jout(['presets' => $rows]);
 }
 
+if ($action === 'party_search') {
+    if (!$P['contact']) jerr('沒有聯絡單匯入權限', 403);
+    $t = ($_GET['type'] ?? '') === 'maker' ? 'maker' : 'customer';
+    jout(['rows' => ai_party_search($db, $t, (string)($_GET['kw'] ?? ''))]);
+}
+
 $WRITE = ['import', 'as_hist_delete', 'preset_save', 'preset_delete', 'imp_delete', 'imp_append', 'imp_merge', 'imp_ia_flag'];
 if (in_array($action, $WRITE, true)) {
     $tok = $_POST['csrf'] ?? '';
@@ -215,7 +221,8 @@ if ($action === 'import') {
         $date  = (string)($_POST['date'] ?? '');
         $depts = array_filter(explode(',', (string)($_POST['depts'] ?? '')), 'strlen');
         if ($type === 'announce' || $type === 'contact')
-            $r = ai_import_announce($db, $uid, $title, $date, ($_POST['target'] ?? '') === 'all', $depts, $files, (string)($_POST['end_date'] ?? ''), $type, (string)($_POST['contact_no'] ?? ''));
+            $r = ai_import_announce($db, $uid, $title, $date, ($_POST['target'] ?? '') === 'all', $depts, $files, (string)($_POST['end_date'] ?? ''), $type, (string)($_POST['contact_no'] ?? ''),
+                                 ($type === 'contact' && isset($_POST['scope'])) ? (json_decode((string)$_POST['scope'], true) ?: []) : null);
         elseif ($type === 'meeting')
             $r = ai_import_meeting($db, $uid, $P['uname'], $title, $date, $depts, $files, !empty($_POST['in_ia']));
         else

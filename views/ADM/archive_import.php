@@ -65,6 +65,12 @@ if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16)
         .dp-btn:hover { background:#FBF0DC; }
         .dp-btn.on { background:#F0A24B; border-color:#C77F25; color:#3a2410; font-weight:bold; }
         .dp-btn.on::before { content:'✓ '; }
+        .pt-chip { border:1px solid #C77F25; background:#F0A24B; color:#3a2410; border-radius:14px; padding:1px 10px; font-size:12px; cursor:pointer; font-weight:bold; }
+        .pt-chip:hover { background:#DD5138; color:#fff; }
+        .pt-list { max-height:150px; overflow:auto; border:1px solid #E5D3B3; border-radius:4px; background:#fff; margin-top:2px; }
+        .pt-list:empty { display:none; }
+        .pt-item { padding:2px 8px; font-size:12px; cursor:pointer; border-bottom:1px solid #F5ECDD; }
+        .pt-item:hover { background:#FBF0DC; }
         .dp-sel { font-size:11.5px; color:#5b3a1e; margin-top:2px; }
         .ai-msg { font-size:12px; margin-top:3px; }
         .ai-msg.bad { color:#DD5138; } .ai-msg.good { color:#4f7a2a; }
@@ -364,7 +370,48 @@ function render(){
     if (!$('#bkDepts .dp-btn').length) $('#bkDepts').html(deptBtns([]));
     $('#bkPurpose').html('<option value="">（不變更）</option>' + Object.keys(META.purposes||{}).map(function(k){ return '<option value="'+k+'">'+esc(META.purposes[k])+'</option>'; }).join(''));
 }
+/* ── 聯絡單對象：全體／部門／廠商／全體廠商／客戶／全體客戶，廠商與客戶可用 ID 或名稱模糊查詢後挑選 ── */
+function tgBtn(k, label, on){ return '<span class="dp-btn sc-tg'+(on?' on':'')+'" data-k="'+k+'">'+label+'</span>'; }
+function partyBlock(t, label, list, all){
+    return '<div style="font-size:12px;color:#5b3a1e;margin-top:5px;">'+label+'（輸入ID或名稱查詢後點選）'+(all?' <span class="text-muted">已選全體'+label+'</span>':'')+'</div>'
+        + '<input type="text" class="pt-q" data-t="'+t+'" placeholder="輸入'+label+'ID或名稱…" autocomplete="off" data-eg-skip>'
+        + '<div class="pt-list" data-t="'+t+'"></div>'
+        + '<div class="dept-btns">'+(list||[]).map(function(x){ return '<span class="pt-chip" data-t="'+t+'" data-id="'+esc(x.id)+'" title="點擊移除">'+esc(x.id+' '+x.name)+' ×</span>'; }).join('')+'</div>';
+}
+function contactTarget(r, dis){
+    var sc = r.sc;
+    return '<div style="font-size:12px;color:#5b3a1e;">聯絡單單號（與日期不同，自檔名帶入或自行輸入）</div><input type="text" class="f-cno" maxlength="12" placeholder="IO1130105001" value="'+esc(r.cno||'')+'" style="text-transform:uppercase;margin-bottom:4px;"'+dis+'>'
+        + '<div style="font-size:12px;color:#5b3a1e;">對象（可複選）</div>'
+        + '<div class="dept-btns'+(dis?' dis':'')+'">'+tgBtn('all','全體',sc.all)+tgBtn('am','全體廠商',sc.am)+tgBtn('ac','全體客戶',sc.ac)+'</div>'
+        + '<div style="font-size:12px;color:#5b3a1e;margin-top:5px;">部門</div>'
+        + '<div class="dept-btns f-depts'+(dis?' dis':'')+'">'+deptBtns(sc.depts)+'</div><div class="dp-sel">'+esc(deptSelText(sc.depts||[]))+'</div>'
+        + partyBlock('maker', '廠商', sc.mk, sc.am) + partyBlock('customer', '客戶', sc.cu, sc.ac)
+        + '<div style="margin-top:4px;font-size:12px;color:#5b3a1e;">到期日（留空＝長期）</div><input type="date" class="f-end" max="9999-12-31" value="'+esc(r.end||'')+'"'+dis+'>';
+}
+var PT_TIMER = null;
+$(document).on('input', '.pt-q', function(){
+    var $q = $(this), t = $q.data('t'), $l = $q.siblings('.pt-list[data-t="'+t+'"]'), kw = $.trim($q.val());
+    clearTimeout(PT_TIMER);
+    if (!kw) { $l.empty(); return; }
+    PT_TIMER = setTimeout(function(){
+        $.getJSON(API, {action:'party_search', type:t, kw:kw}).done(function(res){
+            if ($.trim($q.val()) !== kw) return;       // 打字很快時只採用最後一次的結果
+            $l.html((res.rows||[]).map(function(x){ return '<div class="pt-item" data-t="'+t+'" data-id="'+esc(x.id)+'" data-name="'+esc(x.name||x.full)+'">'+esc(x.id)+'　'+esc(x.name||'')+(x.full && x.full!==x.name ? '（'+esc(x.full)+'）' : '')+'</div>'; }).join('')
+                || '<div class="pt-item text-muted">查無符合的資料</div>');
+        });
+    }, 250);
+});
+$(document).on('click', '.pt-item[data-id]', function(){
+    collect(); var r = ROWS[+$(this).closest('tr').data('i')], k = $(this).data('t')==='maker' ? 'mk' : 'cu', id = String($(this).data('id'));
+    if (!r.sc[k].some(function(x){ return x.id===id; })) r.sc[k].push({id:id, name:String($(this).data('name'))});
+    render();
+});
+$(document).on('click', '.pt-chip', function(){
+    collect(); var r = ROWS[+$(this).closest('tr').data('i')], k = $(this).data('t')==='maker' ? 'mk' : 'cu', id = String($(this).data('id'));
+    r.sc[k] = r.sc[k].filter(function(x){ return x.id!==id; }); render();
+});
 function cellTarget(r, dis){
+    if (r.type === 'contact') return contactTarget(r, dis);
     if (r.type === 'asdoc') {
         var opts = '<option value="">— 選擇對應的 AS 文件編號（程序書／表單）—</option>' + META.as_docs.map(function(d){
             return '<option value="'+d.id+'"'+(String(r.doc_id)===String(d.id)?' selected':'')+'>'+esc(d.doc_no+'　'+d.doc_name)+'</option>'; }).join('');
@@ -382,9 +429,7 @@ function cellTarget(r, dis){
              + '<div class="text-muted" style="font-size:11px;">' + (n ? esc(scopeText(r.mt)) : '未選＝只有管理員與具「檢視全部會議」權限者看得到') + '</div>'
              + '<label style="margin:4px 0 0;font-weight:normal;font-size:12px;color:#5b3a1e;"><input type="checkbox" class="f-ia"'+(r.ia?' checked':'')+dis+'> 同時列入內部稽核查詢</label>';
     }
-    var tgt = (r.type === 'contact'
-        ? '<div style="font-size:12px;color:#5b3a1e;">聯絡單單號（與日期不同，自檔名帶入或自行輸入）</div><input type="text" class="f-cno" maxlength="12" placeholder="IO1130105001" value="'+esc(r.cno||'')+'" style="text-transform:uppercase;margin-bottom:4px;"'+dis+'>' : '')
-        + '<select class="f-target"'+dis+'><option value="all"'+(r.target==='all'?' selected':'')+'>全體</option>'
+    var tgt = '<select class="f-target"'+dis+'><option value="all"'+(r.target==='all'?' selected':'')+'>全體</option>'
         + '<option value="dept"'+(r.target==='dept'?' selected':'')+'>指定部門</option></select>';
     if (r.target === 'dept') tgt += '<div class="dept-btns f-depts'+(dis?' dis':'')+'">'+deptBtns(r.depts)+'</div><div class="dp-sel">'+esc(deptSelText(r.depts||[]))+'</div>';
     tgt += '<div style="margin-top:4px;font-size:12px;color:#5b3a1e;">到期日（留空＝長期）</div>'
@@ -406,7 +451,11 @@ function collect(){
         if (r.type==='asdoc') { r.doc_id = $(this).find('.f-doc').val(); r.ver = $(this).find('.f-ver').val(); r.purpose = $(this).find('.f-purpose').val() || ''; }
         else if (r.type==='meeting') { r.ia = $(this).find('.f-ia').prop('checked'); }
         else if (r.type==='announce' || r.type==='contact') {
-            if (r.type==='contact') r.cno = ($(this).find('.f-cno').val() || '').toUpperCase().replace(/\s+/g, '');
+            if (r.type==='contact') {
+                r.cno = ($(this).find('.f-cno').val() || '').toUpperCase().replace(/\s+/g, '');
+                r.sc.all = $(this).find('.sc-tg[data-k="all"]').hasClass('on'); r.sc.am = $(this).find('.sc-tg[data-k="am"]').hasClass('on'); r.sc.ac = $(this).find('.sc-tg[data-k="ac"]').hasClass('on');
+                r.sc.depts = btnVals($(this).find('.f-depts'));
+            }
             r.target = $(this).find('.f-target').val() || r.target;
             if ($(this).find('.f-depts').length) r.depts = btnVals($(this).find('.f-depts'));
             r.end = $(this).find('.f-end').val() || '';
@@ -440,7 +489,7 @@ function addFiles(){
         cand = cand.filter(function(f){ return !dupDb || !dupDb[f.name]; });
         cand.forEach(function(f){
             var cs = splitContactNo(f.name), p = parseName(cs[1]);
-            var nr = {file:f, type:guessType(f.name), cno:cs[0], title:p[0], date:p[1], merge:false,
+            var nr = {file:f, type:guessType(f.name), cno:cs[0], sc:{all:true, depts:[], am:false, ac:false, mk:[], cu:[]}, title:p[0], date:p[1], merge:false,
                        target: 'all', depts:[], end:'', mt:[], ia:/稽核/.test(f.name), purpose:'', doc_id:'', ver:'', state:'', msg:''};
             autoAsdoc(nr);
             ROWS.push(nr);
@@ -745,6 +794,7 @@ $('#btnBulk').on('click', function(){
         if (r.state==='ok' || r.merge) return;
         if (t) r.type = t;
         if (d) r.date = d;
+        if (r.type==='contact') { r.sc.all = tg!=='dept'; r.sc.depts = tg==='dept' ? dp.slice() : []; if (en) r.end = en; }
         if (r.type==='announce' || r.type==='contact') { r.target = tg==='dept' ? 'dept' : 'all'; if (tg==='dept') r.depts = dp; if (en) r.end = en; }
         else if (r.type==='meeting' && BK_MT.length) { r.mt = BK_MT.slice(); }
         autoAsdoc(r);
@@ -780,7 +830,8 @@ function validate(rec){
     if (r.type==='contact' && !/^(IO|OI)\d{10}$/.test(String(r.cno||'').toUpperCase())) return '聯絡單單號必填，格式：IO＋民國年3碼＋MMDD＋流水號3碼（例 IO1130105001）';
     if (!r.date) return '日期必填（會作為' + (r.type==='announce'?'公告':(r.type==='contact'?'聯絡單':'會議')) + '日期，方便查詢；聯絡單的日期與單號不同）';
     if (r.date >= TODAY) return '日期必須早於今天';
-    if ((r.type==='announce' || r.type==='contact') && r.target==='dept' && !(r.depts||[]).length) return '請至少選擇一個部門';
+    if (r.type==='contact' && !(r.sc.all || r.sc.am || r.sc.ac || r.sc.depts.length || r.sc.mk.length || r.sc.cu.length)) return '請選擇對象（全體／部門／廠商／客戶，至少一項）';
+    if (r.type==='announce' && r.target==='dept' && !(r.depts||[]).length) return '請至少選擇一個部門';
     if ((r.type==='announce' || r.type==='contact') && r.end && r.end < r.date) return '到期日不可早於公告日期';
     return '';
 }
@@ -819,7 +870,12 @@ $('#btnImport').on('click', function(){
         rec.items.forEach(function(ix, k){ fd.append('files[]', ROWS[ix].file); });
         fd.append('idx', rec.items.map(function(x,k){return k;}).join(','));
         if (r.type==='asdoc') { fd.append('doc_id', r.doc_id); fd.append('version_label', r.ver||''); fd.append('purpose', r.purpose||''); }
-        else if (r.type==='announce' || r.type==='contact') { if (r.type==='contact') fd.append('contact_no', String(r.cno||'').toUpperCase()); fd.append('target', r.target==='all' ? 'all' : 'dept'); fd.append('depts', r.target==='dept' ? (r.depts||[]).join(',') : ''); fd.append('end_date', r.end || ''); }
+        else if (r.type==='contact') {
+            fd.append('contact_no', String(r.cno||'').toUpperCase()); fd.append('end_date', r.end || '');
+            fd.append('scope', JSON.stringify({all:r.sc.all, depts:r.sc.depts, all_maker:r.sc.am, all_cust:r.sc.ac,
+                makers:r.sc.mk.map(function(x){return x.id;}), custs:r.sc.cu.map(function(x){return x.id;})}));
+        }
+        else if (r.type==='announce') { fd.append('target', r.target==='all' ? 'all' : 'dept'); fd.append('depts', r.target==='dept' ? (r.depts||[]).join(',') : ''); fd.append('end_date', r.end || ''); }
         else { fd.append('target', 'dept'); fd.append('depts', (r.mt||[]).join(',')); if (r.ia) fd.append('in_ia', '1'); }
         $.ajax({url:API, type:'POST', data:fd, processData:false, contentType:false, dataType:'json'})
           .done(function(res){

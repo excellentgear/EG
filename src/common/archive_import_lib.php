@@ -65,6 +65,14 @@ function ai_ensure(PDO $db): void {
         $db->exec("ALTER TABLE meeting_record ADD COLUMN non_meeting TINYINT(1) NOT NULL DEFAULT 0 COMMENT '歷史匯入：1=不是會議（附屬文件），不列在會議記錄頁'");
     if (!in_array('ia_flag', $have, true))
         $db->exec("ALTER TABLE meeting_record ADD COLUMN ia_flag TINYINT(1) NOT NULL DEFAULT 0 COMMENT '歷史匯入：同時列入內部稽核查詢'");
+    $db->exec("CREATE TABLE IF NOT EXISTS live_event_party (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        live_event_id INT NOT NULL,
+        party_type VARCHAR(10) NOT NULL COMMENT 'maker 廠商 / customer 客戶',
+        party_id VARCHAR(20) NOT NULL COMMENT '廠商 maker_id_no / 客戶 customer_id；* ＝全體廠商／全體客戶',
+        party_name VARCHAR(150) NULL COMMENT '建立當下的名稱（顯示用）',
+        KEY idx_ev (live_event_id)
+    ) DEFAULT CHARSET=utf8mb4 COMMENT='聯絡單的外部對象（廠商／客戶），歷史檔案匯入使用'");
     $hh = $db->query("SHOW COLUMNS FROM as_doc_history_file")->fetchAll(PDO::FETCH_COLUMN);
     if (!in_array('purpose', $hh, true))
         $db->exec("ALTER TABLE as_doc_history_file ADD COLUMN purpose VARCHAR(20) NULL COMMENT '用途：obsolete/record/old_proc'");
@@ -224,9 +232,41 @@ function ai_contact_no_norm(?string $no): string {
     if (!preg_match('/^(IO|OI)\d{10}$/', $no)) throw new RuntimeException('聯絡單單號格式不正確（應為 IO＋民國年3碼＋MMDD＋流水號3碼，例：IO1130105001）');
     return $no;
 }
+/** 聯絡單外部對象：全體廠商／全體客戶＋逐一挑的廠商（maker_id_no）、客戶（customer_id）。回傳 [[type,id,name],...] */
+function ai_clean_parties(PDO $db, array $sc): array {
+    $out = [];
+    if (!empty($sc['all_maker'])) $out[] = ['maker', '*', '全體廠商'];
+    if (!empty($sc['all_cust']))  $out[] = ['customer', '*', '全體客戶'];
+    $one = function (string $type, $ids, string $sql) use ($db, &$out) {
+        $ids = array_values(array_unique(array_filter(array_map('strval', (array)$ids), 'strlen')));
+        if (!$ids) return;
+        $q = $db->prepare($sql);
+        foreach ($ids as $id) { $q->execute([$id]); $n = $q->fetchColumn(); if ($n !== false) $out[] = [$type, $id, (string)$n]; }
+    };
+    $one('maker', $sc['makers'] ?? [], "SELECT COALESCE(NULLIF(maker_id_all,''), maker_id) FROM maker_list WHERE maker_id_no=? LIMIT 1");
+    $one('customer', $sc['custs'] ?? [], "SELECT COALESCE(NULLIF(customer_full,''), customer) FROM customer_list WHERE customer_id=? LIMIT 1");
+    return $out;
+}
+
+/** 挑對象用：依 ID 或名稱模糊查廠商／客戶（最多 30 筆） */
+function ai_party_search(PDO $db, string $type, string $kw): array {
+    $kw = trim($kw); if ($kw === '') return [];
+    $like = '%' . str_replace(['%', '_'], ['\\%', '\\_'], $kw) . '%';
+    if ($type === 'maker') {
+        $st = $db->prepare("SELECT maker_id_no AS id, maker_id AS name, maker_id_all AS full FROM maker_list
+                            WHERE (maker_id_no LIKE ? OR maker_id LIKE ? OR maker_id_all LIKE ?) AND COALESCE(status,'') <> 'X'
+                            ORDER BY maker_id_no LIMIT 30");
+    } else {
+        $st = $db->prepare("SELECT customer_id AS id, customer AS name, customer_full AS full FROM customer_list
+                            WHERE (customer_id LIKE ? OR customer LIKE ? OR customer_full LIKE ?) AND COALESCE(is_inactive,0)=0 AND COALESCE(is_own_company,0)=0
+                            ORDER BY customer_id LIMIT 30");
+    }
+    $st->execute([$like, $like, $like]);
+    return $st->fetchAll(PDO::FETCH_ASSOC);
+}
 function ai_ev_kind(string $type): string { return $type === 'contact' ? 'contact' : 'announce'; }
 
-function ai_import_announce(PDO $db, int $uid, string $title, string $date, bool $toAll, array $deptIds, array $files, ?string $endDate = null, string $kind = 'announce', ?string $contactNo = null): array {
+function ai_import_announce(PDO $db, int $uid, string $title, string $date, bool $toAll, array $deptIds, array $files, ?string $endDate = null, string $kind = 'announce', ?string $contactNo = null, ?array $scope = null): array {
     $title = trim($title);
     if ($kind === 'contact') {
         $contactNo = ai_contact_no_norm($contactNo);
@@ -243,8 +283,16 @@ function ai_import_announce(PDO $db, int $uid, string $title, string $date, bool
         if (!$te || $te->format('Y-m-d') !== $endDate) throw new RuntimeException('到期日格式不正確');
         if ($endDate < $date) throw new RuntimeException('到期日不可早於公告日期');
     }
-    $deptIds = ai_clean_depts($db, $deptIds);
-    if (!$toAll && !$deptIds) throw new RuntimeException('請選擇全體或至少一個部門');
+    $parties = [];
+    if ($kind === 'contact' && is_array($scope)) {   // 聯絡單：對象可含 全體／部門／廠商／全體廠商／客戶／全體客戶
+        $toAll = !empty($scope['all']);
+        $deptIds = ai_clean_depts($db, $scope['depts'] ?? []);
+        $parties = ai_clean_parties($db, $scope);
+        if (!$toAll && !$deptIds && !$parties) throw new RuntimeException('請選擇對象（全體／部門／廠商／客戶，至少一項）');
+    } else {
+        $deptIds = ai_clean_depts($db, $deptIds);
+        if (!$toAll && !$deptIds) throw new RuntimeException('請選擇全體或至少一個部門');
+    }
 
     $eventNo = eg_gen_event_no($db, $date);
     $dir = eg_notice_event_dir($db, $eventNo);
@@ -268,6 +316,8 @@ function ai_import_announce(PDO $db, int $uid, string $title, string $date, bool
         $tg = $db->prepare("INSERT INTO live_event_target (live_event_id, target_type, target_id, mode) VALUES (?,?,?,'autoread')");
         if ($toAll) $tg->execute([$eid, 'all', 0]);
         else foreach ($deptIds as $d) $tg->execute([$eid, 'dept', $d]);
+        $pi = $db->prepare("INSERT INTO live_event_party (live_event_id, party_type, party_id, party_name) VALUES (?,?,?,?)");
+        foreach ($parties as $p) $pi->execute([$eid, $p[0], $p[1], $p[2]]);
         $ins = $db->prepare("INSERT INTO live_event_file (live_event_id, file_name, file_path, original_filename, file_size, uploaded_by, uploaded_at)
                              VALUES (?,?,?,?,?,?,NOW())");
         foreach ($saved as $s) $ins->execute([$eid, $s['name'], $s['path'], $s['name'], $s['size'], $uid]);
@@ -387,6 +437,10 @@ function ai_imp_list(PDO $db, string $type, string $kw, int $page, int $size): a
             $t->execute([$r['id']]);
             $names = [];
             foreach ($t->fetchAll(PDO::FETCH_ASSOC) as $x) $names[] = $x['target_type'] === 'all' ? '全體' : ($x['name'] ?: ('#' . $x['target_id']));
+            if ($type === 'contact') {
+                $pp = $db->prepare("SELECT party_type, party_name FROM live_event_party WHERE live_event_id=? ORDER BY id"); $pp->execute([$r['id']]);
+                foreach ($pp->fetchAll(PDO::FETCH_ASSOC) as $x) $names[] = ($x['party_type'] === 'maker' ? '廠商：' : '客戶：') . $x['party_name'];
+            }
             $r['scope'] = implode('、', $names);
             $f = $db->prepare("SELECT id, COALESCE(original_filename, file_name) AS name FROM live_event_file WHERE live_event_id=? ORDER BY id");
             $f->execute([$r['id']]); $r['files'] = $f->fetchAll(PDO::FETCH_ASSOC);
@@ -439,7 +493,7 @@ function ai_imp_delete(PDO $db, string $type, int $id, int $uid, string $uname):
         $paths = $f->fetchAll(PDO::FETCH_COLUMN);
         $db->beginTransaction();
         try {
-            foreach (['live_event_for_user', 'live_event_file', 'live_event_target'] as $t) $db->prepare("DELETE FROM $t WHERE live_event_id=?")->execute([$id]);
+            foreach (['live_event_for_user', 'live_event_file', 'live_event_target', 'live_event_party'] as $t) $db->prepare("DELETE FROM $t WHERE live_event_id=?")->execute([$id]);
             $db->prepare("DELETE FROM live_event WHERE id=? AND source='歷史檔案'")->execute([$id]);
             $db->commit();
         } catch (Throwable $x) { $db->rollBack(); throw $x; }
@@ -497,7 +551,7 @@ function ai_imp_merge(PDO $db, string $type, int $fromId, int $toId, int $uid, s
             if (!$a || !$b) throw new RuntimeException('找不到其中一筆歷史公告（可能已被刪除）');
             $nm = $db->prepare("SELECT COUNT(*) FROM live_event_file WHERE live_event_id=?"); $nm->execute([$fromId]); $cnt = (int)$nm->fetchColumn();
             $db->prepare("UPDATE live_event_file SET live_event_id=? WHERE live_event_id=?")->execute([$toId, $fromId]);
-            foreach (['live_event_for_user', 'live_event_target'] as $t) $db->prepare("DELETE FROM $t WHERE live_event_id=?")->execute([$fromId]);
+            foreach (['live_event_for_user', 'live_event_target', 'live_event_party'] as $t) $db->prepare("DELETE FROM $t WHERE live_event_id=?")->execute([$fromId]);
             $db->prepare("DELETE FROM live_event WHERE id=? AND source='歷史檔案'")->execute([$fromId]);
             $fromN = $a['event_no'] . ' ' . $a['title']; $toN = $b['event_no'] . ' ' . $b['title'];
         } elseif ($type === 'meeting') {
