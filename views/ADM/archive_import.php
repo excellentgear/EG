@@ -158,6 +158,7 @@ if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16)
             <li>逐列選<b>類型</b>、確認<b>名稱</b>與<b>日期</b>；公告與會議要選<b>對象（全體或部門）</b>，AS 舊版要選<b>對應文件</b>與版次標籤。</li>
             <li>同一份文件掃成多張圖片時，第 2 張起勾「併入上一筆」，會歸入同一份。</li>
             <li>檔名含「公告」會自動設成公告、含「會議」自動設成會議記錄（可再改）；清單依檔名排序。</li>
+            <li><b>檔名完全相同（含日期相同）會被擋下並跳出提示</b>：清單裡已有、或先前已匯入過的同名檔案都不會再加入；要重新匯入請先把舊的那筆刪掉。</li>
             <li>檔案多、類型相同時，用「套用到全部」一次設定。</li>
             <li>按「開始匯入」，每筆結果會顯示在該列；失敗的可修正後再按一次（成功的不會重複匯入）。</li>
         </ul>
@@ -310,21 +311,39 @@ function guessType(fn){
 function addFiles(){
     var fl = $('#fileInput')[0].files;       // 直接讀 input.files，不依賴 change 事件
     if (!fl || !fl.length) { alert('請先選擇檔案'); return; }
-    var ok = /\.(pdf|jpe?g|png|gif|webp|bmp)$/i, skipped = [];
+    var ok = /\.(pdf|jpe?g|png|gif|webp|bmp)$/i, skipped = [], dupIn = [], cand = [], have = {};
     collect();
+    ROWS.forEach(function(r){ have[r.file.name] = true; });
     Array.prototype.forEach.call(fl, function(f){
-        if (!ok.test(f.name)) { skipped.push(f.name); return; }
-        if (f.size > 50*1024*1024) { skipped.push(f.name+'（超過 50MB）'); return; }
-        var p = parseName(f.name);
-        ROWS.push({file:f, type:guessType(f.name), title:p[0], date:p[1], merge:false,
-                   target: 'all', depts:[], end:'', mt:[], doc_id:'', ver:'', state:'', msg:''});
+        if (!ok.test(f.name)) { skipped.push(f.name + '（格式不支援）'); return; }
+        if (f.size > 50*1024*1024) { skipped.push(f.name + '（超過 50MB）'); return; }
+        if (have[f.name]) { dupIn.push(f.name); return; }          // 清單內（或同一批選了兩次）檔名完全相同
+        have[f.name] = true; cand.push(f);
     });
     $('#fileInput').val('');
-    // 清單一律依檔名排序（數字依大小：2 排在 10 前面）；排序後第一列不可「併入上一筆」
-    ROWS.sort(function(x,y){ return x.file.name.localeCompare(y.file.name, 'zh-Hant', {numeric:true}); });
-    if (ROWS[0]) ROWS[0].merge = false;
-    if (skipped.length) alert('下列檔案格式不支援或太大，已略過：\n' + skipped.join('\n'));
-    render();
+    var finish = function(dupDb){
+        var dbNames = Object.keys(dupDb || {});
+        cand = cand.filter(function(f){ return !dupDb || !dupDb[f.name]; });
+        cand.forEach(function(f){
+            var p = parseName(f.name);
+            ROWS.push({file:f, type:guessType(f.name), title:p[0], date:p[1], merge:false,
+                       target: 'all', depts:[], end:'', mt:[], doc_id:'', ver:'', state:'', msg:''});
+        });
+        // 清單一律依檔名排序（數字依大小：2 排在 10 前面）；排序後第一列不可「併入上一筆」
+        ROWS.sort(function(x,y){ return x.file.name.localeCompare(y.file.name, 'zh-Hant', {numeric:true}); });
+        if (ROWS[0]) ROWS[0].merge = false;
+        render();
+        var msg = [];
+        if (dupIn.length) msg.push('下列檔名在清單中已有相同檔名（含日期相同），已略過：\n' + dupIn.map(function(n){ return '・' + n; }).join('\n'));
+        if (dbNames.length) msg.push('下列檔名已經匯入過，為避免重複已擋下（要重新匯入請先刪除舊的那筆）：\n'
+            + dbNames.map(function(n){ return '・' + n + '　→ ' + dupDb[n]; }).join('\n'));
+        if (skipped.length) msg.push('下列檔案格式不支援或太大，已略過：\n' + skipped.join('\n'));
+        if (msg.length) alert(msg.join('\n\n'));
+    };
+    if (!cand.length) { finish({}); return; }
+    $.post(API, {action:'dup_check', names: JSON.stringify(cand.map(function(f){ return f.name; }))}, null, 'json')
+      .done(function(res){ finish(res.dups || {}); })
+      .fail(function(){ finish({}); });          // 查詢失敗不擋人；匯入時後端還會再擋一次
 }
 
 /* 類型改變：對象預設值跟著換（公告預設全體、會議預設不指定） */

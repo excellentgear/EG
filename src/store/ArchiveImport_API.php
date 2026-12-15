@@ -105,6 +105,12 @@ if (in_array($action, $WRITE, true)) {
         jerr('連線憑證失效，請重新整理頁面後再試 (CSRF)', 400, ['code' => 'CSRF']);
 }
 
+/* 加入清單時先問：哪些檔名已匯入過（唯讀，不需要 CSRF） */
+if ($action === 'dup_check') {
+    $names = json_decode((string)($_POST['names'] ?? '[]'), true);
+    jout(['dups' => ai_find_dups($db, is_array($names) ? $names : [])]);
+}
+
 if ($action === 'preset_save') {
     if (!$P['meeting']) jerr('沒有會議記錄匯入權限', 403);
     $name = trim((string)($_POST['name'] ?? ''));
@@ -141,6 +147,7 @@ if ($action === 'import') {
     $idx = array_values(array_filter(explode(',', (string)($_POST['idx'] ?? '')), 'strlen'));
     try {
         $files = ai_pick_files($_FILES['files'] ?? [], $idx);
+        ai_assert_no_dups($db, $files);   // 檔名完全相同（含日期相同）者擋下
         $title = (string)($_POST['title'] ?? '');
         $date  = (string)($_POST['date'] ?? '');
         $depts = array_filter(explode(',', (string)($_POST['depts'] ?? '')), 'strlen');

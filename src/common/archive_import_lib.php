@@ -100,6 +100,33 @@ function ai_parse_filename(string $fn): array {
     return [mb_substr($base, 0, 100), null];
 }
 
+/**
+ * 找出「已經用本功能匯入過」的同名檔案（檔名完全相同；日期通常就在檔名裡，所以日期相同也一併擋）。
+ * 比對三處：歷史公告（live_event_file）、歷史會議（meeting_attach）、AS 舊版（as_doc_history_file）。
+ * @return array 檔名 => 說明（例：公告「xxx」）
+ */
+function ai_find_dups(PDO $db, array $names): array {
+    $names = array_values(array_unique(array_filter(array_map('strval', $names), 'strlen')));
+    if (!$names) return [];
+    $in = implode(',', array_fill(0, count($names), '?'));
+    $out = [];
+    $st = $db->prepare("SELECT f.original_filename AS fn, le.title, le.eventdate FROM live_event_file f
+                        JOIN live_event le ON le.id = f.live_event_id
+                        WHERE le.source = '歷史檔案' AND f.original_filename IN ($in)");
+    $st->execute($names);
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $out[$r['fn']] = '公告「' . $r['title'] . '」';
+    $st = $db->prepare("SELECT a.original_name AS fn, m.subject FROM meeting_attach a
+                        JOIN meeting_record m ON m.meeting_id = a.meeting_id
+                        WHERE m.is_archive = 1 AND a.original_name IN ($in)");
+    $st->execute($names);
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $out[$r['fn']] = '會議記錄「' . $r['subject'] . '」';
+    $st = $db->prepare("SELECT h.original_name AS fn, d.doc_no FROM as_doc_history_file h
+                        LEFT JOIN as_document d ON d.id = h.doc_id WHERE h.original_name IN ($in)");
+    $st->execute($names);
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $out[$r['fn']] = 'AS 文件舊版（' . ($r['doc_no'] ?: '') . '）';
+    return $out;
+}
+
 /** 從 $_FILES['files']（多檔）取出第 $idxList 個檔，回傳 [['tmp','name','size','ext'],...]；不合法的丟例外 */
 function ai_pick_files(array $F, array $idxList): array {
     $out = []; $allow = ai_allowed_ext();
@@ -116,6 +143,21 @@ function ai_pick_files(array $F, array $idxList): array {
     }
     if (!$out) throw new RuntimeException('沒有檔案');
     return $out;
+}
+
+/** 匯入前再擋一次重複檔名（含本次同一筆內的重複），訊息講明是哪個檔、已在哪裡 */
+function ai_assert_no_dups(PDO $db, array $files): void {
+    $names = array_column($files, 'name');
+    $seen = [];
+    foreach ($names as $n) {
+        if (isset($seen[$n])) throw new RuntimeException("檔名重複：「{$n}」在這一筆裡出現不只一次");
+        $seen[$n] = true;
+    }
+    $d = ai_find_dups($db, $names);
+    if ($d) {
+        $k = array_key_first($d);
+        throw new RuntimeException("檔名「{$k}」已經匯入過（{$d[$k]}），為避免重複已擋下。若要重新匯入，請先刪除舊的那筆。");
+    }
 }
 
 function ai_move(array $f, string $dir, string $prefix): string {
