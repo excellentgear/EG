@@ -1021,7 +1021,7 @@ $.post('', { action: 'get_files_by_did', d_id: _d_id, bom: _bom }, function(res)
                 });
                 var extBadge = '<span class="label label-default" style="margin-right:4px;font-size:10px;">' + escapeHtml((att.ext || '').toUpperCase()) + '</span>';
                 var _note = (att.note || '').replace(/批圖編輯器輸出圖?/g, '').replace(/^[\s·]+|[\s·]+$/g, '');
-                var info = [att.uploaded_at, att.uploaded_by, _note].filter(Boolean).join(' · ');
+                var info = [String(att.uploaded_at || '').substr(0, 10), att.uploaded_by].filter(Boolean).join(' · ');
                 var isObs = (att.category_names || []).indexOf('作廢') >= 0;
                 var attItemStyle = isObs ? 'background:#fff0f0;border-left:3px solid #e74c3c;' : '';
                 attHtml += '<a href="#" class="list-group-item bom-file-item att-file-item"'
@@ -1032,10 +1032,11 @@ $.post('', { action: 'get_files_by_did', d_id: _d_id, bom: _bom }, function(res)
                     + ' title="' + escapeHtml(att.display_name) + '"'
                     + ' data-obsolete="' + (isObs ? '1' : '0') + '"'
                     + ' style="' + attItemStyle + '">'
-                    + (isObs ? '<div style="display:inline-block;background:#e74c3c;color:#fff;font-size:10px;font-weight:700;padding:0 7px;border-radius:3px;letter-spacing:1px;margin-bottom:3px;">⊘ 作廢</div><br>' : '')
-                    + '<p class="list-group-item-text" style="' + (isObs ? 'color:#c0392b;text-decoration:line-through;' : '') + '">'
+                    + '<p class="list-group-item-text">'
+                    + (isObs ? '<span style="display:inline-block;background:#e74c3c;color:#fff;font-size:10px;font-weight:700;padding:0 7px;border-radius:3px;margin-right:3px;line-height:16px;">⊘ 作廢</span>' : '')
                     + extBadge + catBadges
-                    + (info ? ' <small style="color:#aaa;font-size:10px;">' + escapeHtml(info) + '</small>' : '')
+                    + (info ? ' <small style="color:#aaa;font-size:10px;' + (isObs ? 'text-decoration:line-through;' : '') + '">' + escapeHtml(info) + '</small>' : '')
+                    + (_note ? '<br><small style="color:#8a6d45;font-size:10px;">' + escapeHtml(_note) + '</small>' : '')
                     + '</p></a>';
             });
             $('#bom-file-list').append(attHtml);
