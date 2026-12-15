@@ -209,6 +209,14 @@ $__adv = rbac_has($__fx, 'notice_view') || rbac_has($__fx, 'notice_edit') || rba
     <div style="text-align:right;"><button class="ns-btn alt" id="helpClose">關閉</button></div>
 </div></div>
 
+<div class="ns-mask" id="pvMask"><div style="background:#fff;width:900px;max-width:96vw;height:86vh;border-radius:6px;display:flex;flex-direction:column;overflow:hidden;">
+    <div style="display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:1px solid #e5e5e5;">
+        <b id="pvTitle" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></b>
+        <a id="pvDl" class="ns-btn alt" href="#"><i class="fa fa-download"></i> 下載</a>
+        <button type="button" id="pvClose" class="ns-btn alt">關閉</button>
+    </div>
+    <div id="pvBody" style="flex:1;min-height:0;overflow:auto;background:#f4f4f4;padding:6px;"></div>
+</div></div>
 <div class="ns-mask" id="rdMask"><div class="ns-modal">
     <h3 style="margin-top:0;font-size:16px;color:var(--eg-dark);" id="rdTitle"></h3>
     <div id="rdBody"></div>
@@ -306,7 +314,10 @@ $(document).ready(function(){
                 var tags = '';
                 if (x.until) tags += '<span class="ns-tag' + (x.expired ? ' exp' : '') + '">' + (x.expired ? '已過期 ' : '公告至 ') + fd(x.until) + '</span>';
                 var files = '';
-                (x.files || []).forEach(function (f) { files += '<a href="../../src/store/_eventFile.php?t=e&id=' + f.id + '&dl=1"><i class="fa fa-paperclip"></i> ' + esc(f.name) + '</a>　'; });
+                (x.files || []).forEach(function (f) {
+                    var pv = /\.(jpe?g|png|gif|webp|bmp|pdf)$/i.test(f.name || '');
+                    files += '<a class="ns-file" data-pv="' + (pv ? 1 : 0) + '" data-id="' + f.id + '" data-name="' + esc(f.name) + '" href="../../src/store/_eventFile.php?t=e&id=' + f.id + '&dl=1"><i class="fa fa-paperclip"></i> ' + esc(f.name) + '</a>　';
+                });
                 var acts = '';
                 if (x.read != null) acts += '<button type="button" class="ns-mini rd" data-id="' + x.id + '"><i class="fa fa-eye"></i> 已閱 ' + x.read + (x.should != null ? '/' + x.should : '') + '</button>';
                 if (x.can_delete) acts += '<button type="button" class="ns-mini del" data-id="' + x.id + '">刪除</button>';
@@ -323,6 +334,21 @@ $(document).ready(function(){
                 : (r.total ? '共 ' + r.total + ' 則' : ''));
         }, 'json').fail(fail);
     }
+    // 附件：圖片/PDF 以跳窗檢視（跳窗內另附下載鈕），其他格式維持下載
+    $('#nsList').on('click', 'a.ns-file', function (e) {
+        if (String($(this).data('pv')) !== '1') return;
+        e.preventDefault();
+        var id = $(this).data('id'), nm = String($(this).data('name') || '');
+        var u = '../../src/store/_eventFile.php?t=e&id=' + id;
+        $('#pvTitle').text(nm);
+        $('#pvDl').attr('href', u + '&dl=1');
+        $('#pvBody').html(/\.pdf$/i.test(nm)
+            ? '<iframe src="' + u + '" style="width:100%;height:100%;border:0;"></iframe>'
+            : '<img src="' + u + '" alt="" style="max-width:100%;max-height:100%;display:block;margin:auto;">');
+        $('#pvMask').addClass('on');
+    });
+    $('#pvMask').on('click', function (e) { if (e.target === this || $(e.target).closest('#pvClose').length) { $(this).removeClass('on'); $('#pvBody').empty(); } });
+    $(document).on('keydown', function (e) { if (e.key === 'Escape' && $('#pvMask').hasClass('on')) { $('#pvMask').removeClass('on'); $('#pvBody').empty(); } });
     $('#nsPager').on('click', 'button', function () { if (!this.disabled) { S.page = +$(this).data('p'); load(); } });
     $('#nsList').on('click', '.ns-hd', function (e) { if ($(e.target).closest('.ns-acts').length) return; $(this).parent().toggleClass('open'); });
     $('#nsList').on('click', '.ns-mini.del', function () {
