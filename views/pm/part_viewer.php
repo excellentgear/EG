@@ -1020,7 +1020,8 @@ $.post('', { action: 'get_files_by_did', d_id: _d_id, bom: _bom }, function(res)
                     catBadges += '<span class="label label-info" style="margin-right:2px;font-size:10px;">' + escapeHtml(cn) + '</span>';
                 });
                 var extBadge = '<span class="label label-default" style="margin-right:4px;font-size:10px;">' + escapeHtml((att.ext || '').toUpperCase()) + '</span>';
-                var info = [att.uploaded_at, att.uploaded_by, att.file_size, att.note].filter(Boolean).join(' · ');
+                var _note = (att.note || '').replace(/批圖編輯器輸出圖?/g, '').replace(/^[\s·]+|[\s·]+$/g, '');
+                var info = [att.uploaded_at, att.uploaded_by, _note].filter(Boolean).join(' · ');
                 var isObs = (att.category_names || []).indexOf('作廢') >= 0;
                 var attItemStyle = isObs ? 'background:#fff0f0;border-left:3px solid #e74c3c;' : '';
                 attHtml += '<a href="#" class="list-group-item bom-file-item att-file-item"'
@@ -1034,7 +1035,7 @@ $.post('', { action: 'get_files_by_did', d_id: _d_id, bom: _bom }, function(res)
                     + (isObs ? '<div style="display:inline-block;background:#e74c3c;color:#fff;font-size:10px;font-weight:700;padding:0 7px;border-radius:3px;letter-spacing:1px;margin-bottom:3px;">⊘ 作廢</div><br>' : '')
                     + '<p class="list-group-item-text" style="' + (isObs ? 'color:#c0392b;text-decoration:line-through;' : '') + '">'
                     + extBadge + catBadges
-                    + (info ? '<br><small style="color:#aaa;font-size:10px;">' + escapeHtml(info) + '</small>' : '')
+                    + (info ? ' <small style="color:#aaa;font-size:10px;">' + escapeHtml(info) + '</small>' : '')
                     + '</p></a>';
             });
             $('#bom-file-list').append(attHtml);
