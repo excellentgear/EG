@@ -428,6 +428,19 @@ if ($oready_feat_readonly) {
     $permission_tooltip_text = '此帳號所屬角色勾選了「唯讀」，僅能查看不能新增/修改/刪除/移轉，覆蓋角色其他功能勾選與頁面權限設定';
 }
 
+// 頁首「權限：R 檢視」只是舊版 CRUD 權限碼；角色另外勾了可修改的功能碼時（例：生管-可改移轉資料）
+// 不可再標成純「檢視」讓人以為整頁唯讀——只調整顯示文字，不改任何權限判定。
+if (!$oready_feat_readonly && $permission_display_text === 'R 檢視') {
+    $_roleEditFeats = ['oready_edit_qty'=>'修改發單數','oready_rebind_part'=>'更改綁定料號','oready_edit_return'=>'修改移送/回廠紀錄',
+                       'oready_admin_fix'=>'管理員修正','oready_bom_check'=>'BOM檢核'];
+    $_roleHave = [];
+    foreach ($_roleEditFeats as $_fc => $_fl) { if (in_array($_fc, $_oready_features, true)) $_roleHave[] = $_fl; }
+    if ($_roleHave) {
+        $permission_display_text = 'R 檢視＋角色功能';
+        $permission_tooltip_text = '頁面基本權限為檢視；所屬角色另外開放：' . implode('、', $_roleHave) . '（在 BOM 更新視窗／製程列表內使用）';
+    }
+}
+
 // --- 修改後的 PHP 資料準備邏輯 ---
 // 「只看這一張 BOM」（?bom_only=B-…，由發單頁等帶入）：在 SQL 就只撈這一張，整批資料都不必載入，開啟速度與資料量無關。
 // 自動更新（_fetch_data.php）也帶同一參數，否則 30 秒後會被換成全部 BOM。
@@ -7745,8 +7758,19 @@ echo "</script>\n";
                                     if (!_dynRdSrc && processInfo.xfer_date) { _dynRdSrc = processInfo.xfer_date; _dynIsX = true; }
                                     if (!_dynRdSrc) _dynRdSrc = processInfo.finish_report_date;
                                     var _dynRdMd = formatDateAsMd(_dynRdSrc);
+                                    // 加工中且移轉憑單只移走一部分：標出「已移轉/發單」數量，免得看起來像整關都已回廠
+                                    var _dynPartQty = '', _dynPartTip = '';
+                                    if (_dynIsX && _dynRawSt === 'ing') {
+                                        var _dynXm = (window.obBatchMap || {})[String(processInfo.bom_ing_fid)];
+                                        var _dynXf = Number((_dynXm && _dynXm.xfer_qty) || processInfo.xfer_qty) || 0;
+                                        var _dynSd = Number(processInfo.sqty) || 0;
+                                        if (_dynXf > 0 && _dynSd > 0 && _dynXf < _dynSd - 0.0001) {
+                                            _dynPartQty = ' x' + _dynXf;
+                                            _dynPartTip = '　僅移轉 ' + _dynXf + '，其餘 ' + (Math.round((_dynSd - _dynXf) * 1000) / 1000) + ' 仍在加工中';
+                                        }
+                                    }
                                     if (_dynRdMd) {
-                                        tdDynamicProcess.innerHTML += `<div style="color:#2a7ae2;font-weight:bold;font-size:0.9em;" title="${processInfo.return_date ? '已回廠日期' : (_dynIsX ? '移轉憑單日期（無回廠日期，以移轉憑單認定為回廠日）' : '本站完工報工日')}：${escapeHtml(String(_dynRdSrc))}">${escapeHtml(_dynRdMd)}${_dynRawSt === 'Q' ? ' QC待驗' : (_dynIsX ? ' 回(移轉)' : ' 回')}</div>`;
+                                        tdDynamicProcess.innerHTML += `<div style="color:#2a7ae2;font-weight:bold;font-size:0.9em;" title="${processInfo.return_date ? '已回廠日期' : (_dynIsX ? '移轉憑單日期（無回廠日期，以移轉憑單認定為回廠日）' : '本站完工報工日')}：${escapeHtml(String(_dynRdSrc))}${escapeHtml(_dynPartTip)}">${escapeHtml(_dynRdMd)}${_dynRawSt === 'Q' ? ' QC待驗' : (_dynIsX ? ' 回(移轉)' + escapeHtml(_dynPartQty) : ' 回')}</div>`;
                                     }
                                 }
 

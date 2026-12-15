@@ -220,7 +220,8 @@
         var m = document.createElement('div');
         m.id = 'egaf-pw';
         m.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:10800;display:flex;align-items:center;justify-content:center;';
-        m.innerHTML = '<div style="background:#fff;border-radius:6px;padding:16px 18px;width:340px;box-shadow:0 8px 30px rgba(0,0,0,.35);"><div style="font-weight:bold;color:#6B4423;margin-bottom:6px;">管理員修正：輸入操作確認密碼</div>'
+        m.innerHTML = '<div style="background:#fff;border-radius:6px;padding:16px 18px;width:340px;box-shadow:0 8px 30px rgba(0,0,0,.35);"><div style="font-weight:bold;color:#6B4423;margin-bottom:6px;">管理員修正：輸入密碼</div>'
+            + '<div style="font-size:12px;color:#7a4a10;margin-bottom:6px;">有操作確認密碼者請輸入操作確認密碼；其他人輸入本人登入密碼。</div>'
             + '<div style="font-size:12px;color:#7a4a10;margin-bottom:8px;">進入後可直接修改這個 BOM 的發單、回廠、QC檢驗、移轉憑單數量與日期，每個動作都會留操作紀錄。</div>'
             + '<input type="password" id="egaf-pw-i" autocomplete="off" style="width:100%;height:30px;padding:0 6px;"><div id="egaf-pw-m" style="color:#b8431f;font-size:12px;min-height:16px;margin-top:4px;"></div>'
             + '<div style="text-align:right;margin-top:6px;"><button class="btn btn-default btn-sm" id="egaf-pw-c">取消</button> <button class="btn btn-warning btn-sm" id="egaf-pw-ok">確認</button></div></div>';

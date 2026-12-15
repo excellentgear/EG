@@ -19,7 +19,13 @@
             echo json_encode(['success'=>true] + baf_check($db, $bm)); exit;
         }
         if ($act === 'baf_unlock') {
-            $r = eg_confirm_password_verify_scoped($db, $uid, (string)($_POST['password'] ?? ''), 'oready_admin_fix');
+            // 有操作確認密碼資格者（超管／被授權者）維持原行為；沒有資格的角色持有者（oready_admin_fix）改輸入本人登入密碼
+            if (eg_confirm_password_allowed($db, $uid)) {
+                $r = eg_confirm_password_verify_scoped($db, $uid, (string)($_POST['password'] ?? ''), 'oready_admin_fix');
+            } else {
+                $g = eg_own_password_gate($db, $uid, (string)($_POST['password'] ?? ''), 'oready_admin_fix');
+                $r = ['ok' => $g['ok'], 'msg' => $g['msg'] ?? ''];
+            }
             if (!$r['ok']) { echo json_encode(['success'=>false,'message'=>$r['msg']]); exit; }
             $_SESSION['oready_admin_fix'] = 1;
             try { $nm = $_SESSION['user_cname'] ?? ($_SESSION['userName'] ?? (string)$uid);
