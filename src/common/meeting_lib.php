@@ -443,6 +443,17 @@ function meeting_perms(PDO $db, ?array $u): array {
 function meeting_can_view(PDO $db, int $uid, array $perms, array $m): bool {
     if ((int)$m['recorder_user_id'] === $uid) return true;
     if (!empty($perms['canAdmin'])) return true;
+    // 歷史掃描檔匯入的會議（is_archive=1）：canViewAll 或指定部門（archive_depts）的成員可看，沒指定部門＝只有前者
+    if (!empty($m['is_archive'])) {
+        if (!empty($perms['canViewAll'])) return true;
+        $ad = array_filter(array_map('intval', explode(',', (string)($m['archive_depts'] ?? ''))));
+        if ($ad) {
+            $st = $db->prepare("SELECT DISTINCT department_id FROM user_department_position_map WHERE user_id=?");
+            $st->execute([$uid]);
+            if (array_intersect($ad, array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN)))) return true;
+        }
+        return false;
+    }
     // 草稿是否可看：canViewAll(一般查閱者角色)僅適用已送出的會議紀錄，草稿仍需與此筆有關才看得到，
     // 「有關」＝出席人員／主席／總經理／項目負責部門或指定人員(需簽名的人)，2026-08-14使用者明確要求擴大。
     $isDraft = (($m['status'] ?? '') === 'draft');

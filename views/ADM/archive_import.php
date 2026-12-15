@@ -1,0 +1,359 @@
+<?php
+/**
+ * 歷史檔案匯入 —— 2026-12-15
+ * 把舊公告／舊會議記錄／舊版 AS 文件的掃描檔（PDF 或圖片）批次放回網頁，各自出現在原本的模組裡查詢
+ * （公告清單、會議紀錄管理、AS 文件的歷史版本），不另開一個總歷史頁。
+ * 儲存邏輯與設計理由見 src/common/archive_import_lib.php 檔頭。
+ */
+session_start();
+if (!isset($_SESSION['userName'])) {
+    $_SESSION['lastpage'] = "../../views/ADM/archive_import.php";
+    header("Location:../../index.php");
+    exit;
+}
+include_once '../../src/common/_config.php';
+include_once '../../src/common/DBConnection.php';   // 側欄選單 include 需要這個 class
+$db = (new DBConnection())->getPDO();
+if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16));
+?>
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>歷史檔案匯入</title>
+    <link href="../../resource/css/bootstrap.css" rel="stylesheet">
+    <link href="../../resource/css/font-awesome.css" rel="stylesheet">
+    <link href="../../resource/css/nprogress.css" rel="stylesheet">
+    <link href="../../resource/css/custom.css" rel="stylesheet">
+    <style>
+        #sidebar-menu { visibility: hidden; }
+        .right_col .page-title { margin:8px 0 4px; overflow:hidden; clear:both; }
+        .page-help-btn { height:30px; font-size:13px; padding:0 12px; border:1px solid #d98a33; border-radius:15px; background:#F0A24B; color:#fff; cursor:pointer; }
+        .page-help-btn:hover { background:#d98a33; }
+        .help-doc { font-size:13px; color:#5b3a1e; line-height:1.75; }
+        .help-doc h4 { color:#8A5A2B; border-bottom:2px solid #F7E0BD; padding-bottom:3px; margin:14px 0 6px; font-size:15px; }
+        .help-doc h4:first-child { margin-top:0; }
+        .help-doc ul { margin:4px 0 8px; padding-left:20px; }
+        .help-doc .tip { background:#FFF7E8; border:1px dashed #F0A24B; border-radius:6px; padding:6px 10px; margin:6px 0; }
+        .ai-card { background:#fff; border:1px solid #F0D9B5; border-radius:8px; padding:12px 14px; margin:10px 0; }
+        .ai-card h5 { margin:0 0 8px; color:#8A5A2B; font-weight:bold; }
+        .ai-bulk { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+        .ai-bulk label { margin:0; font-weight:normal; color:#5b3a1e; font-size:13px; }
+        .ai-tbl { width:100%; border-collapse:collapse; font-size:13px; }
+        .ai-tbl th { background:#F7E0BD; color:#5b3a1e; padding:6px 6px; text-align:left; white-space:nowrap; border:1px solid #F0D9B5; }
+        .ai-tbl td { padding:5px 6px; border:1px solid #F0D9B5; vertical-align:top; }
+        .ai-tbl tr.merged td { background:#FFF7E8; color:#8a7355; }
+        .ai-tbl tr.ok td { background:#EDF6E3; }
+        .ai-tbl tr.err td { background:#FDEBE6; }
+        .ai-tbl input[type=text], .ai-tbl input[type=date], .ai-tbl select { width:100%; height:28px; padding:2px 6px; font-size:13px; }
+        .ai-tbl select[multiple] { height:84px; }
+        .ai-fn { word-break:break-all; max-width:210px; }
+        .ai-msg { font-size:12px; margin-top:3px; }
+        .ai-msg.bad { color:#DD5138; } .ai-msg.good { color:#4f7a2a; }
+        .ai-err { border-color:#DD5138 !important; background:#FDEBE6 !important; }
+        .m-mask { position:fixed; inset:0; background:rgba(60,35,10,.45); z-index:10050; display:none; align-items:center; justify-content:center; }
+        .m-mask.show { display:flex; }
+        .m-box { background:#fff; border-radius:8px; max-width:92vw; max-height:88vh; display:flex; flex-direction:column; width:760px; }
+        .m-head { padding:10px 14px; background:#F7E0BD; color:#5b3a1e; font-weight:bold; display:flex; justify-content:space-between; }
+        .m-head .x { cursor:pointer; }
+        .m-body { padding:12px 16px; overflow:auto; }
+        .m-foot { padding:8px 14px; text-align:right; border-top:1px solid #F0D9B5; }
+    </style>
+</head>
+<body class="nav-sm">
+<div class="container body">
+<div class="main_container">
+    <?php include '../partPage/sideAndTopBarMenu.html' ?>
+    <div class="right_col" role="main">
+        <div class="page-title" style="display:flex;align-items:center;flex-wrap:wrap;">
+            <h3 style="margin:0;color:#8A5A2B;"><i class="fa fa-archive"></i> 歷史檔案匯入</h3>
+            <button id="btnPageHelp" class="page-help-btn" style="margin-left:auto;"><i class="fa fa-question-circle"></i> 使用說明</button>
+        </div>
+        <div id="noPerm" class="alert alert-warning" style="display:none;">你沒有任何類型的匯入權限（公告管理員／會議紀錄管理員／AS 文件管理員）。</div>
+
+        <div id="mainArea" style="display:none;">
+        <div class="ai-card">
+            <h5>① 選擇檔案（PDF、jpg、png 等圖片，可一次多選）</h5>
+            <input type="file" id="fileInput" multiple accept=".pdf,.jpg,.jpeg,.png,.gif,.webp,.bmp" style="display:inline-block;">
+            <button class="btn btn-warning btn-sm" id="btnAdd"><i class="fa fa-plus"></i> 加入清單</button>
+            <span class="text-muted" style="font-size:12px;">檔名（不含副檔名）會直接當作名稱；檔名開頭是日期（20240315、2024-03-15、113.03.15）會自動帶入日期。</span>
+        </div>
+
+        <div class="ai-card" id="bulkCard" style="display:none;">
+            <h5>② 套用到全部（只影響尚未匯入、非「併入」的列）</h5>
+            <div class="ai-bulk">
+                <label>類型 <select id="bkType" class="form-control input-sm" style="width:130px;display:inline-block;"></select></label>
+                <label>日期 <input type="date" id="bkDate" class="form-control input-sm" style="width:150px;display:inline-block;" max="9999-12-31"></label>
+                <label>對象 <select id="bkTarget" class="form-control input-sm" style="width:120px;display:inline-block;">
+                    <option value="all">全體</option><option value="dept">指定部門</option></select></label>
+                <span id="bkDeptWrap" style="display:none;"><select id="bkDepts" multiple class="form-control input-sm" style="width:200px;height:70px;display:inline-block;"></select></span>
+                <button class="btn btn-default btn-sm" id="btnBulk">套用</button>
+                <span class="text-muted" style="font-size:12px;">AS 文件舊版要逐列選對應的文件。</span>
+            </div>
+        </div>
+
+        <div class="ai-card" id="listCard" style="display:none;">
+            <h5>③ 逐筆確認 <span class="text-muted" style="font-weight:normal;font-size:12px;">（一份文件掃成好幾張圖時，勾「併入上一筆」把它們歸成同一份）</span></h5>
+            <div style="overflow-x:auto;">
+            <table class="ai-tbl">
+                <thead><tr><th style="width:62px;">併入<br>上一筆</th><th>檔案</th><th style="width:110px;">類型</th><th style="width:210px;">名稱</th><th style="width:140px;">日期</th><th style="width:250px;">對象／對應文件</th><th style="width:46px;"></th></tr></thead>
+                <tbody id="rows"></tbody>
+            </table>
+            </div>
+            <div style="margin-top:10px;">
+                <button class="btn btn-success" id="btnImport"><i class="fa fa-upload"></i> 開始匯入</button>
+                <span id="sumMsg" style="margin-left:10px;font-size:13px;"></span>
+            </div>
+        </div>
+        </div>
+    </div>
+</div>
+</div>
+
+<div class="m-mask" id="helpUseMask"><div class="m-box">
+    <div class="m-head">歷史檔案匯入 — 使用說明<span class="x" onclick="$('#helpUseMask').removeClass('show')"><i class="fa fa-times"></i></span></div>
+    <div class="m-body help-doc">
+        <h4>這個頁面做什麼</h4>
+        <p>把舊公告、舊會議記錄、舊版 AS 文件的<b>掃描檔（PDF 或圖片）</b>放回網頁。匯入後<b>不會另外集中在一個歷史頁</b>，而是出現在各自原本的地方查詢：</p>
+        <ul>
+            <li><b>公告</b>：出現在公告清單，標題前來源顯示「歷史檔案」，可用關鍵字、對象搜尋，點開看附件。</li>
+            <li><b>會議記錄</b>：出現在會議紀錄管理清單，內容是掃描檔附件。</li>
+            <li><b>AS 文件舊版</b>：出現在該份文件的「歷史版本」跳窗最下方「舊版掃描檔」，不影響現行版次與列印版次。</li>
+        </ul>
+        <h4>操作步驟</h4>
+        <ul>
+            <li>選好檔案按「加入清單」，每個檔案一列。</li>
+            <li>逐列選<b>類型</b>、確認<b>名稱</b>與<b>日期</b>；公告與會議要選<b>對象（全體或部門）</b>，AS 舊版要選<b>對應文件</b>與版次標籤。</li>
+            <li>同一份文件掃成多張圖片時，第 2 張起勾「併入上一筆」，會歸入同一份。</li>
+            <li>檔案多、類型相同時，用「套用到全部」一次設定。</li>
+            <li>按「開始匯入」，每筆結果會顯示在該列；失敗的可修正後再按一次（成功的不會重複匯入）。</li>
+        </ul>
+        <h4>重要提醒</h4>
+        <div class="tip">日期必須早於今天（這裡是匯入歷史檔案，不是發新公告）。歷史公告不會觸發通知、也不會在任何人身上顯示為未閱。</div>
+        <ul>
+            <li>會議記錄的「對象」＝可以看這份掃描檔的部門；沒選部門＝只有管理員與具「檢視全部會議」權限者看得到。</li>
+            <li>你只會看到自己有權限匯入的類型（公告管理員／會議紀錄管理員／AS 文件管理員）。</li>
+            <li>單檔上限 50MB。</li>
+        </ul>
+    </div>
+    <div class="m-foot"><button class="btn btn-warning btn-sm" onclick="$('#helpUseMask').removeClass('show')">我知道了</button></div>
+</div></div>
+
+<script src="../../resource/js/jquery.min.js"></script>
+<script src="../../resource/js/bootstrap.min.js"></script>
+<script src="../../resource/js/fastclick.js"></script>
+<script src="../../resource/js/nprogress.js"></script>
+<script src="../../resource/js/custom.min.js"></script>
+<script src="../../resource/js/eg_input_rules.js?v=<?= @filemtime(__DIR__.'/../../resource/js/eg_input_rules.js') ?>"></script>
+<script>
+$(document).ready(function(){
+    var $am = $('#sidebar-menu .nav.side-menu > li.active');
+    if ($am.length) { $am.removeClass('active').find('ul.child_menu').hide(); $am.find('li.current-page').removeClass('current-page'); }
+    $('#sidebar-menu').css('visibility','visible');
+});
+
+var API = '../../src/store/ArchiveImport_API.php';
+var CSRF = <?= json_encode($_SESSION['ai_csrf']) ?>;
+var META = null;
+var ROWS = [];          // {file, type, title, date, merge, target, depts[], doc_id, ver, state:'', msg:''}
+var TYPE_NAME = {announce:'公告', meeting:'會議記錄', asdoc:'AS文件舊版'};
+var TODAY = new Date().toISOString().substring(0,10);
+
+function esc(s){ return $('<div>').text(s==null?'':String(s)).html(); }
+function allowedTypes(){ var t=[]; ['announce','meeting','asdoc'].forEach(function(k){ if (META.perms[k]) t.push(k); }); return t; }
+
+/* 檔名 → [名稱, 日期]（與後端 ai_parse_filename 同規則，供即時帶入；後端仍會再驗日期） */
+function parseName(fn){
+    var base = fn.replace(/\.[^.]+$/, ''), title = base.trim(), date = '', m;
+    if ((m = base.match(/^(\d{4})[-.\/]?(\d{2})[-.\/]?(\d{2})[\s_\-　]*(.*)$/))) {
+        var d = new Date(m[1]+'-'+m[2]+'-'+m[3]);
+        if (!isNaN(d) && d.toISOString().substring(0,10) === m[1]+'-'+m[2]+'-'+m[3]) { date = m[1]+'-'+m[2]+'-'+m[3]; if (m[4].trim()) title = m[4].trim(); }
+    } else if ((m = base.match(/^(\d{3})[.\/-](\d{1,2})[.\/-](\d{1,2})[\s_\-　]*(.*)$/))) {
+        var y = parseInt(m[1],10)+1911, mm = ('0'+m[2]).slice(-2), dd = ('0'+m[3]).slice(-2);
+        var d2 = new Date(y+'-'+mm+'-'+dd);
+        if (!isNaN(d2) && d2.toISOString().substring(0,10) === y+'-'+mm+'-'+dd) { date = y+'-'+mm+'-'+dd; if (m[4].trim()) title = m[4].trim(); }
+    }
+    return [title.substring(0,100), date];
+}
+
+function deptOpts(sel){
+    return META.depts.map(function(d){ return '<option value="'+d.id+'"'+((sel||[]).indexOf(String(d.id))>-1?' selected':'')+'>'+esc(d.name)+'</option>'; }).join('');
+}
+
+function render(){
+    var $tb = $('#rows').empty();
+    ROWS.forEach(function(r, i){
+        var cls = r.state==='ok' ? 'ok' : (r.state==='err' ? 'err' : (r.merge ? 'merged' : ''));
+        var dis = (r.state==='ok') ? ' disabled' : '';
+        var tr = '<tr class="'+cls+'" data-i="'+i+'">'
+          + '<td style="text-align:center;">'+(i>0 ? '<input type="checkbox" class="f-merge"'+(r.merge?' checked':'')+dis+'>' : '')+'</td>'
+          + '<td class="ai-fn">'+esc(r.file.name)+' <span class="text-muted">('+Math.round(r.file.size/1024)+' KB)</span>'
+          + (r.msg ? '<div class="ai-msg '+(r.state==='ok'?'good':'bad')+'">'+esc(r.msg)+'</div>' : '')+'</td>';
+        if (r.merge) {
+            tr += '<td colspan="4" class="text-muted">併入上一筆（與上一筆同一份文件）</td>';
+        } else {
+            tr += '<td><select class="f-type"'+dis+'>'+allowedTypes().map(function(k){ return '<option value="'+k+'"'+(r.type===k?' selected':'')+'>'+TYPE_NAME[k]+'</option>'; }).join('')+'</select></td>'
+              + '<td><input type="text" class="f-title" maxlength="100" value="'+esc(r.title)+'"'+dis+'></td>'
+              + '<td><input type="date" class="f-date" max="9999-12-31" value="'+esc(r.date)+'"'+dis+'></td>'
+              + '<td>'+cellTarget(r, dis)+'</td>';
+        }
+        tr += '<td style="text-align:center;">'+(r.state==='ok'?'':'<a href="#" class="f-del text-danger" title="移出清單"><i class="fa fa-times"></i></a>')+'</td></tr>';
+        $tb.append(tr);
+    });
+    $('#bulkCard,#listCard').toggle(ROWS.length>0);
+    $('#bkType').html(allowedTypes().map(function(k){ return '<option value="'+k+'">'+TYPE_NAME[k]+'</option>'; }).join(''));
+    $('#bkDepts').html(deptOpts([]));
+}
+function cellTarget(r, dis){
+    if (r.type === 'asdoc') {
+        var opts = '<option value="">— 選擇 AS 文件 —</option>' + META.as_docs.map(function(d){
+            return '<option value="'+d.id+'"'+(String(r.doc_id)===String(d.id)?' selected':'')+'>'+esc(d.doc_no+'　'+d.doc_name)+'</option>'; }).join('');
+        return '<select class="f-doc" data-eg-filter="輸入文件編號或名稱篩選…"'+dis+'>'+opts+'</select>'
+             + '<input type="text" class="f-ver" maxlength="30" placeholder="舊版版次標籤（如 A、第2版）" value="'+esc(r.ver)+'" style="margin-top:3px;"'+dis+'>';
+    }
+    var tgt = '<select class="f-target"'+dis+'>'
+        + (r.type==='announce' ? '<option value="all"'+(r.target==='all'?' selected':'')+'>全體</option>' : '<option value="none"'+(r.target==='none'?' selected':'')+'>不指定（僅管理員／檢視全部者）</option>')
+        + '<option value="dept"'+(r.target==='dept'?' selected':'')+'>指定部門</option></select>';
+    if (r.target === 'dept') tgt += '<select class="f-depts" multiple style="margin-top:3px;"'+dis+'>'+deptOpts(r.depts)+'</select>'
+        + '<div class="text-muted" style="font-size:11px;">按住 Ctrl 可複選</div>';
+    return tgt;
+}
+
+/* 把畫面上的值寫回 ROWS（render 前一律先收，避免重畫洗掉剛輸入的字） */
+function collect(){
+    $('#rows tr').each(function(){
+        var i = +$(this).data('i'), r = ROWS[i]; if (!r || r.state==='ok') return;
+        if (r.merge) return;
+        r.type = $(this).find('.f-type').val() || r.type;
+        r.title = $(this).find('.f-title').val();
+        r.date = $(this).find('.f-date').val();
+        if (r.type==='asdoc') { r.doc_id = $(this).find('.f-doc').val(); r.ver = $(this).find('.f-ver').val(); }
+        else {
+            r.target = $(this).find('.f-target').val() || r.target;
+            var dv = $(this).find('.f-depts').val(); if (dv) r.depts = dv;
+        }
+    });
+}
+
+function addFiles(){
+    var fl = $('#fileInput')[0].files;       // 直接讀 input.files，不依賴 change 事件
+    if (!fl || !fl.length) { alert('請先選擇檔案'); return; }
+    var ok = /\.(pdf|jpe?g|png|gif|webp|bmp)$/i, skipped = [];
+    collect();
+    Array.prototype.forEach.call(fl, function(f){
+        if (!ok.test(f.name)) { skipped.push(f.name); return; }
+        if (f.size > 50*1024*1024) { skipped.push(f.name+'（超過 50MB）'); return; }
+        var p = parseName(f.name);
+        ROWS.push({file:f, type:allowedTypes()[0], title:p[0], date:p[1], merge:false,
+                   target: allowedTypes()[0]==='announce' ? 'all' : 'none', depts:[], doc_id:'', ver:'', state:'', msg:''});
+    });
+    $('#fileInput').val('');
+    if (skipped.length) alert('下列檔案格式不支援或太大，已略過：\n' + skipped.join('\n'));
+    render();
+}
+
+/* 類型改變：對象預設值跟著換（公告預設全體、會議預設不指定） */
+$(document).on('change', '.f-type', function(){
+    collect(); var r = ROWS[+$(this).closest('tr').data('i')];
+    if (r.type==='announce' && r.target==='none') r.target='all';
+    if (r.type==='meeting' && r.target==='all') r.target='none';
+    render();
+});
+$(document).on('change', '.f-target', function(){ collect(); render(); });
+$(document).on('change', '.f-merge', function(){ collect(); ROWS[+$(this).closest('tr').data('i')].merge = this.checked; render(); });
+$(document).on('click', '.f-del', function(e){ e.preventDefault(); collect(); ROWS.splice(+$(this).closest('tr').data('i'), 1); if (ROWS[0]) ROWS[0].merge=false; render(); });
+$('#btnAdd').on('click', addFiles);
+$('#fileInput').on('change', function(){ if (this.files && this.files.length) addFiles(); });
+$('#btnPageHelp').on('click', function(){ $('#helpUseMask').addClass('show'); });
+$('#bkTarget').on('change', function(){ $('#bkDeptWrap').toggle(this.value==='dept'); });
+$('#btnBulk').on('click', function(){
+    collect();
+    var t = $('#bkType').val(), d = $('#bkDate').val(), tg = $('#bkTarget').val(), dp = $('#bkDepts').val() || [];
+    if (d && d >= TODAY) { alert('日期必須早於今天'); return; }
+    ROWS.forEach(function(r){
+        if (r.state==='ok' || r.merge) return;
+        if (t) r.type = t;
+        if (d) r.date = d;
+        if (r.type==='announce') { r.target = tg==='dept' ? 'dept' : 'all'; }
+        else if (r.type==='meeting') { r.target = tg==='dept' ? 'dept' : 'none'; }
+        if (tg==='dept') r.depts = dp;
+    });
+    render();
+});
+
+/* 把 ROWS 歸成「記錄」：併入上一筆者歸到前面最近一筆非併入列 */
+function buildRecords(){
+    var recs = [];
+    ROWS.forEach(function(r, i){
+        if (r.state==='ok') return;
+        if (r.merge && recs.length && recs[recs.length-1].last === i-1) { recs[recs.length-1].items.push(i); recs[recs.length-1].last = i; return; }
+        if (r.merge) { // 上一筆已匯入成功（不在 recs 內）→ 無法再併，視為獨立一筆
+            recs.push({head:i, items:[i], last:i, orphan:true}); return;
+        }
+        recs.push({head:i, items:[i], last:i});
+    });
+    return recs;
+}
+function validate(rec){
+    var r = ROWS[rec.head];
+    if (rec.orphan) return '上一筆已匯入，這張不能再併入，請取消勾選「併入上一筆」';
+    if (!r.title || !r.title.trim()) return '名稱必填';
+    if (r.type==='asdoc') {
+        if (!r.doc_id) return '請選擇對應的 AS 文件';
+        if (r.date && r.date >= TODAY) return '日期必須早於今天';
+        return '';
+    }
+    if (!r.date) return '日期必填（會作為' + (r.type==='announce'?'公告':'會議') + '日期，方便查詢）';
+    if (r.date >= TODAY) return '日期必須早於今天';
+    if (r.target==='dept' && !(r.depts||[]).length) return '請至少選擇一個部門';
+    return '';
+}
+
+$('#btnImport').on('click', function(){
+    collect();
+    var recs = buildRecords();
+    if (!recs.length) { alert('沒有需要匯入的資料'); return; }
+    var bad = 0;
+    recs.forEach(function(rec){ var e = validate(rec); var r = ROWS[rec.head];
+        if (e) { r.state='err'; r.msg=e; bad++; } else { if (r.state==='err') { r.state=''; r.msg=''; } } });
+    if (bad) { render(); alert('有 ' + bad + ' 筆資料不完整，請依紅色提示修正後再匯入'); return; }
+    if (!confirm('將匯入 ' + recs.length + ' 筆（共 ' + recs.reduce(function(a,x){return a+x.items.length;},0) + ' 個檔案）。\n匯入後會出現在各自的模組裡，確定要開始嗎？')) return;
+    $('#btnImport').prop('disabled', true);
+    var ok = 0, fail = 0, n = 0;
+    (function next(){
+        if (n >= recs.length) {
+            $('#btnImport').prop('disabled', false);
+            $('#sumMsg').html('<b>完成：成功 ' + ok + ' 筆' + (fail ? '，失敗 ' + fail + ' 筆（見紅色列）' : '') + '</b>');
+            render(); return;
+        }
+        var rec = recs[n++], r = ROWS[rec.head];
+        var fd = new FormData();
+        fd.append('action','import'); fd.append('csrf', CSRF); fd.append('type', r.type);
+        fd.append('title', r.title.trim()); fd.append('date', r.date || '');
+        rec.items.forEach(function(ix, k){ fd.append('files[]', ROWS[ix].file); });
+        fd.append('idx', rec.items.map(function(x,k){return k;}).join(','));
+        if (r.type==='asdoc') { fd.append('doc_id', r.doc_id); fd.append('version_label', r.ver||''); }
+        else { fd.append('target', r.target==='all' ? 'all' : 'dept'); fd.append('depts', r.target==='dept' ? (r.depts||[]).join(',') : ''); }
+        $.ajax({url:API, type:'POST', data:fd, processData:false, contentType:false, dataType:'json'})
+          .done(function(res){
+              rec.items.forEach(function(ix){ ROWS[ix].state='ok'; ROWS[ix].msg = (ix===rec.head ? '已匯入' : '已併入'); });
+              ok++;
+          })
+          .fail(function(x){
+              var m = (x.responseJSON && x.responseJSON.error) || '匯入失敗（網路或伺服器錯誤）';
+              ROWS[rec.head].state='err'; ROWS[rec.head].msg = m; fail++;
+          })
+          .always(function(){ $('#sumMsg').text('進行中… ' + n + ' / ' + recs.length); next(); });
+    })();
+});
+
+$.getJSON(API, {action:'meta'}).done(function(res){
+    META = res;
+    if (!allowedTypes().length) { $('#noPerm').show(); return; }
+    $('#mainArea').show();
+}).fail(function(x){ $('#noPerm').text((x.responseJSON && x.responseJSON.error) || '無法載入').show(); });
+</script>
+</body>
+</html>

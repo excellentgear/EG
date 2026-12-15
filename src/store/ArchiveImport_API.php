@@ -1,0 +1,124 @@
+<?php
+/**
+ * 歷史檔案匯入 API —— 2026-12-15
+ *
+ * 權限（逐類型各自判定，前端擋一次、這裡同規則再擋一次＝鐵律8）：
+ *   announce 公告    → 公告管理員（rbac_notice_admin）
+ *   meeting  會議記錄 → 會議紀錄管理員（meeting_perms canAdmin）
+ *   asdoc    AS舊版   → AS 文件管理員（eg_asdoc_is_admin）
+ * 一次請求匯入一筆（可含多個檔案＝同一份文件的多張圖片），前端逐筆依序呼叫。
+ * as_hist_list／as_hist_file 供 AS 文件歷史版本跳窗讀取（有 AS 檢視權即可）。
+ */
+$document_root = $_SERVER['DOCUMENT_ROOT'];
+session_start();
+require_once __DIR__ . '/../common/api_guard.php';
+include_once $document_root . '/EGsystem/src/common/_config.php';
+include_once $document_root . '/EGsystem/src/common/DBConnection.php';
+require_once $document_root . '/EGsystem/src/common/rbac.php';
+require_once $document_root . '/EGsystem/src/common/asdoc_lib.php';
+require_once $document_root . '/EGsystem/src/common/meeting_lib.php';
+require_once $document_root . '/EGsystem/src/common/archive_import_lib.php';
+
+function jout($a = []) { header('Content-Type: application/json; charset=utf-8'); echo json_encode(array_merge(['ok'=>true], $a), JSON_UNESCAPED_UNICODE); exit; }
+function jerr($m, $code = 400, $x = []) { header('Content-Type: application/json; charset=utf-8'); http_response_code($code); echo json_encode(array_merge(['ok'=>false,'error'=>$m], $x), JSON_UNESCAPED_UNICODE); exit; }
+
+$uid = (int)($_SESSION['id'] ?? 0);
+if ($uid <= 0) jerr('未登入', 401);
+try {
+    $db = (new DBConnection())->getPDO();
+    $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    ai_ensure($db);
+} catch (Throwable $e) { jerr('DB 錯誤：' . $e->getMessage(), 500); }
+if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16));
+
+/** 目前使用者各類型的匯入權限 */
+function ai_perms(PDO $db, int $uid): array {
+    $st = $db->prepare("SELECT id, user_cname, user_status FROM `user` WHERE id=?");
+    $st->execute([$uid]);
+    $u = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$u) return ['announce'=>false,'meeting'=>false,'asdoc'=>false,'uname'=>''];
+    $mp = meeting_perms($db, $u);
+    return [
+        'announce' => rbac_notice_admin(rbac_user_features($db, $uid)),
+        'meeting'  => !empty($mp['canAdmin']),
+        'asdoc'    => eg_asdoc_is_admin($db, $uid),
+        'uname'    => (string)$u['user_cname'],
+    ];
+}
+$P = ai_perms($db, $uid);
+$action = $_GET['action'] ?? $_POST['action'] ?? '';
+
+/* ── AS 歷史版本的掃描檔：有 AS 檢視權即可看 ── */
+if ($action === 'as_hist_list' || $action === 'as_hist_file') {
+    if (!eg_asdoc_user_can($db, $uid, 'view')) jerr('無 AS 文件檢視權限', 403);
+    if ($action === 'as_hist_list') {
+        $st = $db->prepare("SELECT h.id, h.version_label, h.file_date, h.title, h.group_key, h.sort_no, h.original_name, h.file_size
+                            FROM as_doc_history_file h WHERE h.doc_id=? ORDER BY h.file_date DESC, h.id ASC");
+        $st->execute([(int)($_GET['doc_id'] ?? 0)]);
+        jout(['rows' => $st->fetchAll(PDO::FETCH_ASSOC), 'can_del' => $P['asdoc'], 'csrf' => $_SESSION['ai_csrf']]);
+    }
+    $st = $db->prepare("SELECT file_name, original_name FROM as_doc_history_file WHERE id=?");
+    $st->execute([(int)($_GET['id'] ?? 0)]);
+    $f = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$f) { http_response_code(404); echo '找不到檔案'; exit; }
+    $abs = rtrim(ai_dir($db), '\\/') . DIRECTORY_SEPARATOR . basename((string)$f['file_name']);
+    if (!is_file($abs)) { http_response_code(404); echo '檔案不存在'; exit; }
+    $ext = strtolower(pathinfo($f['file_name'], PATHINFO_EXTENSION));
+    $dl = !empty($_GET['dl']);
+    header('Content-Type: ' . eg_notice_mime($ext));
+    header('Content-Length: ' . filesize($abs));
+    header('Content-Disposition: ' . ($dl ? 'attachment' : 'inline') . '; filename="' . rawurlencode($f['original_name'] ?: $f['file_name']) . '"; filename*=UTF-8\'\'' . rawurlencode($f['original_name'] ?: $f['file_name']));
+    header('X-Content-Type-Options: nosniff');
+    readfile($abs);
+    exit;
+}
+
+/* ── 以下都是匯入作業：至少要有一種匯入權限 ── */
+if (!$P['announce'] && !$P['meeting'] && !$P['asdoc']) jerr('沒有歷史檔案匯入權限', 403);
+
+if ($action === 'meta') {
+    $depts = $db->query("SELECT id, name FROM department ORDER BY sort_order, id")->fetchAll(PDO::FETCH_ASSOC);
+    jout(['perms' => $P, 'depts' => $depts, 'as_docs' => $P['asdoc'] ? eg_asdoc_list($db) : [], 'csrf' => $_SESSION['ai_csrf']]);
+}
+
+$WRITE = ['import', 'as_hist_delete'];
+if (in_array($action, $WRITE, true)) {
+    $tok = $_POST['csrf'] ?? '';
+    if (!is_string($tok) || $tok === '' || !hash_equals((string)$_SESSION['ai_csrf'], $tok))
+        jerr('連線憑證失效，請重新整理頁面後再試 (CSRF)', 400, ['code' => 'CSRF']);
+}
+
+if ($action === 'as_hist_delete') {
+    if (!$P['asdoc']) jerr('需要 AS 文件管理員權限', 403);
+    $id = (int)($_POST['id'] ?? 0);
+    $st = $db->prepare("SELECT file_name FROM as_doc_history_file WHERE id=?");
+    $st->execute([$id]);
+    $fn = $st->fetchColumn();
+    if (!$fn) jerr('找不到該檔案', 404);
+    $db->prepare("DELETE FROM as_doc_history_file WHERE id=?")->execute([$id]);
+    @unlink(rtrim(ai_dir($db), '\\/') . DIRECTORY_SEPARATOR . basename((string)$fn));
+    jout();
+}
+
+if ($action === 'import') {
+    $type = $_POST['type'] ?? '';
+    if (!in_array($type, ['announce', 'meeting', 'asdoc'], true)) jerr('類型不正確');
+    if (empty($P[$type])) jerr('沒有此類型的匯入權限', 403);
+    $idx = array_values(array_filter(explode(',', (string)($_POST['idx'] ?? '')), 'strlen'));
+    try {
+        $files = ai_pick_files($_FILES['files'] ?? [], $idx);
+        $title = (string)($_POST['title'] ?? '');
+        $date  = (string)($_POST['date'] ?? '');
+        $depts = array_filter(explode(',', (string)($_POST['depts'] ?? '')), 'strlen');
+        if ($type === 'announce')
+            $r = ai_import_announce($db, $uid, $title, $date, ($_POST['target'] ?? '') === 'all', $depts, $files);
+        elseif ($type === 'meeting')
+            $r = ai_import_meeting($db, $uid, $P['uname'], $title, $date, $depts, $files);
+        else
+            $r = ai_import_asdoc($db, $uid, (int)($_POST['doc_id'] ?? 0), (string)($_POST['version_label'] ?? ''), $date, $title, $files);
+    } catch (RuntimeException $e) { jerr($e->getMessage()); }
+    catch (Throwable $e) { error_log('[archive_import] ' . $e->getMessage()); jerr('匯入失敗：' . $e->getMessage(), 500); }
+    jout($r);
+}
+
+jerr('未知的動作');

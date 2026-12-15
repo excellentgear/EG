@@ -1257,6 +1257,7 @@ tr.doc-obsolete > td { background:#FBE4E8 !important; }
             <tbody id="historyBody"></tbody>
           </table>
         </div>
+        <div id="historyScans" style="margin-top:12px;"></div>
       </div>
       <div class="modal-footer"><button type="button" class="btn btn-default" data-dismiss="modal">關閉</button></div>
     </div>
@@ -3616,10 +3617,40 @@ $(function(){
   // （⚙ 下拉的定位處理只留上面那一份，這裡原本有一份一模一樣的，兩份規則遲早走鐘）
 
   // ── 歷史版本 ──
+  // 舊版掃描檔（歷史檔案匯入 views/ADM/archive_import.php 匯入；不影響版次與列印版次）
+  const AI_API = '../../src/store/ArchiveImport_API.php';
+  let AI_CSRF = '';
+  function loadHistScans(docId){
+    $('#historyScans').empty();
+    $.getJSON(AI_API,{action:'as_hist_list',doc_id:docId}, r=>{
+      if(!r.ok || !(r.rows||[]).length) return;
+      AI_CSRF = r.csrf || '';
+      const groups = {}, order = [];
+      r.rows.forEach(x=>{ const k = x.group_key || ('s'+x.id); if(!groups[k]){ groups[k]=[]; order.push(k);} groups[k].push(x); });
+      let h = '<h5 style="color:#8A5A2B;font-weight:bold;margin:6px 0;"><i class="fa fa-archive"></i> 舊版掃描檔 <span class="text-muted" style="font-weight:normal;font-size:12px;">（歷史檔案；僅供查閱，不是現行版本）</span></h5>'
+        + '<table class="table table-bordered table-condensed"><thead><tr><th>舊版版次</th><th>日期</th><th>名稱</th><th>檔案</th>'+(r.can_del?'<th>刪除</th>':'')+'</tr></thead><tbody>';
+      order.forEach(k=>{
+        const g = groups[k], f = g[0];
+        const files = g.map((x,i)=>`<a class="btn btn-xs btn-default" href="${AI_API}?action=as_hist_file&id=${x.id}" target="_blank" rel="noopener">${g.length>1?('第'+(i+1)+'頁'):'預覽'}</a>`
+          + (canDL?` <a class="btn btn-xs btn-info" href="${AI_API}?action=as_hist_file&id=${x.id}&dl=1">下載</a>`:'')).join(' ');
+        const del = r.can_del ? '<td>'+g.map(x=>`<a href="#" class="text-danger hist-scan-del" data-id="${x.id}" title="刪除${esc(x.original_name||'')}"><i class="fa fa-trash"></i></a>`).join(' ')+'</td>' : '';
+        h += `<tr><td>${esc(f.version_label||'-')}</td><td>${f.file_date?esc(dispDate(f.file_date)):'-'}</td><td>${esc(f.title||f.original_name||'')}</td><td>${files}</td>${del}</tr>`;
+      });
+      $('#historyScans').html(h+'</tbody></table>');
+    });
+  }
+  $(document).on('click','#historyScans .hist-scan-del', function(e){
+    e.preventDefault();
+    if(!confirm('確定刪除這個舊版掃描檔？（檔案會一併移除，無法復原）')) return;
+    $.post(AI_API,{action:'as_hist_delete',csrf:AI_CSRF,id:$(this).data('id')},r=>{
+      if(r.ok) loadHistScans(curHistDocId); else alert(r.error||'刪除失敗');
+    },'json').fail(x=>alert((x.responseJSON&&x.responseJSON.error)||'刪除失敗'));
+  });
   let curHistDocId = 0, curHistDocName = '', curHistCurVerId = 0, curHistCurVer = '', curHistCurDate = '';
   function openHistory(id, name){
     curHistDocId = id; curHistDocName = name;
     $('#his_doc_name').text(name);
+    loadHistScans(id);
     $.getJSON(API+'?action=get_document',{id:id}, r=>{
       if(r.status!=='success'){ alert(r.message); return; }
       const tb=$('#historyBody').empty();
