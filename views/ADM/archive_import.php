@@ -480,8 +480,8 @@ function renderList(rows){
         head = '<tr><th>公告編號</th><th>公告日期</th><th>標題</th><th>對象</th><th>到期日</th><th>檔案</th><th>匯入時間</th><th></th></tr>';
         fn = function(r){ return '<td>'+esc(r.event_no)+'</td><td>'+D(r.eventdate)+'</td><td>'+esc(r.title)+'</td><td>'+esc(r.scope)+'</td><td>'+(r.enddate?D(r.enddate):'長期')+'</td><td>'+filesHtml(t,r.files)+'</td><td>'+DT(r.created_at)+'</td>'; };
     } else if (t === 'meeting') {
-        head = '<tr><th>會議日期</th><th>名稱</th><th>可看範圍（部門／職稱）</th><th>檔案</th><th>匯入時間</th><th></th></tr>';
-        fn = function(r){ return '<td>'+D(r.meeting_date)+'</td><td>'+esc(r.title)+(+r.ia_flag?' <span class="ai-tag">內稽</span>':'')+'</td><td>'+shortScope(r.scope)+'</td><td>'+filesHtml(t,r.files)+'</td><td>'+DT(r.created_at)+'</td>'; };
+        head = '<tr><th>會議日期</th><th>名稱</th><th>內稽</th><th>可看範圍</th><th>檔案</th><th>匯入時間</th><th></th></tr>';
+        fn = function(r){ return '<td>'+D(r.meeting_date)+'</td><td>'+esc(r.title)+'</td><td style="text-align:center;"><input type="checkbox" class="imp-ia" data-eg-skip'+(+r.ia_flag?' checked':'')+' title="勾選＝同時列入內部稽核查詢"></td><td>'+(r.scope_name?'<span title="'+esc(r.scope)+'"><i class="fa fa-list-alt"></i> '+esc(r.scope_name)+'</span>':shortScope(r.scope))+'</td><td>'+filesHtml(t,r.files)+'</td><td>'+DT(r.created_at)+'</td>'; };
     } else {
         head = '<tr><th>對應 AS 文件</th><th>用途</th><th>版次</th><th>日期</th><th>名稱</th><th>檔案</th><th>匯入時間</th><th></th></tr>';
         fn = function(r){ return '<td>'+esc((r.doc_no||'')+' '+(r.doc_name||''))+'</td><td>'+esc((META.purposes||{})[r.purpose]||'—')+'</td><td>'+esc(r.version_label||'—')+'</td><td>'+D(r.file_date)+'</td><td>'+esc(r.title||'')+'</td><td>'+filesHtml(t,r.files)+'</td><td>'+DT(r.created_at)+'</td>'; };
@@ -500,6 +500,13 @@ $('#impKw').on('keydown', function(e){ if (e.which===13) { e.preventDefault(); $
 $('#impSize').on('change', function(){ LST.size = +this.value; LST.page = 1; loadList(); });
 $('#impPrev').on('click', function(){ if (LST.page>1) { LST.page--; loadList(); } });
 $('#impNext').on('click', function(){ LST.page++; loadList(); });
+$(document).on('change', '.imp-ia', function(){
+    var $c = $(this), on = this.checked ? 1 : 0, id = $c.closest('tr').data('id');
+    $c.prop('disabled', true);
+    $.post(API, {action:'imp_ia_flag', csrf:CSRF, id:id, on:on}, null, 'json')
+      .fail(function(x){ $c.prop('checked', !on); alert((x.responseJSON && x.responseJSON.error) || '更新失敗'); })
+      .always(function(){ $c.prop('disabled', false); });
+});
 $(document).on('click', '.imp-del', function(e){
     e.preventDefault();
     var $tr = $(this).closest('tr'), id = $tr.data('id'), nm = $tr.data('name');

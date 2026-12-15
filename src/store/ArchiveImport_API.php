@@ -117,7 +117,7 @@ if ($action === 'preset_list') {
     jout(['presets' => $rows]);
 }
 
-$WRITE = ['import', 'as_hist_delete', 'preset_save', 'preset_delete', 'imp_delete', 'imp_append', 'imp_merge'];
+$WRITE = ['import', 'as_hist_delete', 'preset_save', 'preset_delete', 'imp_delete', 'imp_append', 'imp_merge', 'imp_ia_flag'];
 if (in_array($action, $WRITE, true)) {
     $tok = $_POST['csrf'] ?? '';
     if (!is_string($tok) || $tok === '' || !hash_equals((string)$_SESSION['ai_csrf'], $tok))
@@ -149,6 +149,18 @@ if ($action === 'imp_merge') {
     catch (RuntimeException $e) { jerr($e->getMessage()); }
     catch (Throwable $e) { error_log('[archive_import] merge ' . $e->getMessage()); jerr('併入失敗：' . $e->getMessage(), 500); }
     jout($r);
+}
+
+if ($action === 'imp_ia_flag') {
+    if (!$P['meeting']) jerr('沒有會議記錄匯入權限', 403);
+    $id = (int)($_POST['id'] ?? 0); $v = !empty($_POST['on']) ? 1 : 0;
+    $st = $db->prepare("UPDATE meeting_record SET ia_flag=? WHERE meeting_id=? AND is_archive=1");
+    $st->execute([$v, $id]);
+    $chk = $db->prepare("SELECT COUNT(*) FROM meeting_record WHERE meeting_id=? AND is_archive=1"); $chk->execute([$id]);
+    if (!(int)$chk->fetchColumn()) jerr('找不到這筆已匯入的會議記錄', 404);
+    try { $db->prepare("INSERT INTO audit_log (action_type,target_type,target_id,target_name,changes,user_id,operator) VALUES ('update','archive_ia_flag',?,?,?,?,?)")->execute([$id, '', '內稽旗標=' . $v, $uid, $P['uname']]); }
+    catch (Throwable $e) { error_log('[archive_import] ia_flag audit ' . $e->getMessage()); }
+    jout(['ia_flag' => $v]);
 }
 
 if ($action === 'imp_delete') {

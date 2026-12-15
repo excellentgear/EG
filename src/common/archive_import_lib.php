@@ -380,8 +380,15 @@ function ai_imp_list(PDO $db, string $type, string $kw, int $page, int $size): a
         $st = $db->prepare("SELECT COUNT(*) FROM meeting_record m WHERE $w"); $has ? $st->execute([':k' => $like]) : $st->execute(); $total = (int)$st->fetchColumn();
         $st = $db->prepare("SELECT m.meeting_id AS id, m.subject AS title, m.meeting_date, m.archive_depts, m.ia_flag, m.created_at FROM meeting_record m WHERE $w ORDER BY m.meeting_date DESC, m.meeting_id DESC LIMIT $size OFFSET $off");
         $has ? $st->execute([':k' => $like]) : $st->execute(); $rows = $st->fetchAll(PDO::FETCH_ASSOC);
+        $presets = [];
+        foreach ($db->query("SELECT name, tokens FROM archive_scope_preset ORDER BY id")->fetchAll(PDO::FETCH_ASSOC) as $p) {
+            $tk = array_filter(array_map('trim', explode(',', (string)$p['tokens'])), 'strlen'); sort($tk);
+            $presets[implode(',', $tk)] = $p['name'];
+        }
         foreach ($rows as &$r) {
             $r['scope'] = ai_scope_text($db, (string)$r['archive_depts']);
+            $tk = array_filter(array_map('trim', explode(',', (string)$r['archive_depts'])), 'strlen'); sort($tk);
+            $r['scope_name'] = $presets[implode(',', $tk)] ?? '';   // 與某個已存名單完全相同時，只顯示名單名稱
             $f = $db->prepare("SELECT attach_id AS id, COALESCE(original_name, file_name) AS name FROM meeting_attach WHERE meeting_id=? AND status='active' ORDER BY attach_id");
             $f->execute([$r['id']]); $r['files'] = $f->fetchAll(PDO::FETCH_ASSOC);
         }
