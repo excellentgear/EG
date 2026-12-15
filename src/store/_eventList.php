@@ -74,7 +74,7 @@ if ($kw !== '') {
         $k = ':kw' . ($i++);
         $bind[$k] = '%' . $w . '%';
         switch ($field) {
-            case 'creator': $cond = "u.user_cname LIKE $k"; break;
+            case 'creator': $cond = "(u.user_cname LIKE $k OR (le.source = '歷史檔案' AND '歷史檔案' LIKE $k))"; break;
             case 'target':  $cond = sprintf($targetExists, $k, $k, $k, $k); break;
             case 'title':   $cond = "(le.title LIKE $k OR le.content LIKE $k)"; break;
             default:        $cond = "(le.title LIKE $k OR le.content LIKE $k OR le.source LIKE $k OR u.user_cname LIKE $k OR "
@@ -229,7 +229,7 @@ function eg_recipient_counts($db, $ids) {
 
 // ── CSV 匯出（全部符合條件，不分頁）──────────────────────────────
 if ($export === 'csv') {
-    $stmt = $db->prepare("SELECT le.*, u.user_cname AS creator_name $baseFrom ORDER BY le.eventdate DESC, le.id DESC");
+    $stmt = $db->prepare("SELECT le.*, IF(le.source='歷史檔案','歷史檔案',u.user_cname) AS creator_name $baseFrom ORDER BY le.eventdate DESC, le.id DESC");
     $stmt->execute($bind);
     $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
     $ids = array_column($rows, 'id');
@@ -255,7 +255,7 @@ if ($export === 'csv') {
 
 // ── 列印 / PDF（全部符合條件，開新視窗自動列印）──────────────────
 if ($export === 'print') {
-    $stmt = $db->prepare("SELECT le.*, u.user_cname AS creator_name $baseFrom ORDER BY le.eventdate DESC, le.id DESC");
+    $stmt = $db->prepare("SELECT le.*, IF(le.source='歷史檔案','歷史檔案',u.user_cname) AS creator_name $baseFrom ORDER BY le.eventdate DESC, le.id DESC");
     $stmt->execute($bind);
     $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
     $ids = array_column($rows, 'id');
@@ -305,7 +305,7 @@ try {
     $total = (int)$cnt->fetchColumn();
 
     $off = ($page - 1) * $size;
-    $stmt = $db->prepare("SELECT le.*, u.user_cname AS creator_name $baseFrom ORDER BY le.eventdate DESC, le.id DESC LIMIT $size OFFSET $off");
+    $stmt = $db->prepare("SELECT le.*, IF(le.source='歷史檔案','歷史檔案',u.user_cname) AS creator_name $baseFrom ORDER BY le.eventdate DESC, le.id DESC LIMIT $size OFFSET $off");
     $stmt->execute($bind);
     $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
     $ids = array_column($rows, 'id');

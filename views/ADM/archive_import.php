@@ -60,6 +60,9 @@ if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16)
         .m-head .x { cursor:pointer; }
         .m-body { padding:12px 16px; overflow:auto; }
         .m-foot { padding:8px 14px; text-align:right; border-top:1px solid #F0D9B5; }
+        .sc-dept { border:1px solid #F0D9B5; border-radius:6px; padding:6px 10px; margin-bottom:6px; }
+        .sc-dept label { font-weight:normal; margin:0 12px 0 0; color:#5b3a1e; }
+        .sc-pos { margin:4px 0 0 18px; display:flex; flex-wrap:wrap; gap:2px 0; }
     </style>
 </head>
 <body class="nav-sm">
@@ -78,7 +81,7 @@ if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16)
             <h5>① 選擇檔案（PDF、jpg、png 等圖片，可一次多選）</h5>
             <input type="file" id="fileInput" multiple accept=".pdf,.jpg,.jpeg,.png,.gif,.webp,.bmp" style="display:inline-block;">
             <button class="btn btn-warning btn-sm" id="btnAdd"><i class="fa fa-plus"></i> 加入清單</button>
-            <span class="text-muted" style="font-size:12px;">檔名（不含副檔名）會直接當作名稱；檔名開頭是日期（20240315、2024-03-15、113.03.15）會自動帶入日期。</span>
+            <span class="text-muted" style="font-size:12px;">檔名（不含副檔名）會直接當作名稱；檔名<b>前面或後面</b>有日期（20240315、2024-03-15、113.03.15、1130315，可包在括號裡）會自動帶入日期，並<b>從名稱中拿掉</b>。</span>
         </div>
 
         <div class="ai-card" id="bulkCard" style="display:none;">
@@ -89,8 +92,10 @@ if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16)
                 <label>對象 <select id="bkTarget" class="form-control input-sm" style="width:120px;display:inline-block;">
                     <option value="all">全體</option><option value="dept">指定部門</option></select></label>
                 <span id="bkDeptWrap" style="display:none;"><select id="bkDepts" multiple class="form-control input-sm" style="width:200px;height:70px;display:inline-block;"></select></span>
+                <label>公告到期日 <input type="date" id="bkEnd" class="form-control input-sm" style="width:150px;display:inline-block;" max="9999-12-31" title="留空＝不變更；各列可再個別修改，到期日留空＝長期"></label>
+                <label>會議可看範圍 <button type="button" class="btn btn-default btn-xs" id="bkScope"><i class="fa fa-users"></i> 選擇部門／職稱</button> <span id="bkScopeTxt" class="text-muted" style="font-size:12px;"></span></label>
                 <button class="btn btn-default btn-sm" id="btnBulk">套用</button>
-                <span class="text-muted" style="font-size:12px;">AS 文件舊版要逐列選對應的文件。</span>
+                <span class="text-muted" style="font-size:12px;">AS 文件舊版要逐列選對應的文件；「對象」只影響公告，會議用右邊的範圍。</span>
             </div>
         </div>
 
@@ -111,6 +116,18 @@ if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16)
     </div>
 </div>
 </div>
+
+<div class="m-mask" id="scopeMask"><div class="m-box" style="width:760px;">
+    <div class="m-head">選擇可看這份會議記錄的部門／職稱<span class="x" onclick="$('#scopeMask').removeClass('show')"><i class="fa fa-times"></i></span></div>
+    <div class="m-body">
+        <div class="text-muted" style="font-size:12px;margin-bottom:6px;">勾「全部職稱」＝該部門所有人；只勾職稱＝<b>該部門</b>且<b>是那個職稱</b>的人才看得到（兼任逐一判定）。管理員與具「檢視全部會議」權限者一律看得到。</div>
+        <input type="text" id="scopeFilter" class="form-control input-sm" placeholder="輸入部門名稱篩選…" style="margin-bottom:8px;">
+        <div id="scopeList"></div>
+    </div>
+    <div class="m-foot"><span id="scopeCnt" class="text-muted" style="float:left;font-size:12px;margin-top:6px;"></span>
+        <button class="btn btn-default btn-sm" id="scopeClear">清除全部</button>
+        <button class="btn btn-warning btn-sm" id="scopeOk">確定</button></div>
+</div></div>
 
 <div class="m-mask" id="helpUseMask"><div class="m-box">
     <div class="m-head">歷史檔案匯入 — 使用說明<span class="x" onclick="$('#helpUseMask').removeClass('show')"><i class="fa fa-times"></i></span></div>
@@ -133,7 +150,9 @@ if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16)
         <h4>重要提醒</h4>
         <div class="tip">日期必須早於今天（這裡是匯入歷史檔案，不是發新公告）。歷史公告不會觸發通知、也不會在任何人身上顯示為未閱。</div>
         <ul>
-            <li>會議記錄的「對象」＝可以看這份掃描檔的部門；沒選部門＝只有管理員與具「檢視全部會議」權限者看得到。</li>
+            <li>會議記錄的可看範圍＝「部門＋職稱」：按「選擇可看的部門／職稱」，勾<b>全部職稱</b>＝該部門所有人；只勾某職稱＝該部門<b>且</b>是那個職稱的人（兼任逐一判定）。沒選＝只有管理員與具「檢視全部會議」權限者看得到。</li>
+            <li>公告的<b>到期日</b>＝公告的結束日期，<b>留空＝長期</b>；不可早於公告日期。</li>
+            <li>匯入的公告與會議，<b>發布人／記錄人一律顯示「歷史檔案」</b>。</li>
             <li>你只會看到自己有權限匯入的類型（公告管理員／會議紀錄管理員／AS 文件管理員）。</li>
             <li>單檔上限 50MB。</li>
         </ul>
@@ -164,18 +183,37 @@ var TODAY = new Date().toISOString().substring(0,10);
 function esc(s){ return $('<div>').text(s==null?'':String(s)).html(); }
 function allowedTypes(){ var t=[]; ['announce','meeting','asdoc'].forEach(function(k){ if (META.perms[k]) t.push(k); }); return t; }
 
-/* 檔名 → [名稱, 日期]（與後端 ai_parse_filename 同規則，供即時帶入；後端仍會再驗日期） */
+/* 檔名 → [名稱, 日期]（與後端 ai_parse_filename 同規則，供即時帶入；後端仍會再驗日期）
+   日期可在檔名「後方」（品質會議 20240315、品質會議_2024-03-15、品質會議(113.03.15)）或「前方」，
+   找到就帶入並從名稱裡拿掉。前後不能緊接其他數字（避免把料號當日期）。 */
+var DATE_FORMS = [
+    {re:'(?<!\\d)(\\d{4})[-.\\/]?(\\d{2})[-.\\/]?(\\d{2})(?!\\d)', roc:false},
+    {re:'(?<!\\d)(\\d{3})[-.\\/](\\d{1,2})[-.\\/](\\d{1,2})(?!\\d)', roc:true},
+    {re:'(?<!\\d)(\\d{3})(\\d{2})(\\d{2})(?!\\d)', roc:true}];
+function validYMD(y,m,d){ if (y<1990||y>2100) return false; var t=new Date(y,m-1,d); return t.getFullYear()===y && t.getMonth()===m-1 && t.getDate()===d; }
 function parseName(fn){
-    var base = fn.replace(/\.[^.]+$/, ''), title = base.trim(), date = '', m;
-    if ((m = base.match(/^(\d{4})[-.\/]?(\d{2})[-.\/]?(\d{2})[\s_\-　]*(.*)$/))) {
-        var d = new Date(m[1]+'-'+m[2]+'-'+m[3]);
-        if (!isNaN(d) && d.toISOString().substring(0,10) === m[1]+'-'+m[2]+'-'+m[3]) { date = m[1]+'-'+m[2]+'-'+m[3]; if (m[4].trim()) title = m[4].trim(); }
-    } else if ((m = base.match(/^(\d{3})[.\/-](\d{1,2})[.\/-](\d{1,2})[\s_\-　]*(.*)$/))) {
-        var y = parseInt(m[1],10)+1911, mm = ('0'+m[2]).slice(-2), dd = ('0'+m[3]).slice(-2);
-        var d2 = new Date(y+'-'+mm+'-'+dd);
-        if (!isNaN(d2) && d2.toISOString().substring(0,10) === y+'-'+mm+'-'+dd) { date = y+'-'+mm+'-'+dd; if (m[4].trim()) title = m[4].trim(); }
+    var base = fn.replace(/\.[^.]+$/, '').trim();
+    var TRIM = /^[\s_\-　(\[（【)\]）】]+|[\s_\-　(\[（【)\]）】]+$/g;
+    var where = ['tail','head'];
+    for (var pi=0; pi<2; pi++) for (var fi=0; fi<DATE_FORMS.length; fi++) {
+        var F = DATE_FORMS[fi];
+        var rx = where[pi]==='tail'
+            ? new RegExp('^(.*?)[\\s_\\-　(\\[（【]*' + F.re + '[)\\]）】]*$')
+            : new RegExp('^[(\\[（【]*' + F.re + '[)\\]）】]*[\\s_\\-　]*(.*)$');
+        var m = base.match(rx); if (!m) continue;
+        var a = where[pi]==='tail' ? [m[2],m[3],m[4]] : [m[1],m[2],m[3]], title = where[pi]==='tail' ? m[1] : m[4];
+        var y = +a[0] + (F.roc ? 1911 : 0), mo = +a[1], d = +a[2];
+        if (!validYMD(y,mo,d)) continue;
+        title = title.replace(TRIM, '');
+        return [(title || base).substring(0,100), y+'-'+('0'+mo).slice(-2)+'-'+('0'+d).slice(-2)];
     }
-    return [title.substring(0,100), date];
+    return [base.substring(0,100), ''];
+}
+function deptName(id){ var r=META.depts.filter(function(d){return String(d.id)===String(id);})[0]; return r?r.name:('#'+id); }
+function posName(did,pid){ var r=((META.positions||{})[did]||[]).filter(function(p){return String(p.id)===String(pid);})[0]; return r?r.name:('#'+pid); }
+function scopeText(toks){
+    var t=(toks||[]).map(function(x){ var q=String(x).split(':'); return q.length===2 ? deptName(q[0])+' '+posName(q[0],q[1]) : deptName(q[0])+'（全部職稱）'; }).join('、');
+    return t.length>46 ? t.substring(0,46)+'…' : t;
 }
 
 function deptOpts(sel){
@@ -213,11 +251,18 @@ function cellTarget(r, dis){
         return '<select class="f-doc" data-eg-filter="輸入文件編號或名稱篩選…"'+dis+'>'+opts+'</select>'
              + '<input type="text" class="f-ver" maxlength="30" placeholder="舊版版次標籤（如 A、第2版）" value="'+esc(r.ver)+'" style="margin-top:3px;"'+dis+'>';
     }
-    var tgt = '<select class="f-target"'+dis+'>'
-        + (r.type==='announce' ? '<option value="all"'+(r.target==='all'?' selected':'')+'>全體</option>' : '<option value="none"'+(r.target==='none'?' selected':'')+'>不指定（僅管理員／檢視全部者）</option>')
+    if (r.type === 'meeting') {
+        var n = (r.mt||[]).length;
+        return '<button type="button" class="btn btn-default btn-xs f-scope"'+dis+'><i class="fa fa-users"></i> '
+             + (n ? '已選 '+n+' 項' : '選擇可看的部門／職稱') + '</button>'
+             + '<div class="text-muted" style="font-size:11px;">' + (n ? esc(scopeText(r.mt)) : '未選＝只有管理員與具「檢視全部會議」權限者看得到') + '</div>';
+    }
+    var tgt = '<select class="f-target"'+dis+'><option value="all"'+(r.target==='all'?' selected':'')+'>全體</option>'
         + '<option value="dept"'+(r.target==='dept'?' selected':'')+'>指定部門</option></select>';
     if (r.target === 'dept') tgt += '<select class="f-depts" multiple style="margin-top:3px;"'+dis+'>'+deptOpts(r.depts)+'</select>'
         + '<div class="text-muted" style="font-size:11px;">按住 Ctrl 可複選</div>';
+    tgt += '<div style="margin-top:4px;font-size:12px;color:#5b3a1e;">到期日（留空＝長期）</div>'
+        + '<input type="date" class="f-end" max="9999-12-31" value="'+esc(r.end||'')+'"'+dis+'>';
     return tgt;
 }
 
@@ -230,9 +275,10 @@ function collect(){
         r.title = $(this).find('.f-title').val();
         r.date = $(this).find('.f-date').val();
         if (r.type==='asdoc') { r.doc_id = $(this).find('.f-doc').val(); r.ver = $(this).find('.f-ver').val(); }
-        else {
+        else if (r.type==='announce') {
             r.target = $(this).find('.f-target').val() || r.target;
             var dv = $(this).find('.f-depts').val(); if (dv) r.depts = dv;
+            r.end = $(this).find('.f-end').val() || '';
         }
     });
 }
@@ -247,7 +293,7 @@ function addFiles(){
         if (f.size > 50*1024*1024) { skipped.push(f.name+'（超過 50MB）'); return; }
         var p = parseName(f.name);
         ROWS.push({file:f, type:allowedTypes()[0], title:p[0], date:p[1], merge:false,
-                   target: allowedTypes()[0]==='announce' ? 'all' : 'none', depts:[], doc_id:'', ver:'', state:'', msg:''});
+                   target: 'all', depts:[], end:'', mt:[], doc_id:'', ver:'', state:'', msg:''});
     });
     $('#fileInput').val('');
     if (skipped.length) alert('下列檔案格式不支援或太大，已略過：\n' + skipped.join('\n'));
@@ -258,7 +304,6 @@ function addFiles(){
 $(document).on('change', '.f-type', function(){
     collect(); var r = ROWS[+$(this).closest('tr').data('i')];
     if (r.type==='announce' && r.target==='none') r.target='all';
-    if (r.type==='meeting' && r.target==='all') r.target='none';
     render();
 });
 $(document).on('change', '.f-target', function(){ collect(); render(); });
@@ -266,19 +311,56 @@ $(document).on('change', '.f-merge', function(){ collect(); ROWS[+$(this).closes
 $(document).on('click', '.f-del', function(e){ e.preventDefault(); collect(); ROWS.splice(+$(this).closest('tr').data('i'), 1); if (ROWS[0]) ROWS[0].merge=false; render(); });
 $('#btnAdd').on('click', addFiles);
 $('#fileInput').on('change', function(){ if (this.files && this.files.length) addFiles(); });
+var SC = {which:null, tok:{}}, BK_MT = [];
+function openScope(which){
+    collect(); SC.which = which; SC.tok = {};
+    (which==='bulk' ? BK_MT : (ROWS[which].mt||[])).forEach(function(t){ SC.tok[t] = true; });
+    $('#scopeFilter').val(''); renderScope(); $('#scopeMask').addClass('show');
+}
+function renderScope(){
+    var kw = ($('#scopeFilter').val()||'').trim(), h = '';
+    META.depts.forEach(function(d){
+        if (kw && d.name.indexOf(kw) < 0) return;
+        var all = !!SC.tok[String(d.id)];
+        h += '<div class="sc-dept"><label><input type="checkbox" class="sc-all" data-d="'+d.id+'"'+(all?' checked':'')+'> <b>'+esc(d.name)+'</b> <span class="text-muted">全部職稱</span></label><div class="sc-pos">';
+        ((META.positions||{})[d.id]||[]).forEach(function(p){
+            var t = d.id+':'+p.id;
+            h += '<label><input type="checkbox" class="sc-pp" data-t="'+t+'"'+((SC.tok[t]||all)?' checked':'')+(all?' disabled':'')+'> '+esc(p.name)+'</label>';
+        });
+        h += '</div></div>';
+    });
+    $('#scopeList').html(h || '<div class="text-muted">沒有符合的部門</div>');
+    $('#scopeCnt').text('已選 '+Object.keys(SC.tok).length+' 項');
+}
+$(document).on('change', '.sc-all', function(){
+    var d = String($(this).data('d'));
+    if (this.checked) { SC.tok[d] = true; Object.keys(SC.tok).forEach(function(k){ if (k.indexOf(d+':')===0) delete SC.tok[k]; }); }
+    else delete SC.tok[d];
+    renderScope();
+});
+$(document).on('change', '.sc-pp', function(){ var t = String($(this).data('t')); if (this.checked) SC.tok[t] = true; else delete SC.tok[t]; $('#scopeCnt').text('已選 '+Object.keys(SC.tok).length+' 項'); });
+$('#scopeFilter').on('input', renderScope);
+$('#scopeClear').on('click', function(){ SC.tok = {}; renderScope(); });
+$('#scopeOk').on('click', function(){
+    var toks = Object.keys(SC.tok);
+    if (SC.which==='bulk') { BK_MT = toks; $('#bkScopeTxt').text(toks.length ? '已選 '+toks.length+' 項：'+scopeText(toks) : ''); }
+    else { ROWS[SC.which].mt = toks; render(); }
+    $('#scopeMask').removeClass('show');
+});
+$(document).on('click', '.f-scope', function(){ openScope(+$(this).closest('tr').data('i')); });
+$('#bkScope').on('click', function(){ openScope('bulk'); });
 $('#btnPageHelp').on('click', function(){ $('#helpUseMask').addClass('show'); });
 $('#bkTarget').on('change', function(){ $('#bkDeptWrap').toggle(this.value==='dept'); });
 $('#btnBulk').on('click', function(){
     collect();
-    var t = $('#bkType').val(), d = $('#bkDate').val(), tg = $('#bkTarget').val(), dp = $('#bkDepts').val() || [];
+    var t = $('#bkType').val(), d = $('#bkDate').val(), tg = $('#bkTarget').val(), dp = $('#bkDepts').val() || [], en = $('#bkEnd').val();
     if (d && d >= TODAY) { alert('日期必須早於今天'); return; }
     ROWS.forEach(function(r){
         if (r.state==='ok' || r.merge) return;
         if (t) r.type = t;
         if (d) r.date = d;
-        if (r.type==='announce') { r.target = tg==='dept' ? 'dept' : 'all'; }
-        else if (r.type==='meeting') { r.target = tg==='dept' ? 'dept' : 'none'; }
-        if (tg==='dept') r.depts = dp;
+        if (r.type==='announce') { r.target = tg==='dept' ? 'dept' : 'all'; if (tg==='dept') r.depts = dp; if (en) r.end = en; }
+        else if (r.type==='meeting' && BK_MT.length) { r.mt = BK_MT.slice(); }
     });
     render();
 });
@@ -307,7 +389,8 @@ function validate(rec){
     }
     if (!r.date) return '日期必填（會作為' + (r.type==='announce'?'公告':'會議') + '日期，方便查詢）';
     if (r.date >= TODAY) return '日期必須早於今天';
-    if (r.target==='dept' && !(r.depts||[]).length) return '請至少選擇一個部門';
+    if (r.type==='announce' && r.target==='dept' && !(r.depts||[]).length) return '請至少選擇一個部門';
+    if (r.type==='announce' && r.end && r.end < r.date) return '到期日不可早於公告日期';
     return '';
 }
 
@@ -335,7 +418,8 @@ $('#btnImport').on('click', function(){
         rec.items.forEach(function(ix, k){ fd.append('files[]', ROWS[ix].file); });
         fd.append('idx', rec.items.map(function(x,k){return k;}).join(','));
         if (r.type==='asdoc') { fd.append('doc_id', r.doc_id); fd.append('version_label', r.ver||''); }
-        else { fd.append('target', r.target==='all' ? 'all' : 'dept'); fd.append('depts', r.target==='dept' ? (r.depts||[]).join(',') : ''); }
+        else if (r.type==='announce') { fd.append('target', r.target==='all' ? 'all' : 'dept'); fd.append('depts', r.target==='dept' ? (r.depts||[]).join(',') : ''); fd.append('end_date', r.end || ''); }
+        else { fd.append('target', 'dept'); fd.append('depts', (r.mt||[]).join(',')); }
         $.ajax({url:API, type:'POST', data:fd, processData:false, contentType:false, dataType:'json'})
           .done(function(res){
               rec.items.forEach(function(ix){ ROWS[ix].state='ok'; ROWS[ix].msg = (ix===rec.head ? '已匯入' : '已併入'); });

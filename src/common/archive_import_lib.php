@@ -48,7 +48,11 @@ function ai_ensure(PDO $db): void {
     if (!in_array('is_archive', $have, true))
         $db->exec("ALTER TABLE meeting_record ADD COLUMN is_archive TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1=歷史掃描檔匯入'");
     if (!in_array('archive_depts', $have, true))
-        $db->exec("ALTER TABLE meeting_record ADD COLUMN archive_depts VARCHAR(200) NULL COMMENT '歷史會議可看的部門id（逗號）'");
+        $db->exec("ALTER TABLE meeting_record ADD COLUMN archive_depts TEXT NULL COMMENT '歷史會議可看範圍：部門id 或 部門id:職稱id，逗號分隔'");
+    else {
+        $ty = (string)$db->query("SHOW COLUMNS FROM meeting_record LIKE 'archive_depts'")->fetch(PDO::FETCH_ASSOC)['Type'];
+        if (stripos($ty, 'varchar') === 0) $db->exec("ALTER TABLE meeting_record MODIFY archive_depts TEXT NULL COMMENT '歷史會議可看範圍：部門id 或 部門id:職稱id，逗號分隔'");
+    }
     $done = true;
 }
 
@@ -56,19 +60,36 @@ function ai_dir(PDO $db): string {
     return eg_attach_dir($db, 'archive_import_nas_dir', '歷史檔案');
 }
 
-/** 檔名 → [名稱, 日期|null]。日期格式：20240315／2024-03-15／2024.03.15／113.03.15（民國）。 */
+/**
+ * 檔名 → [名稱, 日期|null]。日期可以在檔名「後方」（常見：品質會議 20240315、品質會議_2024-03-15、品質會議(113.03.15)）
+ * 或「前方」，找到就帶入並從名稱裡拿掉。支援：西元 20240315／2024-03-15／2024.03.15、民國 113.03.15／1130315，
+ * 可包在 ()［］（）【】 裡。前後不能緊接其他數字（避免把料號、流水號當日期）。
+ */
+function ai_date_forms(): array {
+    $ok = fn($y, $m, $d) => $y >= 1990 && $y <= 2100 && checkdate($m, $d, $y);
+    return [
+        ['(?<!\d)(\d{4})[-.\/]?(\d{2})[-.\/]?(\d{2})(?!\d)', fn($m) => $ok((int)$m[1], (int)$m[2], (int)$m[3]) ? [(int)$m[1], (int)$m[2], (int)$m[3]] : null],
+        ['(?<!\d)(\d{3})[-.\/](\d{1,2})[-.\/](\d{1,2})(?!\d)', fn($m) => $ok((int)$m[1] + 1911, (int)$m[2], (int)$m[3]) ? [(int)$m[1] + 1911, (int)$m[2], (int)$m[3]] : null],
+        ['(?<!\d)(\d{3})(\d{2})(\d{2})(?!\d)', fn($m) => $ok((int)$m[1] + 1911, (int)$m[2], (int)$m[3]) ? [(int)$m[1] + 1911, (int)$m[2], (int)$m[3]] : null],
+    ];
+}
 function ai_parse_filename(string $fn): array {
-    $base = pathinfo($fn, PATHINFO_FILENAME);
-    $date = null; $title = trim($base);
-    if (preg_match('/^(\d{4})[-.\/]?(\d{2})[-.\/]?(\d{2})[\s_\-　]*(.*)$/u', $base, $m) && checkdate((int)$m[2], (int)$m[3], (int)$m[1])) {
-        $date = sprintf('%04d-%02d-%02d', $m[1], $m[2], $m[3]);
-        if (trim($m[4]) !== '') $title = trim($m[4]);
-    } elseif (preg_match('/^(\d{3})[.\/-](\d{1,2})[.\/-](\d{1,2})[\s_\-　]*(.*)$/u', $base, $m)
-              && checkdate((int)$m[2], (int)$m[3], (int)$m[1] + 1911)) {
-        $date = sprintf('%04d-%02d-%02d', (int)$m[1] + 1911, $m[2], $m[3]);
-        if (trim($m[4]) !== '') $title = trim($m[4]);
+    $base = trim(pathinfo($fn, PATHINFO_FILENAME));
+    foreach (['tail', 'head'] as $pos) {
+        foreach (ai_date_forms() as [$re, $conv]) {
+            $rx = $pos === 'tail'
+                ? '~^(.*?)[\s_\-　(\[（【]*' . $re . '[)\]）】]*$~u'      // 1=標題 2,3,4=日期
+                : '~^[(\[（【]*' . $re . '[)\]）】]*[\s_\-　]*(.*)$~u';   // 1,2,3=日期 4=標題
+            if (!preg_match($rx, $base, $m)) continue;
+            $parts = $pos === 'tail' ? [0, $m[2], $m[3], $m[4]] : [0, $m[1], $m[2], $m[3]];
+            $title = $pos === 'tail' ? $m[1] : $m[4];
+            $d = $conv($parts);
+            if (!$d) continue;
+            $title = trim($title, " \t_-　([（【)]）】");
+            return [mb_substr($title !== '' ? $title : $base, 0, 100), sprintf('%04d-%02d-%02d', $d[0], $d[1], $d[2])];
+        }
     }
-    return [mb_substr($title, 0, 100), $date];
+    return [mb_substr($base, 0, 100), null];
 }
 
 /** 從 $_FILES['files']（多檔）取出第 $idxList 個檔，回傳 [['tmp','name','size','ext'],...]；不合法的丟例外 */
@@ -115,11 +136,38 @@ function ai_clean_depts(PDO $db, $ids): array {
     return array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN));
 }
 
+/**
+ * 會議可看範圍的目標清單：每個元素是「部門id」（整個部門）或「部門id:職稱id」（該部門的某個職稱＝綁定職稱）。
+ * 只留存在的部門／職稱；回傳去重後的字串陣列。
+ */
+function ai_clean_targets(PDO $db, $tokens): array {
+    $out = []; $depts = []; $poss = [];
+    foreach ($db->query("SELECT id FROM department")->fetchAll(PDO::FETCH_COLUMN) as $x) $depts[(int)$x] = true;
+    foreach ($db->query("SELECT id FROM `position`")->fetchAll(PDO::FETCH_COLUMN) as $x) $poss[(int)$x] = true;
+    foreach ((array)$tokens as $t) {
+        $t = trim((string)$t);
+        if (preg_match('/^(\d+):(\d+)$/', $t, $m)) {
+            if (isset($depts[(int)$m[1]], $poss[(int)$m[2]])) $out[$m[1] . ':' . $m[2]] = true;
+        } elseif (preg_match('/^\d+$/', $t) && isset($depts[(int)$t])) {
+            $out[(string)(int)$t] = true;
+        }
+    }
+    return array_keys($out);
+}
+
 /* ───────────── 公告 ───────────── */
-function ai_import_announce(PDO $db, int $uid, string $title, string $date, bool $toAll, array $deptIds, array $files): array {
+function ai_import_announce(PDO $db, int $uid, string $title, string $date, bool $toAll, array $deptIds, array $files, ?string $endDate = null): array {
     $title = trim($title);
     if ($title === '' || mb_strlen($title) > 100) throw new RuntimeException('名稱必填且不可超過 100 字');
     $date = ai_valid_past_date($date, '公告日期');
+    // 到期日（結束日期）：留空＝長期；有填不可早於公告日。歷史公告已代標已閱，所以到期日留空/未到期也不會出現在鈴鐺。
+    $endDate = trim((string)$endDate);
+    if ($endDate === '') $endDate = null;
+    else {
+        $te = DateTime::createFromFormat('Y-m-d', $endDate);
+        if (!$te || $te->format('Y-m-d') !== $endDate) throw new RuntimeException('到期日格式不正確');
+        if ($endDate < $date) throw new RuntimeException('到期日不可早於公告日期');
+    }
     $deptIds = ai_clean_depts($db, $deptIds);
     if (!$toAll && !$deptIds) throw new RuntimeException('請選擇全體或至少一個部門');
 
@@ -140,7 +188,7 @@ function ai_import_announce(PDO $db, int $uid, string $title, string $date, bool
         $db->beginTransaction();
         $db->prepare("INSERT INTO live_event (event_no, eventdate, enddate, title, content, status, created_by, source, kind, show_attach_inline, created_at)
                       VALUES (?,?,?,?,?,?,?,?,?,1,NOW())")
-           ->execute([$eventNo, $date, $date, $title, '（歷史公告掃描檔，內容詳見附件）', $toAll ? 0 : 1, $uid, '歷史檔案', 'announce']);
+           ->execute([$eventNo, $date, $endDate, $title, '（歷史公告掃描檔，內容詳見附件）', $toAll ? 0 : 1, $uid, '歷史檔案', 'announce']);
         $eid = (int)$db->lastInsertId();
         $tg = $db->prepare("INSERT INTO live_event_target (live_event_id, target_type, target_id, mode) VALUES (?,?,?,'autoread')");
         if ($toAll) $tg->execute([$eid, 'all', 0]);
@@ -170,7 +218,7 @@ function ai_import_meeting(PDO $db, int $uid, string $uname, string $title, stri
     $title = trim($title);
     if ($title === '' || mb_strlen($title) > 100) throw new RuntimeException('名稱必填且不可超過 100 字');
     $date = ai_valid_past_date($date, '會議日期');
-    $deptIds = ai_clean_depts($db, $deptIds);
+    $deptIds = ai_clean_targets($db, $deptIds);   // 部門 或 部門:職稱
     $dir = meeting_attach_dir($db);
     $saved = [];
     try {
@@ -178,11 +226,11 @@ function ai_import_meeting(PDO $db, int $uid, string $uname, string $title, stri
         $db->beginTransaction();
         $db->prepare("INSERT INTO meeting_record (subject, meeting_date, recorder_user_id, recorder_name, status, created_by, created_by_name, updated_at, is_archive, archive_depts)
                       VALUES (?,?,?,?, 'done', ?,?, NOW(), 1, ?)")
-           ->execute([$title, $date, $uid, $uname, $uid, $uname, $deptIds ? implode(',', $deptIds) : null]);
+           ->execute([$title, $date, $uid, '歷史檔案', $uid, '歷史檔案', $deptIds ? implode(',', $deptIds) : null]);   // 記錄人/建立人顯示「歷史檔案」（id 仍記匯入者，供管理員修改權限用）
         $mid = (int)$db->lastInsertId();
         $ins = $db->prepare("INSERT INTO meeting_attach (meeting_id, file_name, original_name, attach_type, file_size, status, created_by, created_by_name)
                              VALUES (?,?,?,?,?,'active',?,?)");
-        foreach ($saved as $s) $ins->execute([$mid, $s['file'], $s['src']['name'], '歷史掃描檔', $s['src']['size'], $uid, $uname]);
+        foreach ($saved as $s) $ins->execute([$mid, $s['file'], $s['src']['name'], '歷史掃描檔', $s['src']['size'], $uid, '歷史檔案']);
         $db->commit();
     } catch (Throwable $e) {
         if ($db->inTransaction()) $db->rollBack();

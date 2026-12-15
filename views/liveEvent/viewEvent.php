@@ -27,7 +27,7 @@ function ve_deny($msg) { http_response_code(403); echo '<meta charset="utf-8">' 
 if ($eventId <= 0) ve_deny('參數錯誤');
 try { eg_att_ensure_schema($db); } catch (Throwable $e) {}
 
-$st = $db->prepare("SELECT le.*, u.user_cname AS creator_name FROM live_event le LEFT JOIN `user` u ON u.id = le.created_by WHERE le.id = ?");
+$st = $db->prepare("SELECT le.*, IF(le.source='歷史檔案','歷史檔案',u.user_cname) AS creator_name FROM live_event le LEFT JOIN `user` u ON u.id = le.created_by WHERE le.id = ?");
 $st->execute([$eventId]);
 $ev = $st->fetch(PDO::FETCH_ASSOC);
 if (!$ev) ve_deny('找不到此公告');

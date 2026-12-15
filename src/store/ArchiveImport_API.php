@@ -78,7 +78,15 @@ if (!$P['announce'] && !$P['meeting'] && !$P['asdoc']) jerr('沒有歷史檔案�
 
 if ($action === 'meta') {
     $depts = $db->query("SELECT id, name FROM department ORDER BY sort_order, id")->fetchAll(PDO::FETCH_ASSOC);
-    jout(['perms' => $P, 'depts' => $depts, 'as_docs' => $P['asdoc'] ? eg_asdoc_list($db) : [], 'csrf' => $_SESSION['ai_csrf']]);
+    // 部門×職稱（綁定職稱用）：部門職稱設定（department_position）＋實際有人任職的組合，依職稱順序
+    $posRows = $db->query("SELECT x.department_id AS d, x.position_id AS p, ps.name AS pname
+                           FROM (SELECT department_id, position_id FROM department_position
+                                 UNION SELECT department_id, position_id FROM user_department_position_map) x
+                           JOIN `position` ps ON ps.id = x.position_id
+                           ORDER BY ps.sort_order, ps.id")->fetchAll(PDO::FETCH_ASSOC);
+    $positions = [];
+    foreach ($posRows as $r) $positions[(int)$r['d']][] = ['id' => (int)$r['p'], 'name' => $r['pname']];
+    jout(['perms' => $P, 'depts' => $depts, 'positions' => $positions, 'as_docs' => $P['asdoc'] ? eg_asdoc_list($db) : [], 'csrf' => $_SESSION['ai_csrf']]);
 }
 
 $WRITE = ['import', 'as_hist_delete'];
@@ -111,7 +119,7 @@ if ($action === 'import') {
         $date  = (string)($_POST['date'] ?? '');
         $depts = array_filter(explode(',', (string)($_POST['depts'] ?? '')), 'strlen');
         if ($type === 'announce')
-            $r = ai_import_announce($db, $uid, $title, $date, ($_POST['target'] ?? '') === 'all', $depts, $files);
+            $r = ai_import_announce($db, $uid, $title, $date, ($_POST['target'] ?? '') === 'all', $depts, $files, (string)($_POST['end_date'] ?? ''));
         elseif ($type === 'meeting')
             $r = ai_import_meeting($db, $uid, $P['uname'], $title, $date, $depts, $files);
         else

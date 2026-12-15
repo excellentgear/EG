@@ -446,11 +446,15 @@ function meeting_can_view(PDO $db, int $uid, array $perms, array $m): bool {
     // 歷史掃描檔匯入的會議（is_archive=1）：canViewAll 或指定部門（archive_depts）的成員可看，沒指定部門＝只有前者
     if (!empty($m['is_archive'])) {
         if (!empty($perms['canViewAll'])) return true;
-        $ad = array_filter(array_map('intval', explode(',', (string)($m['archive_depts'] ?? ''))));
-        if ($ad) {
-            $st = $db->prepare("SELECT DISTINCT department_id FROM user_department_position_map WHERE user_id=?");
+        // archive_depts 的每一項：「部門id」＝該部門任何職稱；「部門id:職稱id」＝只有該部門的該職稱（綁定職稱，兼任逐筆判定）
+        $toks = array_filter(array_map('trim', explode(',', (string)($m['archive_depts'] ?? ''))), 'strlen');
+        if ($toks) {
+            $st = $db->prepare("SELECT department_id, position_id FROM user_department_position_map WHERE user_id=?");
             $st->execute([$uid]);
-            if (array_intersect($ad, array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN)))) return true;
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                if (in_array((string)(int)$r['department_id'], $toks, true)) return true;
+                if (in_array((int)$r['department_id'] . ':' . (int)$r['position_id'], $toks, true)) return true;
+            }
         }
         return false;
     }

@@ -13,7 +13,7 @@ $eid = (int)($_GET['eventid'] ?? 0);
 if ($eid <= 0) { echo json_encode(['ok' => false, 'msg' => '參數錯誤']); exit(); }
 
 try {
-    $ev = $db->prepare("SELECT le.*, u.user_cname AS creator_name FROM live_event le LEFT JOIN user u ON u.id = le.created_by WHERE le.id = ?");
+    $ev = $db->prepare("SELECT le.*, IF(le.source='歷史檔案','歷史檔案',u.user_cname) AS creator_name FROM live_event le LEFT JOIN user u ON u.id = le.created_by WHERE le.id = ?");
     $ev->execute([$eid]);
     $event = $ev->fetch(PDO::FETCH_ASSOC);
     if (!$event) { echo json_encode(['ok' => false, 'msg' => '找不到公告']); exit(); }
