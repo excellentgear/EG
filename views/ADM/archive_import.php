@@ -95,7 +95,8 @@ if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16)
                     <option value="all">全體</option><option value="dept">指定部門</option></select></label>
                 <span id="bkDeptWrap" style="display:none;"><select id="bkDepts" multiple class="form-control input-sm" style="width:200px;height:70px;display:inline-block;"></select></span>
                 <label>公告到期日 <input type="date" id="bkEnd" class="form-control input-sm" style="width:150px;display:inline-block;" max="9999-12-31" title="留空＝不變更；各列可再個別修改，到期日留空＝長期"></label>
-                <label>會議可看範圍 <button type="button" class="btn btn-default btn-xs" id="bkScope"><i class="fa fa-users"></i> 選擇部門／職稱</button> <span id="bkScopeTxt" class="text-muted" style="font-size:12px;"></span></label>
+                <label>會議可看範圍 <select id="bkPreset" class="form-control input-sm" style="width:190px;display:inline-block;"><option value="">套用已存名單…</option></select>
+                    <button type="button" class="btn btn-default btn-xs" id="bkScope"><i class="fa fa-users"></i> 自行選擇</button> <span id="bkScopeTxt" class="text-muted" style="font-size:12px;"></span></label>
                 <button class="btn btn-default btn-sm" id="btnBulk">套用</button>
                 <span class="text-muted" style="font-size:12px;">AS 文件舊版要逐列選對應的文件；「對象」只影響公告，會議用右邊的範圍。</span>
             </div>
@@ -156,6 +157,7 @@ if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16)
             <li>選好檔案按「加入清單」，每個檔案一列。</li>
             <li>逐列選<b>類型</b>、確認<b>名稱</b>與<b>日期</b>；公告與會議要選<b>對象（全體或部門）</b>，AS 舊版要選<b>對應文件</b>與版次標籤。</li>
             <li>同一份文件掃成多張圖片時，第 2 張起勾「併入上一筆」，會歸入同一份。</li>
+            <li>檔名含「公告」會自動設成公告、含「會議」自動設成會議記錄（可再改）；清單依檔名排序。</li>
             <li>檔案多、類型相同時，用「套用到全部」一次設定。</li>
             <li>按「開始匯入」，每筆結果會顯示在該列；失敗的可修正後再按一次（成功的不會重複匯入）。</li>
         </ul>
@@ -266,8 +268,10 @@ function cellTarget(r, dis){
     }
     if (r.type === 'meeting') {
         var n = (r.mt||[]).length;
-        return '<button type="button" class="btn btn-default btn-xs f-scope"'+dis+'><i class="fa fa-users"></i> '
-             + (n ? '已選 '+n+' 項' : '選擇可看的部門／職稱') + '</button>'
+        return '<select class="f-preset"'+dis+'><option value="">套用已存名單…</option>'
+             + (PRESETS||[]).map(function(p){ return '<option value="'+p.id+'">'+esc(p.name)+'（'+p.tokens.length+' 項）</option>'; }).join('') + '</select>'
+             + '<button type="button" class="btn btn-default btn-xs f-scope" style="margin-top:3px;"'+dis+'><i class="fa fa-users"></i> '
+             + (n ? '已選 '+n+' 項，調整' : '自行選擇部門／職稱') + '</button>'
              + '<div class="text-muted" style="font-size:11px;">' + (n ? esc(scopeText(r.mt)) : '未選＝只有管理員與具「檢視全部會議」權限者看得到') + '</div>';
     }
     var tgt = '<select class="f-target"'+dis+'><option value="all"'+(r.target==='all'?' selected':'')+'>全體</option>'
@@ -296,6 +300,13 @@ function collect(){
     });
 }
 
+/* 檔名含「公告」→公告；含「會議」→會議記錄（兩者都有以公告優先）；其餘用你有權限的第一個類型。只會選到你有權限的類型。 */
+function guessType(fn){
+    var a = allowedTypes();
+    if (/公告/.test(fn) && a.indexOf('announce') > -1) return 'announce';
+    if (/會議/.test(fn) && a.indexOf('meeting') > -1) return 'meeting';
+    return a[0];
+}
 function addFiles(){
     var fl = $('#fileInput')[0].files;       // 直接讀 input.files，不依賴 change 事件
     if (!fl || !fl.length) { alert('請先選擇檔案'); return; }
@@ -305,10 +316,13 @@ function addFiles(){
         if (!ok.test(f.name)) { skipped.push(f.name); return; }
         if (f.size > 50*1024*1024) { skipped.push(f.name+'（超過 50MB）'); return; }
         var p = parseName(f.name);
-        ROWS.push({file:f, type:allowedTypes()[0], title:p[0], date:p[1], merge:false,
+        ROWS.push({file:f, type:guessType(f.name), title:p[0], date:p[1], merge:false,
                    target: 'all', depts:[], end:'', mt:[], doc_id:'', ver:'', state:'', msg:''});
     });
     $('#fileInput').val('');
+    // 清單一律依檔名排序（數字依大小：2 排在 10 前面）；排序後第一列不可「併入上一筆」
+    ROWS.sort(function(x,y){ return x.file.name.localeCompare(y.file.name, 'zh-Hant', {numeric:true}); });
+    if (ROWS[0]) ROWS[0].merge = false;
     if (skipped.length) alert('下列檔案格式不支援或太大，已略過：\n' + skipped.join('\n'));
     render();
 }
@@ -338,6 +352,9 @@ function loadPresets(selId){
         $('#scopePreset').html('<option value="">— 選擇名單 —</option>' + PRESETS.map(function(p){
             return '<option value="'+p.id+'">'+esc(p.name)+'（'+p.tokens.length+' 項）</option>'; }).join(''));
         if (selId) $('#scopePreset').val(String(selId));
+        $('#bkPreset').html('<option value="">套用已存名單…</option>' + PRESETS.map(function(p){
+            return '<option value="'+p.id+'">'+esc(p.name)+'（'+p.tokens.length+' 項）</option>'; }).join(''));
+        if (ROWS.length) { collect(); render(); }
     });
 }
 function presetMsg(t, bad){ $('#presetMsg').text(t).css('color', bad ? '#DD5138' : '#4f7a2a'); }
@@ -395,8 +412,18 @@ $('#scopeOk').on('click', function(){
     else { ROWS[SC.which].mt = toks; render(); }
     $('#scopeMask').removeClass('show');
 });
+$(document).on('change', '.f-preset', function(){
+    collect(); var r = ROWS[+$(this).closest('tr').data('i')], id = $(this).val();
+    var pr = PRESETS.filter(function(x){ return String(x.id)===id; })[0];
+    if (pr) r.mt = pr.tokens.map(String);
+    render();
+});
 $(document).on('click', '.f-scope', function(){ openScope(+$(this).closest('tr').data('i')); });
 $('#bkScope').on('click', function(){ openScope('bulk'); });
+$('#bkPreset').on('change', function(){
+    var pr = PRESETS.filter(function(x){ return String(x.id)===$('#bkPreset').val(); })[0];
+    if (pr) { BK_MT = pr.tokens.map(String); $('#bkScopeTxt').text('已選 '+BK_MT.length+' 項：'+scopeText(BK_MT)); }
+});
 $('#btnPageHelp').on('click', function(){ $('#helpUseMask').addClass('show'); });
 $('#bkTarget').on('change', function(){ $('#bkDeptWrap').toggle(this.value==='dept'); });
 $('#btnBulk').on('click', function(){
@@ -485,6 +512,7 @@ $.getJSON(API, {action:'meta'}).done(function(res){
     META = res;
     if (!allowedTypes().length) { $('#noPerm').show(); return; }
     $('#mainArea').show();
+    if (META.perms.meeting) loadPresets();
 }).fail(function(x){ $('#noPerm').text((x.responseJSON && x.responseJSON.error) || '無法載入').show(); });
 </script>
 </body>
