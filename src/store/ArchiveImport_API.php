@@ -89,6 +89,16 @@ if ($action === 'meta') {
     jout(['perms' => $P, 'depts' => $depts, 'positions' => $positions, 'as_docs' => $P['asdoc'] ? eg_asdoc_list($db) : [], 'csrf' => $_SESSION['ai_csrf']]);
 }
 
+/* 已匯入資料（頁內分頁）：只看得到自己有權限匯入的類型 */
+function ai_types(array $P): array { return array_values(array_filter(['announce', 'meeting', 'asdoc'], fn($k) => !empty($P[$k]))); }
+if ($action === 'imp_counts') jout(['counts' => ai_imp_counts($db, ai_types($P))]);
+if ($action === 'imp_list') {
+    $type = $_GET['type'] ?? '';
+    if (!in_array($type, ai_types($P), true)) jerr('沒有此類型的權限', 403);
+    [$total, $rows] = ai_imp_list($db, $type, trim((string)($_GET['kw'] ?? '')), (int)($_GET['page'] ?? 1), (int)($_GET['size'] ?? 10));
+    jout(['total' => $total, 'rows' => $rows]);
+}
+
 /* 範圍名單（會議可看的部門／職稱）：所有有會議匯入權限者共用；同名＝覆蓋。讀出時一律過濾已不存在的部門／職稱 */
 if ($action === 'preset_list') {
     if (!$P['meeting']) jerr('沒有會議記錄匯入權限', 403);
@@ -98,7 +108,7 @@ if ($action === 'preset_list') {
     jout(['presets' => $rows]);
 }
 
-$WRITE = ['import', 'as_hist_delete', 'preset_save', 'preset_delete'];
+$WRITE = ['import', 'as_hist_delete', 'preset_save', 'preset_delete', 'imp_delete'];
 if (in_array($action, $WRITE, true)) {
     $tok = $_POST['csrf'] ?? '';
     if (!is_string($tok) || $tok === '' || !hash_equals((string)$_SESSION['ai_csrf'], $tok))
@@ -109,6 +119,15 @@ if (in_array($action, $WRITE, true)) {
 if ($action === 'dup_check') {
     $names = json_decode((string)($_POST['names'] ?? '[]'), true);
     jout(['dups' => ai_find_dups($db, is_array($names) ? $names : [])]);
+}
+
+if ($action === 'imp_delete') {
+    $type = $_POST['type'] ?? '';
+    if (!in_array($type, ai_types($P), true)) jerr('沒有此類型的刪除權限', 403);
+    try { $nm = ai_imp_delete($db, $type, (int)($_POST['id'] ?? 0), $uid, $P['uname']); }
+    catch (RuntimeException $e) { jerr($e->getMessage(), 404); }
+    catch (Throwable $e) { error_log('[archive_import] delete ' . $e->getMessage()); jerr('刪除失敗：' . $e->getMessage(), 500); }
+    jout(['deleted' => $nm]);
 }
 
 if ($action === 'preset_save') {

@@ -318,3 +318,130 @@ function ai_import_asdoc(PDO $db, int $uid, int $docId, string $verLabel, ?strin
     }
     return ['count' => count($saved)];
 }
+
+/* ───────────── 已匯入資料：列表／計數／刪除（匯入頁的頁內分頁用） ───────────── */
+
+/** 範圍 token（部門 或 部門:職稱）→ 文字 */
+function ai_scope_text(PDO $db, string $csv): string {
+    $toks = array_filter(array_map('trim', explode(',', $csv)), 'strlen');
+    if (!$toks) return '';
+    $dn = []; $pn = [];
+    foreach ($db->query("SELECT id,name FROM department")->fetchAll(PDO::FETCH_ASSOC) as $r) $dn[(int)$r['id']] = $r['name'];
+    foreach ($db->query("SELECT id,name FROM `position`")->fetchAll(PDO::FETCH_ASSOC) as $r) $pn[(int)$r['id']] = $r['name'];
+    $out = [];
+    foreach ($toks as $t) {
+        $q = explode(':', $t);
+        $d = $dn[(int)$q[0]] ?? ('#' . (int)$q[0]);
+        $out[] = isset($q[1]) ? $d . ' ' . ($pn[(int)$q[1]] ?? ('#' . (int)$q[1])) : $d . '（全部職稱）';
+    }
+    return implode('、', $out);
+}
+
+function ai_imp_counts(PDO $db, array $types): array {
+    $c = [];
+    if (in_array('announce', $types, true)) $c['announce'] = (int)$db->query("SELECT COUNT(*) FROM live_event WHERE source='歷史檔案'")->fetchColumn();
+    if (in_array('meeting', $types, true))  $c['meeting']  = (int)$db->query("SELECT COUNT(*) FROM meeting_record WHERE is_archive=1")->fetchColumn();
+    if (in_array('asdoc', $types, true))    $c['asdoc']    = (int)$db->query("SELECT COUNT(*) FROM (SELECT 1 FROM as_doc_history_file GROUP BY doc_id, COALESCE(group_key, CONCAT('s', id))) x")->fetchColumn();
+    return $c;
+}
+
+/** @return array [total, rows]；rows 的 files 為 [{id,name}] */
+function ai_imp_list(PDO $db, string $type, string $kw, int $page, int $size): array {
+    $page = max(1, $page); $size = in_array($size, [10, 20, 50], true) ? $size : 10;
+    $off = ($page - 1) * $size; $like = '%' . $kw . '%'; $has = $kw !== '';
+    if ($type === 'announce') {
+        $w = "le.source='歷史檔案'" . ($has ? " AND (le.title LIKE :k OR le.event_no LIKE :k OR EXISTS (SELECT 1 FROM live_event_file f WHERE f.live_event_id=le.id AND f.original_filename LIKE :k))" : '');
+        $st = $db->prepare("SELECT COUNT(*) FROM live_event le WHERE $w"); $has ? $st->execute([':k' => $like]) : $st->execute(); $total = (int)$st->fetchColumn();
+        $st = $db->prepare("SELECT le.id, le.event_no, le.eventdate, le.enddate, le.title, le.created_at FROM live_event le WHERE $w ORDER BY le.eventdate DESC, le.id DESC LIMIT $size OFFSET $off");
+        $has ? $st->execute([':k' => $like]) : $st->execute(); $rows = $st->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($rows as &$r) {
+            $t = $db->prepare("SELECT t.target_type, t.target_id, d.name FROM live_event_target t LEFT JOIN department d ON t.target_type='dept' AND d.id=t.target_id WHERE t.live_event_id=?");
+            $t->execute([$r['id']]);
+            $names = [];
+            foreach ($t->fetchAll(PDO::FETCH_ASSOC) as $x) $names[] = $x['target_type'] === 'all' ? '全體' : ($x['name'] ?: ('#' . $x['target_id']));
+            $r['scope'] = implode('、', $names);
+            $f = $db->prepare("SELECT id, COALESCE(original_filename, file_name) AS name FROM live_event_file WHERE live_event_id=? ORDER BY id");
+            $f->execute([$r['id']]); $r['files'] = $f->fetchAll(PDO::FETCH_ASSOC);
+        }
+        unset($r);
+    } elseif ($type === 'meeting') {
+        $w = "m.is_archive=1" . ($has ? " AND (m.subject LIKE :k OR EXISTS (SELECT 1 FROM meeting_attach a WHERE a.meeting_id=m.meeting_id AND a.original_name LIKE :k))" : '');
+        $st = $db->prepare("SELECT COUNT(*) FROM meeting_record m WHERE $w"); $has ? $st->execute([':k' => $like]) : $st->execute(); $total = (int)$st->fetchColumn();
+        $st = $db->prepare("SELECT m.meeting_id AS id, m.subject AS title, m.meeting_date, m.archive_depts, m.created_at FROM meeting_record m WHERE $w ORDER BY m.meeting_date DESC, m.meeting_id DESC LIMIT $size OFFSET $off");
+        $has ? $st->execute([':k' => $like]) : $st->execute(); $rows = $st->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($rows as &$r) {
+            $r['scope'] = ai_scope_text($db, (string)$r['archive_depts']);
+            $f = $db->prepare("SELECT attach_id AS id, COALESCE(original_name, file_name) AS name FROM meeting_attach WHERE meeting_id=? AND status='active' ORDER BY attach_id");
+            $f->execute([$r['id']]); $r['files'] = $f->fetchAll(PDO::FETCH_ASSOC);
+        }
+        unset($r);
+    } else {
+        $gk = "COALESCE(h.group_key, CONCAT('s', h.id))";
+        $w = $has ? "WHERE (h.title LIKE :k OR h.version_label LIKE :k OR d.doc_no LIKE :k OR d.doc_name LIKE :k OR h.original_name LIKE :k)" : '';
+        $st = $db->prepare("SELECT COUNT(*) FROM (SELECT 1 FROM as_doc_history_file h LEFT JOIN as_document d ON d.id=h.doc_id $w GROUP BY h.doc_id, $gk) x");
+        $has ? $st->execute([':k' => $like]) : $st->execute(); $total = (int)$st->fetchColumn();
+        $st = $db->prepare("SELECT MIN(h.id) AS id, h.doc_id, d.doc_no, d.doc_name, MAX(h.version_label) AS version_label, MAX(h.file_date) AS file_date, MAX(h.title) AS title, MAX(h.created_at) AS created_at, $gk AS gk
+                            FROM as_doc_history_file h LEFT JOIN as_document d ON d.id=h.doc_id $w
+                            GROUP BY h.doc_id, d.doc_no, d.doc_name, $gk ORDER BY file_date DESC, id DESC LIMIT $size OFFSET $off");
+        $has ? $st->execute([':k' => $like]) : $st->execute(); $rows = $st->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($rows as &$r) {
+            $f = $db->prepare("SELECT id, original_name AS name FROM as_doc_history_file WHERE doc_id=? AND COALESCE(group_key, CONCAT('s', id))=? ORDER BY sort_no, id");
+            $f->execute([$r['doc_id'], $r['gk']]); $r['files'] = $f->fetchAll(PDO::FETCH_ASSOC);
+        }
+        unset($r);
+    }
+    return [$total, $rows];
+}
+
+/** 刪除一筆已匯入資料（含實體檔），並留稽核紀錄。只會刪「本功能匯入」的資料。回傳被刪的名稱。 */
+function ai_imp_delete(PDO $db, string $type, int $id, int $uid, string $uname): string {
+    $name = '';
+    if ($type === 'announce') {
+        $st = $db->prepare("SELECT id, title, event_no FROM live_event WHERE id=? AND source='歷史檔案'"); $st->execute([$id]);
+        $e = $st->fetch(PDO::FETCH_ASSOC); if (!$e) throw new RuntimeException('找不到這筆歷史公告（可能已被刪除）');
+        $name = $e['event_no'] . ' ' . $e['title'];
+        $f = $db->prepare("SELECT file_path FROM live_event_file WHERE live_event_id=?"); $f->execute([$id]);
+        $paths = $f->fetchAll(PDO::FETCH_COLUMN);
+        $db->beginTransaction();
+        try {
+            foreach (['live_event_for_user', 'live_event_file', 'live_event_target'] as $t) $db->prepare("DELETE FROM $t WHERE live_event_id=?")->execute([$id]);
+            $db->prepare("DELETE FROM live_event WHERE id=? AND source='歷史檔案'")->execute([$id]);
+            $db->commit();
+        } catch (Throwable $x) { $db->rollBack(); throw $x; }
+        foreach ($paths as $p) { $a = eg_notice_abs_path($p); if ($a && is_file($a)) @unlink($a); @rmdir(dirname((string)$a)); }
+    } elseif ($type === 'meeting') {
+        require_once __DIR__ . '/meeting_lib.php';
+        $st = $db->prepare("SELECT meeting_id, subject FROM meeting_record WHERE meeting_id=? AND is_archive=1"); $st->execute([$id]);
+        $m = $st->fetch(PDO::FETCH_ASSOC); if (!$m) throw new RuntimeException('找不到這筆歷史會議記錄（可能已被刪除）');
+        $name = $m['subject'];
+        $f = $db->prepare("SELECT file_name FROM meeting_attach WHERE meeting_id=?"); $f->execute([$id]);
+        $files = $f->fetchAll(PDO::FETCH_COLUMN);
+        $db->beginTransaction();
+        try {
+            $db->prepare("DELETE FROM meeting_attach WHERE meeting_id=?")->execute([$id]);
+            $db->prepare("DELETE FROM meeting_record WHERE meeting_id=? AND is_archive=1")->execute([$id]);
+            $db->commit();
+        } catch (Throwable $x) { $db->rollBack(); throw $x; }
+        $dir = rtrim(meeting_attach_dir($db), '\\/');
+        foreach ($files as $fn) @unlink($dir . DIRECTORY_SEPARATOR . basename((string)$fn));
+    } else {
+        $st = $db->prepare("SELECT doc_id, title, version_label, group_key FROM as_doc_history_file WHERE id=?"); $st->execute([$id]);
+        $h = $st->fetch(PDO::FETCH_ASSOC); if (!$h) throw new RuntimeException('找不到這筆舊版掃描檔（可能已被刪除）');
+        $name = trim(($h['title'] ?: '') . ' ' . ($h['version_label'] ?: ''));
+        $f = $db->prepare($h['group_key'] ? "SELECT id, file_name FROM as_doc_history_file WHERE doc_id=? AND group_key=?" : "SELECT id, file_name FROM as_doc_history_file WHERE id=? AND ?");
+        $f->execute($h['group_key'] ? [$h['doc_id'], $h['group_key']] : [$id, 1]);
+        $rows = $f->fetchAll(PDO::FETCH_ASSOC);
+        $db->beginTransaction();
+        try {
+            foreach ($rows as $r) $db->prepare("DELETE FROM as_doc_history_file WHERE id=?")->execute([$r['id']]);
+            $db->commit();
+        } catch (Throwable $x) { $db->rollBack(); throw $x; }
+        $dir = rtrim(ai_dir($db), '\\/');
+        foreach ($rows as $r) @unlink($dir . DIRECTORY_SEPARATOR . basename((string)$r['file_name']));
+    }
+    try {   // 稽核：誰刪了哪一筆（品質紀錄，刪除要查得到）
+        $db->prepare("INSERT INTO audit_log (action_type,target_type,target_id,target_name,changes,user_id,operator) VALUES (?,?,?,?,?,?,?)")
+           ->execute(['delete', 'archive_' . $type, $id, mb_substr($name, 0, 190), '刪除歷史檔案匯入資料（含實體檔）', $uid, $uname]);
+    } catch (Throwable $e) { error_log('[archive_import] audit failed: ' . $e->getMessage()); }
+    return $name;
+}

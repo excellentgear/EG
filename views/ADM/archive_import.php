@@ -37,6 +37,14 @@ if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16)
         .help-doc h4:first-child { margin-top:0; }
         .help-doc ul { margin:4px 0 8px; padding-left:20px; }
         .help-doc .tip { background:#FFF7E8; border:1px dashed #F0A24B; border-radius:6px; padding:6px 10px; margin:6px 0; }
+        .ai-tabs { display:flex; gap:4px; margin:10px 0 0; border-bottom:2px solid #F0A24B; flex-wrap:wrap; }
+        .ai-tab { padding:7px 16px; border:1px solid #F0D9B5; border-bottom:none; border-radius:6px 6px 0 0; background:#FFF7E8; color:#5b3a1e; cursor:pointer; font-size:13px; text-decoration:none !important; }
+        .ai-tab:hover { background:#F7E0BD; }
+        .ai-tab.on { background:#F0A24B; color:#fff; font-weight:bold; border-color:#F0A24B; }
+        .ai-cnt { font-size:12px; opacity:.9; }
+        .ai-bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; margin-bottom:8px; }
+        .ai-pager { display:flex; align-items:center; gap:6px; font-size:13px; color:#5b3a1e; }
+        .ai-file { display:inline-block; margin:1px 6px 1px 0; font-size:12px; word-break:break-all; }
         .ai-card { background:#fff; border:1px solid #F0D9B5; border-radius:8px; padding:12px 14px; margin:10px 0; }
         .ai-card h5 { margin:0 0 8px; color:#8A5A2B; font-weight:bold; }
         .ai-bulk { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
@@ -79,6 +87,20 @@ if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16)
         <div id="noPerm" class="alert alert-warning" style="display:none;">你沒有任何類型的匯入權限（公告管理員／會議紀錄管理員／AS 文件管理員）。</div>
 
         <div id="mainArea" style="display:none;">
+        <div class="ai-tabs" id="aiTabs"></div>
+        <div id="paneList" style="display:none;">
+            <div class="ai-card">
+                <div class="ai-bar">
+                    <div><input type="text" id="impKw" class="form-control input-sm" placeholder="搜尋名稱、編號、檔名…" style="width:260px;display:inline-block;" data-eg-skip>
+                         <button class="btn btn-default btn-sm" id="impSearch"><i class="fa fa-search"></i> 查詢</button></div>
+                    <div class="ai-pager"><span id="impTotal"></span>
+                        每頁 <select id="impSize" class="form-control input-sm" style="width:70px;display:inline-block;"><option>10</option><option>20</option><option>50</option></select>
+                        <button class="btn btn-default btn-xs" id="impPrev">‹ 上一頁</button><span id="impPg"></span><button class="btn btn-default btn-xs" id="impNext">下一頁 ›</button></div>
+                </div>
+                <div style="overflow-x:auto;"><table class="ai-tbl"><thead id="impHead"></thead><tbody id="impBody"></tbody></table></div>
+            </div>
+        </div>
+        <div id="paneImport">
         <div class="ai-card">
             <h5>① 選擇檔案（PDF、jpg、png 等圖片，可一次多選）</h5>
             <input type="file" id="fileInput" multiple accept=".pdf,.jpg,.jpeg,.png,.gif,.webp,.bmp" style="display:inline-block;">
@@ -114,6 +136,7 @@ if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16)
                 <button class="btn btn-success" id="btnImport"><i class="fa fa-upload"></i> 開始匯入</button>
                 <span id="sumMsg" style="margin-left:10px;font-size:13px;"></span>
             </div>
+        </div>
         </div>
         </div>
     </div>
@@ -152,6 +175,10 @@ if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16)
             <li><b>會議記錄</b>：出現在會議紀錄管理清單，內容是掃描檔附件。</li>
             <li><b>AS 文件舊版</b>：出現在該份文件的「歷史版本」跳窗最下方「舊版掃描檔」，不影響現行版次與列印版次。</li>
         </ul>
+        <h4>查看已匯入的資料</h4>
+        <ul><li>頁面上方的分頁：<b>匯入</b>／<b>已匯入公告</b>／<b>已匯入會議記錄</b>／<b>已匯入 AS 文件舊版</b>（只顯示你有權限的類型，括號是筆數）。</li>
+            <li>可用關鍵字搜尋名稱、編號、檔名；點檔名直接開啟預覽；每頁 10／20／50 筆。</li>
+            <li>最右邊的垃圾桶可刪除該筆（含檔案，會留下刪除紀錄）；刪除後可以重新匯入同名檔案。</li></ul>
         <h4>操作步驟</h4>
         <ul>
             <li>選好檔案按「加入清單」，每個檔案一列。</li>
@@ -181,6 +208,7 @@ if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16)
 <script src="../../resource/js/fastclick.js"></script>
 <script src="../../resource/js/nprogress.js"></script>
 <script src="../../resource/js/custom.min.js"></script>
+<script src="../../resource/js/eg_date_fmt.js?v=<?= @filemtime(__DIR__.'/../../resource/js/eg_date_fmt.js') ?>"></script>
 <script src="../../resource/js/eg_input_rules.js?v=<?= @filemtime(__DIR__.'/../../resource/js/eg_input_rules.js') ?>"></script>
 <script>
 $(document).ready(function(){
@@ -357,6 +385,84 @@ $(document).on('change', '.f-merge', function(){ collect(); ROWS[+$(this).closes
 $(document).on('click', '.f-del', function(e){ e.preventDefault(); collect(); ROWS.splice(+$(this).closest('tr').data('i'), 1); if (ROWS[0]) ROWS[0].merge=false; render(); });
 $('#btnAdd').on('click', addFiles);
 $('#fileInput').on('change', function(){ if (this.files && this.files.length) addFiles(); });
+/* ───── 頁內分頁：已匯入的資料（每次切換都重新向後端取，點開即刷新）───── */
+var TAB = 'import', LST = {type:'', page:1, size:10, kw:'', total:0};
+var FILE_URL = {
+    announce: function(f){ return '../../src/store/_eventFile.php?t=e&id='+f.id; },
+    meeting:  function(f){ return '../../src/store/Meeting_API.php?action=download_attach&attach_id='+f.id; },
+    asdoc:    function(f){ return API+'?action=as_hist_file&id='+f.id; }
+};
+function buildTabs(){
+    var h = '<a class="ai-tab on" data-k="import"><i class="fa fa-upload"></i> 匯入</a>';
+    allowedTypes().forEach(function(k){ h += '<a class="ai-tab" data-k="'+k+'">已匯入'+TYPE_NAME[k]+' <span class="ai-cnt" data-c="'+k+'"></span></a>'; });
+    $('#aiTabs').html(h); loadCounts();
+}
+function loadCounts(){
+    $.getJSON(API, {action:'imp_counts'}).done(function(res){
+        Object.keys(res.counts||{}).forEach(function(k){ $('.ai-cnt[data-c="'+k+'"]').text('（'+res.counts[k]+'）'); });
+    });
+}
+function switchTab(k){
+    TAB = k; $('.ai-tab').removeClass('on').filter('[data-k="'+k+'"]').addClass('on');
+    if (k === 'import') { $('#paneImport').show(); $('#paneList').hide(); loadCounts(); return; }
+    $('#paneImport').hide(); $('#paneList').show();
+    $('#impKw').val(''); LST = {type:k, page:1, size:+$('#impSize').val()||10, kw:'', total:0};
+    loadList();
+}
+function loadList(){
+    $('#impBody').html('<tr><td colspan="9" class="text-muted">載入中…</td></tr>');
+    $.getJSON(API, {action:'imp_list', type:LST.type, kw:LST.kw, page:LST.page, size:LST.size}).done(function(res){
+        LST.total = res.total;
+        var pages = Math.max(1, Math.ceil(res.total / LST.size));
+        if (LST.page > pages) { LST.page = pages; loadList(); return; }
+        $('#impTotal').text('共 '+res.total+' 筆　'); $('#impPg').text(' 第 '+LST.page+' / '+pages+' 頁 ');
+        $('#impPrev').prop('disabled', LST.page<=1); $('#impNext').prop('disabled', LST.page>=pages);
+        renderList(res.rows);
+    }).fail(function(x){ $('#impBody').html('<tr><td colspan="9" class="ai-msg bad">'+esc((x.responseJSON&&x.responseJSON.error)||'載入失敗')+'</td></tr>'); });
+}
+function shortScope(sc){
+    if (!sc) return '<span class="text-muted">未指定（僅管理員／檢視全部者）</span>';
+    var parts = sc.split('、'), MAX = 5;
+    if (parts.length <= MAX) return esc(sc);
+    return '<span title="'+esc(sc)+'">'+esc(parts.slice(0, MAX).join('、'))+'… <b>等 '+parts.length+' 項</b></span>';
+}
+function filesHtml(type, files){
+    return (files||[]).map(function(f){ return '<a class="ai-file" href="'+FILE_URL[type](f)+'" target="_blank" rel="noopener"><i class="fa fa-file-o"></i> '+esc(f.name)+'</a>'; }).join('') || '<span class="text-muted">—</span>';
+}
+function renderList(rows){
+    var t = LST.type, head, fn;
+    var D = function(d){ return d ? esc(egFmtDate(d)) : '—'; }, DT = function(d){ return d ? esc(egFmtDate(d, true)) : '—'; };
+    if (t === 'announce') {
+        head = '<tr><th>公告編號</th><th>公告日期</th><th>標題</th><th>對象</th><th>到期日</th><th>檔案</th><th>匯入時間</th><th></th></tr>';
+        fn = function(r){ return '<td>'+esc(r.event_no)+'</td><td>'+D(r.eventdate)+'</td><td>'+esc(r.title)+'</td><td>'+esc(r.scope)+'</td><td>'+(r.enddate?D(r.enddate):'長期')+'</td><td>'+filesHtml(t,r.files)+'</td><td>'+DT(r.created_at)+'</td>'; };
+    } else if (t === 'meeting') {
+        head = '<tr><th>會議日期</th><th>名稱</th><th>可看範圍（部門／職稱）</th><th>檔案</th><th>匯入時間</th><th></th></tr>';
+        fn = function(r){ return '<td>'+D(r.meeting_date)+'</td><td>'+esc(r.title)+'</td><td>'+shortScope(r.scope)+'</td><td>'+filesHtml(t,r.files)+'</td><td>'+DT(r.created_at)+'</td>'; };
+    } else {
+        head = '<tr><th>對應 AS 文件</th><th>舊版版次</th><th>日期</th><th>名稱</th><th>檔案</th><th>匯入時間</th><th></th></tr>';
+        fn = function(r){ return '<td>'+esc((r.doc_no||'')+' '+(r.doc_name||''))+'</td><td>'+esc(r.version_label||'—')+'</td><td>'+D(r.file_date)+'</td><td>'+esc(r.title||'')+'</td><td>'+filesHtml(t,r.files)+'</td><td>'+DT(r.created_at)+'</td>'; };
+    }
+    $('#impHead').html(head);
+    var h = rows.map(function(r){
+        return '<tr data-id="'+r.id+'" data-name="'+esc(r.title||r.doc_no||'')+'">'+fn(r)
+            + '<td style="text-align:center;"><a href="#" class="imp-del text-danger" title="刪除（含檔案）"><i class="fa fa-trash"></i></a></td></tr>'; }).join('');
+    $('#impBody').html(h || '<tr><td colspan="9" class="text-muted">'+(LST.kw?'沒有符合的資料':'尚無已匯入的資料')+'</td></tr>');
+}
+$(document).on('click', '.ai-tab', function(e){ e.preventDefault(); switchTab($(this).data('k')); });
+$('#impSearch').on('click', function(){ LST.kw = $.trim($('#impKw').val()); LST.page = 1; loadList(); });
+$('#impKw').on('keydown', function(e){ if (e.which===13) { e.preventDefault(); $('#impSearch').click(); } });
+$('#impSize').on('change', function(){ LST.size = +this.value; LST.page = 1; loadList(); });
+$('#impPrev').on('click', function(){ if (LST.page>1) { LST.page--; loadList(); } });
+$('#impNext').on('click', function(){ LST.page++; loadList(); });
+$(document).on('click', '.imp-del', function(e){
+    e.preventDefault();
+    var $tr = $(this).closest('tr'), id = $tr.data('id'), nm = $tr.data('name');
+    if (!confirm('確定刪除「'+nm+'」？\n\n檔案會一併移除、無法復原（會留下刪除紀錄）。刪除後可以重新匯入同名檔案。')) return;
+    $.post(API, {action:'imp_delete', csrf:CSRF, type:LST.type, id:id}, null, 'json')
+      .done(function(){ loadList(); loadCounts(); })
+      .fail(function(x){ alert((x.responseJSON && x.responseJSON.error) || '刪除失敗'); loadList(); });
+});
+
 var SC = {which:null, tok:{}}, BK_MT = [];
 function openScope(which){
     collect(); SC.which = which; SC.tok = {};
@@ -502,7 +608,7 @@ $('#btnImport').on('click', function(){
     (function next(){
         if (n >= recs.length) {
             $('#btnImport').prop('disabled', false);
-            $('#sumMsg').html('<b>完成：成功 ' + ok + ' 筆' + (fail ? '，失敗 ' + fail + ' 筆（見紅色列）' : '') + '</b>');
+            $('#sumMsg').html('<b>完成：成功 ' + ok + ' 筆' + (fail ? '，失敗 ' + fail + ' 筆（見紅色列）' : '') + '</b>'); loadCounts();
             render(); return;
         }
         var rec = recs[n++], r = ROWS[rec.head];
@@ -530,7 +636,7 @@ $('#btnImport').on('click', function(){
 $.getJSON(API, {action:'meta'}).done(function(res){
     META = res;
     if (!allowedTypes().length) { $('#noPerm').show(); return; }
-    $('#mainArea').show();
+    $('#mainArea').show(); buildTabs();
     if (META.perms.meeting) loadPresets();
 }).fail(function(x){ $('#noPerm').text((x.responseJSON && x.responseJSON.error) || '無法載入').show(); });
 </script>
