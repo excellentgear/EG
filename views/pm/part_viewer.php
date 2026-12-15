@@ -1033,9 +1033,9 @@ $.post('', { action: 'get_files_by_did', d_id: _d_id, bom: _bom }, function(res)
                     + ' data-obsolete="' + (isObs ? '1' : '0') + '"'
                     + ' style="' + attItemStyle + '">'
                     + '<p class="list-group-item-text">'
+                    + (info ? '<small style="float:right;margin-left:6px;color:#aaa;font-size:10px;line-height:16px;' + (isObs ? 'text-decoration:line-through;' : '') + '">' + escapeHtml(info) + '</small>' : '')
                     + (isObs ? '<span style="display:inline-block;background:#e74c3c;color:#fff;font-size:10px;font-weight:700;padding:0 7px;border-radius:3px;margin-right:3px;line-height:16px;">⊘ 作廢</span>' : '')
                     + extBadge + catBadges
-                    + (info ? ' <small style="color:#aaa;font-size:10px;' + (isObs ? 'text-decoration:line-through;' : '') + '">' + escapeHtml(info) + '</small>' : '')
                     + (_note ? '<br><small style="color:#8a6d45;font-size:10px;">' + escapeHtml(_note) + '</small>' : '')
                     + '</p></a>';
             });
