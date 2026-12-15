@@ -63,7 +63,7 @@ if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16)
         .ai-msg.bad { color:#DD5138; } .ai-msg.good { color:#4f7a2a; }
         .ai-err { border-color:#DD5138 !important; background:#FDEBE6 !important; }
         .m-mask { position:fixed; inset:0; background:rgba(60,35,10,.45); z-index:10050; display:none; align-items:center; justify-content:center; }
-        .m-mask.show { display:flex; }
+        .m-mask.show { display:flex !important; }  /* Bootstrap3 的 .show{display:block!important} 會蓋掉 flex，跳窗就跑到左上角 */
         .m-box { background:#fff; border-radius:8px; max-width:92vw; max-height:88vh; display:flex; flex-direction:column; width:760px; }
         .m-head { padding:10px 14px; background:#F7E0BD; color:#5b3a1e; font-weight:bold; display:flex; justify-content:space-between; }
         .m-head .x { cursor:pointer; }
@@ -294,7 +294,7 @@ function deptOpts(sel){
 
 function typeCell(r, dis){
     return '<td><select class="f-type"'+dis+'>'+allowedTypes().map(function(k){ return '<option value="'+k+'"'+(r.type===k?' selected':'')+'>'+TYPE_NAME[k]+'</option>'; }).join('')+'</select>'
-        + (dis ? '' : '<div style="margin-top:3px;"><a href="#" class="f-pick" style="font-size:11px;"><i class="fa fa-link"></i> 併入已匯入的…</a></div>') + '</td>';
+        + (dis ? '' : '<div style="margin-top:3px;"><a href="#" class="f-pick btn btn-xs btn-warning" style="font-size:11px;"><i class="fa fa-plus-circle"></i> 追加到已匯入的資料…</a></div>') + '</td>';
 }
 function render(){
     var $tb = $('#rows').empty();
