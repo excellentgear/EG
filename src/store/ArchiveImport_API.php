@@ -36,10 +36,11 @@ function ai_perms(PDO $db, int $uid): array {
     $st = $db->prepare("SELECT id, user_cname, user_status FROM `user` WHERE id=?");
     $st->execute([$uid]);
     $u = $st->fetch(PDO::FETCH_ASSOC);
-    if (!$u) return ['announce'=>false,'meeting'=>false,'asdoc'=>false,'uname'=>''];
+    if (!$u) return ['announce'=>false,'contact'=>false,'meeting'=>false,'asdoc'=>false,'uname'=>''];
     $mp = meeting_perms($db, $u);
     return [
         'announce' => rbac_notice_admin(rbac_user_features($db, $uid)),
+        'contact'  => rbac_notice_admin(rbac_user_features($db, $uid)),   // 聯絡單與公告同一個管理權限
         'meeting'  => !empty($mp['canAdmin']),
         'asdoc'    => eg_asdoc_is_admin($db, $uid),
         'uname'    => (string)$u['user_cname'],
@@ -83,7 +84,7 @@ if ($action === 'ia_hist_list') {
 }
 
 /* ── 以下都是匯入作業：至少要有一種匯入權限 ── */
-if (!$P['announce'] && !$P['meeting'] && !$P['asdoc']) jerr('沒有歷史檔案匯入權限', 403);
+if (!$P['announce'] && !$P['contact'] && !$P['meeting'] && !$P['asdoc']) jerr('沒有歷史檔案匯入權限', 403);
 
 if ($action === 'meta') {
     $depts = $db->query("SELECT id, name FROM department ORDER BY sort_order, id")->fetchAll(PDO::FETCH_ASSOC);
@@ -99,7 +100,7 @@ if ($action === 'meta') {
 }
 
 /* 已匯入資料（頁內分頁）：只看得到自己有權限匯入的類型 */
-function ai_types(array $P): array { return array_values(array_filter(['announce', 'meeting', 'asdoc'], fn($k) => !empty($P[$k]))); }
+function ai_types(array $P): array { return array_values(array_filter(['announce', 'contact', 'meeting', 'asdoc'], fn($k) => !empty($P[$k]))); }
 if ($action === 'imp_counts') jout(['counts' => ai_imp_counts($db, ai_types($P))]);
 if ($action === 'imp_list') {
     $type = $_GET['type'] ?? '';
@@ -204,7 +205,7 @@ if ($action === 'as_hist_delete') {
 
 if ($action === 'import') {
     $type = $_POST['type'] ?? '';
-    if (!in_array($type, ['announce', 'meeting', 'asdoc'], true)) jerr('類型不正確');
+    if (!in_array($type, ['announce', 'contact', 'meeting', 'asdoc'], true)) jerr('類型不正確');
     if (empty($P[$type])) jerr('沒有此類型的匯入權限', 403);
     $idx = array_values(array_filter(explode(',', (string)($_POST['idx'] ?? '')), 'strlen'));
     try {
@@ -213,8 +214,8 @@ if ($action === 'import') {
         $title = (string)($_POST['title'] ?? '');
         $date  = (string)($_POST['date'] ?? '');
         $depts = array_filter(explode(',', (string)($_POST['depts'] ?? '')), 'strlen');
-        if ($type === 'announce')
-            $r = ai_import_announce($db, $uid, $title, $date, ($_POST['target'] ?? '') === 'all', $depts, $files, (string)($_POST['end_date'] ?? ''));
+        if ($type === 'announce' || $type === 'contact')
+            $r = ai_import_announce($db, $uid, $title, $date, ($_POST['target'] ?? '') === 'all', $depts, $files, (string)($_POST['end_date'] ?? ''), $type, (string)($_POST['contact_no'] ?? ''));
         elseif ($type === 'meeting')
             $r = ai_import_meeting($db, $uid, $P['uname'], $title, $date, $depts, $files, !empty($_POST['in_ia']));
         else

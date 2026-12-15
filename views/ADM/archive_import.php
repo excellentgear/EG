@@ -249,11 +249,11 @@ var API = '../../src/store/ArchiveImport_API.php';
 var CSRF = <?= json_encode($_SESSION['ai_csrf']) ?>;
 var META = null;
 var ROWS = [];          // {file, type, title, date, merge, target, depts[], doc_id, ver, state:'', msg:''}
-var TYPE_NAME = {announce:'公告', meeting:'會議記錄', asdoc:'AS文件'};
+var TYPE_NAME = {announce:'公告', contact:'聯絡單', meeting:'會議記錄', asdoc:'AS文件'};
 var TODAY = new Date().toISOString().substring(0,10);
 
 function esc(s){ return $('<div>').text(s==null?'':String(s)).html(); }
-function allowedTypes(){ var t=[]; ['announce','meeting','asdoc'].forEach(function(k){ if (META.perms[k]) t.push(k); }); return t; }
+function allowedTypes(){ var t=[]; ['announce','contact','meeting','asdoc'].forEach(function(k){ if (META.perms[k]) t.push(k); }); return t; }
 
 /* 檔名 → [名稱, 日期]（與後端 ai_parse_filename 同規則，供即時帶入；後端仍會再驗日期）
    日期可在檔名「後方」（品質會議 20240315、品質會議_2024-03-15、品質會議(113.03.15)）或「前方」，
@@ -292,6 +292,12 @@ function autoAsdoc(r){
     if (!d) return;
     if (!r.doc_id) r.doc_id = String(d.id);
     if (!r.ver && m[2]) r.ver = m[2];
+}
+/* 聯絡單單號：檔名裡的 IO（或 OI）＋10 位數字（民國年3碼＋MMDD＋流水3碼）。日期與單號無關，另外從檔名取日期。
+   回傳 [單號, 拿掉單號後的檔名]；沒有就 ['', 原檔名] */
+function splitContactNo(fn){
+    var m = fn.match(/(?<![A-Za-z0-9])((?:IO|OI)\d{10})(?!\d)/i);
+    return m ? [m[1].toUpperCase(), fn.replace(m[1], ' ')] : ['', fn];
 }
 function deptName(id){ var r=META.depts.filter(function(d){return String(d.id)===String(id);})[0]; return r?r.name:('#'+id); }
 function posName(did,pid){ var r=((META.positions||{})[did]||[]).filter(function(p){return String(p.id)===String(pid);})[0]; return r?r.name:('#'+pid); }
@@ -355,7 +361,9 @@ function cellTarget(r, dis){
              + '<div class="text-muted" style="font-size:11px;">' + (n ? esc(scopeText(r.mt)) : '未選＝只有管理員與具「檢視全部會議」權限者看得到') + '</div>'
              + '<label style="margin:4px 0 0;font-weight:normal;font-size:12px;color:#5b3a1e;"><input type="checkbox" class="f-ia"'+(r.ia?' checked':'')+dis+'> 同時列入內部稽核查詢</label>';
     }
-    var tgt = '<select class="f-target"'+dis+'><option value="all"'+(r.target==='all'?' selected':'')+'>全體</option>'
+    var tgt = (r.type === 'contact'
+        ? '<div style="font-size:12px;color:#5b3a1e;">聯絡單單號（與日期不同，自檔名帶入或自行輸入）</div><input type="text" class="f-cno" maxlength="12" placeholder="IO1130105001" value="'+esc(r.cno||'')+'" style="text-transform:uppercase;margin-bottom:4px;"'+dis+'>' : '')
+        + '<select class="f-target"'+dis+'><option value="all"'+(r.target==='all'?' selected':'')+'>全體</option>'
         + '<option value="dept"'+(r.target==='dept'?' selected':'')+'>指定部門</option></select>';
     if (r.target === 'dept') tgt += '<select class="f-depts" multiple style="margin-top:3px;"'+dis+'>'+deptOpts(r.depts)+'</select>'
         + '<div class="text-muted" style="font-size:11px;">按住 Ctrl 可複選</div>';
@@ -377,7 +385,8 @@ function collect(){
         r.date = $(this).find('.f-date').val();
         if (r.type==='asdoc') { r.doc_id = $(this).find('.f-doc').val(); r.ver = $(this).find('.f-ver').val(); r.purpose = $(this).find('.f-purpose').val() || ''; }
         else if (r.type==='meeting') { r.ia = $(this).find('.f-ia').prop('checked'); }
-        else if (r.type==='announce') {
+        else if (r.type==='announce' || r.type==='contact') {
+            if (r.type==='contact') r.cno = ($(this).find('.f-cno').val() || '').toUpperCase().replace(/\s+/g, '');
             r.target = $(this).find('.f-target').val() || r.target;
             var dv = $(this).find('.f-depts').val(); if (dv) r.depts = dv;
             r.end = $(this).find('.f-end').val() || '';
@@ -388,6 +397,7 @@ function collect(){
 /* 檔名含「公告」→公告；含「會議／管理審查／稽核」→會議記錄（兩者都有以公告優先）；其餘用你有權限的第一個類型。只會選到你有權限的類型。 */
 function guessType(fn){
     var a = allowedTypes();
+    if ((splitContactNo(fn)[0] || /聯絡單/.test(fn)) && a.indexOf('contact') > -1) return 'contact';
     if (/公告/.test(fn) && a.indexOf('announce') > -1) return 'announce';
     if (/會議|管理審查|稽核/.test(fn) && a.indexOf('meeting') > -1) return 'meeting';   // 內稽與管理審查的舊文件歸在會議記錄底下
     return a[0];
@@ -409,8 +419,8 @@ function addFiles(){
         var dbNames = Object.keys(dupDb || {});
         cand = cand.filter(function(f){ return !dupDb || !dupDb[f.name]; });
         cand.forEach(function(f){
-            var p = parseName(f.name);
-            var nr = {file:f, type:guessType(f.name), title:p[0], date:p[1], merge:false,
+            var cs = splitContactNo(f.name), p = parseName(cs[1]);
+            var nr = {file:f, type:guessType(f.name), cno:cs[0], title:p[0], date:p[1], merge:false,
                        target: 'all', depts:[], end:'', mt:[], ia:/稽核/.test(f.name), purpose:'', doc_id:'', ver:'', state:'', msg:''};
             autoAsdoc(nr);
             ROWS.push(nr);
@@ -435,7 +445,8 @@ function addFiles(){
 /* 類型改變：對象預設值跟著換（公告預設全體、會議預設不指定） */
 $(document).on('change', '.f-type', function(){
     collect(); var r = ROWS[+$(this).closest('tr').data('i')];
-    if (r.type==='announce' && r.target==='none') r.target='all';
+    if ((r.type==='announce' || r.type==='contact') && r.target==='none') r.target='all';
+    if (r.type==='contact' && !r.cno) r.cno = splitContactNo(r.file.name)[0];
     autoAsdoc(r);
     render();
 });
@@ -448,6 +459,7 @@ $('#fileInput').on('change', function(){ if (this.files && this.files.length) ad
 var TAB = 'import', LST = {type:'', page:1, size:10, kw:'', total:0};
 var FILE_URL = {
     announce: function(f){ return '../../src/store/_eventFile.php?t=e&id='+f.id; },
+    contact:  function(f){ return '../../src/store/_eventFile.php?t=e&id='+f.id; },
     meeting:  function(f){ return '../../src/store/Meeting_API.php?action=download_attach&attach_id='+f.id; },
     asdoc:    function(f){ return API+'?action=as_hist_file&id='+f.id; }
 };
@@ -496,6 +508,9 @@ function renderList(rows){
     if (t === 'announce') {
         head = '<tr><th>公告編號</th><th>公告日期</th><th>標題</th><th>對象</th><th>到期日</th><th>檔案</th><th>匯入時間</th><th></th></tr>';
         fn = function(r){ return '<td>'+esc(r.event_no)+'</td><td>'+D(r.eventdate)+'</td><td>'+esc(r.title)+'</td><td>'+esc(r.scope)+'</td><td>'+(r.enddate?D(r.enddate):'長期')+'</td><td>'+filesHtml(t,r.files)+'</td><td>'+DT(r.created_at)+'</td>'; };
+    } else if (t === 'contact') {
+        head = '<tr><th>聯絡單單號</th><th>聯絡單日期</th><th>標題</th><th>對象</th><th>到期日</th><th>檔案</th><th>匯入時間</th><th></th></tr>';
+        fn = function(r){ return '<td>'+esc(r.contact_no||'')+'</td><td>'+D(r.eventdate)+'</td><td>'+esc(r.title)+'</td><td>'+esc(r.scope)+'</td><td>'+(r.enddate?D(r.enddate):'長期')+'</td><td>'+filesHtml(t,r.files)+'</td><td>'+DT(r.created_at)+'</td>'; };
     } else if (t === 'meeting') {
         head = '<tr><th>會議日期</th><th>名稱</th><th>內稽</th><th>非會議</th><th>可看範圍</th><th>檔案</th><th>匯入時間</th><th></th></tr>';
         fn = function(r){ return '<td>'+D(r.meeting_date)+'</td><td>'+esc(r.title)+'</td><td style="text-align:center;"><input type="checkbox" class="imp-ia" data-eg-skip'+(+r.ia_flag?' checked':'')+' title="勾選＝同時列入內部稽核查詢"></td><td style="text-align:center;"><input type="checkbox" class="imp-ia" data-col="non_meeting" data-eg-skip'+(+r.non_meeting?' checked':'')+' title="勾選＝這不是會議（附屬文件），不列在會議記錄頁"></td><td>'+(r.scope_name?'<span title="'+esc(r.scope)+'"><i class="fa fa-list-alt"></i> '+esc(r.scope_name)+'</span>':shortScope(r.scope))+'</td><td>'+filesHtml(t,r.files)+'</td><td>'+DT(r.created_at)+'</td>'; };
@@ -505,7 +520,7 @@ function renderList(rows){
     }
     $('#impHead').html(head);
     var h = rows.map(function(r){
-        return '<tr data-id="'+r.id+'" data-name="'+esc(r.title||r.doc_no||'')+'">'+fn(r)
+        return '<tr data-id="'+r.id+'" data-name="'+esc((r.contact_no ? r.contact_no+' ' : '')+(r.title||r.doc_no||''))+'">'+fn(r)
             + '<td style="text-align:center;white-space:nowrap;"><a href="#" class="imp-add text-success" title="追加檔案到這一筆"><i class="fa fa-plus-circle"></i></a> '
             + '<a href="#" class="imp-merge text-warning" title="併入其他已匯入的資料（檔名保留）"><i class="fa fa-compress"></i></a> '
             + '<a href="#" class="imp-del text-danger" title="刪除（含檔案）"><i class="fa fa-trash"></i></a></td></tr>'; }).join('');
@@ -535,7 +550,7 @@ $(document).on('click', '.imp-del', function(e){
 
 /* ───── 併入已匯入的資料（匯入列用）：挑一筆已匯入的，之後這列的檔案會加到它的附件裡 ───── */
 var PK = {i:null, type:'', page:1, kw:''};
-function pickLabel(type, r){ return type==='asdoc' ? ((r.doc_no||'')+' '+(r.title||'')+(r.version_label?'（'+r.version_label+'）':'')).trim() : (r.title||''); }
+function pickLabel(type, r){ if (type==='contact') return ((r.contact_no||'')+' '+(r.title||'')).trim(); return type==='asdoc' ? ((r.doc_no||'')+' '+(r.title||'')+(r.version_label?'（'+r.version_label+'）':'')).trim() : (r.title||''); }
 function openPick(i){
     collect(); PK = {i:i, from:null, type:ROWS[i].type, page:1, kw:''};
     $('#pickTitle').text('選擇要併入的已匯入'+TYPE_NAME[PK.type]); $('#pickKw').val(''); $('#pickMask').addClass('show'); loadPick();
@@ -696,7 +711,7 @@ $('#btnBulk').on('click', function(){
         if (r.state==='ok' || r.merge) return;
         if (t) r.type = t;
         if (d) r.date = d;
-        if (r.type==='announce') { r.target = tg==='dept' ? 'dept' : 'all'; if (tg==='dept') r.depts = dp; if (en) r.end = en; }
+        if (r.type==='announce' || r.type==='contact') { r.target = tg==='dept' ? 'dept' : 'all'; if (tg==='dept') r.depts = dp; if (en) r.end = en; }
         else if (r.type==='meeting' && BK_MT.length) { r.mt = BK_MT.slice(); }
         autoAsdoc(r);
         if (r.type==='asdoc' && $('#bkPurpose').val()) r.purpose = $('#bkPurpose').val();
@@ -728,10 +743,11 @@ function validate(rec){
         if (r.date && r.date >= TODAY) return '日期必須早於今天';
         return '';
     }
-    if (!r.date) return '日期必填（會作為' + (r.type==='announce'?'公告':'會議') + '日期，方便查詢）';
+    if (r.type==='contact' && !/^(IO|OI)\d{10}$/.test(String(r.cno||'').toUpperCase())) return '聯絡單單號必填，格式：IO＋民國年3碼＋MMDD＋流水號3碼（例 IO1130105001）';
+    if (!r.date) return '日期必填（會作為' + (r.type==='announce'?'公告':(r.type==='contact'?'聯絡單':'會議')) + '日期，方便查詢；聯絡單的日期與單號不同）';
     if (r.date >= TODAY) return '日期必須早於今天';
-    if (r.type==='announce' && r.target==='dept' && !(r.depts||[]).length) return '請至少選擇一個部門';
-    if (r.type==='announce' && r.end && r.end < r.date) return '到期日不可早於公告日期';
+    if ((r.type==='announce' || r.type==='contact') && r.target==='dept' && !(r.depts||[]).length) return '請至少選擇一個部門';
+    if ((r.type==='announce' || r.type==='contact') && r.end && r.end < r.date) return '到期日不可早於公告日期';
     return '';
 }
 
@@ -769,7 +785,7 @@ $('#btnImport').on('click', function(){
         rec.items.forEach(function(ix, k){ fd.append('files[]', ROWS[ix].file); });
         fd.append('idx', rec.items.map(function(x,k){return k;}).join(','));
         if (r.type==='asdoc') { fd.append('doc_id', r.doc_id); fd.append('version_label', r.ver||''); fd.append('purpose', r.purpose||''); }
-        else if (r.type==='announce') { fd.append('target', r.target==='all' ? 'all' : 'dept'); fd.append('depts', r.target==='dept' ? (r.depts||[]).join(',') : ''); fd.append('end_date', r.end || ''); }
+        else if (r.type==='announce' || r.type==='contact') { if (r.type==='contact') fd.append('contact_no', String(r.cno||'').toUpperCase()); fd.append('target', r.target==='all' ? 'all' : 'dept'); fd.append('depts', r.target==='dept' ? (r.depts||[]).join(',') : ''); fd.append('end_date', r.end || ''); }
         else { fd.append('target', 'dept'); fd.append('depts', (r.mt||[]).join(',')); if (r.ia) fd.append('in_ia', '1'); }
         $.ajax({url:API, type:'POST', data:fd, processData:false, contentType:false, dataType:'json'})
           .done(function(res){

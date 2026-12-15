@@ -122,11 +122,11 @@ function ai_find_dups(PDO $db, array $names): array {
     if (!$names) return [];
     $in = implode(',', array_fill(0, count($names), '?'));
     $out = [];
-    $st = $db->prepare("SELECT f.original_filename AS fn, le.title, le.eventdate FROM live_event_file f
+    $st = $db->prepare("SELECT f.original_filename AS fn, le.title, le.eventdate, le.kind FROM live_event_file f
                         JOIN live_event le ON le.id = f.live_event_id
                         WHERE le.source = '歷史檔案' AND f.original_filename IN ($in)");
     $st->execute($names);
-    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $out[$r['fn']] = '公告「' . $r['title'] . '」';
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $out[$r['fn']] = ($r['kind'] === 'contact' ? '聯絡單「' : '公告「') . $r['title'] . '」';
     $st = $db->prepare("SELECT a.original_name AS fn, m.subject FROM meeting_attach a
                         JOIN meeting_record m ON m.meeting_id = a.meeting_id
                         WHERE m.is_archive = 1 AND a.original_name IN ($in)");
@@ -218,10 +218,23 @@ function ai_clean_targets(PDO $db, $tokens): array {
 }
 
 /* ───────────── 公告 ───────────── */
-function ai_import_announce(PDO $db, int $uid, string $title, string $date, bool $toAll, array $deptIds, array $files, ?string $endDate = null): array {
+/** 聯絡單單號：IO（或 OI）＋民國年3碼＋MMDD＋流水3碼，例 IO1130105001；日期是另一個欄位，與單號無關 */
+function ai_contact_no_norm(?string $no): string {
+    $no = strtoupper(trim((string)$no));
+    if (!preg_match('/^(IO|OI)\d{10}$/', $no)) throw new RuntimeException('聯絡單單號格式不正確（應為 IO＋民國年3碼＋MMDD＋流水號3碼，例：IO1130105001）');
+    return $no;
+}
+function ai_ev_kind(string $type): string { return $type === 'contact' ? 'contact' : 'announce'; }
+
+function ai_import_announce(PDO $db, int $uid, string $title, string $date, bool $toAll, array $deptIds, array $files, ?string $endDate = null, string $kind = 'announce', ?string $contactNo = null): array {
     $title = trim($title);
+    if ($kind === 'contact') {
+        $contactNo = ai_contact_no_norm($contactNo);
+        $q = $db->prepare("SELECT title FROM live_event WHERE contact_no=? LIMIT 1"); $q->execute([$contactNo]);
+        if (($t = $q->fetchColumn()) !== false) throw new RuntimeException("聯絡單單號 {$contactNo} 已存在（「{$t}」），不可重複");
+    } else $contactNo = null;
     if ($title === '' || mb_strlen($title) > 100) throw new RuntimeException('名稱必填且不可超過 100 字');
-    $date = ai_valid_past_date($date, '公告日期');
+    $date = ai_valid_past_date($date, $kind === 'contact' ? '聯絡單日期' : '公告日期');
     // 到期日（結束日期）：留空＝長期；有填不可早於公告日。歷史公告已代標已閱，所以到期日留空/未到期也不會出現在鈴鐺。
     $endDate = trim((string)$endDate);
     if ($endDate === '') $endDate = null;
@@ -248,9 +261,9 @@ function ai_import_announce(PDO $db, int $uid, string $title, string $date, bool
     }
     try {
         $db->beginTransaction();
-        $db->prepare("INSERT INTO live_event (event_no, eventdate, enddate, title, content, status, created_by, source, kind, show_attach_inline, created_at)
-                      VALUES (?,?,?,?,?,?,?,?,?,1,NOW())")
-           ->execute([$eventNo, $date, $endDate, $title, '（歷史公告掃描檔，內容詳見附件）', $toAll ? 0 : 1, $uid, '歷史檔案', 'announce']);
+        $db->prepare("INSERT INTO live_event (event_no, contact_no, eventdate, enddate, title, content, status, created_by, source, kind, show_attach_inline, created_at)
+                      VALUES (?,?,?,?,?,?,?,?,?,?,1,NOW())")
+           ->execute([$eventNo, $contactNo, $date, $endDate, $title, $kind === 'contact' ? '（歷史聯絡單掃描檔，內容詳見附件）' : '（歷史公告掃描檔，內容詳見附件）', $toAll ? 0 : 1, $uid, '歷史檔案', $kind]);
         $eid = (int)$db->lastInsertId();
         $tg = $db->prepare("INSERT INTO live_event_target (live_event_id, target_type, target_id, mode) VALUES (?,?,?,'autoread')");
         if ($toAll) $tg->execute([$eid, 'all', 0]);
@@ -271,7 +284,7 @@ function ai_import_announce(PDO $db, int $uid, string $title, string $date, bool
         require_once __DIR__ . '/notice_autoread_lib.php';
         eg_notice_mark_read($db, $eid, eg_push_event_recipients($db, $eid), EG_NOTICE_VIA_SYSTEM);
     } catch (Throwable $e) { error_log('[archive_import] mark read failed: ' . $e->getMessage()); }
-    return ['id' => $eid, 'no' => $eventNo];
+    return ['id' => $eid, 'no' => $contactNo ?: $eventNo];
 }
 
 /* ───────────── 會議記錄 ───────────── */
@@ -353,7 +366,8 @@ function ai_scope_text(PDO $db, string $csv): string {
 
 function ai_imp_counts(PDO $db, array $types): array {
     $c = [];
-    if (in_array('announce', $types, true)) $c['announce'] = (int)$db->query("SELECT COUNT(*) FROM live_event WHERE source='歷史檔案'")->fetchColumn();
+    if (in_array('announce', $types, true)) $c['announce'] = (int)$db->query("SELECT COUNT(*) FROM live_event WHERE source='歷史檔案' AND kind='announce'")->fetchColumn();
+    if (in_array('contact', $types, true))  $c['contact']  = (int)$db->query("SELECT COUNT(*) FROM live_event WHERE source='歷史檔案' AND kind='contact'")->fetchColumn();
     if (in_array('meeting', $types, true))  $c['meeting']  = (int)$db->query("SELECT COUNT(*) FROM meeting_record WHERE is_archive=1")->fetchColumn();
     if (in_array('asdoc', $types, true))    $c['asdoc']    = (int)$db->query("SELECT COUNT(*) FROM (SELECT 1 FROM as_doc_history_file GROUP BY doc_id, COALESCE(group_key, CONCAT('s', id))) x")->fetchColumn();
     return $c;
@@ -363,10 +377,10 @@ function ai_imp_counts(PDO $db, array $types): array {
 function ai_imp_list(PDO $db, string $type, string $kw, int $page, int $size): array {
     $page = max(1, $page); $size = in_array($size, [10, 20, 50], true) ? $size : 10;
     $off = ($page - 1) * $size; $like = '%' . $kw . '%'; $has = $kw !== '';
-    if ($type === 'announce') {
-        $w = "le.source='歷史檔案'" . ($has ? " AND (le.title LIKE :k OR le.event_no LIKE :k OR EXISTS (SELECT 1 FROM live_event_file f WHERE f.live_event_id=le.id AND f.original_filename LIKE :k))" : '');
+    if ($type === 'announce' || $type === 'contact') {
+        $w = "le.source='歷史檔案' AND le.kind='" . ai_ev_kind($type) . "'" . ($has ? " AND (le.title LIKE :k OR le.event_no LIKE :k OR le.contact_no LIKE :k OR EXISTS (SELECT 1 FROM live_event_file f WHERE f.live_event_id=le.id AND f.original_filename LIKE :k))" : '');
         $st = $db->prepare("SELECT COUNT(*) FROM live_event le WHERE $w"); $has ? $st->execute([':k' => $like]) : $st->execute(); $total = (int)$st->fetchColumn();
-        $st = $db->prepare("SELECT le.id, le.event_no, le.eventdate, le.enddate, le.title, le.created_at FROM live_event le WHERE $w ORDER BY le.eventdate DESC, le.id DESC LIMIT $size OFFSET $off");
+        $st = $db->prepare("SELECT le.id, le.event_no, le.contact_no, le.eventdate, le.enddate, le.title, le.created_at FROM live_event le WHERE $w ORDER BY le.eventdate DESC, le.id DESC LIMIT $size OFFSET $off");
         $has ? $st->execute([':k' => $like]) : $st->execute(); $rows = $st->fetchAll(PDO::FETCH_ASSOC);
         foreach ($rows as &$r) {
             $t = $db->prepare("SELECT t.target_type, t.target_id, d.name FROM live_event_target t LEFT JOIN department d ON t.target_type='dept' AND d.id=t.target_id WHERE t.live_event_id=?");
@@ -417,10 +431,10 @@ function ai_imp_list(PDO $db, string $type, string $kw, int $page, int $size): a
 /** 刪除一筆已匯入資料（含實體檔），並留稽核紀錄。只會刪「本功能匯入」的資料。回傳被刪的名稱。 */
 function ai_imp_delete(PDO $db, string $type, int $id, int $uid, string $uname): string {
     $name = '';
-    if ($type === 'announce') {
-        $st = $db->prepare("SELECT id, title, event_no FROM live_event WHERE id=? AND source='歷史檔案'"); $st->execute([$id]);
-        $e = $st->fetch(PDO::FETCH_ASSOC); if (!$e) throw new RuntimeException('找不到這筆歷史公告（可能已被刪除）');
-        $name = $e['event_no'] . ' ' . $e['title'];
+    if ($type === 'announce' || $type === 'contact') {
+        $st = $db->prepare("SELECT id, title, event_no, contact_no FROM live_event WHERE id=? AND source='歷史檔案' AND kind=?"); $st->execute([$id, ai_ev_kind($type)]);
+        $e = $st->fetch(PDO::FETCH_ASSOC); if (!$e) throw new RuntimeException('找不到這筆歷史' . ($type === 'contact' ? '聯絡單' : '公告') . '（可能已被刪除）');
+        $name = ($e['contact_no'] ?: $e['event_no']) . ' ' . $e['title'];
         $f = $db->prepare("SELECT file_path FROM live_event_file WHERE live_event_id=?"); $f->execute([$id]);
         $paths = $f->fetchAll(PDO::FETCH_COLUMN);
         $db->beginTransaction();
@@ -476,8 +490,8 @@ function ai_imp_merge(PDO $db, string $type, int $fromId, int $toId, int $uid, s
     if ($fromId <= 0 || $toId <= 0 || $fromId === $toId) throw new RuntimeException('請選擇另一筆已匯入的資料');
     $db->beginTransaction();
     try {
-        if ($type === 'announce') {
-            $q = $db->prepare("SELECT id, event_no, title FROM live_event WHERE id=? AND source='歷史檔案' FOR UPDATE");
+        if ($type === 'announce' || $type === 'contact') {
+            $q = $db->prepare("SELECT id, event_no, title FROM live_event WHERE id=? AND source='歷史檔案' AND kind='" . ai_ev_kind($type) . "' FOR UPDATE");
             $q->execute([$fromId]); $a = $q->fetch(PDO::FETCH_ASSOC);
             $q->execute([$toId]);   $b = $q->fetch(PDO::FETCH_ASSOC);
             if (!$a || !$b) throw new RuntimeException('找不到其中一筆歷史公告（可能已被刪除）');
@@ -572,8 +586,8 @@ function ai_imp_append(PDO $db, string $type, int $id, int $uid, string $uname, 
     ai_assert_no_dups($db, $files);
     $saved = []; $dir = ''; $name = '';
     try {
-        if ($type === 'announce') {
-            $st = $db->prepare("SELECT id, event_no, title FROM live_event WHERE id=? AND source='歷史檔案'"); $st->execute([$id]);
+        if ($type === 'announce' || $type === 'contact') {
+            $st = $db->prepare("SELECT id, event_no, title FROM live_event WHERE id=? AND source='歷史檔案' AND kind=?"); $st->execute([$id, ai_ev_kind($type)]);
             $e = $st->fetch(PDO::FETCH_ASSOC); if (!$e) throw new RuntimeException('找不到這筆歷史公告（可能已被刪除）');
             $name = $e['event_no'] . ' ' . $e['title'];
             $dir = eg_notice_event_dir($db, $e['event_no']); eg_attach_ensure_dir($dir);
