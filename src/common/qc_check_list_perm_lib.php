@@ -1,4 +1,5 @@
 <?php
+if (!defined('RF_PR_JOIN_COND')) define('RF_PR_JOIN_COND', '((pr.position_id = m.position_id AND (pr.department_id = 0 OR pr.department_id = m.department_id)) OR (pr.position_id = 0 AND pr.department_id = m.department_id))');   // 部門＋職稱／部門全員(position_id=0) 的 JOIN 條件（唯一定義，見 role_features_helper.php）
 // qc_check_list_perm_lib.php — QC 待驗清單（QC_check_list_test.php）的角色功能碼（唯一實作）
 //
 // ── 設計原則（2026-12-09 使用者要求「嚴禁影響現有使用者」）──────────────────────────
@@ -100,7 +101,7 @@ if (!function_exists('qcl_role_names')) {
             if (!$names) {
                 require_once __DIR__ . '/role_features_helper.php';
                 $names = $q("SELECT DISTINCT r.role_name FROM user_department_position_map m
-                             JOIN position_roles pr ON pr.position_id=m.position_id AND " . RF_PR_DEPT_COND . "
+                             JOIN position_roles pr ON " . RF_PR_JOIN_COND . "
                              JOIN roles r ON r.role_id=pr.role_id WHERE m.user_id=? AND r.module=?");
             }
             return array_values($names);

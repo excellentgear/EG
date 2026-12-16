@@ -1,4 +1,5 @@
 <?php
+if (!defined('RF_PR_JOIN_COND')) define('RF_PR_JOIN_COND', '((pr.position_id = m.position_id AND (pr.department_id = 0 OR pr.department_id = m.department_id)) OR (pr.position_id = 0 AND pr.department_id = m.department_id))');   // 部門＋職稱／部門全員(position_id=0) 的 JOIN 條件（唯一定義，見 role_features_helper.php）
 /**
  * 供應商稽核管理 —— 共用函式庫（稽核批次模型）
  * 對應 KPI 2-GM-04-01 第6項「廠商稽核按時執行率」= 該期實際稽核家數 / 該期應稽核家數
@@ -900,7 +901,7 @@ function vendor_audit_has_role(PDO $db, int $uid, array $codes): bool {
     $st->execute(array_merge([$uid], $codes));
     if ($st->fetchColumn()) return true;
     $st = $db->prepare("SELECT 1 FROM user_department_position_map m
-                        JOIN position_roles pr ON pr.position_id=m.position_id AND (pr.department_id=0 OR pr.department_id=m.department_id)
+                        JOIN position_roles pr ON " . RF_PR_JOIN_COND . "
                         JOIN roles r ON r.role_id=pr.role_id
                         WHERE m.user_id=? AND r.module='vendor_audit' AND r.role_code IN ($in) LIMIT 1");
     $st->execute(array_merge([$uid], $codes));

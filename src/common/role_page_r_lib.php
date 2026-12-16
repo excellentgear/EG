@@ -99,6 +99,27 @@ if (!function_exists('eg_role_page_r_ensure')) {
     }
 }
 
+if (!function_exists('eg_role_page_r_sync_user')) {
+    /**
+     * 依「部門＋職稱／部門全員」帶來的角色，替這個人補頁面 R（只新增、不改不刪）。
+     * 指派當下只補得了「當時的在職人員」；新進員工、調部門的人要靠這裡在登入時補上，側欄才會出現選單。
+     * @return int 新增的頁面權限筆數
+     */
+    function eg_role_page_r_sync_user(PDO $pdo, int $uid): int {
+        $n = 0;
+        try {
+            $st = $pdo->prepare("SELECT DISTINCT r.module
+                FROM user_department_position_map m
+                JOIN position_roles pr ON " . (defined('RF_PR_JOIN_COND') ? RF_PR_JOIN_COND : "((pr.position_id = m.position_id AND (pr.department_id = 0 OR pr.department_id = m.department_id)) OR (pr.position_id = 0 AND pr.department_id = m.department_id))") . "
+                JOIN roles r ON r.role_id = pr.role_id AND r.is_system = 0
+                WHERE m.user_id = ? AND r.module IS NOT NULL AND r.module <> ''");
+            $st->execute([$uid]);
+            foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $mod) { if (eg_role_page_r_ensure($pdo, $uid, (string)$mod)) $n++; }
+        } catch (Throwable $e) {}
+        return $n;
+    }
+}
+
 if (!function_exists('eg_role_page_r_ensure_file')) {
     /** 同上，但直接指定頁面檔名（例如 as_schedule.php）。AS 負責人交接頁用它補頁面 R。 */
     function eg_role_page_r_ensure_file(PDO $pdo, int $uid, string $file): bool {

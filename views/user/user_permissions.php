@@ -1203,7 +1203,25 @@ $_quotDepts = array_keys($_deptSet);
                                       'position_name'=>$_r['position_name'], 'people'=>$_cnt,
                                       'people_names'=>'所有部門的「'.$_r['position_name'].'」共 '.$_cnt.' 人'];
                     }
-                    foreach ($_dpRows as $_r) $_dpList[] = $_r;
+                    // 部門全員預設（position_id=0）：每個部門一列，排在該部門各職稱之前
+                    $_deptAllInfo = [];
+                    try {
+                        foreach ($conn_pdo->query("SELECT m.department_id, COUNT(DISTINCT m.user_id) AS people,
+                                GROUP_CONCAT(DISTINCT u.user_cname ORDER BY u.user_cname SEPARATOR '、') AS names
+                            FROM user_department_position_map m JOIN `user` u ON u.id=m.user_id AND u.state=1
+                            GROUP BY m.department_id")->fetchAll(PDO::FETCH_ASSOC) as $_x) $_deptAllInfo[(int)$_x['department_id']] = $_x;
+                    } catch (Exception $_e) {}
+                    $_seenDeptAll = [];
+                    foreach ($_dpRows as $_r) {
+                        $_did0 = (int)$_r['department_id'];
+                        if (!isset($_seenDeptAll[$_did0])) {
+                            $_seenDeptAll[$_did0] = true;
+                            $_dpList[] = ['department_id'=>$_did0, 'department_name'=>$_r['department_name'], 'position_id'=>0,
+                                          'position_name'=>'（部門全員）', 'people'=>(int)($_deptAllInfo[$_did0]['people'] ?? 0),
+                                          'people_names'=>$_deptAllInfo[$_did0]['names'] ?? ''];
+                        }
+                        $_dpList[] = $_r;
+                    }
 
                     $_dpGroups = [];   // [部門名 => ['id'=>, 'rows'=>[], 'people'=>, 'set'=>]]
                     $_dpAnyDept = [];  // 全部門通用（department_id = 0）
@@ -1221,6 +1239,8 @@ $_quotDepts = array_keys($_deptSet);
                         if (!empty($_row['_roles'])) $_dpGroups[$_dn]['set']++;
                     }
                     $_dpTotal = count($_dpList);
+                    // 部門全員那一列的人數不重複計入部門人數（人會同時在多個職稱列）
+                    foreach ($_dpGroups as $_dn0 => &$_g0) { $_g0['people'] = (int)($_deptAllInfo[$_g0['id']]['people'] ?? $_g0['people']); } unset($_g0);
 
                     // 一列（部門×職稱 或 全部門通用）共用的渲染
                     $_dpRenderRow = function($r, $canEdit, $isAny = false) {
@@ -1236,7 +1256,12 @@ $_quotDepts = array_keys($_deptSet);
                                 <?php if ($isAny): ?>
                                     <span style="color:#8a5a2b;"><i class="fa fa-globe"></i> 所有部門的</span>
                                 <?php endif; ?>
+                                <?php if ((int)$r['position_id'] === 0 && !$isAny): ?>
+                                    <strong style="color:#B5762A;"><i class="fa fa-users"></i> <?= htmlspecialchars($r['position_name']) ?></strong>
+                                    <div style="font-size:11px;color:#999;font-weight:normal;">預設，職稱／個人另設則以較具體者為準</div>
+                                <?php else: ?>
                                 <strong><?= htmlspecialchars($r['position_name']) ?></strong>
+                                <?php endif; ?>
                             </td>
                             <td style="width:70px;" class="text-center" title="<?= htmlspecialchars($r['people_names'] ?? '') ?>">
                                 <span style="color:#888;font-size:12px;"><?= (int)$r['people'] ?> 人</span>
@@ -1285,7 +1310,8 @@ $_quotDepts = array_keys($_deptSet);
                                     </div>
                                     <div id="dp-help" style="display:none;font-size:12px;color:#8a5a2b;background:#FFF9F0;border:1px solid #F0E2CC;border-radius:3px;padding:8px 10px;margin-bottom:12px;line-height:1.8;">
                                         以「<strong>部門＋職稱</strong>」為單位設定角色，該編制底下的<strong>在職人員自動取得</strong>，新人到職掛上職務就有，不必逐人再設一次。<br>
-                                        ・<strong>優先序：個人指派 &gt; 部門職稱</strong>，而且是<strong>逐模組</strong>判斷——某人自己被指派了報價單角色，不會因此失去這裡帶來的訂單追蹤角色。<br>
+                                        ・<strong>「（部門全員）」那一列＝該部門所有在職人員的預設角色</strong>：部門調動或新進員工掛上職務就自動有，不必再逐人設定。<br>
+                                        ・<strong>優先序：個人指派 &gt; 部門＋職稱 &gt; 部門全員</strong>，越具體越優先，而且是<strong>逐模組</strong>判斷——某人自己被指派了報價單角色，不會因此失去這裡帶來的訂單追蹤角色。<br>
                                         ・所以某個人要「例外處理」時，只要在下面各模組區塊單獨指派他該模組的角色即可。<br>
                                         ・<strong>職稱一定要連部門一起看</strong>：「組員」橫跨 7 個部門、「組長」橫跨 7 個部門，只綁職稱會讓品管組員拿到業務組員的權限。<br>
                                         ・<strong>系統角色「管理員」不出現在這裡</strong>（整個職稱變全域管理員風險太大），請到下面各區塊個別指派。<br>
@@ -3058,6 +3084,8 @@ $_quotDepts = array_keys($_deptSet);
                 if (!res.success) return;
                 var list = (deptId === 0)
                     ? ((res.data || []).filter(function(p){ return p.id == positionId; })[0] || {}).roles
+                    : (positionId === 0)
+                    ? ((res.dept_all || []).filter(function(dp){ return dp.department_id == deptId; })[0] || {}).roles
                     : (((res.dept_positions || []).filter(function(dp){ return dp.department_id == deptId && dp.position_id == positionId; })[0] || {}).roles);
                 var $cell = $('#dp-' + deptId + '_' + positionId + '-tags');
                 var $tr   = $cell.closest('tr');

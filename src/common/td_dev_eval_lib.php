@@ -1,4 +1,5 @@
 <?php
+if (!defined('RF_PR_JOIN_COND')) define('RF_PR_JOIN_COND', '((pr.position_id = m.position_id AND (pr.department_id = 0 OR pr.department_id = m.department_id)) OR (pr.position_id = 0 AND pr.department_id = m.department_id))');   // 部門＋職稱／部門全員(position_id=0) 的 JOIN 條件（唯一定義，見 role_features_helper.php）
 /**
  * 產品開發評估表（AS 2-TD-02-01）—— 共用庫
  * 固定模板：確認項目及結果 32 項（人/機/料/法/發展/產品安全/仿冒零件的防制/其他），逐項是/否/N-A；
@@ -227,7 +228,7 @@ function td_dev_eval_has_role(PDO $db, int $uid, array $codes): bool {
     $st->execute(array_merge([$uid], $codes));
     if ($st->fetchColumn()) return true;
     $st = $db->prepare("SELECT 1 FROM user_department_position_map m
-                        JOIN position_roles pr ON pr.position_id=m.position_id AND (pr.department_id=0 OR pr.department_id=m.department_id)
+                        JOIN position_roles pr ON " . RF_PR_JOIN_COND . "
                         JOIN roles r ON r.role_id=pr.role_id
                         WHERE m.user_id=? AND r.module='td_dev_eval' AND r.role_code IN ($in) LIMIT 1");
     $st->execute(array_merge([$uid], $codes));

@@ -1,4 +1,5 @@
 <?php
+if (!defined('RF_PR_JOIN_COND')) define('RF_PR_JOIN_COND', '((pr.position_id = m.position_id AND (pr.department_id = 0 OR pr.department_id = m.department_id)) OR (pr.position_id = 0 AND pr.department_id = m.department_id))');   // 部門＋職稱／部門全員(position_id=0) 的 JOIN 條件（唯一定義，見 role_features_helper.php）
 /**
  * stock_roles_lib.php — 庫存管理（views/pages/stock.php）的角色制：功能清單、預設角色、通知對象設定
  *
@@ -230,7 +231,7 @@ function stock_notify_role_users(PDO $pdo, array $roleIds): array {
                 WHERE ur.role_id IN ($ph)
                 UNION
                 SELECT m.user_id AS uid FROM user_department_position_map m
-                JOIN position_roles pr ON pr.position_id=m.position_id AND (pr.department_id=0 OR pr.department_id=m.department_id)
+                JOIN position_roles pr ON " . RF_PR_JOIN_COND . "
                 JOIN `user` u ON u.id=m.user_id AND u.state=1
                 WHERE pr.role_id IN ($ph)";
         $st = $pdo->prepare($sql);
@@ -299,7 +300,7 @@ function stock_user_role_labels(PDO $pdo, int $uid): array {
         $st->execute([$uid]);
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $o[] = ((int)$r['is_system'] === 1) ? '本站管理員' : $r['role_name'];
         $st = $pdo->prepare("SELECT DISTINCT r.role_name FROM user_department_position_map m
-                             JOIN position_roles pr ON pr.position_id=m.position_id AND (pr.department_id=0 OR pr.department_id=m.department_id)
+                             JOIN position_roles pr ON " . RF_PR_JOIN_COND . "
                              JOIN roles r ON r.role_id=pr.role_id AND r.module='stock' WHERE m.user_id=?");
         $st->execute([$uid]);
         foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $n) $o[] = $n;

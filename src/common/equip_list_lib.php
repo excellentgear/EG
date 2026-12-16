@@ -1,4 +1,5 @@
 <?php
+if (!defined('RF_PR_JOIN_COND')) define('RF_PR_JOIN_COND', '((pr.position_id = m.position_id AND (pr.department_id = 0 OR pr.department_id = m.department_id)) OR (pr.position_id = 0 AND pr.department_id = m.department_id))');   // 部門＋職稱／部門全員(position_id=0) 的 JOIN 條件（唯一定義，見 role_features_helper.php）
 /**
  * 設備一覽表 共用邏輯（2026-08-14 建立，使用者要求新增「機台設備一覽表」「檢驗設備一覽表」兩份 AS9100 文件）
  *
@@ -132,7 +133,7 @@ function equip_list_has_role(PDO $db, int $uid, string $module, array $codes): b
     $st->execute(array_merge([$uid, $module], $codes));
     if ($st->fetchColumn()) return true;
     $st = $db->prepare("SELECT 1 FROM user_department_position_map m
-                        JOIN position_roles pr ON pr.position_id=m.position_id AND (pr.department_id=0 OR pr.department_id=m.department_id)
+                        JOIN position_roles pr ON " . RF_PR_JOIN_COND . "
                         JOIN roles r ON r.role_id=pr.role_id
                         WHERE m.user_id=? AND r.module=? AND r.role_code IN ($in) LIMIT 1");
     $st->execute(array_merge([$uid, $module], $codes));

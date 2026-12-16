@@ -73,6 +73,9 @@ require_once('../../src/common/user_active_lib.php'); // 在職狀態封鎖（�
             $_SESSION['id']       = $admin['id'];
 
             if (function_exists('eg_login_log')) eg_login_log($conn->getPDO(), (int)$admin['id'], (string)$_POST['userName'], true);
+            // 部門／職稱／部門全員預設角色帶來的頁面 R（新進員工、調部門者登入時自動補，只新增；失敗不影響登入）
+            try { @include_once __DIR__ . '/../common/role_page_r_lib.php'; @include_once __DIR__ . '/../common/role_features_helper.php';
+                  if (function_exists('eg_role_page_r_sync_user')) eg_role_page_r_sync_user($conn->getPDO(), (int)$admin['id']); } catch (Throwable $_e) {}
             //測試掃條碼用 1/1
             setcookie("userName", $userName);
             if (isset($_SESSION['lastpage'])) //若前頁已設定，則返回前頁

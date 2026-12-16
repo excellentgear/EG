@@ -1,4 +1,5 @@
 <?php
+if (!defined('RF_PR_JOIN_COND')) define('RF_PR_JOIN_COND', '((pr.position_id = m.position_id AND (pr.department_id = 0 OR pr.department_id = m.department_id)) OR (pr.position_id = 0 AND pr.department_id = m.department_id))');   // 部門＋職稱／部門全員(position_id=0) 的 JOIN 條件（唯一定義，見 role_features_helper.php）
 /**
  * 型態識別文件管制表 —— 共用庫（本頁AS文件編號動態綁定，不寫死）
  * 每個料號一份「型態配置」清單，逐列記錄定義該料號目前狀態的文件（原圖/報價單/加工圖/
@@ -229,7 +230,7 @@ function type_id_ctrl_has_role(PDO $db, int $uid, array $codes): bool {
     $st->execute(array_merge([$uid], $codes));
     if ($st->fetchColumn()) return true;
     $st = $db->prepare("SELECT 1 FROM user_department_position_map m
-                        JOIN position_roles pr ON pr.position_id=m.position_id AND (pr.department_id=0 OR pr.department_id=m.department_id)
+                        JOIN position_roles pr ON " . RF_PR_JOIN_COND . "
                         JOIN roles r ON r.role_id=pr.role_id
                         WHERE m.user_id=? AND r.module='type_id_ctrl' AND r.role_code IN ($in) LIMIT 1");
     $st->execute(array_merge([$uid], $codes));

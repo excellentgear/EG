@@ -7,6 +7,8 @@
 // ── 解析順序（2026-08-27 使用者拍板）──────────────────────────────────────
 //   1. 個人指派（user_roles）           ← 同一個模組有設定就以個人為準
 //   2. 部門＋職稱指派（position_roles）  ← 個人在該模組沒設定時自動套用
+//   2.5 部門全員預設（position_roles.position_id=0）← 個人與部門＋職稱在該模組都沒設定時套用（2026-12-16）
+//      「越具體越優先」逐模組判斷：個人 > 部門＋職稱 > 部門全員。人員調部門／新進員工掛上職務就自動有。
 //   3. 代理「完整承接權限」              ← 另外併入（只有 *_all 系列才算）
 //   系統角色（roles.is_system=1，例如管理員 'all'）與沒有歸模組的角色一律無條件併入。
 //
@@ -25,6 +27,11 @@ require_once __DIR__ . '/user_active_lib.php';
 if (!defined('RF_PR_DEPT_COND')) {
     define('RF_PR_DEPT_COND', '(pr.department_id = 0 OR pr.department_id = m.department_id)');
 }
+// 部門＋職稱／部門全員（position_id=0＝該部門所有在職人員的預設，2026-12-16）的 JOIN 條件。
+// 凡是 `JOIN position_roles pr ON …` 一律用這個常數，否則會漏掉「部門全員」那一層。
+if (!defined('RF_PR_JOIN_COND')) {
+    define('RF_PR_JOIN_COND', '((pr.position_id = m.position_id AND (pr.department_id = 0 OR pr.department_id = m.department_id)) OR (pr.position_id = 0 AND pr.department_id = m.department_id))');
+}
 
 if (!function_exists('rf_features_by_module')) {
     /**
@@ -41,6 +48,13 @@ if (!function_exists('rf_features_by_module')) {
                         JOIN roles r ON r.role_id = ur.role_id
                         JOIN role_features rf ON rf.role_id = r.role_id
                         WHERE ur.user_id = ?";
+            } elseif ($src === 'dept') {
+                $sql = "SELECT r.module, r.is_system, rf.feature_code
+                        FROM user_department_position_map m
+                        JOIN position_roles pr ON pr.position_id = 0 AND pr.department_id = m.department_id
+                        JOIN roles r ON r.role_id = pr.role_id
+                        JOIN role_features rf ON rf.role_id = r.role_id
+                        WHERE m.user_id = ?";
             } else {
                 $sql = "SELECT r.module, r.is_system, rf.feature_code
                         FROM user_department_position_map m
@@ -71,17 +85,19 @@ if (!function_exists('rf_resolve_features')) {
         if (!eg_user_is_active($pdo, $uid)) return [];   // 非在職 → 無功能碼（含管理員角色）
         $personal = rf_features_by_module($pdo, 'user', $uid);
         $bypos    = rf_features_by_module($pdo, 'position', $uid);
+        $bydept   = rf_features_by_module($pdo, 'dept', $uid);
 
         // 系統角色／未歸模組：兩層都無條件併入
-        $out = array_merge($personal[''] ?? [], $bypos[''] ?? []);
+        $out = array_merge($personal[''] ?? [], $bypos[''] ?? [], $bydept[''] ?? []);
 
         $modules = ($only_module !== null && $only_module !== '')
             ? [$only_module]
-            : array_unique(array_merge(array_keys($personal), array_keys($bypos)));
+            : array_unique(array_merge(array_keys($personal), array_keys($bypos), array_keys($bydept)));
         foreach ($modules as $m) {
             if ($m === '') continue;
             if (!empty($personal[$m]))   $out = array_merge($out, $personal[$m]);   // 個人有設定＝以個人為準
             elseif (!empty($bypos[$m]))  $out = array_merge($out, $bypos[$m]);      // 個人沒設定＝套用部門職稱
+            elseif (!empty($bydept[$m])) $out = array_merge($out, $bydept[$m]);     // 都沒設定＝套用部門全員預設
         }
         return array_values(array_unique($out));
     }
@@ -263,7 +279,7 @@ if (!function_exists('rf_has_module_role')) {
             $st = $pdo->prepare("
                 SELECT 1
                 FROM user_department_position_map m
-                JOIN position_roles pr ON pr.position_id = m.position_id AND " . RF_PR_DEPT_COND . "
+                JOIN position_roles pr ON " . RF_PR_JOIN_COND . "
                 JOIN roles r ON r.role_id = pr.role_id
                 WHERE m.user_id = ? AND (r.module = ? OR r.is_system = 1)
                 LIMIT 1

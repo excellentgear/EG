@@ -1,4 +1,5 @@
 <?php
+if (!defined('RF_PR_JOIN_COND')) define('RF_PR_JOIN_COND', '((pr.position_id = m.position_id AND (pr.department_id = 0 OR pr.department_id = m.department_id)) OR (pr.position_id = 0 AND pr.department_id = m.department_id))');   // 部門＋職稱／部門全員(position_id=0) 的 JOIN 條件（唯一定義，見 role_features_helper.php）
 /**
  * 申請採購 —— 共用函式庫
  *
@@ -482,7 +483,7 @@ function purchase_has_role(PDO $db, int $uid, array $codes): bool
     $st->execute(array_merge([$uid], $codes));
     if ($st->fetchColumn()) return true;
     $st = $db->prepare("SELECT 1 FROM user_department_position_map m
-                        JOIN position_roles pr ON pr.position_id=m.position_id AND (pr.department_id=0 OR pr.department_id=m.department_id)
+                        JOIN position_roles pr ON " . RF_PR_JOIN_COND . "
                         JOIN roles r ON r.role_id=pr.role_id
                         WHERE m.user_id=? AND r.module='purchase' AND r.role_code IN ($in) LIMIT 1");
     $st->execute(array_merge([$uid], $codes));
@@ -499,7 +500,7 @@ function purchase_role_users(PDO $db, string $code): array
         $st->execute([$code]);
         $out = array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN));
         $st = $db->prepare("SELECT DISTINCT m.user_id FROM user_department_position_map m
-                            JOIN position_roles pr ON pr.position_id=m.position_id AND (pr.department_id=0 OR pr.department_id=m.department_id)
+                            JOIN position_roles pr ON " . RF_PR_JOIN_COND . "
                             JOIN roles r ON r.role_id=pr.role_id
                             WHERE r.module='purchase' AND r.role_code=?");
         $st->execute([$code]);
@@ -538,7 +539,7 @@ function purchase_perms(PDO $db, ?array $u): array
                             WHERE ur.user_id=? AND r.module='purchase'
                             UNION
                             SELECT DISTINCT r.role_code FROM user_department_position_map m
-                            JOIN position_roles pr ON pr.position_id=m.position_id AND (pr.department_id=0 OR pr.department_id=m.department_id)
+                            JOIN position_roles pr ON " . RF_PR_JOIN_COND . "
                             JOIN roles r ON r.role_id=pr.role_id
                             WHERE m.user_id=? AND r.module='purchase'");
         $st->execute([$uid, $uid]);
@@ -590,7 +591,7 @@ function purchase_role_names(PDO $db, int $uid, array $p): string
                             WHERE ur.user_id=? AND r.module='purchase'
                             UNION
                             SELECT DISTINCT r.role_name FROM user_department_position_map m
-                            JOIN position_roles pr ON pr.position_id=m.position_id AND (pr.department_id=0 OR pr.department_id=m.department_id)
+                            JOIN position_roles pr ON " . RF_PR_JOIN_COND . "
                             JOIN roles r ON r.role_id=pr.role_id
                             WHERE m.user_id=? AND r.module='purchase'");
         $st->execute([$uid, $uid]);

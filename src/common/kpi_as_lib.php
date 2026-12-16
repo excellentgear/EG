@@ -1,4 +1,5 @@
 <?php
+if (!defined('RF_PR_JOIN_COND')) define('RF_PR_JOIN_COND', '((pr.position_id = m.position_id AND (pr.department_id = 0 OR pr.department_id = m.department_id)) OR (pr.position_id = 0 AND pr.department_id = m.department_id))');   // 部門＋職稱／部門全員(position_id=0) 的 JOIN 條件（唯一定義，見 role_features_helper.php）
 /**
  * AS9100 關鍵績效指標 (2-GM-04-01) 共用函式庫
  * 架構：指標主檔 + 年度版本(目標/公式/擔當者逐年獨立) + 每月快照(含手動覆寫) + 佐證附件 + 權限規則
@@ -334,7 +335,7 @@ function kpi_as_has_role(PDO $db, int $uid, array $codes): bool {
     $st->execute(array_merge([$uid], $codes));
     if ($st->fetchColumn()) return true;
     $st = $db->prepare("SELECT 1 FROM user_department_position_map m
-                        JOIN position_roles pr ON pr.position_id=m.position_id AND (pr.department_id=0 OR pr.department_id=m.department_id)
+                        JOIN position_roles pr ON " . RF_PR_JOIN_COND . "
                         JOIN roles r ON r.role_id=pr.role_id
                         WHERE m.user_id=? AND r.module='kpi' AND r.role_code IN ($in) LIMIT 1");
     $st->execute(array_merge([$uid], $codes));

@@ -1,4 +1,5 @@
 <?php
+if (!defined('RF_PR_JOIN_COND')) define('RF_PR_JOIN_COND', '((pr.position_id = m.position_id AND (pr.department_id = 0 OR pr.department_id = m.department_id)) OR (pr.position_id = 0 AND pr.department_id = m.department_id))');   // 部門＋職稱／部門全員(position_id=0) 的 JOIN 條件（唯一定義，見 role_features_helper.php）
 // ps_v2_perm_lib.php — 待加工排程 V2.0（views/pm/process_schedule_V2.php）的角色功能碼（唯一實作）
 //
 // ── 設計原則（2026-10-29 使用者要求「嚴禁影響現有使用者」）────────────────────────────
@@ -127,7 +128,7 @@ if (!function_exists('ps2_role_names')) {
             $names = $st->fetchAll(PDO::FETCH_COLUMN) ?: [];
             if (!$names) {
                 $st = $pdo->prepare("SELECT DISTINCT r.role_name FROM user_department_position_map m
-                    JOIN position_roles pr ON pr.position_id=m.position_id AND (pr.department_id=0 OR pr.department_id=m.department_id)
+                    JOIN position_roles pr ON " . RF_PR_JOIN_COND . "
                     JOIN roles r ON r.role_id=pr.role_id WHERE m.user_id=? AND r.module=?");
                 $st->execute([$uid, PS2_MODULE]);
                 $names = $st->fetchAll(PDO::FETCH_COLUMN) ?: [];

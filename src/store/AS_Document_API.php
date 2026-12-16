@@ -1,4 +1,5 @@
 <?php
+if (!defined('RF_PR_JOIN_COND')) define('RF_PR_JOIN_COND', '((pr.position_id = m.position_id AND (pr.department_id = 0 OR pr.department_id = m.department_id)) OR (pr.position_id = 0 AND pr.department_id = m.department_id))');   // 部門＋職稱／部門全員(position_id=0) 的 JOIN 條件（唯一定義，見 role_features_helper.php）
 /**
  * AS9100 文件管理 API
  * 路徑合規（CLAUDE.md 鐵律5）：DB 只存 file_name，完整路徑一律於讀取時以
@@ -2218,7 +2219,7 @@ case 'tree_signers':
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $personal[(int)$r['user_id']][] = $r['role_code'];
     $byPos = [];
     $st = $db->query("SELECT m.user_id, r.role_code FROM user_department_position_map m
-                      JOIN position_roles pr ON pr.position_id=m.position_id AND (pr.department_id=0 OR pr.department_id=m.department_id)
+                      JOIN position_roles pr ON " . RF_PR_JOIN_COND . "
                       JOIN roles r ON r.role_id=pr.role_id AND r.module='as_doc'");
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $byPos[(int)$r['user_id']][] = $r['role_code'];
 

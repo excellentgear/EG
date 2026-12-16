@@ -119,6 +119,11 @@ function rbacPositionName(PDO $pdo, int $pid): string {
 // 稽核紀錄用的顯示名稱：帶部門的寫成「品管組 組長」，department_id=0 寫成「（全部門）組長」
 function rbacDeptPosName(PDO $pdo, int $did, int $pid): string {
     $pos = rbacPositionName($pdo, $pid);
+    if ($pid === 0 && $did > 0) {   // 部門全員預設
+        try { $s = $pdo->prepare("SELECT name FROM department WHERE id=?"); $s->execute([$did]); $d = $s->fetchColumn(); }
+        catch (Exception $_e) { $d = false; }
+        return ($d !== false ? (string)$d : ('#'.$did)) . ' 全員';
+    }
     if ($did <= 0) return '（全部門）' . $pos;
     try {
         $s = $pdo->prepare("SELECT name FROM department WHERE id=?"); $s->execute([$did]);
@@ -610,8 +615,22 @@ switch ($action) {
                 $dp['roles_anydept'] = $prMap['0_' . $dp['position_id']] ?? [];   // 全部門通用那一層
             }
             unset($dp);
+            // 部門全員預設（職稱=0）：每個有在職人員的部門一列，放在該部門職稱列的最前面
+            $deptAll = $pdo->query("
+                SELECT m.department_id, d.name AS department_name, COUNT(DISTINCT m.user_id) AS people
+                FROM user_department_position_map m
+                JOIN department d ON d.id = m.department_id
+                JOIN `user` u ON u.id = m.user_id AND u.state = 1
+                GROUP BY m.department_id, d.name, d.sort_order
+                ORDER BY d.sort_order, d.id")->fetchAll(PDO::FETCH_ASSOC);
+            foreach ($deptAll as &$da) {
+                $da['position_id'] = 0; $da['position_name'] = '（部門全員）';
+                $da['roles'] = $prMap[(int)$da['department_id'] . '_0'] ?? [];
+                $da['roles_anydept'] = [];
+            }
+            unset($da);
 
-            $response = ['success'=>true, 'data'=>$positions, 'dept_positions'=>$dpRows];
+            $response = ['success'=>true, 'data'=>$positions, 'dept_positions'=>$dpRows, 'dept_all'=>$deptAll];
         } catch(Exception $_e) { $response = ['success'=>false,'message'=>$_e->getMessage()]; }
         break;
     }
@@ -657,7 +676,7 @@ switch ($action) {
         $pid = intval($_POST['position_id'] ?? 0);
         $rid = intval($_POST['role_id'] ?? 0);
         $did = intval($_POST['department_id'] ?? 0);   // 0＝全部門通用那一層
-        if (!$pid || !$rid) { $response = ['success'=>false,'message'=>'缺少參數']; break; }
+        if ((!$pid && $did <= 0) || !$rid) { $response = ['success'=>false,'message'=>'缺少參數']; break; }   // 職稱=0＋部門>0＝部門全員預設
         try {
             $st = $pdo->prepare("DELETE FROM position_roles WHERE department_id=? AND position_id=? AND role_id=?");
             $st->execute([$did,$pid,$rid]);
@@ -777,10 +796,11 @@ switch ($action) {
                 SELECT r.role_id, r.role_name, r.module, pr.department_id
                 FROM position_roles pr
                 JOIN roles r ON r.role_id = pr.role_id
-                WHERE pr.position_id = ? AND (pr.department_id = 0 OR pr.department_id = ?)
+                WHERE (pr.position_id = ? AND (pr.department_id = 0 OR pr.department_id = ?))
+                   OR (pr.position_id = 0 AND pr.department_id = ?)
                 ORDER BY r.module, r.role_id");
             foreach ($identities as &$_id) {
-                $prq->execute([$_id['position_id'], $_id['department_id']]);
+                $prq->execute([$_id['position_id'], $_id['department_id'], $_id['department_id']]);
                 $_id['roles'] = array_map(function($r) {
                     $r['scope'] = ((int)$r['department_id'] === 0) ? '全部門通用' : '此部門';
                     unset($r['department_id']);
@@ -892,13 +912,17 @@ switch ($action) {
             $dpOk  = $pdo->prepare("SELECT COUNT(*) FROM user_department_position_map m
                                     JOIN `user` u ON u.id=m.user_id AND u.state=1
                                     WHERE m.department_id=? AND m.position_id=?");
+            $deptOk = $pdo->prepare("SELECT COUNT(*) FROM user_department_position_map m
+                                     JOIN `user` u ON u.id=m.user_id AND u.state=1
+                                     WHERE m.department_id=?");
             $targets = [];
             foreach ($rawTgts as $t) {
                 $parts = explode('_', (string)$t);
                 if (count($parts) !== 2) { $response = ['success'=>false,'message'=>'目標格式錯誤']; break 2; }
                 $did = intval($parts[0]); $pid = intval($parts[1]);
-                if ($pid <= 0) { $response = ['success'=>false,'message'=>'目標職稱錯誤']; break 2; }
-                if ($did === 0) { $posOk->execute([$pid]); $ok = (int)$posOk->fetchColumn() > 0; }
+                if ($pid < 0 || ($pid === 0 && $did <= 0)) { $response = ['success'=>false,'message'=>'目標職稱錯誤']; break 2; }
+                if ($pid === 0) { $deptOk->execute([$did]); $ok = (int)$deptOk->fetchColumn() > 0; }   // 部門全員預設：該部門要有在職人員
+                elseif ($did === 0) { $posOk->execute([$pid]); $ok = (int)$posOk->fetchColumn() > 0; }
                 else            { $dpOk->execute([$did, $pid]); $ok = (int)$dpOk->fetchColumn() > 0; }
                 if (!$ok) { $response = ['success'=>false,'message'=>'目標編制不存在或沒有在職人員，不可設定']; break 2; }
                 $targets[] = [$did, $pid];
@@ -931,8 +955,8 @@ switch ($action) {
                 } elseif ($srcType === 'position') {
                     $sdid = intval($_POST['source_department_id'] ?? 0);
                     $spid = intval($_POST['source_position_id'] ?? 0);
-                    if (!$spid) { $response = ['success'=>false,'message'=>'請選擇來源部門×職稱']; break; }
-                    // 來源要含「該部門專屬」與「全部門通用」兩層，跟實際生效的內容一致
+                    if (!$spid && !$sdid) { $response = ['success'=>false,'message'=>'請選擇來源部門×職稱']; break; }
+                    // 來源要含「該部門專屬」與「全部門通用」兩層，跟實際生效的內容一致（職稱=0＝部門全員預設）
                     $st = $pdo->prepare("SELECT pr.role_id FROM position_roles pr JOIN roles r ON r.role_id=pr.role_id
                                          WHERE pr.position_id=? AND (pr.department_id=0 OR pr.department_id=?)
                                            AND r.is_system=0");
@@ -990,9 +1014,9 @@ switch ($action) {
                 $mq = $pdo->prepare("SELECT module FROM roles WHERE role_id=? AND is_system=0");
                 foreach ($roleIds as $rid0) { $mq->execute([$rid0]); $mm = (string)$mq->fetchColumn(); if ($mm !== '') $mods[$mm] = 1; }
                 $memQ = $pdo->prepare("SELECT DISTINCT m.user_id FROM user_department_position_map m JOIN `user` u ON u.id=m.user_id AND u.state=1
-                                       WHERE m.position_id=? AND (?=0 OR m.department_id=?)");
+                                       WHERE (?=0 AND m.department_id=?) OR (?>0 AND m.position_id=? AND (?=0 OR m.department_id=?))");
                 foreach ($targets as [$did, $pid]) {
-                    $memQ->execute([$pid, $did, $did]);
+                    $memQ->execute([$pid, $did, $pid, $pid, $did, $did]);
                     foreach ($memQ->fetchAll(PDO::FETCH_COLUMN) as $mu) {
                         foreach (array_keys($mods) as $mm) { if (eg_role_page_r_ensure($pdo, (int)$mu, $mm)) $autoRn++; }
                     }
