@@ -88,8 +88,8 @@ if ($action === 'list') {
     $page = max(1, (int)($_GET['page'] ?? 1));
     $per  = 10;
     $kw   = trim((string)($_GET['kw'] ?? ''));
-    // 聯絡單是受控表單：有「公告/通知檢視」權限者（含管理員）可看全部，含歷史匯入、只發給廠商／客戶的；其餘人照一般可見規則
-    $where = NS_MANUAL_SQL . " AND le.kind = :kind AND " . ($kind === 'contact' && $NC['canPrint'] ? '1=1' : ns_visible_sql($db, $uid, $isAdmin));
+    // 只有管理員看得到全部（含歷史匯入、只發給廠商／客戶的聯絡單）；其餘人一律只看自己相關的（全體／自己部門／本人／自己發的／共同編輯者）
+    $where = NS_MANUAL_SQL . " AND le.kind = :kind AND " . ns_visible_sql($db, $uid, $isAdmin);
     $bind = [':kind' => $kind];
     $i = 0;
     foreach (preg_split('/\s+/u', $kw, -1, PREG_SPLIT_NO_EMPTY) as $w) {
