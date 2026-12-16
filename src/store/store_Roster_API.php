@@ -964,6 +964,7 @@ case 'regenerate': {
 
 /* ── 固定班別排班：班別定義 ── */
 case 'shift_type_list': {
+    roster_shift_auto_ensure($pdo);
     $rows = $pdo->query("SELECT * FROM roster_shift_type ORDER BY is_active DESC, sort_order, id")->fetchAll(PDO::FETCH_ASSOC);
     jout(['rows' => $rows, 'can_edit' => ($CAN_CREATE || $IS_ADMIN)]);
 }
@@ -1009,6 +1010,9 @@ case 'shift_type_save': {
         $st = $pdo->prepare("UPDATE roster_shift_type SET name=?,code=?,start_time=?,end_time=?,is_overnight=?,break_minutes=?,break_json=?,overtime_minutes=?,color=?,sort_order=?,is_active=?,show_in_roster=?,notify_enabled=?,notify_group=? WHERE id=?");
         $st->execute([$name, $code, $start, $end, $overnight, $brk, $breakJson, $ot, $color, $sort, $active, $showRoster, $notifyOn, $notifyGrp, $id]);
     }
+    roster_shift_auto_ensure($pdo);
+    $pdo->prepare("UPDATE roster_shift_type SET allow_holiday_work=? WHERE id=?")
+        ->execute([isset($p['allow_holiday_work']) ? (!empty($p['allow_holiday_work']) ? 1 : 0) : 1, $id]);
     jout(['id' => $id]);
 }
 case 'shift_type_delete': {
@@ -1023,8 +1027,44 @@ case 'shift_type_delete': {
     jout(['deleted' => true]);
 }
 
+/* ── 固定班別：部門預設／個人例外（自動套用） ── */
+case 'shift_default_get': {
+    $P = roster_shift_auto_plan($pdo);
+    $deps = $pdo->query("SELECT id,name FROM department ORDER BY sort_order,id")->fetchAll(PDO::FETCH_ASSOC);
+    $names = roster_user_name_map($pdo, array_merge(array_keys($P['user']), array_column($P['conflicts'], 'user_id')));
+    $ul = []; foreach ($P['user'] as $u => $s) $ul[] = ['user_id' => $u, 'name' => $names[$u]['name'] ?? ('#' . $u), 'shift_id' => $s];
+    jout(['depts' => $deps, 'dept_map' => (object)$P['dept'], 'users' => $ul, 'conflicts' => $P['conflicts'],
+          'auto_count' => count($P['plan']), 'can_edit' => ($CAN_CREATE || $IS_ADMIN)]);
+}
+case 'shift_default_save': {
+    if (!$CAN_CREATE && !$IS_ADMIN) jerr('無權限', 403);
+    roster_shift_auto_ensure($pdo);
+    $scope = ($_POST['scope'] ?? '') === 'user' ? 'user' : 'dept';
+    $ref = (int)($_POST['ref_id'] ?? 0); $sid = (int)($_POST['shift_type_id'] ?? 0);
+    if ($ref <= 0) jfail('請選對象');
+    if ($sid > 0) {
+        $c = $pdo->prepare("SELECT 1 FROM roster_shift_type WHERE id=? AND is_active=1"); $c->execute([$sid]);
+        if (!$c->fetchColumn()) jfail('班別不存在或已停用');
+        $pdo->prepare("INSERT INTO roster_shift_default (scope,ref_id,shift_type_id,updated_by) VALUES (?,?,?,?)
+                       ON DUPLICATE KEY UPDATE shift_type_id=VALUES(shift_type_id), updated_by=VALUES(updated_by)")->execute([$scope, $ref, $sid, $MYID]);
+    } else {
+        $pdo->prepare("DELETE FROM roster_shift_default WHERE scope=? AND ref_id=?")->execute([$scope, $ref]);
+    }
+    $r = roster_shift_auto_sync($pdo, $MYID);
+    @touch(sys_get_temp_dir() . '/roster_shift_auto_sync.flag');
+    jout($r);
+}
+
 /* ── 固定班別排班：兩個月月曆 ── */
 case 'get_shift_calendar': {
+    // 順路延伸長期自動排班：每小時最多一次
+    try { $__f = sys_get_temp_dir() . '/roster_shift_auto_sync.flag';
+          if (!is_file($__f) || time() - filemtime($__f) > 3600) {
+              roster_shift_auto_ensure($pdo);
+              if ($pdo->query("SELECT 1 FROM roster_shift_default LIMIT 1")->fetchColumn()) roster_shift_auto_sync($pdo, 0);
+              @touch($__f);
+          } } catch (Exception $e) {}
+    roster_shift_auto_ensure($pdo);
     $ym = $_POST['ym'] ?? date('Y-m');
     if (!preg_match('/^\d{4}-\d{2}$/', $ym)) $ym = date('Y-m');
     $filterUser = (int)($_POST['filter_user'] ?? 0);
@@ -1037,7 +1077,7 @@ case 'get_shift_calendar': {
 
     // 預設只顯示 show_in_roster=1 的班別（固定日班等不需換班者可設為不顯示）；帶 show_all=1 可全看
     $showAll = !empty($_POST['show_all']);
-    $shifts = $pdo->query("SELECT id,name,color,start_time,end_time,is_overnight,show_in_roster FROM roster_shift_type WHERE is_active=1"
+    $shifts = $pdo->query("SELECT id,name,color,start_time,end_time,is_overnight,show_in_roster,allow_holiday_work FROM roster_shift_type WHERE is_active=1"
                           . ($showAll ? "" : " AND show_in_roster=1") . " ORDER BY sort_order,id")->fetchAll(PDO::FETCH_ASSOC);
     $shiftMap = []; foreach ($shifts as $s) $shiftMap[(int)$s['id']] = $s;
 
@@ -1057,6 +1097,7 @@ case 'get_shift_calendar': {
     $absent = roster_absent_map($pdo, $uids);
     $absentInfo = [];
     $cells = [];
+    $ctx0 = roster_workday_context($pdo, $from, $to);
     foreach ($rows as $r) {
         $uid = (int)$r['user_id']; $sid = (int)$r['shift_type_id'];
         if (roster_absent_on($absent, $uid, $r['work_date'])) {
@@ -1068,6 +1109,9 @@ case 'get_shift_calendar': {
         }
         $lv = $leaveMap[$uid . '|' . $r['work_date']] ?? null;
         $s = $shiftMap[$sid] ?? null;
+        // 不可假日加班的班別：假日（非上班日）一律不顯示，長假不會整排都標請假
+        if ($s && isset($s['allow_holiday_work']) && (int)$s['allow_holiday_work'] === 0
+            && !roster_is_workday($r['work_date'], $ctx0)) continue;
         $cells[$r['work_date']][] = [
             'aid' => (int)$r['id'], 'lane_id' => $sid, 'shift_id' => $sid, 'user_id' => $uid,
             'name' => $names[$uid]['name'] ?? ('#' . $uid), 'fname' => $names[$uid]['fname'] ?? '', 'left' => $names[$uid]['left'] ?? false,
@@ -1080,6 +1124,28 @@ case 'get_shift_calendar': {
             'mine' => ($uid === $MYID), 'can_sign' => ($uid === $MYID),
         ];
     }
+    // 同部門（主要部門）全員當天同班 → 標記 dept_all＝部門名稱，前端月曆直接顯示部門名稱
+    try {
+        require_once __DIR__ . '/../common/people_lib.php';
+        $deptMembers = []; $uDept = [];
+        foreach (eg_people_list($pdo, ['all_posts' => true]) as $pp) {
+            if (!(int)$pp['is_main'] || !$pp['dept_id']) continue;
+            $deptMembers[(int)$pp['dept_id']][(int)$pp['id']] = 1; $uDept[(int)$pp['id']] = [(int)$pp['dept_id'], $pp['dept_name']];
+        }
+        foreach ($cells as $d => &$arr) {
+            $grp = [];
+            foreach ($arr as $i => $c) { if (isset($uDept[$c['user_id']])) $grp[$c['shift_id'] . '|' . $uDept[$c['user_id']][0]][] = $i; }
+            foreach ($grp as $k => $idx) {
+                [$sid2, $did] = array_map('intval', explode('|', $k));
+                $mem = $deptMembers[$did] ?? [];
+                if (count($mem) < 2 || count($idx) < 2) continue;
+                $in = []; foreach ($idx as $i) $in[$arr[$i]['user_id']] = 1;
+                $ok = true;
+                foreach ($mem as $mu => $_) { if (!isset($in[$mu]) && !roster_absent_on($absent, $mu, $d)) { $ok = false; break; } }
+                if ($ok) foreach ($idx as $i) { $arr[$i]['dept_all'] = $uDept[$arr[$i]['user_id']][1]; }
+            }
+        } unset($arr);
+    } catch (Exception $e) {}
     foreach ($cells as $d => &$arr) { usort($arr, fn($a, $b) => ($a['shift_id'] <=> $b['shift_id']) ?: strcmp($a['name'], $b['name'])); } unset($arr);
     $ctx = roster_workday_context($pdo, $from, $to);
     $ppl = array_values(array_unique($uids));

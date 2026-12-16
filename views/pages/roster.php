@@ -63,7 +63,9 @@ $lanePalette = ['#C0392B', '#E0592B', '#F0872B', '#E0A400', '#9C6B30', '#C77D4A'
         :root{ --warm-line:#e4d8c6; --warm-bg:#faf6ef; --warm-head:#8c5a3c; --amber:#C0762C; --coral:#DD5138; }
         /* 月曆表格(table-layout:fixed)在極小內容時會讓 <html> 的 scrollWidth 多出幾像素（瀏覽器量測怪異，非實際可見溢出），
            .roster-wrap 的 overflow-x:hidden 管不到最外層 html/body 自己的捲動軸，這裡直接鎖掉頁面層級的水平捲軸 */
-        html, body{ overflow-x:hidden; }
+        /* 只鎖 html：body 也設 overflow-x:hidden 會讓 body 變成第二個捲動容器（右側出現兩條垂直拉桿） */
+        html{ overflow-x:hidden; }
+        body{ overflow-x:clip; }
         .roster-wrap{ padding:0 14px; overflow-x:hidden; }
         .rst-flex{ display:flex; gap:14px; align-items:flex-start; flex-wrap:wrap; }
         .rst-left{ flex:0 0 300px; max-width:320px; min-width:0; }
@@ -277,6 +279,7 @@ $lanePalette = ['#C0392B', '#E0592B', '#F0872B', '#E0A400', '#9C6B30', '#C77D4A'
                                     <select id="shiftFilterPerson" class="form-control input-sm" style="width:112px" onchange="R.loadShiftCal()"><option value="0">全部人員</option></select>
                                     <button class="btn btn-sm btn-default" onclick="R.exportShiftPdf()" title="匯出目前兩個月完整班表"><i class="fa fa-file-pdf-o"></i> PDF</button>
                                     <span id="shiftEditTools" style="display:none">
+                                        <button class="btn btn-sm btn-default" onclick="R.openShiftDefault()" title="依部門／個人自動套用固定班別"><i class="fa fa-magic"></i> 自動套用設定</button>
                                         <button class="btn btn-sm btn-default" onclick="R.openShiftBatch()" title="批次修改/移除已建立的排班"><i class="fa fa-pencil-square-o"></i> 批次編輯</button>
                                         <button class="btn btn-sm btn-warning" onclick="R.openShiftAssign()"><i class="fa fa-user-plus"></i> 排班</button>
                                     </span>
@@ -573,7 +576,8 @@ $lanePalette = ['#C0392B', '#E0592B', '#F0872B', '#E0A400', '#9C6B30', '#C77D4A'
         </div>
         <div class="form-group"><label>顏色</label><div id="sh_colorbox"></div></div>
         <div class="checkbox"><label><input type="checkbox" id="sh_active" checked> 啟用</label></div>
-        <div class="checkbox"><label><input type="checkbox" id="sh_show_roster" checked> 顯示在排班表（月曆／排班單）</label>
+        <div class="checkbox"><label><input type="checkbox" id="sh_allow_holiday" checked> 可假日加班（取消勾選＝假日不排此班；月曆上假日也不顯示，長假不會整排標請假）</label></div>
+        <div class="checkbox"><label><input type="checkbox" id="sh_show_roster" checked> 顯示在排班表（月曆／排班單）　<span class="text-muted">取消勾選＝隱藏的日常班（如辦公室人員），不佔排班表版面</span></label>
             <div style="color:#a08c72;font-size:12px;margin-left:20px">不勾＝此班別只用於「定義正常上班時間」，不出現在排班表。適合辦公室固定日班等沒有換班需求者。</div></div>
         <hr style="margin:10px 0">
         <div class="checkbox"><label><input type="checkbox" id="sh_notify" checked onchange="R.updShiftHint()"> 排班後通知人員</label>
@@ -1645,18 +1649,18 @@ var R = (function(){
         $('#sh_id').val(id||''); $('#shTitle').text(id?'編輯班別':'新增班別');
         $('#sh_breaks').empty();
         if(s){ $('#sh_name').val(s.name);$('#sh_code').val(s.code);$('#sh_start').val(String(s.start_time).substring(0,5));$('#sh_end').val(String(s.end_time).substring(0,5));$('#sh_overnight').prop('checked',+s.is_overnight===1);$('#sh_break').val(s.break_minutes);$('#sh_ot').val(s.overtime_minutes);$('#sh_sort').val(s.sort_order);$('#sh_active').prop('checked',+s.is_active===1);
-               $('#sh_show_roster').prop('checked',+s.show_in_roster!==0);
+               $('#sh_show_roster').prop('checked',+s.show_in_roster!==0); $('#sh_allow_holiday').prop('checked',+s.allow_holiday_work!==0);
                $('#sh_notify').prop('checked',+s.notify_enabled!==0);$('#sh_notify_group').prop('checked',+s.notify_group===1); shiftColorBox(s.color);
                try{ (JSON.parse(s.break_json||'[]')||[]).forEach(function(b){ addBreak(b.s,b.e); }); }catch(e){} }
         else { $('#sh_name,#sh_code').val('');$('#sh_start').val('08:00');$('#sh_end').val('17:00');$('#sh_overnight').prop('checked',false);$('#sh_break').val(60);$('#sh_ot').val(0);$('#sh_sort').val(0);$('#sh_active').prop('checked',true);
-               $('#sh_show_roster').prop('checked',true);
+               $('#sh_show_roster').prop('checked',true); $('#sh_allow_holiday').prop('checked',true);
                $('#sh_notify').prop('checked',true);$('#sh_notify_group').prop('checked',false); shiftColorBox(''); }
         updShiftHint(); $('#shiftModal').modal('show');
     }
     function saveShift(){
         var p={id:+($('#sh_id').val()||0),name:$('#sh_name').val(),code:$('#sh_code').val(),start_time:$('#sh_start').val(),end_time:$('#sh_end').val(),is_overnight:$('#sh_overnight').is(':checked')?1:0,break_minutes:+$('#sh_break').val()||0,overtime_minutes:+$('#sh_ot').val()||0,color:shiftColor,sort_order:+$('#sh_sort').val()||0,is_active:$('#sh_active').is(':checked')?1:0,
             notify_enabled:$('#sh_notify').is(':checked')?1:0,notify_group:$('#sh_notify_group').is(':checked')?1:0,
-            show_in_roster:$('#sh_show_roster').is(':checked')?1:0, breaks:breakList()};
+            show_in_roster:$('#sh_show_roster').is(':checked')?1:0, allow_holiday_work:$('#sh_allow_holiday').is(':checked')?1:0, breaks:breakList()};
         if(!p.name.trim()){alert('請輸入班別名稱');return;} if(!p.start_time||!p.end_time){alert('請輸入上下班時間');return;}
         post('shift_type_save',{payload:JSON.stringify(p)}).done(function(r){
             if(!r.success){alert(r.message);return;}
@@ -1730,12 +1734,19 @@ var R = (function(){
             if(hol[ds])cls+=' holiday'; if(mk[ds])cls+=' makeup'; if(dow===0)cls+=' sun'; if(ds===shiftCalData.today)cls+=' today';
             var tg=hol[ds]?'<span class="tag">休</span>':(mk[ds]?'<span class="tag">補</span>':'');
             h+='<td class="'+cls.trim()+'" onclick="R.openShiftDay(\''+ds+'\')"><div class="dnum">'+day+tg+'</div>';
-            var scells=(shiftCalData.cells[ds]||[]).filter(function(c){ return !shiftHidden[c.shift_id]; });
+            var scells=[], gseen={};
+            (shiftCalData.cells[ds]||[]).filter(function(c){ return !shiftHidden[c.shift_id]; }).forEach(function(c){
+                if(!c.dept_all){ scells.push(c); return; }
+                var gk=c.shift_id+'|'+c.dept_all, g=gseen[gk];
+                if(!g){ g=gseen[gk]={shift_id:c.shift_id,color:c.color,lane_name:c.lane_name,time:c.time,name:c.dept_all,mine:false,is_agent:0,leave:null,leave_full:false,_n:0,_names:[]}; scells.push(g); }
+                g._n++; g._names.push(c.name+(c.leave?'（'+(c.leave_full?'請假':'半天')+'）':'')); if(c.mine) g.mine=true;
+            });
+            scells.forEach(function(c){ if(c._n){ c.name=c.name+'（全部'+c._n+'人）'; c._tip=c._names.join('、'); } });
             var sopen=dayOpen(shiftExpanded,ds), sshown=0, smore=0;
             scells.forEach(function(c){
                 if(!sopen && sshown>=PREF.limit){ smore++; return; }
                 sshown++;
-                var tip=c.lane_name+(c.time?'('+c.time+')':'')+'：'+c.name+(c.is_agent?'（代理）':'')+(c.leave?'（'+(c.leave_full?'整天請假':'半天')+'）':'');
+                var tip=c.lane_name+(c.time?'('+c.time+')':'')+'：'+(c._tip||c.name)+(c.is_agent?'（代理）':'')+(c.leave?'（'+(c.leave_full?'整天請假':'半天')+'）':'');
                 h+='<div class="chip'+(c.mine?' mine':'')+(c.leave?(c.leave_full?' onleave':' onleave half'):'')+'" style="border-left-color:'+c.color+'" title="'+esc(tip)+'">'
                   +'<span class="chip-nm">'+esc(c.name)+'</span>'
                   +leaveHtml(c)
@@ -1883,6 +1894,43 @@ var R = (function(){
     function refreshShiftDay(){ if($('#shiftDayModal').is(':visible')){ var t=$('#shiftDayTitle').text().slice(0,10); setTimeout(function(){openShiftDay(t);},150); } }
     function shiftSign(aid,to){ post(to?'shift_sign':'shift_unsign',{aid:aid}).done(function(r){ if(!r.success){alert(r.message);return;} loadShiftCal(); refreshShiftDay(); }); }
     function delShiftAssign(aid){ if(!confirm('移除這筆排班？')) return; post('del_shift_assign',{aid:aid}).done(function(r){ if(!r.success){alert(r.message);return;} loadShiftCal(); refreshShiftDay(); }); }
+    /* ── 自動套用設定：部門預設班別＋個人例外 ── */
+    function sdShiftOpts(sel){
+        return '<option value="0">— 不自動排 —</option>'+(window.__shifts||[]).filter(function(s){return +s.is_active===1;}).map(function(s){
+            return '<option value="'+s.id+'"'+(+sel===+s.id?' selected':'')+'>'+esc(s.name)+'</option>'; }).join('');
+    }
+    function sdSave(scope,ref,sel){
+        post('shift_default_save',{scope:scope,ref_id:ref,shift_type_id:$(sel).val()}).done(function(r){
+            if(!r.success){ alert(r.message); return; }
+            $('#sdMsg').text('已套用：新增 '+r.inserted+' 筆、移除 '+r.deleted+' 筆（今天起 12 個月，只排上班日）');
+            loadShiftCal(); sdLoad();
+        });
+    }
+    function sdLoad(){
+        post('shift_default_get',{}).done(function(r){
+            if(!r.success){ alert(r.message); return; }
+            var dm=r.dept_map||{}, shiftName={}; (window.__shifts||[]).forEach(function(s){shiftName[s.id]=s.name;});
+            var h='<p class="help-block" style="margin-top:0">部門設定預設班別後，該部門人員（以主要部門為準）自動排入，不用逐人設定；只有班別和部門不同的人才需要下方「個人例外」。</p>'
+                 +'<table class="rst-list"><tr><th>部門</th><th>預設班別</th></tr>';
+            r.depts.forEach(function(d){ h+='<tr><td>'+esc(d.name)+'</td><td><select class="form-control input-sm" onchange="R.sdSave(\'dept\','+d.id+',this)">'+sdShiftOpts(dm[d.id]||0)+'</select></td></tr>'; });
+            h+='</table><h5 style="margin-top:14px">個人例外</h5>';
+            if(r.conflicts.length){ h+='<div class="alert alert-warning" style="padding:6px 10px">以下人員主要與兼任部門的預設班別不同，系統不會自動排，請在此指定：</div>'; }
+            var rows=r.conflicts.map(function(c){return {user_id:c.user_id,name:c.name,shift_id:0,warn:1};}).concat(r.users.map(function(u){return {user_id:u.user_id,name:u.name,shift_id:u.shift_id};}));
+            h+='<table class="rst-list"><tr><th>人員</th><th>班別</th></tr>';
+            rows.forEach(function(u){ h+='<tr><td>'+esc(u.name)+(u.warn?' <span class="label label-warning">兼任衝突</span>':'')+'</td><td><select class="form-control input-sm" onchange="R.sdSave(\'user\','+u.user_id+',this)">'+sdShiftOpts(u.shift_id)+'</select></td></tr>'; });
+            h+='</table><div style="margin-top:8px"><select id="sdNewUser" class="form-control input-sm" style="display:inline-block;width:200px" data-eg-filter="輸入人員姓名篩選…">'+userOptions(0)+'</select> '
+              +'<select id="sdNewShift" class="form-control input-sm" style="display:inline-block;width:160px">'+sdShiftOpts(0)+'</select> '
+              +'<button class="btn btn-sm btn-warning" onclick="R.sdSave(\'user\',$(\'#sdNewUser\').val(),\'#sdNewShift\')">新增例外</button></div>'
+              +'<div id="sdMsg" class="text-muted" style="margin-top:8px"></div>';
+            $('#sdBody').html(h);
+        });
+    }
+    function openShiftDefault(){
+        if(!$('#shiftDefaultModal').length){
+            $('body').append('<div class="modal fade" id="shiftDefaultModal" tabindex="-1"><div class="modal-dialog"><div class="modal-content"><div class="modal-header"><button type="button" class="close" data-dismiss="modal">&times;</button><h4 class="modal-title">自動套用固定班別</h4></div><div class="modal-body" id="sdBody" style="max-height:70vh;overflow-y:auto"></div></div></div></div>');
+        }
+        sdLoad(); $('#shiftDefaultModal').modal('show');
+    }
     /* ── 批次編輯排班 ── */
     var btRows=[];
     function openShiftBatch(){
@@ -2002,6 +2050,7 @@ var R = (function(){
         exportPdf:exportPdf, exportShiftPdf:exportShiftPdf,
         openWeekPrint:openWeekPrint, submitWeekPrint:submitWeekPrint,
         saSync:saSync, saClearAll:saClearAll, saToggle:saToggle, editShiftAssign:editShiftAssign,
+        openShiftDefault:openShiftDefault, sdSave:sdSave,
         openShiftBatch:openShiftBatch, btFilter:btFilter, btAll:btAll, btSync:btSync, btOpChange:btOpChange, btPreview:btPreview, btApply:btApply,
         loadBlocks:loadBlocks, editBlock:editBlock, delBlock:delBlock,
         initShiftTab:initShiftTab, openShiftEdit:openShiftEdit, pickShiftColor:pickShiftColor, saveShift:saveShift, delShift:delShift, updShiftHint:updShiftHint, addBreak:addBreak,

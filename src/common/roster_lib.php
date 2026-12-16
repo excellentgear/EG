@@ -1018,3 +1018,94 @@ if (!function_exists('roster_user_name_map')) {
         return $map;
     }
 }
+
+/* ───────── 固定班別：依部門／個人自動套用 ─────────
+ * 規則：部門預設班別（roster_shift_default scope=dept）＋個人例外（scope=user）。
+ * 個人例外優先；否則取「主要部門」的預設班別。主要與兼任部門都有設定且班別不同＝衝突，
+ * 不自動排，列在設定視窗請人工指定（設個人例外即可）。
+ * 自動產生的排班以 roster_shift_assign.auto_src=1 標記，規則改了只重算這些，
+ * 不動人工排的、代理補班、調班與已簽收者。
+ * 班別 allow_holiday_work=0 者：自動排班只排上班日，月曆上假日也不顯示該班（含請假標記）。 */
+if (!function_exists('roster_shift_auto_ensure')) {
+    function roster_shift_auto_ensure(PDO $pdo): void {
+        static $done = false; if ($done) return; $done = true;
+        $pdo->exec("CREATE TABLE IF NOT EXISTS roster_shift_default (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            scope VARCHAR(8) NOT NULL,
+            ref_id INT NOT NULL,
+            shift_type_id INT NOT NULL,
+            updated_by INT NOT NULL DEFAULT 0,
+            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY uk_scope_ref (scope, ref_id)
+        ) DEFAULT CHARSET=utf8mb4");
+        if (!$pdo->query("SHOW COLUMNS FROM roster_shift_assign LIKE 'auto_src'")->fetch())
+            $pdo->exec("ALTER TABLE roster_shift_assign ADD COLUMN auto_src TINYINT NOT NULL DEFAULT 0");
+        if (!$pdo->query("SHOW COLUMNS FROM roster_shift_type LIKE 'allow_holiday_work'")->fetch())
+            $pdo->exec("ALTER TABLE roster_shift_type ADD COLUMN allow_holiday_work TINYINT NOT NULL DEFAULT 1");
+    }
+}
+
+if (!function_exists('roster_shift_auto_plan')) {
+    function roster_shift_auto_plan(PDO $pdo): array {
+        roster_shift_auto_ensure($pdo);
+        require_once __DIR__ . '/people_lib.php';
+        $dept = []; $user = [];
+        foreach ($pdo->query("SELECT scope,ref_id,shift_type_id FROM roster_shift_default")->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            if ($r['scope'] === 'dept') $dept[(int)$r['ref_id']] = (int)$r['shift_type_id'];
+            else $user[(int)$r['ref_id']] = (int)$r['shift_type_id'];
+        }
+        $active = [];
+        foreach ($pdo->query("SELECT id FROM roster_shift_type WHERE is_active=1")->fetchAll(PDO::FETCH_COLUMN) as $i) $active[(int)$i] = 1;
+        $byUser = [];
+        foreach (eg_people_list($pdo, ['all_posts' => true]) as $p) $byUser[(int)$p['id']][] = $p;
+        $plan = []; $conf = [];
+        foreach ($byUser as $uid => $list) {
+            if (isset($user[$uid])) { if (isset($active[$user[$uid]])) $plan[$uid] = $user[$uid]; continue; }
+            $set = [];
+            foreach ($list as $p) {
+                $sid = $dept[(int)($p['dept_id'] ?? 0)] ?? null;
+                if ($sid !== null && isset($active[$sid])) $set[$sid] = 1;
+            }
+            if (count($set) > 1) $conf[] = ['user_id' => $uid, 'name' => $list[0]['user_cname'], 'shift_ids' => array_keys($set)];
+            elseif (count($set) === 1) $plan[$uid] = array_key_first($set);
+        }
+        return ['plan' => $plan, 'conflicts' => $conf, 'dept' => $dept, 'user' => $user];
+    }
+}
+
+if (!function_exists('roster_shift_auto_sync')) {
+    /** 重算今天起 $months 個月的自動排班（只動 auto_src=1 且未調班/未簽收者）。 */
+    function roster_shift_auto_sync(PDO $pdo, int $actor = 0, int $months = 12): array {
+        $P = roster_shift_auto_plan($pdo);
+        $plan = $P['plan'];
+        $today = date('Y-m-d');
+        $to = (new DateTime($today))->modify("+{$months} month")->format('Y-m-d');
+        $ctx = roster_workday_context($pdo, $today, $to);
+        $del = 0; $ins = 0;
+        $pdo->beginTransaction();
+        try {
+            $rows = $pdo->prepare("SELECT id,user_id,shift_type_id FROM roster_shift_assign
+                WHERE auto_src=1 AND work_date>=? AND is_agent=0 AND orig_user_id IS NULL AND sign_status=0 AND pending_swap_id IS NULL");
+            $rows->execute([$today]);
+            $dst = $pdo->prepare("DELETE FROM roster_shift_assign WHERE id=?");
+            foreach ($rows->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                if (($plan[(int)$r['user_id']] ?? 0) !== (int)$r['shift_type_id']) { $dst->execute([$r['id']]); $del++; }
+            }
+            $have = [];
+            $q = $pdo->prepare("SELECT user_id,work_date FROM roster_shift_assign WHERE work_date BETWEEN ? AND ?");
+            $q->execute([$today, $to]);
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $have[$r['user_id'] . '|' . $r['work_date']] = 1;
+            $days = [];
+            for ($d = new DateTime($today), $e = new DateTime($to); $d <= $e; $d->modify('+1 day')) {
+                $ds = $d->format('Y-m-d'); if (roster_is_workday($ds, $ctx)) $days[] = $ds;
+            }
+            $st = $pdo->prepare("INSERT INTO roster_shift_assign (shift_type_id,user_id,work_date,created_by,auto_src) VALUES (?,?,?,?,1)");
+            foreach ($plan as $uid => $sid) foreach ($days as $ds) {
+                if (isset($have[$uid . '|' . $ds])) continue;
+                $st->execute([$sid, $uid, $ds, $actor]); $ins++;
+            }
+            $pdo->commit();
+        } catch (Exception $e) { $pdo->rollBack(); throw $e; }
+        return ['inserted' => $ins, 'deleted' => $del];
+    }
+}
