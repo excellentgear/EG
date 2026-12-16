@@ -1326,6 +1326,7 @@ $_quotDepts = array_keys($_deptSet);
                                         <label style="font-weight:normal;line-height:30px;font-size:12px;margin:0;">
                                             <input type="checkbox" id="dp-only-set" onchange="dpFilter()"> 只看已設定的
                                         </label>
+                                        <button type="button" class="btn btn-xs btn-warning" onclick="dpPickDeptAll()" title="一次勾選目前篩選結果內每個部門的「（部門全員）」列，再到下方操作列選角色套用；也可勾部門標題列的框＝該部門全部職稱"><i class="fa fa-check-square-o"></i> 勾選各部門「全員」列</button>
                                         <button type="button" class="btn btn-xs btn-default" onclick="dpExpandAll(true)"><i class="fa fa-angle-double-down"></i> 全部展開</button>
                                         <button type="button" class="btn btn-xs btn-default" onclick="dpExpandAll(false)"><i class="fa fa-angle-double-up"></i> 全部收合</button>
                                         <span id="dp-filter-count" class="text-muted" style="line-height:30px;font-size:12px;"></span>
@@ -3064,6 +3065,15 @@ $_quotDepts = array_keys($_deptSet);
             })
             .fail(function(xhr) { alert('連線失敗（' + xhr.status + '）：' + xhr.responseText.substring(0, 200)); })
             .always(function() { $btn.prop('disabled', false).html('<i class="fa fa-plus"></i> 指派'); });
+        }
+
+        // 一次勾選（目前篩選後可見的）所有部門的「部門全員」列＝多部門一次設定；已全勾時再按一次取消
+        function dpPickDeptAll() {
+            var $rows = $('#dp-role-tbody tr.dp-row').filter(function () { return /_0$/.test($(this).data('key')) && $(this).css('display') !== 'none'; });
+            var $chk = $rows.find('.dp-chk');
+            var allOn = $chk.length > 0 && $chk.filter(':checked').length === $chk.length;
+            $chk.prop('checked', !allOn);
+            if (typeof dpUpdateCount === 'function') dpUpdateCount();
         }
 
         function dpRoleRemove(deptId, positionId, roleId) {

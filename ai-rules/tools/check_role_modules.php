@@ -16,6 +16,18 @@ $reg = eg_role_modules();
 $mods = $pdo->query("SELECT DISTINCT module FROM roles WHERE is_system=0 AND module IS NOT NULL AND module<>''")->fetchAll(PDO::FETCH_COLUMN);
 $miss = array_values(array_filter($mods, function ($m) use ($reg) { return !isset($reg[$m]); }));
 echo "未登記：" . ($miss ? implode('、', $miss) : '（無）') . "\n";
+// 角色區塊名稱必須等於選單上的實際頁面名稱（system_module_pages.page_name），否則管理員找不到要設定哪一頁
+$bad = [];
+foreach ($reg as $m => $d) {
+    $pg = (string)($d['page'] ?? ''); if ($pg === '' || $m === 'accounting') continue;
+    $st = $pdo->prepare("SELECT page_name FROM system_module_pages WHERE page_url LIKE ? ORDER BY page_id LIMIT 1");
+    $st->execute(['%/' . $pg]); $nm = $st->fetchColumn();
+    if ($nm !== false && $nm !== $d['label'] && strpos($d['label'], $nm) !== 0) $bad[] = "{$m}：角色名「{$d['label']}」≠選單名「{$nm}」";
+}
+echo "角色名稱與選單頁面名稱不一致：" . ($bad ? "
+  " . implode("
+  ", $bad) : '（無）') . "
+";
 $auto = eg_role_page_r_all();
 $no = [];
 foreach ($reg as $m => $d) if (($d['page'] ?? '') !== '' && !isset($auto[$m])) $no[] = $m;
