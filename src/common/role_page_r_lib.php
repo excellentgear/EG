@@ -75,6 +75,8 @@ if (!function_exists('eg_role_page_r_extra')) {
     /** 同一角色模組涵蓋的其他頁面（這些頁面權限全走 acc_perms() 角色，不讀頁面 R/C/U/D 字母） */
     function eg_role_page_r_extra(): array {
         return [
+            // 公告/通知角色（含唯讀）同時開放「公告通知(簡易)」頁的選單；簡易頁本身只驗登入，細部功能由角色決定（2026-12-16）
+            'notice'     => ['notice_simple.php'],
             'accounting' => ['customer_invoice_data.php', 'ar_statement.php', 'invoice_export.php', 'receipt.php',
                              'ap_statement.php', 'reconcile.php', 'payment.php', 'erp_stmt_import.php', 'voucher.php'],
         ];

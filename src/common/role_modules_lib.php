@@ -10,7 +10,7 @@ if (!function_exists('eg_role_modules')) {
     function eg_role_modules(): array {
         return [
     'quotation'           => ['prefix'=>'quot',    'label'=>'報價單',              'page'=>'quotation_list_NEW.php'],
-    'notice'              => ['prefix'=>'notice',  'label'=>'公告/通知管理',           'page'=>'createEvent.php'],
+    'notice'              => ['prefix'=>'notice',  'label'=>'公告/通知管理（含公告通知(簡易)）',           'page'=>'createEvent.php'],
     'homepage'            => ['prefix'=>'home',    'label'=>'首頁設定',            'page'=>'home_page_setting.php'],
     'qc'                  => ['prefix'=>'qc',      'label'=>'品管檢驗表2.0',      'page'=>'inspection_entry_v2.php'],
     'car'                 => ['prefix'=>'car',     'label'=>'異常矯正處理單',          'page'=>'correction_order.php'],
