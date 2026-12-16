@@ -14,6 +14,8 @@ include_once $document_root . '/EGsystem/src/common/notice_doc_lib.php';
 include_once $document_root . '/EGsystem/src/common/notice_event_lib.php';
 include_once $document_root . '/EGsystem/src/common/rbac.php';
 include_once $document_root . '/EGsystem/src/common/people_lib.php';
+include_once $document_root . '/EGsystem/src/common/notice_contact_lib.php';   // 聯絡單：單號／列印權限／外部對象
+include_once $document_root . '/EGsystem/src/common/archive_import_lib.php';   // ai_party_search／ai_clean_parties（廠商、客戶挑選唯一實作）
 
 function nsOut(array $a = []) { header('Content-Type: application/json; charset=utf-8'); echo json_encode(array_merge(['ok' => true], $a), JSON_UNESCAPED_UNICODE); exit; }
 function nsErr(string $m, int $c = 400, array $x = []) { http_response_code($c); header('Content-Type: application/json; charset=utf-8'); echo json_encode(array_merge(['ok' => false, 'error' => $m], $x), JSON_UNESCAPED_UNICODE); exit; }
@@ -25,6 +27,8 @@ catch (Throwable $e) { nsErr('DB連線失敗', 500); }
 $uid = (int)($_SESSION['id'] ?? 0);
 if ($uid <= 0) nsErr('尚未登入', 401);
 ndoc_ensure_schema($db);
+nc_ensure_schema($db);
+$NC = nc_perms($db, $uid);   // 聯絡單列印／檢視權限（與進階管理頁同一套）
 
 $fx       = rbac_user_features($db, $uid);
 $isSuper  = rbac_has($fx, 'all');
@@ -61,8 +65,9 @@ function ns_super_ids(PDO $db): array
     return array_map('intval', $db->query("SELECT id FROM `user` WHERE id = 1 OR state = 99")->fetchAll(PDO::FETCH_COLUMN));
 }
 
-/** 人工發出＝沒有系統來源單據(ref_type)、不是訂單變更、有發布人；聯絡單另有專屬頁面不列 */
-const NS_MANUAL_SQL = "le.ref_type IS NULL AND (le.source IS NULL OR le.source <> '訂單變更') AND le.created_by IS NOT NULL AND le.kind IN ('announce','notice')";
+/** 人工發出＝沒有系統來源單據(ref_type)、不是訂單變更、有發布人（含聯絡單，歷史匯入的聯絡單也列入） */
+const NS_SCAN_TAG = '回簽掃描檔';   // live_event_file.description：印出回簽後掃描存檔的聯絡單
+const NS_MANUAL_SQL = "le.ref_type IS NULL AND (le.source IS NULL OR le.source <> '訂單變更') AND le.created_by IS NOT NULL AND le.kind IN ('announce','notice','contact')";
 
 if ($action === 'boot') {
     $depts = $db->query("SELECT id, name FROM department ORDER BY sort_order, id")->fetchAll(PDO::FETCH_ASSOC);
@@ -72,35 +77,37 @@ if ($action === 'boot') {
                      'label' => trim(($p['dept_name'] ?? '') . '　' . ($p['position_name'] ?? $p['position'] ?? '') . '　' . ($p['user_cname'] ?? $p['name'] ?? ''))];
     }
     $apprMode = [];
-    foreach (['announce', 'notice'] as $k) $apprMode[$k] = ndoc_appr_mode($db, $k);
+    foreach (['announce', 'notice', 'contact'] as $k) $apprMode[$k] = ndoc_appr_mode($db, $k);
     nsOut(['csrf' => $_SESSION['ndoc_csrf'], 'can_post' => $canPost, 'is_admin' => $isAdmin,
-           'depts' => $depts, 'people' => $people, 'appr' => $apprMode,
+           'depts' => $depts, 'people' => $people, 'appr' => $apprMode, 'can_print_contact' => $NC['canPrint'],
            'today' => $db->query("SELECT CURDATE()")->fetchColumn()]);
 }
 
 if ($action === 'list') {
-    $kind = ($_GET['kind'] ?? 'announce') === 'notice' ? 'notice' : 'announce';
+    $kind = in_array($_GET['kind'] ?? '', ['notice', 'contact'], true) ? $_GET['kind'] : 'announce';
     $page = max(1, (int)($_GET['page'] ?? 1));
     $per  = 10;
     $kw   = trim((string)($_GET['kw'] ?? ''));
-    $where = NS_MANUAL_SQL . " AND le.kind = :kind AND " . ns_visible_sql($db, $uid, $isAdmin);
+    // 聯絡單是受控表單：有「公告/通知檢視」權限者（含管理員）可看全部，含歷史匯入、只發給廠商／客戶的；其餘人照一般可見規則
+    $where = NS_MANUAL_SQL . " AND le.kind = :kind AND " . ($kind === 'contact' && $NC['canPrint'] ? '1=1' : ns_visible_sql($db, $uid, $isAdmin));
     $bind = [':kind' => $kind];
     $i = 0;
     foreach (preg_split('/\s+/u', $kw, -1, PREG_SPLIT_NO_EMPTY) as $w) {
         $k = ':kw' . ($i++);
-        $where .= " AND (le.title LIKE $k OR le.content LIKE $k OR u.user_cname LIKE $k)";
+        $where .= " AND (le.title LIKE $k OR le.content LIKE $k OR u.user_cname LIKE $k"
+                . ($kind === 'contact' ? " OR le.contact_no LIKE $k OR le.event_no LIKE $k OR EXISTS (SELECT 1 FROM live_event_party pp WHERE pp.live_event_id = le.id AND pp.party_name LIKE $k)" : '') . ")";
         $bind[$k] = '%' . $w . '%';
     }
     $from = "FROM live_event le LEFT JOIN `user` u ON u.id = le.created_by WHERE $where";
     $st = $db->prepare("SELECT COUNT(*) $from"); $st->execute($bind);
     $total = (int)$st->fetchColumn();
-    $st = $db->prepare("SELECT le.id, le.eventdate, le.enddate, le.title, le.content, le.content_html, le.post_until, le.created_by, le.kind, le.created_at,
+    $st = $db->prepare("SELECT le.id, le.eventdate, le.enddate, le.title, le.content, le.content_html, le.post_until, le.created_by, le.kind, le.created_at, le.contact_no, le.event_no, le.source,
                                u.user_cname AS creator $from ORDER BY le.eventdate DESC, le.id DESC LIMIT $per OFFSET " . (($page - 1) * $per));
     $st->execute($bind);
     $rows = $st->fetchAll(PDO::FETCH_ASSOC);
     $ids = array_map('intval', array_column($rows, 'id'));
 
-    $tg = []; $files = []; $reads = [];
+    $tg = []; $files = []; $reads = []; $parties = [];
     if ($ids) {
         $in = implode(',', $ids);
         $dn = []; foreach ($db->query("SELECT id,name FROM department")->fetchAll(PDO::FETCH_ASSOC) as $r) $dn[$r['id']] = $r['name'];
@@ -114,8 +121,12 @@ if ($action === 'list') {
             elseif ($t['target_type'] === 'dept' && isset($dn[$t['target_id']])) $tg[$e]['dept'][] = $dn[$t['target_id']];
             elseif ($t['target_type'] === 'user' && isset($un[$t['target_id']])) $tg[$e]['user'][] = $un[$t['target_id']];
         }
-        foreach ($db->query("SELECT id, live_event_id, file_name FROM live_event_file WHERE live_event_id IN ($in) ORDER BY id")->fetchAll(PDO::FETCH_ASSOC) as $f) {
-            $files[$f['live_event_id']][] = ['id' => (int)$f['id'], 'name' => $f['file_name']];
+        foreach ($db->query("SELECT id, live_event_id, file_name, description FROM live_event_file WHERE live_event_id IN ($in) ORDER BY id")->fetchAll(PDO::FETCH_ASSOC) as $f) {
+            $files[$f['live_event_id']][] = ['id' => (int)$f['id'], 'name' => $f['file_name'], 'scan' => ($f['description'] === NS_SCAN_TAG)];
+        }
+        foreach ($db->query("SELECT live_event_id, party_type, party_id, party_name FROM live_event_party WHERE live_event_id IN ($in) ORDER BY id")->fetchAll(PDO::FETCH_ASSOC) as $pp) {
+            $parties[$pp['live_event_id']][] = $pp['party_id'] === '*' ? ($pp['party_type'] === 'maker' ? '全體廠商' : '全體客戶')
+                : (($pp['party_type'] === 'maker' ? '廠商：' : '客戶：') . $pp['party_name']);
         }
         foreach ($db->query("SELECT live_event_id, COUNT(DISTINCT user_id) c FROM (
                 SELECT live_event_id, user_id FROM live_event_for_user WHERE oready_read=1 AND live_event_id IN ($in)
@@ -134,7 +145,11 @@ if ($action === 'list') {
             'until' => $r['post_until'], 'expired' => ($r['post_until'] && $r['post_until'] < $today),
             'html' => $r['content_html'] ? ndoc_hydrate((string)$r['content_html']) : null,
             'text' => $r['content'], 'mine' => $mine,
-            'can_delete' => ($isAdmin || $mine) && ($isSuper || !ndoc_is_locked($db, $id)),
+            'can_delete' => ($isAdmin || $mine) && ($isSuper || !ndoc_is_locked($db, $id)) && !($r['kind'] === 'contact' && $r['source'] === '歷史檔案'),
+            'contact_no' => $r['contact_no'], 'event_no' => $r['event_no'], 'parties' => $parties[$id] ?? [],
+            'archive' => ($r['source'] === '歷史檔案'),
+            'can_print' => ($r['kind'] === 'contact' && $NC['canPrint']),
+            'can_scan' => ($r['kind'] === 'contact' && ($isAdmin || $mine || nc_can_print_event($db, $uid, (int)$r['created_by']))),
         ];
         if ($mine || $isAdmin) {   // 已閱人數只給發布人與管理員看
             $item['read'] = $reads[$id] ?? 0;
@@ -144,6 +159,13 @@ if ($action === 'list') {
         $out[] = $item;
     }
     nsOut(['rows' => $out, 'total' => $total, 'page' => $page, 'per' => $per]);
+}
+
+/* 聯絡單挑廠商／客戶：依 ID 或名稱模糊查（與歷史檔案匯入同一支 ai_party_search） */
+if ($action === 'party_search') {
+    if (!$canPost) nsErr('沒有發布權限', 403);
+    $t = ($_GET['type'] ?? '') === 'maker' ? 'maker' : 'customer';
+    nsOut(['rows' => ai_party_search($db, $t, (string)($_GET['kw'] ?? ''))]);
 }
 
 /* 已閱／未閱名單（只有發布人與管理員）：已閱含時間；回簽／回覆另列 */
@@ -208,7 +230,7 @@ if (!is_string($tok) || $tok === '' || !hash_equals((string)$_SESSION['ndoc_csrf
 
 if ($action === 'post') {
     if (!$canPost) nsErr('您沒有發布公告／通知的權限，請洽管理員', 403);
-    $kind  = ($_POST['kind'] ?? '') === 'notice' ? 'notice' : 'announce';
+    $kind  = in_array($_POST['kind'] ?? '', ['notice', 'contact'], true) ? $_POST['kind'] : 'announce';
     $title = trim((string)($_POST['title'] ?? ''));
     $rawHtml = (string)($_POST['content_html'] ?? '');
     if ($title === '') nsErr('請輸入標題');
@@ -219,7 +241,20 @@ if ($action === 'post') {
     foreach ((array)($_POST['targets'] ?? []) as $t) {
         if (is_string($t) && preg_match('/^(dept|user)-\d+$/', $t)) $targets[] = $t;
     }
-    if (!$targets) $targets = ['all'];
+    if (in_array('all', (array)($_POST['targets'] ?? []), true)) $targets = ['all'];
+    // 聯絡單：對象必須明確選（全體同仁／部門／人員／廠商／客戶）；可只發給外部廠商、客戶（不通知任何同仁）
+    $parties = []; $partyOnly = false; $mode = 'read';
+    if ($kind === 'contact') {
+        $parties = ai_clean_parties($db, [
+            'all_maker' => !empty($_POST['all_maker']), 'all_cust' => !empty($_POST['all_cust']),
+            'makers' => (array)($_POST['makers'] ?? []), 'custs' => (array)($_POST['custs'] ?? []),
+        ]);
+        if (!$targets && !$parties) nsErr('請選擇對象（全體同仁／部門／人員／廠商／客戶，至少一項）');
+        if (!$targets) $partyOnly = true;
+        $mode = eg_notice_mode_valid((string)($_POST['mode'] ?? 'read'));
+        if ($mode === 'autoread') $mode = 'read';
+    }
+    if (!$targets && !$partyOnly) $targets = ['all'];
 
     // 內文：圖文 HTML 走共用清洗，純文字欄由清洗結果重算（推播／鈴鐺讀純文字）
     [$cleanHtml, $cleanText] = ndoc_clean_content($rawHtml);
@@ -236,7 +271,8 @@ if ($action === 'post') {
     $post = [
         'kind' => $kind, 'eventdate' => $today, 'title' => $title,
         'content' => $cleanText, 'content_html' => $cleanHtml,
-        'targets' => $targets, 'target_modes' => '{}',   // 全部「已閱」
+        'targets' => $targets, 'target_modes' => json_encode((object)array_fill_keys($targets, $mode)),   // 公告／通知＝已閱；聯絡單可選已閱／回簽／回覆+回簽
+        'parties' => $parties, 'party_only' => $partyOnly ? 1 : 0,
         'post_until' => $until, 'enddate' => $until, 'reply_deadline' => '',
     ];
     $mode = ndoc_appr_mode($db, $kind);
@@ -249,7 +285,40 @@ if ($action === 'post') {
     $appr = $apprUid > 0 ? ['approver' => $apprUid, 'date' => $today, 'auto' => ($mode !== 'required'), 'by' => ($mode === 'required' ? $uid : null)] : null;
     $files = (!empty($_FILES['notice_files']) && !empty($_FILES['notice_files']['name'][0])) ? $_FILES['notice_files'] : null;
     ndoc_publish_new($db, $post, $uid, $files, $appr);
-    nsOut(['msg' => ($kind === 'announce' ? '公告' : '通知') . '已發布']);
+    $no = '';
+    if ($kind === 'contact') { try { $no = (string)$db->query("SELECT contact_no FROM live_event WHERE kind='contact' AND created_by=" . (int)$uid . " ORDER BY id DESC LIMIT 1")->fetchColumn(); } catch (Throwable $e) {} }
+    nsOut(['msg' => ($kind === 'announce' ? '公告' : ($kind === 'contact' ? '聯絡單' . ($no ? '（' . $no . '）' : '') : '通知')) . '已發布']);
+}
+
+/* 儲存印出回簽之聯絡單：把紙本回簽（廠商／客戶／同仁簽回）的掃描檔掛回這張聯絡單 */
+if ($action === 'scan_upload') {
+    $id = (int)($_POST['id'] ?? 0);
+    $st = $db->prepare("SELECT id, created_by, event_no FROM live_event le WHERE le.id = ? AND le.kind = 'contact'");
+    $st->execute([$id]);
+    $ev = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$ev) nsErr('找不到這張聯絡單', 404);
+    if (!($isAdmin || (int)$ev['created_by'] === $uid || nc_can_print_event($db, $uid, (int)$ev['created_by']))) nsErr('只有發布人或管理公告的人員可以儲存回簽掃描檔', 403);
+    if (empty($_FILES['scan_files']) || empty($_FILES['scan_files']['name'][0])) nsErr('請選擇回簽掃描檔');
+    require_once __DIR__ . '/../common/notice_files.php';
+    $dir = eg_notice_event_dir($db, (string)$ev['event_no']);
+    $saved = eg_notice_save_files($_FILES['scan_files'], $dir);
+    if (!$saved) nsErr('沒有檔案存成功（格式不支援、超過大小或 NAS 無法寫入）');
+    $ins = $db->prepare("INSERT INTO live_event_file (live_event_id, file_name, file_path, description, original_filename, uploaded_by, uploaded_at) VALUES (?,?,?,?,?,?,NOW())");
+    foreach ($saved as $f) $ins->execute([$id, $f['name'], $f['path'], NS_SCAN_TAG, $f['name'], $uid]);
+    nsOut(['msg' => '已儲存 ' . count($saved) . ' 個回簽掃描檔']);
+}
+
+if ($action === 'scan_delete') {
+    $fid = (int)($_POST['file_id'] ?? 0);
+    $st = $db->prepare("SELECT f.id, f.file_path, le.created_by FROM live_event_file f JOIN live_event le ON le.id = f.live_event_id WHERE f.id = ? AND f.description = ? AND le.kind = 'contact'");
+    $st->execute([$fid, NS_SCAN_TAG]);
+    $f = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$f) nsErr('找不到這個掃描檔', 404);
+    if (!($isAdmin || (int)$f['created_by'] === $uid || nc_can_print_event($db, $uid, (int)$f['created_by']))) nsErr('沒有權限刪除', 403);
+    require_once __DIR__ . '/../common/notice_files.php';
+    $abs = eg_notice_abs_path($f['file_path']); if ($abs && is_file($abs)) @unlink($abs);
+    $db->prepare("DELETE FROM live_event_file WHERE id = ?")->execute([$fid]);
+    nsOut();
 }
 
 if ($action === 'delete') {
@@ -259,6 +328,8 @@ if ($action === 'delete') {
     $ev = $st->fetch(PDO::FETCH_ASSOC);
     if (!$ev) nsErr('找不到這則', 404);
     if (!$isAdmin && (int)$ev['created_by'] !== $uid) nsErr('只能刪除自己發布的', 403);
+    $kq = $db->prepare("SELECT kind FROM live_event WHERE id = ?"); $kq->execute([$id]);
+    if ($kq->fetchColumn() === 'contact' && ($ev['source'] ?? '') === '歷史檔案') nsErr('歷史匯入的聯絡單請到「歷史檔案匯入」頁刪除', 403);
     if (!$isSuper && ndoc_is_locked($db, $id)) nsErr(NDOC_LOCK_MSG, 403);
 
     require_once __DIR__ . '/../common/notice_files.php';
@@ -271,7 +342,7 @@ if ($action === 'delete') {
     catch (Throwable $e) { error_log('[telegram] retract on delete failed: ' . $e->getMessage()); }
 
     $db->prepare("DELETE rf FROM live_event_resp_file rf JOIN live_event_response r ON r.id = rf.response_id WHERE r.live_event_id = ?")->execute([$id]);
-    foreach (['live_event_response', 'live_event_file', 'live_event_target', 'live_event_editor'] as $t) {
+    foreach (['live_event_response', 'live_event_file', 'live_event_target', 'live_event_editor', 'live_event_party', 'live_event_contact', 'live_event_contact_sign'] as $t) {
         try { $db->prepare("DELETE FROM $t WHERE live_event_id = ?")->execute([$id]); } catch (Throwable $e) {}
     }
     $db->prepare("DELETE FROM live_event WHERE id = ?")->execute([$id]);

@@ -85,6 +85,19 @@ $__adv = rbac_has($__fx, 'notice_view') || rbac_has($__fx, 'notice_edit') || rba
         .ns-mini { border:1px solid var(--eg-line); background:#fff; color:var(--eg-dark); border-radius:6px; font-size:12px; padding:2px 10px; cursor:pointer; white-space:nowrap; }
         .ns-mini:hover { border-color:var(--eg-accent); color:var(--eg-accent-d); }
         .ns-mini.del { color:#e74c3c; }
+        .ns-chip.party { background:rgba(240,162,75,.2); color:#8a5a14; }
+        .ns-chip.none { background:#f1f3f5; color:#8a9bab; }
+        .ns-quick { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
+        .ns-quick button.on { background:var(--eg-accent); border-color:var(--eg-accent); color:#fff; }
+        .ns-sr { position:relative; }
+        .ns-sr-list { border:1px solid var(--eg-line); border-radius:8px; background:#fff; max-height:190px; overflow:auto; margin-top:3px; }
+        .ns-sr-list div { padding:5px 10px; font-size:13px; cursor:pointer; border-bottom:1px solid var(--eg-line); }
+        .ns-sr-list div:last-child { border-bottom:0; }
+        .ns-sr-list div:hover { background:#f0faf7; }
+        .ns-sr-list small { color:var(--eg-muted); margin-left:6px; }
+        .ns-scan { background:#fff8ec; border:1px dashed #e8b96a; border-radius:8px; padding:6px 10px; margin-top:8px; font-size:13px; }
+        .ns-scan .del { color:#e74c3c; cursor:pointer; margin-left:6px; }
+        .ns-tag.no { background:#F7E0BD; color:#6B471A; }
         .ns-mini.del:hover { border-color:#e74c3c; color:#e74c3c; }
         .ns-body { display:none; padding:4px 18px 16px 122px; color:#333; font-size:14px; line-height:1.7; word-break:break-word; overflow-x:auto; }
         .ns-body img { max-width:100%; height:auto; }
@@ -128,6 +141,7 @@ $__adv = rbac_has($__fx, 'notice_view') || rbac_has($__fx, 'notice_edit') || rba
             <div class="ns-tabs">
                 <button type="button" class="ns-tab on" data-kind="announce">公告</button>
                 <button type="button" class="ns-tab" data-kind="notice">通知</button>
+                <button type="button" class="ns-tab" data-kind="contact">聯絡單</button>
             </div>
             <div id="nsMsg" class="ns-msg"></div>
 
@@ -150,12 +164,33 @@ $__adv = rbac_has($__fx, 'notice_view') || rbac_has($__fx, 'notice_edit') || rba
                         </div>
                         <div class="ns-col">
                             <div class="ns-f">
-                                <label>對象 <span class="req">*</span><span class="hint">不選＝全體同仁；可加入部門或個人</span></label>
+                                <label>對象 <span class="req">*</span><span class="hint" id="nsTgHint">不選＝全體同仁；可加入部門或個人</span></label>
                                 <div class="ns-chips" id="nsChips" style="margin-bottom:8px;"></div>
+                                <div class="ns-quick" id="nsQuick" style="display:none;">
+                                    <button type="button" class="ns-mini" data-q="all">全體同仁</button>
+                                    <button type="button" class="ns-mini" data-q="am">全體廠商</button>
+                                    <button type="button" class="ns-mini" data-q="ac">全體客戶</button>
+                                </div>
                                 <div class="ns-pick">
                                     <select id="nsDept" class="ns-in" data-eg-filter="輸入部門名稱篩選…"><option value="">＋ 加入部門…</option></select>
                                     <select id="nsUser" class="ns-in" data-eg-filter="輸入姓名篩選…"><option value="">＋ 加入人員…</option></select>
+                                    <div class="ns-sr" id="nsMakerBox" style="display:none;">
+                                        <input type="text" id="nsMakerKw" class="ns-in" placeholder="＋ 加入廠商：輸入廠商編號或名稱查詢…" autocomplete="off" data-eg-skip>
+                                        <div class="ns-sr-list" id="nsMakerList" style="display:none;"></div>
+                                    </div>
+                                    <div class="ns-sr" id="nsCustBox" style="display:none;">
+                                        <input type="text" id="nsCustKw" class="ns-in" placeholder="＋ 加入客戶：輸入客戶編號或名稱查詢…" autocomplete="off" data-eg-skip>
+                                        <div class="ns-sr-list" id="nsCustList" style="display:none;"></div>
+                                    </div>
                                 </div>
+                            </div>
+                            <div class="ns-f" id="nsModeRow" style="display:none;">
+                                <label for="nsMode">同仁通知方式<span class="hint">廠商、客戶不在系統內，請列印後送出並於收回簽名後掃描存檔</span></label>
+                                <select id="nsMode" class="ns-in">
+                                    <option value="read">已閱（同仁按「確認已閱」）</option>
+                                    <option value="sign">回簽（同仁需按回簽，列印時蓋章）</option>
+                                    <option value="reply">回覆＋回簽</option>
+                                </select>
                             </div>
                             <div class="ns-f" id="nsUntilRow">
                                 <label for="nsUntil">公告至<span class="hint">留空＝長期張貼</span></label>
@@ -187,13 +222,19 @@ $__adv = rbac_has($__fx, 'notice_view') || rbac_has($__fx, 'notice_edit') || rba
 <div class="ns-mask" id="helpUseMask"><div class="ns-modal help-doc">
     <h3 style="margin-top:0;">使用說明</h3>
     <h4>這是什麼</h4>
-    <p>發佈給同事的訊息。「公告」是公開張貼、可設張貼期限；「通知」是單純告知。兩者都會推播到同事的手機／系統鈴鐺。</p>
+    <p>發佈給同事的訊息。「公告」是公開張貼、可設張貼期限；「通知」是單純告知；「聯絡單」是正式的聯絡單據（單號 OI＋民國年3碼＋MMDD＋流水3碼），除了同仁還可以指定廠商、客戶（含全體廠商／全體客戶）。公告與通知會推播到同事的手機／系統鈴鐺；聯絡單的同仁可設「已閱」或「回簽」。</p>
     <h4>怎麼發</h4>
     <ol>
         <li>先選上方「公告」或「通知」。</li>
         <li>填標題、內容（可像 Word 一樣設定格式、貼表格與圖片）；對象不選就是全體同仁，也可加入指定部門或個人。</li>
         <li>需要附檔就選檔案，按「發布」即可。</li>
     </ol>
+    <h4>聯絡單</h4>
+    <ul>
+        <li>對象至少選一項：全體同仁、部門、人員、廠商、客戶（可複選，也可只發給廠商或客戶，這時不會通知任何同仁）。</li>
+        <li>廠商、客戶不在系統內，沒有通知可收：請按清單的「列印」印出聯絡單（回簽的同仁會蓋章）送出，對方簽回後再按「存回簽」把掃描檔存回這張聯絡單。</li>
+        <li>歷史檔案匯入的舊聯絡單也在這裡一起查詢（單號、標題、廠商／客戶名稱都能搜尋）。</li>
+    </ul>
     <h4>下方清單</h4>
     <ul>
         <li>只列人工發佈的訊息，系統自動產生的通知（簽核、異常單…）不會出現。</li>
@@ -239,7 +280,8 @@ $(document).ready(function(){
 (function () {
     var API = '../../src/store/NoticeSimple_API.php';
     var DOC_API = '../../src/store/NoticeDoc_API.php';
-    var S = { kind: 'announce', page: 1, csrf: '', canPost: false, isAdmin: false, targets: [], names: {}, today: '' };
+    var S = { kind: 'announce', page: 1, csrf: '', canPost: false, isAdmin: false, targets: [], names: {}, today: '', allStaff: false, allMaker: false, allCust: false, makers: {}, custs: {} };
+    var KN = { announce: '公告', notice: '通知', contact: '聯絡單' };
     var ed = null, kwTimer = null;
 
     function esc(s) { return $('<i>').text(s == null ? '' : s).html(); }
@@ -249,19 +291,66 @@ $(document).ready(function(){
     function fail(x) { var m = ''; try { m = JSON.parse(x.responseText).error; } catch (e) {} msg(m || '操作失敗（' + x.status + '）', false); }
 
     function applyKind() {
-        var isA = S.kind === 'announce', nm = isA ? '公告' : '通知';
+        var isA = S.kind === 'announce', isC = S.kind === 'contact', nm = KN[S.kind];
         $('.ns-tab').removeClass('on').filter('[data-kind=' + S.kind + ']').addClass('on');
         $('#nsFormTitle').text('新增' + nm); $('#nsListTitle').text(nm + '列表');
         $('#nsUntilRow').toggle(isA);
+        $('#nsQuick,#nsMakerBox,#nsCustBox,#nsModeRow').toggle(isC);
+        $('#nsTgHint').text(isC ? '必選：全體同仁、部門、人員、廠商、客戶皆可複選' : '不選＝全體同仁；可加入部門或個人');
+        renderChips();
     }
 
     function renderChips() {
-        var h = '';
-        if (!S.targets.length) h = '<span class="ns-chip all">全體同仁</span>';
-        S.targets.forEach(function (t, i) { h += '<span class="ns-chip">' + esc(S.names[t] || t) + '<b data-i="' + i + '">×</b></span>'; });
+        var h = '', isC = S.kind === 'contact', any = false;
+        if (isC) {
+            if (S.allStaff) { h += '<span class="ns-chip all">全體同仁<b data-k="all">×</b></span>'; any = true; }
+            if (S.allMaker) { h += '<span class="ns-chip party">全體廠商<b data-k="am">×</b></span>'; any = true; }
+            if (S.allCust)  { h += '<span class="ns-chip party">全體客戶<b data-k="ac">×</b></span>'; any = true; }
+            Object.keys(S.makers).forEach(function (id) { h += '<span class="ns-chip party">廠商：' + esc(S.makers[id]) + '<b data-k="m:' + esc(id) + '">×</b></span>'; any = true; });
+            Object.keys(S.custs).forEach(function (id) { h += '<span class="ns-chip party">客戶：' + esc(S.custs[id]) + '<b data-k="c:' + esc(id) + '">×</b></span>'; any = true; });
+        } else if (!S.targets.length) h = '<span class="ns-chip all">全體同仁</span>';
+        S.targets.forEach(function (t, i) { h += '<span class="ns-chip">' + esc(S.names[t] || t) + '<b data-k="t:' + i + '">×</b></span>'; any = true; });
+        if (isC && !any) h = '<span class="ns-chip none">尚未選擇對象</span>';
         $('#nsChips').html(h);
+        $('#nsQuick button').each(function () { var q = $(this).data('q'); $(this).toggleClass('on', q === 'all' ? S.allStaff : (q === 'am' ? S.allMaker : S.allCust)); });
     }
-    $('#nsChips').on('click', 'b', function () { S.targets.splice(+$(this).data('i'), 1); renderChips(); });
+    $('#nsChips').on('click', 'b', function () {
+        var k = String($(this).data('k'));
+        if (k === 'all') S.allStaff = false; else if (k === 'am') S.allMaker = false; else if (k === 'ac') S.allCust = false;
+        else if (k.indexOf('m:') === 0) delete S.makers[k.substr(2)];
+        else if (k.indexOf('c:') === 0) delete S.custs[k.substr(2)];
+        else if (k.indexOf('t:') === 0) S.targets.splice(+k.substr(2), 1);
+        renderChips();
+    });
+    $('#nsQuick').on('click', 'button', function () {
+        var q = $(this).data('q');
+        if (q === 'all') S.allStaff = !S.allStaff; else if (q === 'am') S.allMaker = !S.allMaker; else S.allCust = !S.allCust;
+        renderChips();
+    });
+    // 廠商／客戶：輸入編號或名稱即時查（後端 ai_party_search）
+    function partySearch(type, kwSel, listSel, store) {
+        var t = null;
+        $(kwSel).on('input', function () {
+            var kw = $.trim(this.value), $l = $(listSel);
+            clearTimeout(t);
+            if (!kw) { $l.hide().empty(); return; }
+            t = setTimeout(function () {
+                $.get(API, { action: 'party_search', type: type, kw: kw }, function (r) {
+                    var h = '';
+                    (r.rows || []).forEach(function (x) {
+                        h += '<div data-id="' + esc(x.id) + '" data-name="' + esc(x.full || x.name) + '">' + esc(x.full || x.name) + '<small>' + esc(x.id) + '</small></div>';
+                    });
+                    $l.html(h || '<div style="cursor:default;color:#8a9bab;">查無符合的資料</div>').show();
+                }, 'json');
+            }, 250);
+        });
+        $(listSel).on('click', 'div[data-id]', function () {
+            S[store][String($(this).data('id'))] = String($(this).data('name'));
+            $(listSel).hide().empty(); $(kwSel).val(''); renderChips();
+        });
+    }
+    partySearch('maker', '#nsMakerKw', '#nsMakerList', 'makers');
+    partySearch('customer', '#nsCustKw', '#nsCustList', 'custs');
     function addTarget(v, name) { if (v && S.targets.indexOf(v) < 0) { S.targets.push(v); S.names[v] = name; renderChips(); } }
     $('#nsDept').on('change', function () { var v = this.value; if (v) addTarget('dept-' + v, '部門：' + $(this).find('option:selected').text()); this.selectedIndex = 0; });
     $('#nsUser').on('change', function () {
@@ -311,23 +400,34 @@ $(document).ready(function(){
                 if (tg.all) meta += '　全體同仁';
                 if (tg.dept && tg.dept.length) meta += '　部門：' + esc(tg.dept.join('、'));
                 if (tg.user && tg.user.length) meta += '　人員：' + esc(tg.user.join('、'));
+                if (x.parties && x.parties.length) meta += '　' + esc(x.parties.join('、'));
                 var tags = '';
+                if (x.contact_no) tags += '<span class="ns-tag">' + esc(x.contact_no) + '</span>';
+                if (x.archive) tags += '<span class="ns-tag no">歷史檔案</span>';
                 if (x.until) tags += '<span class="ns-tag' + (x.expired ? ' exp' : '') + '">' + (x.expired ? '已過期 ' : '公告至 ') + fd(x.until) + '</span>';
-                var files = '';
+                var files = '', scans = '';
                 (x.files || []).forEach(function (f) {
+                    if (f.scan) {
+                        scans += '<a class="ns-file" data-pv="' + (/\.(jpe?g|png|gif|webp|bmp|pdf)$/i.test(f.name || '') ? 1 : 0) + '" data-id="' + f.id + '" data-name="' + esc(f.name) + '" href="../../src/store/_eventFile.php?t=e&id=' + f.id + '&dl=1"><i class="fa fa-paperclip"></i> ' + esc(f.name) + '</a>'
+                              + (x.can_scan ? '<span class="del" data-fid="' + f.id + '" title="刪除這個掃描檔">×</span>' : '') + '　';
+                        return;
+                    }
                     var pv = /\.(jpe?g|png|gif|webp|bmp|pdf)$/i.test(f.name || '');
                     files += '<a class="ns-file" data-pv="' + (pv ? 1 : 0) + '" data-id="' + f.id + '" data-name="' + esc(f.name) + '" href="../../src/store/_eventFile.php?t=e&id=' + f.id + '&dl=1"><i class="fa fa-paperclip"></i> ' + esc(f.name) + '</a>　';
                 });
                 var acts = '';
                 if (x.read != null) acts += '<button type="button" class="ns-mini rd" data-id="' + x.id + '"><i class="fa fa-eye"></i> 已閱 ' + x.read + (x.should != null ? '/' + x.should : '') + '</button>';
+                if (x.can_print) acts += '<a class="ns-mini" target="_blank" rel="noopener" href="createEvent.php?print_contact=' + x.id + '"><i class="fa fa-print"></i> 列印</a>';
+                if (x.can_scan) acts += '<button type="button" class="ns-mini scan" data-id="' + x.id + '"><i class="fa fa-upload"></i> 存回簽</button>';
                 if (x.can_delete) acts += '<button type="button" class="ns-mini del" data-id="' + x.id + '">刪除</button>';
                 h += '<div class="ns-item" data-id="' + x.id + '"><div class="ns-hd"><div class="ns-date">' + fd(x.date)
                    + (x.created_at ? '<small>' + String(x.created_at).substr(11, 5) + '</small>' : '') + '</div>'
                    + '<div class="ns-main"><div class="ns-ttl">' + tags + esc(x.title) + (x.files.length ? ' <i class="fa fa-paperclip" style="color:#8a9bab;"></i>' : '') + '</div>'
                    + '<div class="ns-meta">' + meta + '</div></div><div class="ns-acts">' + acts + '</div></div>'
-                   + '<div class="ns-body">' + body + (files ? '<div style="margin-top:8px;">' + files + '</div>' : '') + '</div></div>';
+                   + '<div class="ns-body">' + body + (files ? '<div style="margin-top:8px;">' + files + '</div>' : '')
+                   + (scans ? '<div class="ns-scan"><b>回簽掃描檔：</b>' + scans + '</div>' : '') + '</div></div>';
             });
-            $('#nsList').html(h || '<div class="ns-empty">目前沒有' + (S.kind === 'announce' ? '公告' : '通知') + '</div>');
+            $('#nsList').html(h || '<div class="ns-empty">目前沒有' + KN[S.kind] + '</div>');
             var pages = Math.max(1, Math.ceil(r.total / r.per));
             $('#nsPager').html(r.total > r.per
                 ? '<button class="ns-btn alt" data-p="' + (r.page - 1) + '"' + (r.page <= 1 ? ' disabled' : '') + '>上一頁</button>第 ' + r.page + ' / ' + pages + ' 頁（共 ' + r.total + ' 則）<button class="ns-btn alt" data-p="' + (r.page + 1) + '"' + (r.page >= pages ? ' disabled' : '') + '>下一頁</button>'
@@ -377,6 +477,24 @@ $(document).ready(function(){
             $('#rdTitle').text(r.title); $('#rdBody').html(h); $('#rdMask').addClass('on');
         }, 'json').fail(fail);
     });
+    // 儲存印出回簽之聯絡單：選掃描檔 → 存回這張聯絡單
+    $('#nsList').on('click', '.ns-mini.scan', function () {
+        var id = $(this).data('id');
+        var inp = $('<input type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.gif,.webp,.bmp" style="position:fixed;left:-9999px;">').appendTo('body');
+        inp.on('change', function () {
+            var fs = this.files; if (!fs || !fs.length) { inp.remove(); return; }
+            var f = new FormData(); f.append('action', 'scan_upload'); f.append('csrf', S.csrf); f.append('id', id);
+            for (var i = 0; i < fs.length; i++) f.append('scan_files[]', fs[i]);
+            inp.remove();
+            $.ajax({ url: API, method: 'POST', data: f, processData: false, contentType: false, dataType: 'json' })
+             .done(function (r) { msg(r.msg || '已儲存', true); load(); }).fail(fail);
+        });
+        inp.trigger('click');
+    });
+    $('#nsList').on('click', '.ns-scan .del', function () {
+        if (!confirm('確定要刪除這個回簽掃描檔嗎？')) return;
+        $.post(API, { action: 'scan_delete', file_id: $(this).data('fid'), csrf: S.csrf }, function () { msg('已刪除', true); load(); }, 'json').fail(fail);
+    });
     $('#rdClose').on('click', function () { $('#rdMask').removeClass('on'); });
     $('#rdMask').on('mousedown', function (e) { if (e.target === this) $(this).removeClass('on'); });
     $('#nsKw').on('input', function () { clearTimeout(kwTimer); kwTimer = setTimeout(function () { S.page = 1; load(); }, 350); });
@@ -391,6 +509,9 @@ $(document).ready(function(){
         if (!t) { bad('#nsTitle', '#nsTitleErr', '請輸入標題'); ok = false; }
         if (!txt && !/<img\b/i.test(html)) { $('#nsBodyErr').text('請輸入內容'); ok = false; }
         else if (txt.replace(/\s+/g, ' ').length > 2000) { $('#nsBodyErr').text('內容最多 2000 字（目前 ' + txt.replace(/\s+/g, ' ').length + ' 字）'); ok = false; }
+        if (S.kind === 'contact' && !S.allStaff && !S.targets.length && !S.allMaker && !S.allCust && !Object.keys(S.makers).length && !Object.keys(S.custs).length) {
+            $('#nsChips').after('<div class="ns-err" id="nsTgErr">請至少選擇一個對象</div>'); setTimeout(function () { $('#nsTgErr').remove(); }, 4000); ok = false;
+        }
         if (S.kind === 'announce' && u && u < S.today) { bad('#nsUntil', '#nsUntilErr', '「公告至」不可早於今天'); ok = false; }
         if (!ok) return;
         var f = new FormData();
@@ -398,6 +519,14 @@ $(document).ready(function(){
         f.append('title', t); f.append('content_html', html);
         if (S.kind === 'announce' && u) f.append('until', u);
         S.targets.forEach(function (x) { f.append('targets[]', x); });
+        if (S.kind === 'contact') {
+            if (S.allStaff) f.append('targets[]', 'all');
+            f.append('mode', $('#nsMode').val());
+            if (S.allMaker) f.append('all_maker', 1);
+            if (S.allCust) f.append('all_cust', 1);
+            Object.keys(S.makers).forEach(function (id) { f.append('makers[]', id); });
+            Object.keys(S.custs).forEach(function (id) { f.append('custs[]', id); });
+        }
         var fs = $('#nsFiles')[0].files;
         for (var i = 0; i < fs.length; i++) f.append('notice_files[]', fs[i]);
         var $b = $(this).prop('disabled', true);
@@ -405,7 +534,7 @@ $(document).ready(function(){
          .done(function (r) {
             msg(r.msg || '已發布', true);
             $('#nsTitle,#nsUntil').val(''); $('#nsFiles').val(''); if (ed) ed.set(''); $('#nsCnt').text('');
-            S.targets = []; renderChips(); S.page = 1; load();
+            S.targets = []; S.allStaff = S.allMaker = S.allCust = false; S.makers = {}; S.custs = {}; renderChips(); S.page = 1; load();
          }).fail(fail).always(function () { $b.prop('disabled', false); });
     });
 

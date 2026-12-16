@@ -261,6 +261,9 @@ function ndoc_draft_save(PDO $db, int $uid, int $draftId, array $in): array
         'target_modes' => (object)(json_decode((string)($in['target_modes'] ?? '{}'), true) ?: []),
         'co_editors' => (string)($in['co_editors'] ?? ''),
     ];
+    // 聯絡單的外部對象（送審後核准時才發布，要跟著存）
+    if (!empty($in['parties']) && is_array($in['parties'])) $data['parties'] = $in['parties'];
+    if (!empty($in['party_only'])) $data['party_only'] = 1;
     // 越南文翻譯（選填）：跟著草稿／送審一起存，核准發布時一併寫入
     if (array_key_exists('vi_html', $in) || array_key_exists('vi_title', $in)) {
         [$viH] = ndoc_clean_content((string)($in['vi_html'] ?? ''));
@@ -472,6 +475,21 @@ function ndoc_publish_new(PDO $db, array $post, int $uid, ?array $files, ?array 
 
     $primaryStatus = eg_save_event_targets($db, $newId, $post['targets'], $modes);
     $db->prepare("UPDATE live_event SET status=? WHERE id=?")->execute([$primaryStatus, $newId]);
+    // 聯絡單只發給外部廠商／客戶（沒有任何內部對象）：eg_save_event_targets 會把空對象當成「全體同仁」，這裡要清掉，也不推播
+    $partyOnly = !empty($post['party_only']);
+    if ($partyOnly) $db->prepare("DELETE FROM live_event_target WHERE live_event_id=?")->execute([$newId]);
+    // 聯絡單：外部對象（廠商／客戶）與聯絡單號（發布當下就配，OI＋民國年＋MMDD＋流水3碼）
+    if (ndoc_kind_norm($post['kind'] ?? 'notice') === 'contact') {
+        try {
+            require_once __DIR__ . '/notice_contact_lib.php';
+            nc_ensure_schema($db);
+            $pi = $db->prepare("INSERT INTO live_event_party (live_event_id, party_type, party_id, party_name) VALUES (?,?,?,?)");
+            foreach ((array)($post['parties'] ?? []) as $pp) {
+                if (is_array($pp) && count($pp) >= 3) $pi->execute([$newId, (string)$pp[0], (string)$pp[1], (string)$pp[2]]);
+            }
+            nc_ensure_contact_no($db, $newId);
+        } catch (Throwable $e) { error_log('[notice] contact party/no failed: ' . $e->getMessage()); }
+    }
 
     if (isset($post['co_editors'])) {
         try { eg_save_event_editors($db, $newId, $post['co_editors']); }
@@ -501,10 +519,12 @@ function ndoc_publish_new(PDO $db, array $post, int $uid, ?array $files, ?array 
 
     eg_log_event_history($db, $newId, 'create', $uid, null, eg_event_snapshot($db, $newId));
 
-    try { require_once __DIR__ . '/../push/push_send.php'; eg_push_for_event($db, $newId); }
-    catch (\Throwable $e) { error_log('[push] on create event failed: ' . $e->getMessage()); }
-    try { require_once __DIR__ . '/../../telegram/notify_event.php'; eg_telegram_for_event($db, $newId); }
-    catch (\Throwable $e) { error_log('[telegram] on create event failed: ' . $e->getMessage()); }
+    if (!$partyOnly) {
+        try { require_once __DIR__ . '/../push/push_send.php'; eg_push_for_event($db, $newId); }
+        catch (\Throwable $e) { error_log('[push] on create event failed: ' . $e->getMessage()); }
+        try { require_once __DIR__ . '/../../telegram/notify_event.php'; eg_telegram_for_event($db, $newId); }
+        catch (\Throwable $e) { error_log('[telegram] on create event failed: ' . $e->getMessage()); }
+    }
     return $newId;
 }
 
@@ -609,7 +629,7 @@ function ndoc_decide(PDO $db, int $id, int $deciderUid, bool $isAdmin, string $d
     if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) return ['error' => '請選擇核准日期'];
     $today = $db->query("SELECT CURDATE()")->fetchColumn();
     if ($date > $today) return ['error' => '核准日期不可以是未來日期'];
-    if (empty($data['targets']) || trim((string)($data['title'] ?? '')) === '' || trim((string)($data['content_html'] ?? '')) === '') {
+    if ((empty($data['targets']) && empty($data['party_only'])) || trim((string)($data['title'] ?? '')) === '' || trim((string)($data['content_html'] ?? '')) === '') {
         return ['error' => '這份單的標題、內容或對象不完整，無法發布，請退回請送審人補齊'];
     }
     [$h, $t] = ndoc_clean_content((string)$data['content_html']);

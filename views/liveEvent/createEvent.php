@@ -3453,6 +3453,15 @@ if (isset($_POST['btn_go_events'])) {
             $('#ncPrintModal').modal('show');
             loadPrint(+$(this).data('eid'), false);
         });
+        // 深連結：公告通知簡易頁的聯絡單「列印」鈕（?print_contact=ID）→ 直接開這張聯絡單的列印畫面
+        (function () {
+            var m = /[?&]print_contact=(\d+)/.exec(window.location.search);
+            if (!m) return;
+            $('#ncPrintBody').html('<div style="text-align:center;padding:26px;color:#9aa7b3;"><i class="fa fa-spinner fa-spin"></i> 載入中…</div>');
+            $('#ncPrintMsg').text('');
+            $('#ncPrintModal').modal('show');
+            loadPrint(+m[1], false);
+        })();
         // 列印欄勾選 → 該列即時變灰，看得出來哪些人不會印出來
         $(document).on('change', '#ncPrintBody .nc-inc-cb', function () {
             $(this).closest('tr').toggleClass('nc-off', !this.checked);

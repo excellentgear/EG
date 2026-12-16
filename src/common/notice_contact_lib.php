@@ -95,6 +95,16 @@ function nc_ensure_schema(PDO $db): void
                 KEY idx_lecs_ev (live_event_id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='聯絡單列印用補簽（只影響紙上的章，不動 live_event_response）'");
         }
+        if (!$has('live_event_party')) {
+            $db->exec("CREATE TABLE live_event_party (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                live_event_id INT NOT NULL,
+                party_type VARCHAR(10) NOT NULL COMMENT 'maker 廠商 / customer 客戶',
+                party_id VARCHAR(20) NOT NULL COMMENT '廠商 maker_id_no / 客戶 customer_id；* ＝全體廠商／全體客戶',
+                party_name VARCHAR(150) NULL COMMENT '建立當下的名稱（顯示用）',
+                KEY idx_ev (live_event_id)
+            ) DEFAULT CHARSET=utf8mb4 COMMENT='聯絡單的外部對象（廠商／客戶）'");
+        }
         // 種類／圖文內容／張貼期限／草稿（2026-10-22）
         require_once __DIR__ . '/notice_doc_lib.php';
         ndoc_ensure_schema($db);
@@ -263,21 +273,24 @@ function nc_can_print_event(PDO $db, int $uid, int $createdBy): bool
 /* ===================== 聯絡單號（OI） ===================== */
 
 /**
- * 產生聯絡單號：OI + 西元年月日(8) + 當日流水(3)，例 OI20260922001。
+ * 產生聯絡單號：OI + 民國年(3) + MMDD(4) + 當日流水(3)，例 OI1150922001（2026-12-16 使用者定調改民國年）。
  * 日期取該公告的 eventdate（＝紙上印的 DATE），不是配號當天。
+ * 舊號（OI+西元8碼）仍有效不重編；歷史匯入的「IO」開頭同日號碼也一併納入流水計算，避免同一天出現兩個 001。
  */
 function nc_gen_contact_no(PDO $db, string $date): string
 {
     $ts = strtotime($date) ?: time();
-    $prefix = 'OI' . date('Ymd', $ts);
+    $core = sprintf('%03d', (int)date('Y', $ts) - 1911) . date('md', $ts);
     $n = 1;
     try {
-        $st = $db->prepare("SELECT contact_no FROM live_event WHERE contact_no LIKE ? ORDER BY contact_no DESC LIMIT 1");
-        $st->execute([$prefix . '%']);
-        $last = (string)$st->fetchColumn();
-        if ($last !== '') $n = (int)substr($last, -3) + 1;
+        // 只比對「前綴＋同日」的 12 碼號碼
+        $st = $db->prepare("SELECT contact_no FROM live_event WHERE contact_no LIKE ? OR contact_no LIKE ?");
+        $st->execute(['OI' . $core . '%', 'IO' . $core . '%']);
+        foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $no) {
+            if (preg_match('/^(OI|IO)' . $core . '(\d{3})$/', (string)$no, $m)) $n = max($n, (int)$m[2] + 1);
+        }
     } catch (Throwable $e) {}
-    return $prefix . sprintf('%03d', $n);
+    return 'OI' . $core . sprintf('%03d', $n);
 }
 
 /**
@@ -394,6 +407,13 @@ function nc_targets_text(PDO $db, int $eventId): string
                 case 'status': $out[] = (string)nc_name_of($db, 'user_status', 'title', $id); break;
                 case 'user':   $out[] = (string)nc_name_of($db, 'user', 'user_cname', $id); break;
             }
+        }
+    } catch (Throwable $e) {}
+    try {   // 外部對象（廠商／客戶）
+        $st = $db->prepare("SELECT party_type, party_id, party_name FROM live_event_party WHERE live_event_id=? ORDER BY id");
+        $st->execute([$eventId]);
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $p) {
+            $out[] = $p['party_id'] === '*' ? ($p['party_type'] === 'maker' ? '全體廠商' : '全體客戶') : (string)$p['party_name'];
         }
     } catch (Throwable $e) {}
     $out = array_values(array_filter(array_map('trim', $out), function ($s) { return $s !== ''; }));
