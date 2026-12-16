@@ -254,13 +254,24 @@ if (!function_exists('hd_registry')) {
         $st->execute([':u1' => $uid, ':u2' => $uid, ':u3' => $uid, ':u4' => $uid]);
         $lab = ['announce' => '公告', 'notice' => '通知', 'contact' => '聯絡單'];
         $groups = []; $unread = 0;
-        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        $rowsAll = $st->fetchAll(PDO::FETCH_ASSOC);
+        $viMap = [];
+        try {
+            require_once __DIR__ . '/nationality_lib.php';
+            if ($rowsAll && eg_ui_lang($db, $uid) === 'vi') {
+                $ids = implode(',', array_map(fn($x) => (int)$x['id'], $rowsAll));
+                foreach ($db->query("SELECT live_event_id, title, content FROM live_event_i18n WHERE lang = 'vi' AND title <> '' AND live_event_id IN ($ids)")->fetchAll(PDO::FETCH_ASSOC) as $t) $viMap[(int)$t['live_event_id']] = $t;
+            }
+        } catch (Throwable $e) {}
+        foreach ($rowsAll as $r) {
             $isRead = ((int)$r['rd'] > 0 || (int)$r['rd2'] > 0);
             $mine = ((int)$r['created_by'] === $uid);
             if (!$isRead && !$mine) $unread++;
             $groups[$r['kind']][] = ['id' => (int)$r['id'], 'title' => (string)$r['title'], 'date' => hd_d($r['eventdate']),
                         'creator' => (string)$r['creator'], 'unread' => (!$isRead && !$mine),
-                        'snippet' => hd_trim(strip_tags((string)$r['content']), 60)];
+                        'snippet' => hd_trim(strip_tags((string)$r['content']), 60),
+                        'title_vi' => isset($viMap[(int)$r['id']]) ? (string)$viMap[(int)$r['id']]['title'] : '',
+                        'snippet_vi' => isset($viMap[(int)$r['id']]) ? hd_trim(strip_tags((string)$viMap[(int)$r['id']]['content']), 60) : ''];
         }
         $out = [];
         foreach ($lab as $k => $name) {

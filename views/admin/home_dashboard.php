@@ -190,6 +190,15 @@ $db = (new DBConnection())->getPDO();
 <script src="../../resource/js/fastclick.js"></script>
 <script src="../../resource/js/nprogress.js"></script>
 <script src="../../resource/js/custom.min.js"></script>
+<?php
+// 越南籍員工：載入越南文字典（引擎本身由側欄載入；其他人完全不載入）。生管/排程字典共用製程與 BOM 用語。
+require_once '../../src/common/nationality_lib.php';
+if (eg_ui_lang($db, (int)$_SESSION['id']) === 'vi') {
+    foreach (['eg_i18n_packing.js', 'eg_i18n_schedule.js', 'eg_i18n_home.js'] as $__f) {
+        echo '<script src="../../resource/js/' . $__f . '?v=' . @filemtime(__DIR__ . '/../../resource/js/' . $__f) . '"></script>' . "\n";
+    }
+}
+?>
 <script>
 (function () {
     var API = '../../src/store/HomeDash_API.php';
@@ -200,11 +209,22 @@ $db = (new DBConnection())->getPDO();
 
     function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
     function pad(n) { return (n < 10 ? '0' : '') + n; }
+    // ── 越南文：組合字串逐段查字典（表格欄位、月曆條、明細）。非越南籍時全部原樣返回 ──
+    var VI = (window.EG_UI_LANG === 'vi');
+    function tv(s) { return (VI && window.EGI18N && EGI18N.t) ? EGI18N.t(s) : null; }
+    function tk(text) {
+        text = String(text == null ? '' : text);
+        if (!VI || !/[一-鿿]/.test(text)) return text;
+        var whole = tv(text.trim()); if (whole) return whole;
+        return text.split(/(\s+|[\/／・、（）():：,，-])/).map(function (tok) { return (tok.trim() && /[一-鿿]/.test(tok)) ? (tv(tok) || tok) : tok; }).join('');
+    }
+    function kv(v) { return VI ? tk(String(v).replace(/(\d+)\s*人/, '$1 người')) : v; }
+    var GRP_VI = { '生管': 'Quản lý SX', '業務': 'Kinh doanh', '技術': 'Kỹ thuật', '生產': 'Sản xuất', '品管': 'QC', '管理課': 'Phòng hành chính', '總經理': 'Tổng giám đốc', '管理員': 'Quản trị viên' };
 
     function kpis(list) {
         if (!list || !list.length) return '';
         return '<div class="hd-kpis">' + list.map(function (k) {
-            return '<div class="hd-kpi ' + esc(k.tone || '') + '"><b>' + esc(k.value) + '</b><span>' + esc(k.label) + '</span></div>';
+            return '<div class="hd-kpi ' + esc(k.tone || '') + '"><b>' + esc(kv(k.value)) + '</b><span>' + esc(k.label) + '</span></div>';
         }).join('') + '</div>';
     }
     function cell(v) {
@@ -212,12 +232,13 @@ $db = (new DBConnection())->getPDO();
         var t = String(v == null ? '' : v);
         if (t === '特急') return '<span class="hd-tag e">特急</span>';
         if (t === '急件' || t === '急') return '<span class="hd-tag">' + esc(t) + '</span>';
-        if (/^急件・|^特急・/.test(t)) return '<span class="hd-tag">' + esc(t.split('・')[0]) + '</span> ' + esc(t.split('・').slice(1).join('・'));
-        return esc(t);
+        if (/^急件・|^特急・/.test(t)) return '<span class="hd-tag">' + esc(t.split('・')[0]) + '</span> ' + esc(tk(t.split('・').slice(1).join('・')));
+        var z = tk(t);
+        return z !== t ? '<span title="' + esc(t) + '">' + esc(z) + '</span>' : esc(t);
     }
     function table(cols, rows) {
         if (!rows || !rows.length) return '';
-        var h = '<table class="hd-tbl"><thead><tr>' + cols.map(function (c) { return '<th>' + esc(c) + '</th>'; }).join('') + '</tr></thead><tbody>';
+        var h = '<table class="hd-tbl"><thead><tr>' + cols.map(function (c) { return '<th>' + esc(tk(c)) + '</th>'; }).join('') + '</tr></thead><tbody>';
         rows.forEach(function (r) { h += '<tr>' + r.map(function (v) { return '<td>' + cell(v) + '</td>'; }).join('') + '</tr>'; });
         return h + '</tbody></table>';
     }
@@ -229,8 +250,8 @@ $db = (new DBConnection())->getPDO();
     function dayDetail(ds) {
         var l = calEntries(ds), ev = (calData.events || {})[ds] || [], hol = (calData.hol || {})[ds] || [];
         return '<b>' + esc(ds.replace(/-/g, '.')) + '</b>　' + hol.map(function (x) { return '<span class="hd-tag' + (x.k === 's' ? ' e' : '') + '">' + esc((x.k === 'm' ? '補班・' : '假日・') + x.t) + '</span>'; }).join(' ')
-            + '<div>請假：' + (l.length ? l.map(function (e) { return esc(e.n) + '（' + esc(e.t) + (e.h ? ' ' + esc(e.h) : '') + '）'; }).join('、') : '沒有人請假') + '</div>'
-            + '<div>行事曆：' + (ev.length ? ev.map(function (e) { return (e.h ? esc(e.h) + ' ' : '') + esc(e.t) + (e.c ? '（' + esc(e.c) + '）' : ''); }).join('、') : '沒有事件') + '</div>';
+            + '<div>請假：' + (l.length ? l.map(function (e) { return esc(e.n) + '（' + esc(tk(e.t)) + (e.h ? ' ' + esc(e.h) : '') + '）'; }).join('、') : esc(tk('沒有人請假'))) + '</div>'
+            + '<div>行事曆：' + (ev.length ? ev.map(function (e) { return (e.h ? esc(e.h) + ' ' : '') + esc(e.t) + (e.c ? '（' + esc(tk(e.c)) + '）' : ''); }).join('、') : esc(tk('沒有事件'))) + '</div>';
     }
     function tc(hex) {                                   // 依底色亮度選字色（行事曆類別色可能很淺或很深）
         var m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '')); if (!m) return '#4a3520';
@@ -245,14 +266,14 @@ $db = (new DBConnection())->getPDO();
     function itemDetail(it) {                           // 點條時下方顯示完整內容
         var x = it.src, h = '';
         if (it.k === 'ev') {
-            h = '<b>' + esc(x.t) + '</b>' + (x.c ? '　<span class="hd-tag" style="background:' + esc(x.k) + ';color:' + tc(x.k) + ';">' + esc(x.c) + '</span>' : '')
+            h = '<b>' + esc(x.t) + '</b>' + (x.c ? '　<span class="hd-tag" style="background:' + esc(x.k) + ';color:' + tc(x.k) + ';">' + esc(tk(x.c)) + '</span>' : '')
               + '<div>時間：' + fd(x.s) + (x.e !== x.s ? ' ～ ' + fd(x.e) : '') + (x.h ? ' ' + esc(x.h) : '　全天') + '</div>'
               + '<div>參與人員：' + (x.p && x.p.length ? x.p.map(esc).join('、') : '（未指定）') + '</div>'
               + (x.g && x.g.length ? '<div>廣播對象：' + x.g.map(esc).join('、') + '</div>' : '')
               + '<div style="white-space:pre-wrap;">內容：' + (x.r ? esc(x.r) : '（無）') + '</div>';
         } else {
             var dn = (x.d || []).map(function (id) { var f = (calData.depts || []).filter(function (d) { return d.id == id; })[0]; return f ? f.name : ''; }).filter(Boolean).join('、');
-            h = '<b>' + esc(x.n) + '</b>' + (dn ? '（' + esc(dn) + '）' : '') + '　' + esc(x.t)
+            h = '<b>' + esc(x.n) + '</b>' + (dn ? '（' + esc(dn) + '）' : '') + '　' + esc(tk(x.t))
               + '<div>期間：' + fd(x.s) + (x.e !== x.s ? ' ～ ' + fd(x.e) : '') + (x.h ? '　' + esc(x.h) : '　整天') + '</div>';
         }
         return h;
@@ -265,13 +286,13 @@ $db = (new DBConnection())->getPDO();
         var h = '<div class="lc-bar"><button class="hd-btn" data-lc="-7">‹ 上週</button><b>' + esc(c.start.slice(5).replace('-', '/')) + ' ～ ' + esc(c.end.slice(5).replace('-', '/')) + '</b><button class="hd-btn" data-lc="7">下週 ›</button>'
               + '<button class="hd-btn" data-lc="0">本週</button>'
               + '<span class="hd-note" style="margin:0;">請假全公司公開；其他事件依你在行事曆頁的可見範圍。顏色同行事曆頁，跨日整列顯示，非整天標出時段，假日整格淡紅</span></div>';
-        h += '<div class="wkh">' + ['日', '一', '二', '三', '四', '五', '六'].map(function (w, i) { return '<div' + (i % 6 === 0 ? ' class="we"' : '') + '>' + w + '</div>'; }).join('') + '</div>';
+        h += '<div class="wkh">' + (VI ? ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'] : ['日', '一', '二', '三', '四', '五', '六']).map(function (w, i) { return '<div' + (i % 6 === 0 ? ' class="we"' : '') + '>' + w + '</div>'; }).join('') + '</div>';
         // 把請假與事件統一成「區間條」：事件在上、請假在下
         var items = [];
         (c.evs || []).forEach(function (e) { items.push({ i: items.length, src: e, k: 'ev', s: dIdx(e.s), e: dIdx(e.e), color: e.k, text: (e.h ? e.h + ' ' : '') + e.t, title: (e.h ? e.h + ' ' : '') + e.t + (e.c ? '（' + e.c + '）' : ''), part: false }); });
         (c.leaves || []).forEach(function (l) {
             if (calState.dept && l.d.indexOf(calState.dept) < 0) return;
-            var t = l.n + '・' + l.t + (l.h ? ' ' + l.h : '');
+            var t = l.n + '・' + tk(l.t) + (l.h ? ' ' + l.h : '');
             items.push({ i: items.length, src: l, k: 'lv', s: dIdx(l.s), e: dIdx(l.e), color: c.leave_color, text: t, title: t, part: !!l.h });
         });
         calItems = items;
@@ -294,7 +315,7 @@ $db = (new DBConnection())->getPDO();
                 var cls = (w % 6 === 0 ? 'we ' : '') + (hol.some(function (x) { return x.k === 's'; }) ? 'holi ' : '') + (ds === c.today ? 'today ' : '') + (ds === pick ? 'pick' : '');
                 h += '<div class="bg ' + cls + '" data-day="' + ds + '" style="grid-column:' + (w + 1) + ';grid-row:1 / span ' + (Math.max(lanes.length, 3) + 2) + ';"></div>';
                 h += '<div class="dn' + (ds === c.today ? ' td' : '') + '" style="grid-column:' + (w + 1) + ';grid-row:1;">' + (+dp[1]) + '/' + (+dp[2])
-                   + hol.map(function (x) { return ' <span class="hl" style="background:' + esc(x.c) + ';color:' + tc(x.c) + ';" title="' + esc((x.k === 'm' ? '補班日：' : '假日：') + x.t) + '">' + esc((x.k === 'm' ? '補班・' : '') + x.t) + '</span>'; }).join('') + '</div>';
+                   + hol.map(function (x) { return ' <span class="hl" style="background:' + esc(x.c) + ';color:' + tc(x.c) + ';" title="' + esc((x.k === 'm' ? '補班日：' : '假日：') + x.t) + '">' + esc((x.k === 'm' ? tk('補班') + '・' : '') + tk(x.t)) + '</span>'; }).join('') + '</div>';
             }
             segs.forEach(function (sg) {
                 h += '<div class="bar' + (sg.it.part ? ' part' : '') + (sg.l ? ' cl' : '') + (sg.r ? ' cr' : '') + '" data-i="' + sg.it.i + '" style="grid-column:' + (sg.a + 1) + ' / ' + (sg.b + 2) + ';grid-row:' + (sg.lane + 2) + ';background:' + esc(sg.it.color) + ';color:' + tc(sg.it.color) + ';" title="' + esc(sg.it.title) + '">' + esc(sg.it.text) + '</div>';
@@ -314,8 +335,8 @@ $db = (new DBConnection())->getPDO();
                 h += '<div class="hd-sub">' + esc(g.kind) + '</div>';
                 g.items.forEach(function (n) {
                     h += '<div class="hd-nt' + (n.unread ? ' unread' : '') + '" data-id="' + n.id + '"><div class="t">'
-                      + (n.unread ? '<span class="hd-dot"></span>' : '') + '<b>' + esc(n.title) + '</b>'
-                      + '<div class="s">' + esc(n.date) + '　' + esc(n.creator) + (n.snippet ? '　' + esc(n.snippet) : '') + '</div></div>'
+                      + (n.unread ? '<span class="hd-dot"></span>' : '') + '<b>' + esc(VI && n.title_vi ? n.title_vi : n.title) + '</b>' + (VI && n.title_vi ? '<div class="s">' + esc(n.title) + '</div>' : '')
+                      + '<div class="s">' + esc(n.date) + '　' + esc(n.creator) + ((VI && n.snippet_vi ? n.snippet_vi : n.snippet) ? '　' + esc(VI && n.snippet_vi ? n.snippet_vi : n.snippet) : '') + '</div></div>'
                       + (n.unread ? '<button class="hd-btn rd" data-read="' + n.id + '">已閱</button>' : '') + '</div>';
                 });
             });
@@ -363,7 +384,7 @@ $db = (new DBConnection())->getPDO();
     function boot() {
         $.getJSON(API, { action: 'boot' }).done(function (d) {
             if (!d.ok) { $('#hdPanes').html('<div class="hd-err">' + esc(d.error || '載入失敗') + '</div>'); return; }
-            $('#hdWho').text(d.groups.length ? '依你的部門顯示：' + d.groups.join('、') : '');
+            $('#hdWho').text(d.groups.length ? (VI ? 'Hiển thị theo bộ phận của bạn: ' + d.groups.map(function (g) { return GRP_VI[g] || g; }).join(', ') : '依你的部門顯示：' + d.groups.join('、')) : '');
             W = d.widgets;
             $('#hdCalBtn').toggle(!!d.cal_ok);          // 有行事曆頁權限才顯示按鈕
             var tabs = [], th = '', ph = '';

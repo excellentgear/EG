@@ -54,6 +54,9 @@
         return null;
     }
 
+    // 供頁面自己組字串時查字典（回傳越南文，查不到回 null）。首頁的表格欄位、月曆條等「組合字串」要用
+    window.EGI18N.t = function (zh) { var r = lookup(String(zh == null ? '' : zh)); return r ? r.vi : null; };
+
     function onlyText(node) {
         var p = node.parentNode;
         for (var c = p.firstChild; c; c = c.nextSibling) {
