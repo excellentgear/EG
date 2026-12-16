@@ -384,14 +384,16 @@ function kps_from_snapshot(PDO $db, int $itemNo, int $year): ?array {
  *          排除（kps_calc_dims() 對這些 calc 回空陣列），所以這裡留空即可
  *   why  = 一句話說明為什麼算 bad／info
  */
-function kps_calc_apply_excl(array $rows, array $exclRows = [], array $rules = []): array {
+function kps_calc_apply_excl(array $rows, array $exclRows = [], array $rules = [], bool $badRate = false): array {
+    // $badRate=true：指標是「不良率」，分子＝不合格筆數；預設＝達成率，分子＝合格筆數
     $exSet = $exclRows ? array_flip(array_map('strval', $exclRows)) : [];
     $num = 0; $den = 0;
     foreach ($rows as $r) {
         if ($exSet && isset($exSet[(string)$r['key']])) continue;
         if (!empty($r['dims']) && kpi_as_dims_hit($r['dims'], $rules) !== '') continue;
         $den++;
-        if (($r['kind'] ?? 'bad') !== 'bad') $num++;
+        $isBad = ($r['kind'] ?? 'bad') === 'bad';
+        if ($badRate ? $isBad : !$isBad) $num++;
     }
     return ['v'=>$den > 0 ? $num / $den * 100 : null, 'num'=>$num, 'den'=>$den];
 }
@@ -488,7 +490,7 @@ function kps_qc_by_proc_rows_year(PDO $db, int $year, array $procs, array $ptype
 function kps_qc_by_proc(PDO $db, int $year, int $month, array $a, array $exclRows = [], array $rules = []): ?array {
     $rows = kps_qc_by_proc_rows_year($db, $year, kpi_as_list($a['procs'] ?? []),
                                      kpi_as_list($a['ptypes'] ?? []), kpi_as_list($a['ngs'] ?? ['ng']))[$month] ?? [];
-    return kps_calc_apply_excl($rows, $exclRows, $rules);
+    return kps_calc_apply_excl($rows, $exclRows, $rules, true);
 }
 
 /* ---------- COP03 產能達成率－插齒／製程不良率（已改為直接重用官方 capacity_rate／process_ng_rate
