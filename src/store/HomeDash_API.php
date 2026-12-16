@@ -22,15 +22,16 @@ $fx = rbac_user_features($db, $uid);
 $isAdmin = rbac_has($fx, 'all');
 $groups = hd_user_groups($db, $uid, $isAdmin);
 $ctx = ['groups' => $groups, 'depts' => hd_user_dept_ids($db, $uid), 'is_admin' => $isAdmin];
+hd_can('', $db, $uid, $isAdmin);          // 初始化連結權限判定（BOM總表／訂單追蹤／圖面）
 $action = $_GET['action'] ?? $_POST['action'] ?? '';
 
 if ($action === 'boot') {
     $list = [];
     foreach (hd_widgets_for($groups) as $k => $w) {
-        $list[] = ['key' => $k, 'title' => $w['title'], 'icon' => $w['icon'], 'link' => $w['link']];
+        $list[] = ['key' => $k, 'title' => $w['title'], 'icon' => $w['icon'], 'link' => hd_link_ok($db, $uid, $isAdmin, $w['link']) ? $w['link'] : '', 'tab' => $w['tab'] ?? 'home'];
     }
     $names = ['pm' => '生管', 'sales' => '業務', 'rd' => '技術', 'prod' => '生產', 'qc' => '品管', 'hr' => '管理課', 'gm' => $isAdmin ? '管理員' : '總經理'];
-    hdOut(['ok' => true, 'groups' => array_map(fn($g) => $names[$g] ?? $g, $groups), 'widgets' => $list]);
+    hdOut(['ok' => true, 'groups' => array_map(fn($g) => $names[$g] ?? $g, $groups), 'tabs' => hd_tabs(), 'cal_ok' => hd_link_ok($db, $uid, $isAdmin, 'views/pages/calendar.php'), 'widgets' => $list]);
 }
 
 if ($action === 'widget') {
@@ -39,6 +40,7 @@ if ($action === 'widget') {
     if (!isset($reg[$key])) hdOut(['ok' => false, 'error' => '沒有這張卡片的檢視資格'], 403);
     $fn = 'hd_widget_' . $key;
     if (!function_exists($fn)) hdOut(['ok' => false, 'error' => '卡片不存在'], 404);
+    $ctx['start'] = (string)($_GET['start'] ?? '');
     $t0 = microtime(true);
     try {
         $data = $fn($db, $uid, $ctx);

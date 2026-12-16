@@ -1,9 +1,9 @@
 <?php
 /**
- * 整合首頁（home_dashboard.php）— 依登入者所屬部門自動顯示對應卡片（公告、請假、BOM、QC、訂單、報價、請購、特休…）
+ * 整合首頁（home_dashboard.php）— 依登入者所屬部門顯示對應卡片，卡片以「頁中分頁」分類
  * 資料全部由 src/store/HomeDash_API.php 逐張卡片載入（唯讀）；卡片登錄與查詢在 src/common/home_dash_lib.php。
- * 這是「新增」的首頁選項，不取代 dashboard.php／NN_dashboard.php：要用的部門或個人在
- * 「首頁設定」（views/admin/home_page_setting.php）指定即可，不滿意改回原本的頁面就恢復。
+ * 表格內的 BOM／訂單號／料號可點選（BOM總表篩選、訂單追蹤篩選、圖面查閱），有沒有連結由後端依權限決定。
+ * 要用的部門或個人在「首頁設定」（views/admin/home_page_setting.php）指定；不滿意改回原本的頁面即可。
  */
 session_start();
 if (!isset($_SESSION['id'])) {                 // 未登入 → 登入頁（沒登入才設 lastpage，已登入者不會走到這）
@@ -39,6 +39,12 @@ $db = (new DBConnection())->getPDO();
         .page-help-btn:hover { background:#d98a33; color:#fff; }
         @media print { .page-help-btn, .hd-btn { display:none !important; } }
 
+        .hd-tabs { display:flex; flex-wrap:wrap; gap:4px; margin:0 0 12px; border-bottom:2px solid #ead9bd; }
+        .hd-tab { border:0; background:transparent; padding:8px 16px; font-size:14px; color:#8a6a45; cursor:pointer; border-radius:6px 6px 0 0; margin-bottom:-2px; border-bottom:2px solid transparent; }
+        .hd-tab:hover { background:#f7ebd2; }
+        .hd-tab.on { color:#4a3520; font-weight:600; background:#fffaf2; border-bottom-color:#d98a33; }
+        .hd-pane { display:none; } .hd-pane.on { display:block; }
+
         .hd-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(520px, 1fr)); gap:14px; align-items:start; }
         @media (max-width: 600px) { .hd-grid { grid-template-columns:minmax(0,1fr); } }
         .hd-card { background:#fffaf2; border:1px solid #ead9bd; border-radius:8px; overflow:hidden; min-width:0; }
@@ -60,6 +66,8 @@ $db = (new DBConnection())->getPDO();
         .hd-tbl td { padding:4px 6px; border-bottom:1px solid #f0e4cc; vertical-align:top; line-height:1.4; }
         .hd-tbl td span, .hd-tbl td b { line-height:1.4; }          /* Gentelella 的 td span{line-height:28px} 會把列撐高 */
         .hd-tbl tr:last-child td { border-bottom:0; }
+        .hd-tbl a { color:#8a4b0f; text-decoration:underline; text-decoration-style:dotted; }
+        .hd-tbl a:hover { color:#DD5138; }
         .hd-tag { display:inline-block; border-radius:9px; padding:0 8px; font-size:11px; line-height:18px; background:#F0A24B; color:#4a3520; white-space:nowrap; }
         .hd-tag.e { background:#DD5138; color:#fff; }
         .hd-note { color:#8a6a45; font-size:12px; margin-top:6px; }
@@ -75,10 +83,43 @@ $db = (new DBConnection())->getPDO();
         .hd-nt .s { color:#8a6a45; font-size:12px; }
         .hd-nt .rd { white-space:nowrap; }
         .hd-dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:#DD5138; margin-right:4px; }
-        .hd-dept { padding:5px 0; border-bottom:1px solid #f0e4cc; }
-        .hd-dept:last-child { border-bottom:0; }
-        .hd-dept b { color:#6b4a22; }
         .hd-sub { color:#6b4a22; font-weight:600; margin:8px 0 3px; }
+
+        /* 請假月曆 */
+        .lc-bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:8px; }
+        .lc-bar b { font-size:15px; color:#4a3520; min-width:92px; text-align:center; }
+        .lc-bar select { height:30px; border:1px solid #d9c29a; border-radius:4px; background:#fff; color:#4a3520; padding:0 6px; }
+        .lc-cal { width:100%; table-layout:fixed; border-collapse:collapse; }
+        .lc-cal th { background:#f7ebd2; color:#6b4a22; text-align:center; padding:4px 0; font-size:12px; border:1px solid #ecdcbc; }
+        .lc-cal th.we { color:#b03a1f; }
+        .lc-cal td { border:1px solid #ecdcbc; vertical-align:top; height:112px; padding:2px 3px; background:#fff; overflow:hidden; cursor:pointer; }
+        .lc-cal td.we { background:#faf3e6; }
+        .lc-cal td.out { background:#f6f1e8; opacity:.55; cursor:default; }
+        .lc-cal td.today { box-shadow:inset 0 0 0 2px #DD5138; }
+        .lc-cal td.pick { background:#fde9c8; }
+        .lc-cal td .dn { font-size:12px; color:#6b4a22; line-height:1.3; }
+        .lc-cal td.today .dn { color:#DD5138; font-weight:700; }
+        .lc-p { font-size:11px; line-height:1.35; margin-top:1px; padding:0 4px; border-radius:3px; background:#F7E0BD; color:#4a3520; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+        .lc-p.ev { background:#e8dcc6; }
+        .lc-p.part { opacity:.8; font-style:italic; }
+        .lc-p.hol { font-weight:600; }
+        .lc-cal td.holi { background:#fbe4de; }
+        .lc-more { font-size:11px; color:#8a4b0f; padding:0 4px; }
+        .lc-day { margin-top:8px; padding:8px 10px; background:#fff; border:1px solid #ecdcbc; border-radius:6px; font-size:13px; line-height:1.6; }
+
+        .wkh { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); background:#f7ebd2; border:1px solid #ecdcbc; border-bottom:0; }
+        .wkh div { text-align:center; padding:4px 0; font-size:12px; color:#6b4a22; border-right:1px solid #ecdcbc; } .wkh div.we { color:#b03a1f; }
+        .wk { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); border-left:1px solid #ecdcbc; border-top:1px solid #ecdcbc; min-height:96px; cursor:pointer; }
+        .wk .bg { border-right:1px solid #ecdcbc; border-bottom:1px solid #ecdcbc; background:#fff; }
+        .wk .bg.we { background:#faf3e6; } .wk .bg.holi { background:#fbe4de; }
+        .wk .bg.today { box-shadow:inset 0 0 0 2px #DD5138; } .wk .bg.pick { background:#fde9c8; }
+        .wk .dn { z-index:1; pointer-events:none; font-size:12px; color:#6b4a22; padding:1px 4px; line-height:20px; white-space:nowrap; overflow:hidden; }
+        .wk .dn.td { color:#DD5138; font-weight:700; }
+        .wk .dn .hl { font-size:11px; border-radius:3px; padding:0 4px; line-height:16px; display:inline-block; vertical-align:top; margin-top:2px; }
+        .wk .bar { z-index:1; pointer-events:none; margin:1px 2px; padding:0 5px; font-size:11px; line-height:18px; border-radius:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+        .wk .bar.cl { margin-left:0; border-top-left-radius:0; border-bottom-left-radius:0; }
+        .wk .bar.cr { margin-right:0; border-top-right-radius:0; border-bottom-right-radius:0; }
+        .wk .bar.part { font-style:italic; opacity:.88; }
         .hd-help h4 { color:#6b4a22; margin:14px 0 6px; font-size:15px; }
         .hd-help li { margin-bottom:4px; line-height:1.55; }
         .hd-mask { position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:2000; display:none; align-items:flex-start; justify-content:center; padding:40px 12px; overflow:auto; }
@@ -90,7 +131,7 @@ $db = (new DBConnection())->getPDO();
         .hd-modal .mf { padding:10px 16px; text-align:right; border-top:1px solid #eee; }
     </style>
 </head>
-<body class="nav-md">
+<body class="nav-sm"><!-- 側邊欄預設收起（使用者可用左上角摺疊鈕展開） -->
 <div class="container body">
     <div class="main_container">
         <?php include '../partPage/sideAndTopBarMenu.html' ?>
@@ -101,12 +142,13 @@ $db = (new DBConnection())->getPDO();
                     <h2><i class="fa fa-home"></i> 首頁</h2>
                     <span class="hd-who" id="hdWho"></span>
                     <span class="hd-sp"></span>
-                    <a class="hd-btn" href="../pages/calendar.php"><i class="fa fa-calendar"></i> 行事曆</a>
+                    <a class="hd-btn" id="hdCalBtn" href="../pages/calendar.php" style="display:none;"><i class="fa fa-calendar"></i> 行事曆</a>
                     <button class="hd-btn" id="hdRefresh"><i class="fa fa-refresh"></i> 重新整理</button>
                     <a class="hd-btn" href="dashboard.php" title="回到舊版首頁（行事曆＋員工特休）"><i class="fa fa-undo"></i> 舊版首頁</a>
                     <button class="page-help-btn" id="btnPageHelp"><i class="fa fa-question-circle"></i> 使用說明</button>
                 </div>
-                <div class="hd-grid" id="hdGrid"><div class="hd-load">載入中…</div></div>
+                <div class="hd-tabs" id="hdTabs"></div>
+                <div id="hdPanes"><div class="hd-load">載入中…</div></div>
             </div>
         </div>
     </div>
@@ -118,24 +160,26 @@ $db = (new DBConnection())->getPDO();
         <h4>這個首頁是什麼</h4>
         <ul>
             <li>依<b>你所屬的部門</b>自動顯示相關資訊卡片（生管、業務、技術、生產、品管、管理課、總經理）。同時屬於多個部門的人，會看到所有相關部門的卡片，不重複。</li>
-            <li>卡片依<b>需要處理的急迫程度</b>由上往下排：公告 → 請假 → 已過交期／急件／即將到期 → 可移轉／QC／停留過久 → 可出貨 → 訂單／報價 → 請購 → 特休。</li>
+            <li>卡片分成幾個<b>頁中分頁</b>：公告與請假／交期與生產／品質／訂單與報價／請購（你沒有的分頁不會顯示）。只在切到該分頁時才載入，首頁開得比較快；系統會記住你上次看的分頁。</li>
             <li>每張卡片右上角的「前往」可直接進入完整頁面處理；卡片本身只是摘要（最多列前 10～14 筆）。</li>
+        </ul>
+        <h4>可以點的欄位（依你的權限）</h4>
+        <ul>
+            <li><b>BOM 號碼</b>：開啟 BOM 總表，只顯示那一張 BOM（需要 BOM 總表權限，沒有權限就只顯示文字）。</li>
+            <li><b>訂單號碼</b>：開啟訂單追蹤並直接篩選該訂單（需要訂單追蹤權限）。</li>
+            <li><b>料號</b>：開啟圖面查閱，看該料號的圖面與附件。</li>
         </ul>
         <h4>各項說明</h4>
         <ul>
-            <li><b>公告</b>：發給你、你的部門或全體的公告（近 30 天），未閱的紅點置頂。一般公告可直接按「已閱」；需要簽收或回覆的請按「前往」到公告頁處理。</li>
-            <li><b>請假狀況</b>：各部門今天與未來 7 天已核准的假（兼任兩個部門的人，在兩個部門都會出現）。</li>
-            <li><b>BOM 交期／急件</b>：只算未結案的製令；「已過交期」「7 天內到期」依製令交期；急件／特急件取自製令的急件標記。</li>
-            <li><b>可移轉到下一關</b>：目前製程檢驗已完成、等生管移轉的製令。<b>QC 檢驗狀態</b>：目前製程待驗的數量與今天／近 7 天已驗筆數。</li>
-            <li><b>停留過久</b>：目前製程待驗或待移轉超過 3 天、外發加工中超過 14 天。<b>可出貨</b>：已完工扣掉已出貨與報廢後還能出的量（與快速出貨同一口徑）。</li>
-            <li><b>報價未下訂</b>：近 90 天已核准、仍在有效期內、系統找不到對應訂單的報價。</li>
-            <li><b>請購品狀態</b>：一般人只看自己申請的未到貨請購；總經理看全公司。</li>
-            <li><b>員工特休</b>：顯示你所屬部門每位同仁今年的特休（同時有 3 個部門就顯示 3 張表），規則與請假系統相同。</li>
+            <li><b>請假與行事曆</b>：從<b>本週（週日起）</b>往後共 4 週，顯示各部門已核准的請假，以及你看得到的行事曆事件（會議等，可見範圍與行事曆頁相同）；可按「上週／下週」移動、依部門篩選請假，點某一天在下方看當天完整名單（兼任兩個部門的人，在兩個部門都會出現）。</li>
+            <li><b>BOM 表格</b>統一顯示：客戶、BOM、料號、數量、狀態（目前在第幾關、什麼狀態）。只算未結案的製令。</li>
+            <li><b>可移轉到下一關</b>：目前製程檢驗已完成、等生管移轉的製令。<b>停留過久</b>：目前製程待驗或待移轉超過 3 天、外發加工中超過 14 天。<b>可出貨</b>：已完工扣掉已出貨與報廢後還能出的量（與快速出貨同一口徑）。</li>
+            <li><b>公告・通知・聯絡單</b>：發給你、你的部門或全體的（近 30 天），未閱的紅點置頂；<b>沒有任何內容時這張卡片不會出現</b>。一般項目可直接按「已閱」；需要簽收或回覆的請按「前往」處理。</li>
+            <li><b>請購品狀態</b>：一般人只看自己申請的未到貨請購；總經理看全公司。<b>員工特休</b>：你所屬部門每位同仁今年的特休，規則與請假系統相同。</li>
         </ul>
         <h4>設定與復原</h4>
         <ul>
-            <li>指定誰使用這個首頁：<b>首頁設定</b>頁（個人或部門都可指定）。其他人完全不受影響，仍進原本的首頁。</li>
-            <li>覺得不合用：在首頁設定改回原本的頁面即可；或點上方「舊版首頁」暫時回到行事曆＋特休頁。</li>
+            <li>指定誰使用這個首頁：<b>首頁設定</b>頁（個人或部門都可指定）。覺得不合用：在首頁設定改回原本的頁面即可；或點上方「舊版首頁」暫時回到行事曆＋特休頁。</li>
             <li>卡片的部門歸屬依「組織角色綁定」（品管部門、業務部門…）判定，換人或調部門自動跟著變。</li>
         </ul>
     </div>
@@ -151,8 +195,12 @@ $db = (new DBConnection())->getPDO();
 (function () {
     var API = '../../src/store/HomeDash_API.php';
     var BASE = '../../';
-    var WIDE = { notice: 0, leave_status: 1, annual_leave: 1 };   // 內容多的卡片佔整列
+    var WIDE = { notice: 1, leave_status: 1, annual_leave: 1 };   // 內容多的卡片佔整列
+    var calState = { start: '', dept: 0, pick: '' }, calData = null;
+    var W = [], loaded = {}, curTab = '', seq = 0;
+
     function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+    function pad(n) { return (n < 10 ? '0' : '') + n; }
 
     function kpis(list) {
         if (!list || !list.length) return '';
@@ -161,10 +209,11 @@ $db = (new DBConnection())->getPDO();
         }).join('') + '</div>';
     }
     function cell(v) {
+        if (v && typeof v === 'object') return '<a href="' + BASE + esc(v.h) + '" target="_blank" rel="noopener">' + esc(v.t) + '</a>';   // 後端依權限才會給 h
         var t = String(v == null ? '' : v);
         if (t === '特急') return '<span class="hd-tag e">特急</span>';
         if (t === '急件' || t === '急') return '<span class="hd-tag">' + esc(t) + '</span>';
-        if (/^急件・|特急・/.test(t)) return '<span class="hd-tag">' + esc(t.split('・')[0]) + '</span> ' + esc(t.split('・').slice(1).join('・'));
+        if (/^急件・|^特急・/.test(t)) return '<span class="hd-tag">' + esc(t.split('・')[0]) + '</span> ' + esc(t.split('・').slice(1).join('・'));
         return esc(t);
     }
     function table(cols, rows) {
@@ -174,21 +223,91 @@ $db = (new DBConnection())->getPDO();
         return h + '</tbody></table>';
     }
 
+    /* ── 請假＋行事曆（本週起 4 週，週日為一週之始）── */
+    function calEntries(d) {
+        return ((calData.days || {})[d] || []).filter(function (e) { return !calState.dept || e.d.indexOf(calState.dept) >= 0; });
+    }
+    function dayDetail(ds) {
+        var l = calEntries(ds), ev = (calData.events || {})[ds] || [], hol = (calData.hol || {})[ds] || [];
+        return '<b>' + esc(ds.replace(/-/g, '.')) + '</b>　' + hol.map(function (x) { return '<span class="hd-tag' + (x.k === 's' ? ' e' : '') + '">' + esc((x.k === 'm' ? '補班・' : '假日・') + x.t) + '</span>'; }).join(' ')
+            + '<div>請假：' + (l.length ? l.map(function (e) { return esc(e.n) + '（' + esc(e.t) + (e.h ? ' ' + esc(e.h) : '') + '）'; }).join('、') : '沒有人請假') + '</div>'
+            + '<div>行事曆：' + (ev.length ? ev.map(function (e) { return (e.h ? esc(e.h) + ' ' : '') + esc(e.t) + (e.c ? '（' + esc(e.c) + '）' : ''); }).join('、') : '沒有事件') + '</div>';
+    }
+    function tc(hex) {                                   // 依底色亮度選字色（行事曆類別色可能很淺或很深）
+        var m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '')); if (!m) return '#4a3520';
+        var n = parseInt(m[1], 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
+        return (r * 299 + g * 587 + b * 114) / 1000 > 180 ? '#4a3520' : '#fff';   // 中深色一律白字才清楚
+    }
+    function chip(cls, color, text, title) {
+        var st = color ? ' style="background:' + esc(color) + ';color:' + tc(color) + ';"' : '';
+        return '<div class="lc-p ' + cls + '"' + st + ' title="' + esc(title || text) + '">' + text + '</div>';
+    }
+    function shiftDate(ds, n) { var p = ds.split('-'), d = new Date(+p[0], +p[1] - 1, +p[2] + n); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+    function dIdx(ds) { var p = ds.split('-'); return Math.round((Date.UTC(+p[0], +p[1] - 1, +p[2]) - Date.UTC.apply(null, calStart())) / 86400000); }
+    function calStart() { var p = calData.start.split('-'); return [+p[0], +p[1] - 1, +p[2]]; }
+    function renderCal() {
+        var c = calData, pick = calState.pick || c.today;
+        var h = '<div class="lc-bar"><button class="hd-btn" data-lc="-7">‹ 上週</button><b>' + esc(c.start.slice(5).replace('-', '/')) + ' ～ ' + esc(c.end.slice(5).replace('-', '/')) + '</b><button class="hd-btn" data-lc="7">下週 ›</button>'
+              + '<button class="hd-btn" data-lc="0">本週</button><select id="lcDept" title="只篩請假；行事曆事件不受部門篩選影響"><option value="0">全部部門</option>'
+              + c.depts.map(function (d) { return '<option value="' + d.id + '"' + (calState.dept == d.id ? ' selected' : '') + '>' + esc(d.name) + '</option>'; }).join('') + '</select>'
+              + '<span class="hd-note" style="margin:0;">顏色與行事曆頁相同；跨日的假與事件整列連續顯示，非整天的標出時段；假日整格淡紅</span></div>';
+        h += '<div class="wkh">' + ['日', '一', '二', '三', '四', '五', '六'].map(function (w, i) { return '<div' + (i % 6 === 0 ? ' class="we"' : '') + '>' + w + '</div>'; }).join('') + '</div>';
+        // 把請假與事件統一成「區間條」：事件在上、請假在下
+        var items = [];
+        (c.evs || []).forEach(function (e) { items.push({ k: 'ev', s: dIdx(e.s), e: dIdx(e.e), color: e.k, text: (e.h ? e.h + ' ' : '') + e.t, title: (e.h ? e.h + ' ' : '') + e.t + (e.c ? '（' + e.c + '）' : ''), part: false }); });
+        (c.leaves || []).forEach(function (l) {
+            if (calState.dept && l.d.indexOf(calState.dept) < 0) return;
+            var t = l.n + '・' + l.t + (l.h ? ' ' + l.h : '');
+            items.push({ k: 'lv', s: dIdx(l.s), e: dIdx(l.e), color: c.leave_color, text: t, title: t, part: !!l.h });
+        });
+        for (var r = 0; r < 4; r++) {
+            var lo = r * 7, hi = lo + 6, segs = [];
+            items.forEach(function (it) {
+                if (it.e < lo || it.s > hi) return;
+                segs.push({ it: it, a: Math.max(it.s, lo) - lo, b: Math.min(it.e, hi) - lo, l: it.s < lo, r: it.e > hi });
+            });
+            segs.sort(function (x, y) { return (x.it.k === y.it.k ? 0 : (x.it.k === 'ev' ? -1 : 1)) || x.a - y.a || (y.b - y.a) - (x.b - x.a); });
+            var lanes = [];                                   // 每一條車道最後佔用到第幾欄
+            segs.forEach(function (sg) {
+                for (var i = 0; i < lanes.length; i++) if (lanes[i] < sg.a) { sg.lane = i; lanes[i] = sg.b; return; }
+                sg.lane = lanes.length; lanes.push(sg.b);
+            });
+            var rows = lanes.length + 1;
+            h += '<div class="wk" data-w="' + r + '" style="grid-template-rows:22px repeat(' + Math.max(lanes.length, 3) + ',20px) 4px;">';
+            for (var w = 0; w < 7; w++) {
+                var ds = shiftDate(c.start, r * 7 + w), hol = (c.hol || {})[ds] || [], dp = ds.split('-');
+                var cls = (w % 6 === 0 ? 'we ' : '') + (hol.some(function (x) { return x.k === 's'; }) ? 'holi ' : '') + (ds === c.today ? 'today ' : '') + (ds === pick ? 'pick' : '');
+                h += '<div class="bg ' + cls + '" data-day="' + ds + '" style="grid-column:' + (w + 1) + ';grid-row:1 / span ' + (Math.max(lanes.length, 3) + 2) + ';"></div>';
+                h += '<div class="dn' + (ds === c.today ? ' td' : '') + '" style="grid-column:' + (w + 1) + ';grid-row:1;">' + (+dp[1]) + '/' + (+dp[2])
+                   + hol.map(function (x) { return ' <span class="hl" style="background:' + esc(x.c) + ';color:' + tc(x.c) + ';" title="' + esc((x.k === 'm' ? '補班日：' : '假日：') + x.t) + '">' + esc((x.k === 'm' ? '補班・' : '') + x.t) + '</span>'; }).join('') + '</div>';
+            }
+            segs.forEach(function (sg) {
+                h += '<div class="bar' + (sg.it.part ? ' part' : '') + (sg.l ? ' cl' : '') + (sg.r ? ' cr' : '') + '" style="grid-column:' + (sg.a + 1) + ' / ' + (sg.b + 2) + ';grid-row:' + (sg.lane + 2) + ';background:' + esc(sg.it.color) + ';color:' + tc(sg.it.color) + ';" title="' + esc(sg.it.title) + '">' + esc(sg.it.text) + '</div>';
+            });
+            h += '</div>';
+        }
+        return h + '<div class="lc-day" id="lcDay">' + dayDetail(pick) + '</div>';
+    }
+    function redrawCal() { $('#hdc-leave_status .hd-cb').html(kpis(calData.kpis) + renderCal()); }
+
     function render(key, d) {
         var h = kpis(d.kpis);
         if (key === 'notice') {
-            (d.notices || []).forEach(function (n) {
-                h += '<div class="hd-nt' + (n.unread ? ' unread' : '') + '" data-id="' + n.id + '"><div class="t">'
-                  + (n.unread ? '<span class="hd-dot"></span>' : '') + '<b>' + esc(n.title) + '</b>'
-                  + '<div class="s">' + esc(n.date) + '　' + esc(n.creator) + (n.snippet ? '　' + esc(n.snippet) : '') + '</div></div>'
-                  + (n.unread ? '<button class="hd-btn rd" data-read="' + n.id + '">已閱</button>' : '') + '</div>';
+            if (d.empty) { $('#hdc-notice').hide().addClass('empty'); checkPane('home'); return ''; }   // 沒有任何公告／通知／聯絡單就整張卡片不顯示
+            $('#hdc-notice').show().removeClass('empty');
+            (d.groups || []).forEach(function (g) {
+                h += '<div class="hd-sub">' + esc(g.kind) + '</div>';
+                g.items.forEach(function (n) {
+                    h += '<div class="hd-nt' + (n.unread ? ' unread' : '') + '" data-id="' + n.id + '"><div class="t">'
+                      + (n.unread ? '<span class="hd-dot"></span>' : '') + '<b>' + esc(n.title) + '</b>'
+                      + '<div class="s">' + esc(n.date) + '　' + esc(n.creator) + (n.snippet ? '　' + esc(n.snippet) : '') + '</div></div>'
+                      + (n.unread ? '<button class="hd-btn rd" data-read="' + n.id + '">已閱</button>' : '') + '</div>';
+                });
             });
         } else if (key === 'leave_status') {
-            (d.leave_depts || []).forEach(function (x) {
-                h += '<div class="hd-dept"><b>' + esc(x.dept) + '</b>'
-                  + (x.today.length ? '<div>今天：' + x.today.map(esc).join('、') + '</div>' : '')
-                  + (x.soon.length ? '<div style="color:#8a6a45;">未來 7 天：' + x.soon.map(esc).join('、') + '</div>' : '') + '</div>';
-            });
+            calData = { kpis: d.kpis, start: d.cal.start, end: d.cal.end, days: d.cal.days, events: d.cal.events, leaves: d.cal.leaves, evs: d.cal.evs, hol: d.cal.hol, leave_color: d.cal.leave_color, depts: d.cal.depts, today: d.cal.today };
+            calState.start = d.cal.start;
+            return kpis(d.kpis) + renderCal();
         } else if (key === 'annual_leave') {
             (d.tables || []).forEach(function (t) { h += '<div class="hd-sub">' + esc(t.dept) + '</div>' + (t.rows.length ? table(t.cols, t.rows) : '<div class="hd-empty">這個部門目前沒有在職人員</div>'); });
         } else if (d.rows && d.rows.length) {
@@ -201,34 +320,70 @@ $db = (new DBConnection())->getPDO();
         return h;
     }
 
-    var seq = 0;
-    function loadWidget(w) {
+    function loadWidget(w, extra) {
         var $b = $('#hdc-' + w.key + ' .hd-cb');
+        if (!$b.length) return;
         var my = ++seq; $b.data('seq', my);
-        $.getJSON(API, { action: 'widget', key: w.key }).done(function (d) {
+        $.getJSON(API, $.extend({ action: 'widget', key: w.key }, extra || {})).done(function (d) {
             if ($b.data('seq') !== my) return;
             $b.html(d.ok ? render(w.key, d) : '<div class="hd-err">' + esc(d.error || '讀取失敗') + '</div>');
         }).fail(function () { $b.html('<div class="hd-err">這張卡片暫時讀不到資料</div>'); });
     }
+    function checkPane(t) {                          // 分頁內所有卡片都被隱藏（例如只有公告卡片且沒有公告）→ 分頁鈕也不顯示
+        var $p = $('.hd-pane[data-pane="' + t + '"]');
+        var any = $p.find('.hd-card').filter(function () { return !$(this).hasClass('empty'); }).length > 0;
+        $('.hd-tab[data-tab="' + t + '"]').toggle(any);
+    }
+    function loadTab(t) {
+        W.filter(function (w) { return w.tab === t; }).forEach(function (w) { loadWidget(w, w.key === 'leave_status' ? { start: calState.start } : null); });
+    }
+    function showTab(t) {
+        curTab = t;
+        $('.hd-tab').removeClass('on').filter('[data-tab="' + t + '"]').addClass('on');
+        $('.hd-pane').removeClass('on').filter('[data-pane="' + t + '"]').addClass('on');
+        try { localStorage.setItem('hd_tab', t); } catch (e) {}
+        if (!loaded[t]) { loaded[t] = 1; loadTab(t); }          // 只在第一次開啟該分頁時才載入它的卡片
+    }
 
     function boot() {
         $.getJSON(API, { action: 'boot' }).done(function (d) {
-            if (!d.ok) { $('#hdGrid').html('<div class="hd-err">' + esc(d.error || '載入失敗') + '</div>'); return; }
+            if (!d.ok) { $('#hdPanes').html('<div class="hd-err">' + esc(d.error || '載入失敗') + '</div>'); return; }
             $('#hdWho').text(d.groups.length ? '依你的部門顯示：' + d.groups.join('、') : '');
-            var html = '';
-            d.widgets.forEach(function (w) {
-                html += '<div class="hd-card' + (WIDE[w.key] ? ' wide' : '') + '" id="hdc-' + w.key + '"><div class="hd-ch"><i class="fa ' + esc(w.icon) + '"></i>' + esc(w.title)
-                     + (w.link ? '<a class="hd-go" href="' + BASE + esc(w.link) + '">前往 <i class="fa fa-angle-right"></i></a>' : '')
-                     + '</div><div class="hd-cb"><div class="hd-load">載入中…</div></div></div>';
+            W = d.widgets;
+            $('#hdCalBtn').toggle(!!d.cal_ok);          // 有行事曆頁權限才顯示按鈕
+            var tabs = [], th = '', ph = '';
+            Object.keys(d.tabs).forEach(function (t) {
+                var ws = W.filter(function (w) { return w.tab === t; });
+                if (!ws.length) return;
+                tabs.push(t);
+                th += '<button class="hd-tab" data-tab="' + t + '">' + esc(d.tabs[t]) + '</button>';
+                ph += '<div class="hd-pane" data-pane="' + t + '"><div class="hd-grid">' + ws.map(function (w) {
+                    return '<div class="hd-card' + (WIDE[w.key] ? ' wide' : '') + '" id="hdc-' + w.key + '"><div class="hd-ch"><i class="fa ' + esc(w.icon) + '"></i>' + esc(w.title)
+                         + (w.link ? '<a class="hd-go" href="' + BASE + esc(w.link) + '">前往 <i class="fa fa-angle-right"></i></a>' : '')
+                         + '</div><div class="hd-cb"><div class="hd-load">載入中…</div></div></div>';
+                }).join('') + '</div></div>';
             });
-            $('#hdGrid').html(html);
-            window.__hdWidgets = d.widgets;
-            d.widgets.forEach(loadWidget);
-        }).fail(function () { $('#hdGrid').html('<div class="hd-err">首頁載入失敗，請重新整理</div>'); });
+            $('#hdTabs').html(th); $('#hdPanes').html(ph);
+            var last = ''; try { last = localStorage.getItem('hd_tab') || ''; } catch (e) {}
+            showTab(tabs.indexOf(last) >= 0 ? last : tabs[0]);
+        }).fail(function () { $('#hdPanes').html('<div class="hd-err">首頁載入失敗，請重新整理</div>'); });
     }
 
-    function refreshAll() { (window.__hdWidgets || []).forEach(loadWidget); }
+    function refreshAll() { loaded = {}; loaded[curTab] = 1; loadTab(curTab); }   // 只重載目前分頁；其他分頁下次切過去時會重新載入
 
+    $(document).on('click', '.hd-tab', function () { showTab($(this).data('tab')); });
+    $(document).on('click', '[data-lc]', function () {
+        var v = +$(this).data('lc');
+        calState.pick = '';
+        loadWidget({ key: 'leave_status' }, { start: v === 0 ? '' : shiftDate(calState.start, v) });
+    });
+    $(document).on('change', '#lcDept', function () { calState.dept = +$(this).val(); redrawCal(); });
+    $(document).on('click', '.wk', function (ev) {            // 條與格子都可點：依游標 x 座標換算是這週的哪一天
+        var r = this.getBoundingClientRect(), col = Math.min(6, Math.max(0, Math.floor((ev.clientX - r.left) / r.width * 7)));
+        calState.pick = shiftDate(calState.start, (+$(this).data('w')) * 7 + col);
+        $('.wk .bg.pick').removeClass('pick'); $('.wk .bg[data-day="' + calState.pick + '"]').addClass('pick');
+        $('#lcDay').html(dayDetail(calState.pick));
+    });
     $(document).on('click', '[data-read]', function () {
         var $btn = $(this), id = $btn.data('read');
         $btn.prop('disabled', true);
@@ -242,7 +397,7 @@ $db = (new DBConnection())->getPDO();
 
     $('#hdRefresh').on('click', refreshAll);
     $('#btnPageHelp').on('click', function () { document.getElementById('helpUseMask').classList.add('on'); });
-    setInterval(function () { if (!document.hidden) refreshAll(); }, 300000);       // 5 分鐘自動更新（分頁在背景時不查）
+    setInterval(function () { if (!document.hidden) refreshAll(); }, 300000);       // 5 分鐘自動更新目前分頁（分頁在背景時不查）
     boot();
 })();
 </script>

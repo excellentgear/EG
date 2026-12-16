@@ -20,25 +20,39 @@ if (!function_exists('hd_registry')) {
     /** 卡片登錄。prio 越小越上面（急迫、需要行動的在前，參考資料在後）。groups 為空＝所有人。 */
     function hd_registry(): array {
         return [
-            'notice'         => ['title' => '最新公告',                 'icon' => 'fa-bullhorn',        'prio' => 10, 'groups' => [],                                         'link' => 'views/liveEvent/notice_simple.php'],
-            'leave_status'   => ['title' => '各部門請假狀況',           'icon' => 'fa-calendar-times-o','prio' => 20, 'groups' => ['pm','sales','rd','prod','qc','hr','gm'],  'link' => 'views/ADM/leave_request.php'],
-            'bom_overdue'    => ['title' => '已過交期的 BOM',           'icon' => 'fa-exclamation-triangle','prio' => 30, 'groups' => ['pm','sales','gm'],                    'link' => 'views/pm/OreadyReply_ForPm_BaseOfTime.php'],
-            'bom_urgent'     => ['title' => 'BOM 急件狀態',             'icon' => 'fa-bolt',            'prio' => 31, 'groups' => ['pm','gm'],                                'link' => 'views/pm/OreadyReply_ForPm_BaseOfTime.php'],
-            'bom_due_soon'   => ['title' => '交期快到的 BOM（7 天內）', 'icon' => 'fa-clock-o',         'prio' => 32, 'groups' => ['sales','pm','gm'],                        'link' => 'views/pm/OreadyReply_ForPm_BaseOfTime.php'],
-            'bom_transfer'   => ['title' => '可移轉到下一關',           'icon' => 'fa-share-square-o',  'prio' => 40, 'groups' => ['pm','gm'],                                'link' => 'views/pm/OreadyReply_ForPm_BaseOfTime.php'],
-            'qc_status'      => ['title' => 'QC 檢驗狀態',              'icon' => 'fa-check-square-o',  'prio' => 41, 'groups' => ['pm','qc','gm'],                           'link' => 'views/QC/QC_check_list.php'],
-            'bom_stuck'      => ['title' => '停留過久的製程',           'icon' => 'fa-hourglass-half',  'prio' => 42, 'groups' => ['pm','gm'],                                'link' => 'views/pm/OreadyReply_ForPm_BaseOfTime.php'],
-            'ready_ship'     => ['title' => '已包裝完成、可以出貨',     'icon' => 'fa-truck',           'prio' => 43, 'groups' => ['pm','gm'],                                'link' => 'views/Sales/Shipping_Quick.php'],
-            'qa_abnormal'    => ['title' => '品質異常單狀態',           'icon' => 'fa-medkit',          'prio' => 44, 'groups' => ['qc','gm'],                                'link' => 'views/QA/qa_abnormal_list.php'],
-            'machine_report' => ['title' => '各機台報工狀態',           'icon' => 'fa-cogs',            'prio' => 45, 'groups' => ['prod','gm'],                              'link' => 'views/pm/process_report_query.php'],
-            'rd_orders'      => ['title' => '訂單追蹤（技術待處理）',   'icon' => 'fa-pencil-square-o', 'prio' => 46, 'groups' => ['rd'],                                     'link' => 'views/Sales/NewOrder_Track.php'],
-            'new_orders'     => ['title' => '新進訂單',                 'icon' => 'fa-file-text-o',     'prio' => 50, 'groups' => ['sales','gm'],                             'link' => 'views/Sales/NewOrder_Track.php'],
-            'quote_no_order' => ['title' => '報價未下訂',               'icon' => 'fa-hourglass-o',     'prio' => 51, 'groups' => ['sales','gm'],                             'link' => 'views/Sales/quotation_list_NEW.php'],
-            'quote_status'   => ['title' => '報價狀況',                 'icon' => 'fa-tags',            'prio' => 52, 'groups' => ['gm'],                                     'link' => 'views/Sales/quotation_list_NEW.php'],
-            'tool_inq'       => ['title' => '刀具詢價狀態',             'icon' => 'fa-wrench',          'prio' => 53, 'groups' => ['sales'],                                  'link' => ''],
-            'purchase'       => ['title' => '請購品狀態',               'icon' => 'fa-shopping-cart',   'prio' => 60, 'groups' => ['pm','sales','rd','prod','qc','gm'],       'link' => 'views/pages/purchase_request.php'],
-            'annual_leave'   => ['title' => '員工特休（所屬部門）',     'icon' => 'fa-plane',           'prio' => 90, 'groups' => [],                                         'link' => ''],
+            'notice'         => ['title' => '公告・通知・聯絡單',                 'icon' => 'fa-bullhorn',        'prio' => 10, 'tab' => 'home', 'groups' => [],                                         'link' => 'views/liveEvent/notice_simple.php'],
+            'leave_status'   => ['title' => '各部門請假與行事曆（本週起 4 週）',           'icon' => 'fa-calendar-times-o','prio' => 20, 'tab' => 'home', 'groups' => ['pm','sales','rd','prod','qc','hr','gm'],  'link' => 'views/ADM/leave_request.php'],
+            'bom_overdue'    => ['title' => '已過交期的 BOM',           'icon' => 'fa-exclamation-triangle','prio' => 30, 'tab' => 'prod', 'groups' => ['pm','sales','gm'],                    'link' => 'views/pm/OreadyReply_ForPm_BaseOfTime.php'],
+            'bom_urgent'     => ['title' => 'BOM 急件狀態',             'icon' => 'fa-bolt',            'prio' => 31, 'tab' => 'prod', 'groups' => ['pm','gm'],                                'link' => 'views/pm/OreadyReply_ForPm_BaseOfTime.php'],
+            'bom_due_soon'   => ['title' => '交期快到的 BOM（7 天內）', 'icon' => 'fa-clock-o',         'prio' => 32, 'tab' => 'prod', 'groups' => ['sales','pm','gm'],                        'link' => 'views/pm/OreadyReply_ForPm_BaseOfTime.php'],
+            'bom_transfer'   => ['title' => '可移轉到下一關',           'icon' => 'fa-share-square-o',  'prio' => 40, 'tab' => 'prod', 'groups' => ['pm','gm'],                                'link' => 'views/pm/OreadyReply_ForPm_BaseOfTime.php'],
+            'qc_status'      => ['title' => 'QC 檢驗狀態',              'icon' => 'fa-check-square-o',  'prio' => 41, 'tab' => 'qa', 'groups' => ['pm','qc','gm'],                           'link' => 'views/QC/QC_check_list.php'],
+            'bom_stuck'      => ['title' => '停留過久的製程',           'icon' => 'fa-hourglass-half',  'prio' => 42, 'tab' => 'prod', 'groups' => ['pm','gm'],                                'link' => 'views/pm/OreadyReply_ForPm_BaseOfTime.php'],
+            'ready_ship'     => ['title' => '已包裝完成、可以出貨',     'icon' => 'fa-truck',           'prio' => 43, 'tab' => 'prod', 'groups' => ['pm','gm'],                                'link' => 'views/Sales/Shipping_Quick.php'],
+            'qa_abnormal'    => ['title' => '品質異常單狀態',           'icon' => 'fa-medkit',          'prio' => 44, 'tab' => 'qa', 'groups' => ['qc','gm'],                                'link' => 'views/QA/qa_abnormal_list.php'],
+            'machine_report' => ['title' => '各機台報工狀態',           'icon' => 'fa-cogs',            'prio' => 45, 'tab' => 'prod', 'groups' => ['prod','gm'],                              'link' => 'views/pm/process_report_query.php'],
+            'rd_orders'      => ['title' => '訂單追蹤（技術待處理）',   'icon' => 'fa-pencil-square-o', 'prio' => 46, 'tab' => 'order', 'groups' => ['rd'],                                     'link' => 'views/Sales/NewOrder_Track.php'],
+            'new_orders'     => ['title' => '新進訂單',                 'icon' => 'fa-file-text-o',     'prio' => 50, 'tab' => 'order', 'groups' => ['sales','gm'],                             'link' => 'views/Sales/NewOrder_Track.php'],
+            'quote_no_order' => ['title' => '報價未下訂',               'icon' => 'fa-hourglass-o',     'prio' => 51, 'tab' => 'order', 'groups' => ['sales','gm'],                             'link' => 'views/Sales/quotation_list_NEW.php'],
+            'quote_status'   => ['title' => '報價狀況',                 'icon' => 'fa-tags',            'prio' => 52, 'tab' => 'order', 'groups' => ['gm'],                                     'link' => 'views/Sales/quotation_list_NEW.php'],
+            'tool_inq'       => ['title' => '刀具詢價狀態',             'icon' => 'fa-wrench',          'prio' => 53, 'tab' => 'order', 'groups' => ['sales'],                                  'link' => ''],
+            'purchase'       => ['title' => '請購品狀態',               'icon' => 'fa-shopping-cart',   'prio' => 60, 'tab' => 'buy', 'groups' => ['pm','sales','rd','prod','qc','gm'],       'link' => 'views/pages/purchase_request.php'],
+            'annual_leave'   => ['title' => '員工特休（所屬部門）',     'icon' => 'fa-plane',           'prio' => 90, 'tab' => 'home', 'groups' => [],                                         'link' => ''],
         ];
+    }
+
+    /** 「前往」連結的權限：比照左側選單（沒有該頁權限就不輸出連結）；全站管理員一律可。 */
+    function hd_link_ok(PDO $db, int $uid, bool $isAdmin, string $link): bool {
+        if ($link === '') return false;
+        if ($isAdmin) return true;
+        $alt = ['views/Sales/NewOrder_Track.php' => ['/EGsystem/src/store/_cleanNewOrder_Track.php', '/EGsystem/src/store/_cleanOrder_Track_ate_only.php']];
+        foreach ($alt[$link] ?? ['/EGsystem/' . $link] as $u) if (hd_menu_ok($db, $uid, $u)) return true;
+        return false;
+    }
+
+    /** 頁中分頁（依序顯示；使用者沒有任何卡片的分頁不顯示） */
+    function hd_tabs(): array {
+        return ['home' => '公告與請假', 'prod' => '交期與生產', 'qa' => '品質', 'order' => '訂單與報價', 'buy' => '請購'];
     }
 
     /** 這位使用者所屬的全部部門 id（含兼任），不含已離職帳號判斷（呼叫端已登入）。 */
@@ -108,6 +122,101 @@ if (!function_exists('hd_registry')) {
         return $t ? date('Y.m.d', $t) : (string)$v;
     }
 
+    /**
+     * 「這個人在左側選單看不看得到這一頁」——與 views/partPage/sideAndTopBarMenu.html 完全相同的判定（唯一鏡像）：
+     *   ① 該頁是「單頁模組」（system_modules.page_id）：模組群組權限，或持有該模組角色
+     *   ② 單一頁面權限（user_module_permissions scope=page）
+     *   ③ 所屬群組的群組權限（scope=group，module_code＝該群組對應的模組）
+     *   ④ 角色機制：持有「該頁面檔名對應模組（role_modules_lib）」的任一角色
+     * 注意：不可改用 asdoc_page_lib 的 eg_asdoc_page_can_open——它多承認「持有該群組任一角色」，
+     * 比選單寬鬆，會讓選單看不到的頁面在首頁仍出現連結（2026-12-16 使用者回報行事曆設定頁）。
+     */
+    function hd_menu_ok(PDO $db, int $uid, string $url): bool {
+        static $cache = [], $perms = [], $mods = null;
+        if ($uid <= 0 || $url === '') return false;
+        $path = strtok($url, '?');
+        $ck = $uid . '|' . $path;
+        if (isset($cache[$ck])) return $cache[$ck];
+        if (!function_exists('rf_has_module_role')) require_once __DIR__ . '/role_features_helper.php';
+        require_once __DIR__ . '/role_modules_lib.php';
+        if (!isset($perms[$uid])) {
+            $perms[$uid] = ['page' => [], 'group' => []];
+            $st = $db->prepare("SELECT scope, module_code FROM user_module_permissions WHERE user_id = ?");
+            $st->execute([$uid]);
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                if ($r['scope'] === 'page') $perms[$uid]['page'][$r['module_code']] = 1;
+                elseif ($r['scope'] === 'group') $perms[$uid]['group'][$r['module_code']] = 1;
+            }
+        }
+        if ($mods === null) {
+            $mods = [];
+            foreach (eg_role_modules() as $mk => $def) {
+                if (($def['page'] ?? '') === '' || $mk === 'attach_dl') continue;
+                $mods[$def['page']][] = $mk;
+            }
+        }
+        $ok = false;
+        try {
+            $st = $db->prepare("SELECT page_id, group_id FROM system_module_pages WHERE (page_url IS NOT NULL AND page_url <> '' AND ? LIKE CONCAT('%', page_url)) LIMIT 1");
+            $st->execute([$path]);
+            $pg = $st->fetch(PDO::FETCH_ASSOC);
+            if ($pg) {
+                $pid = (int)$pg['page_id'];
+                // ① 單頁模組
+                $st = $db->prepare("SELECT module_code FROM system_modules WHERE page_id = ?");
+                $st->execute([$pid]);
+                foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $mc) {
+                    if (isset($perms[$uid]['group'][$mc]) || rf_has_module_role($db, $uid, $mc)) $ok = true;
+                }
+                // ② 單頁權限
+                if (!$ok && isset($perms[$uid]['page'][$pid])) $ok = true;
+                // ③ 群組權限
+                if (!$ok && !empty($pg['group_id'])) {
+                    $st = $db->prepare("SELECT module_code FROM system_modules WHERE group_id = ?");
+                    $st->execute([(int)$pg['group_id']]);
+                    foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $mc) if (isset($perms[$uid]['group'][$mc])) $ok = true;
+                }
+                // ④ 角色機制（頁面檔名 → 模組）
+                if (!$ok) {
+                    foreach ($mods[basename($path)] ?? [] as $m) if (rf_has_module_role($db, $uid, $m)) { $ok = true; break; }
+                }
+            }
+        } catch (Throwable $e) { error_log('hd_menu_ok: ' . $e->getMessage()); }
+        return $cache[$ck] = $ok;
+    }
+
+    /**
+     * 可點選的儲存格：有權限開啟目標頁才回傳 ['t'=>文字,'h'=>網址]，沒權限就回傳純文字（連結根本不輸出）。
+     * 權限比照左側選單（asdoc_page_lib 的 eg_asdoc_page_can_open）；全站管理員一律可開。
+     * bom＝BOM總表頁、order＝訂單追蹤頁（「未交訂單」或「訂單進度追蹤」任一有權限即可）、part＝圖面查閱（本身開放，頁內各分頁自有權限）。
+     */
+    function hd_can(string $k, $db = null, int $uid = 0, bool $isAdmin = false): bool {
+        static $c = []; static $D = null, $U = 0, $A = false;
+        if ($db) { $D = $db; $U = $uid; $A = $isAdmin; $c = []; }
+        if (isset($c[$k])) return $c[$k];
+        if ($k === 'part') return $c[$k] = ($U > 0);
+        if ($A) return $c[$k] = true;
+        if (!$D) return false;
+        $urls = $k === 'bom' ? ['/EGsystem/views/pm/OreadyReply_ForPm_BaseOfTime.php']
+              : ($k === 'order' ? ['/EGsystem/src/store/_cleanNewOrder_Track.php', '/EGsystem/src/store/_cleanOrder_Track_ate_only.php'] : []);
+        foreach ($urls as $u) if (hd_menu_ok($D, $U, $u)) return $c[$k] = true;
+        return $c[$k] = false;
+    }
+    function hd_lnk_bom($bom) {
+        $bom = (string)$bom;
+        return ($bom !== '' && hd_can('bom')) ? ['t' => $bom, 'h' => 'views/pm/OreadyReply_ForPm_BaseOfTime.php?bom_only=' . rawurlencode($bom)] : $bom;
+    }
+    function hd_lnk_order($oo, $client = '') {
+        $oo = (string)$oo;
+        return ($oo !== '' && hd_can('order')) ? ['t' => $oo, 'h' => 'views/Sales/NewOrder_Track.php?kw=' . rawurlencode($oo) . ($client !== '' ? '&client=' . rawurlencode((string)$client) : '')] : $oo;
+    }
+    function hd_lnk_part(string $text, $pk = 0, $bom = '') {
+        if ($text === '' || !hd_can('part')) return $text;
+        if ((int)$pk > 0) return ['t' => $text, 'h' => 'views/pm/bom_viewer.php?pk=' . (int)$pk];
+        if ((string)$bom !== '') return ['t' => $text, 'h' => 'views/pm/bom_viewer.php?bom=' . rawurlencode((string)$bom)];
+        return $text;
+    }
+
     function hd_trim(?string $s, int $n = 24): string {
         $s = trim(preg_replace('/\s+/u', ' ', (string)$s));
         return mb_strlen($s) > $n ? mb_substr($s, 0, $n) . '…' : $s;
@@ -115,16 +224,22 @@ if (!function_exists('hd_registry')) {
 
     /* ───────────── 各卡片 ───────────── */
 
-    /** 公告：發給我的（全體／我的部門／本人）人工公告，近 30 天，未過發布期限；未閱置頂。 */
+    /**
+     * 公告／通知／聯絡單：發給我的（全體／我的部門／本人／我發的）人工發出的單據，近 30 天、未過發布期限。
+     * 三種各自成一區，沒有內容的區不輸出；三種都沒有時 empty=true（前端整張卡片不顯示）。未閱置頂。
+     */
     function hd_widget_notice(PDO $db, int $uid, array $ctx): array {
         $depts = $ctx['depts'] ?: [-1];
         $dIn = implode(',', array_map('intval', $depts));
-        $sql = "SELECT le.id, le.title, le.content, le.eventdate, le.kind, u.user_cname AS creator,
+        $sr = $db->prepare("SELECT user_status, user_status2, user_status3 FROM `user` WHERE id = ?"); $sr->execute([$uid]);
+        $stIds = [-1]; foreach (($sr->fetch(PDO::FETCH_NUM) ?: []) as $v) if ($v !== null && $v !== '') $stIds[] = (int)$v;
+        $sIn = implode(',', array_unique($stIds));
+        $sql = "SELECT le.id, le.title, le.content, le.eventdate, le.kind, le.created_by, u.user_cname AS creator,
                        (SELECT COUNT(*) FROM live_event_for_user f WHERE f.live_event_id = le.id AND f.user_id = :u1 AND f.oready_read = 1) AS rd,
                        (SELECT COUNT(*) FROM live_event_response r WHERE r.live_event_id = le.id AND r.user_id = :u2 AND r.read_at IS NOT NULL) AS rd2
                 FROM live_event le LEFT JOIN `user` u ON u.id = le.created_by
                 WHERE le.ref_type IS NULL AND (le.source IS NULL OR le.source <> '訂單變更') AND le.created_by IS NOT NULL
-                  AND le.kind IN ('announce','notice')
+                  AND le.kind IN ('announce','notice','contact')
                   AND le.eventdate >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)
                   AND (le.post_until IS NULL OR le.post_until >= CURDATE())
                   AND (le.enddate IS NULL OR le.enddate >= CURDATE())
@@ -132,83 +247,158 @@ if (!function_exists('hd_registry')) {
                         SELECT 1 FROM live_event_target t WHERE t.live_event_id = le.id AND (
                             t.target_type = 'all'
                             OR (t.target_type = 'dept' AND t.target_id IN ($dIn))
+                            OR (t.target_type = 'status' AND t.target_id IN ($sIn))
                             OR (t.target_type = 'user' AND t.target_id = :u4))))
-                ORDER BY le.eventdate DESC, le.id DESC LIMIT 30";
+                ORDER BY le.eventdate DESC, le.id DESC LIMIT 60";
         $st = $db->prepare($sql);
         $st->execute([':u1' => $uid, ':u2' => $uid, ':u3' => $uid, ':u4' => $uid]);
-        $rows = $st->fetchAll(PDO::FETCH_ASSOC);
-        $items = []; $unread = 0;
-        foreach ($rows as $r) {
+        $lab = ['announce' => '公告', 'notice' => '通知', 'contact' => '聯絡單'];
+        $groups = []; $unread = 0;
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
             $isRead = ((int)$r['rd'] > 0 || (int)$r['rd2'] > 0);
-            if (!$isRead && (int)$r['created_by'] !== $uid) $unread++;
-            $items[] = ['id' => (int)$r['id'], 'title' => (string)$r['title'], 'date' => hd_d($r['eventdate']),
-                        'creator' => (string)$r['creator'], 'unread' => !$isRead,
+            $mine = ((int)$r['created_by'] === $uid);
+            if (!$isRead && !$mine) $unread++;
+            $groups[$r['kind']][] = ['id' => (int)$r['id'], 'title' => (string)$r['title'], 'date' => hd_d($r['eventdate']),
+                        'creator' => (string)$r['creator'], 'unread' => (!$isRead && !$mine),
                         'snippet' => hd_trim(strip_tags((string)$r['content']), 60)];
         }
-        usort($items, fn($a, $b) => ($b['unread'] <=> $a['unread']));
-        return ['kpis' => [hd_kpi('未閱公告', $unread, $unread ? 'warn' : 'ok'), hd_kpi('近 30 天公告', count($items))],
-                'notices' => array_slice($items, 0, 8), 'note' => $items ? '' : '近 30 天沒有發給你的公告'];
+        $out = [];
+        foreach ($lab as $k => $name) {
+            if (empty($groups[$k])) continue;
+            $items = $groups[$k];
+            usort($items, fn($a, $b) => ($b['unread'] <=> $a['unread']));
+            $out[] = ['kind' => $name, 'items' => array_slice($items, 0, 6)];
+        }
+        return ['empty' => !$out, 'kpis' => $out ? [hd_kpi('未閱', $unread, $unread ? 'warn' : 'ok')] : [], 'groups' => $out];
     }
 
-    /** 各部門請假狀況：今天與未來 7 天已核准的假（依部門分組，兼任者在每個所屬部門各出現一次）。 */
+    /**
+     * 各部門請假與行事曆事件：從「本週（週日起）」開始往後共 4 週（本週＋往後三週）的每一天。
+     *  - 請假：已核准的假（兼任者在每個所屬部門都算一次，前端可依部門篩選）
+     *  - 行事曆事件：這位使用者「看得到」的事件（判定與行事曆頁 events.php 同一套：特殊職位／state=90 看全部，
+     *    其餘＝廣播給全體或收件快取裡有我）；休假類別(1)已由請假資料呈現，不重複列
+     * 起始日由 $ctx['start']（YYYY-MM-DD）指定，一律對齊到該週週日，預設本週。
+     */
     function hd_widget_leave_status(PDO $db, int $uid, array $ctx): array {
-        $st = $db->query("SELECT lr.employee_id, u.user_cname, lt.leave_name, lr.start_datetime, lr.end_datetime
+        $ts = (isset($ctx['start']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $ctx['start']) && strtotime($ctx['start'])) ? strtotime($ctx['start']) : time();
+        $ts = strtotime('-' . (int)date('w', $ts) . ' days', strtotime(date('Y-m-d', $ts)));
+        $first = date('Y-m-d', $ts);
+        $last = date('Y-m-d', strtotime('+27 days', $ts));
+        $today = date('Y-m-d');
+
+        $st = $db->prepare("SELECT lr.employee_id, u.user_cname, lt.leave_name, lr.start_datetime, lr.end_datetime
             FROM leave_request lr
             JOIN `user` u ON u.id = lr.employee_id
             JOIN leave_type lt ON lt.id = lr.leave_type_id
-            WHERE lr.status = 'approved'
-              AND lr.start_datetime < DATE_ADD(CURDATE(), INTERVAL 8 DAY)
-              AND lr.end_datetime >= CURDATE()
+            WHERE lr.status = 'approved' AND DATE(lr.start_datetime) <= ? AND DATE(lr.end_datetime) >= ?
               AND (u.state IS NULL OR u.state NOT IN (0,90,99))
             ORDER BY lr.start_datetime");
-        $leaves = $st->fetchAll(PDO::FETCH_ASSOC);
+        $st->execute([$last, $first]);
         $deptOf = [];
-        foreach ($db->query("SELECT m.user_id, d.id, d.name, d.sort_order FROM user_department_position_map m JOIN department d ON d.id = m.department_id")->fetchAll(PDO::FETCH_ASSOC) as $r) {
-            $deptOf[(int)$r['user_id']][] = $r;
+        foreach ($db->query("SELECT m.user_id, m.department_id FROM user_department_position_map m")->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $deptOf[(int)$r['user_id']][] = (int)$r['department_id'];
         }
-        $today = date('Y-m-d');
-        $by = []; $todayCnt = 0; $seenToday = [];
-        foreach ($leaves as $l) {
+        $days = []; $todayPeople = []; $weekPeople = []; $leaves = []; $evs = [];
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $l) {
             $s = substr($l['start_datetime'], 0, 10); $e = substr($l['end_datetime'], 0, 10);
-            $isToday = ($s <= $today && $e >= $today);
-            $when = $isToday ? '今天' : hd_d($s);
-            if ($s !== $e) $when .= '～' . hd_d($e);
-            $hhmm = (substr($l['start_datetime'], 11, 5) !== '00:00' || substr($l['end_datetime'], 11, 5) !== '23:59') && $s === $e
-                  ? ' ' . substr($l['start_datetime'], 11, 5) . '-' . substr($l['end_datetime'], 11, 5) : '';
-            $txt = $l['user_cname'] . '（' . $l['leave_name'] . '・' . $when . $hhmm . '）';
-            if ($isToday && empty($seenToday[$l['employee_id']])) { $todayCnt++; $seenToday[$l['employee_id']] = 1; }
-            foreach ($deptOf[(int)$l['employee_id']] ?? [['id' => 0, 'name' => '（未分部門）', 'sort_order' => 999]] as $d) {
-                $by[(int)$d['id']]['name'] = $d['name'];
-                $by[(int)$d['id']]['sort'] = (int)$d['sort_order'];
-                $by[(int)$d['id']][$isToday ? 'today' : 'soon'][] = $txt;
+            $partial = ($s === $e) && (substr($l['start_datetime'], 11, 5) !== '00:00' || substr($l['end_datetime'], 11, 5) !== '23:59')
+                       && !(substr($l['start_datetime'], 11, 5) === '00:00' && substr($l['end_datetime'], 11, 5) === '00:00');
+            $h = $partial ? substr($l['start_datetime'], 11, 5) . '-' . substr($l['end_datetime'], 11, 5) : '';
+            $leaves[] = ['n' => $l['user_cname'], 't' => $l['leave_name'], 'h' => $h, 's' => $s, 'e' => $e, 'd' => $deptOf[(int)$l['employee_id']] ?? [0]];
+            for ($t = strtotime(max($s, $first)); $t <= strtotime(min($e, $last)); $t += 86400) {
+                $d = date('Y-m-d', $t);
+                $days[$d][] = ['n' => $l['user_cname'], 't' => $l['leave_name'], 'h' => $h, 'd' => $deptOf[(int)$l['employee_id']] ?? [0]];
+                if ($d === $today) $todayPeople[(int)$l['employee_id']] = 1;
+                if ($d >= $first && $d <= date('Y-m-d', strtotime('+6 days', $ts))) $weekPeople[(int)$l['employee_id']] = 1;
             }
         }
-        uasort($by, fn($a, $b) => ($a['sort'] <=> $b['sort']));
-        $rows = [];
-        foreach ($by as $d) {
-            $rows[] = [$d['name'], $d['today'] ?? [], $d['soon'] ?? []];
+
+        // 行事曆事件（可見範圍同 events.php）
+        $special = false;
+        $q = $db->prepare("SELECT 1 FROM user_department_position_map WHERE user_id = ? AND position_id = 99 LIMIT 1");
+        $q->execute([$uid]);
+        if ($q->fetchColumn()) $special = true;
+        if (!$special) { $q = $db->prepare("SELECT state FROM `user` WHERE id = ?"); $q->execute([$uid]); if ((int)$q->fetchColumn() === 90) $special = true; }
+        $sql = "SELECT e.id, e.title, e.start, e.end, e.allday, ec.category_name, ec.color
+                FROM evenement e LEFT JOIN event_category ec ON ec.id = e.category_id "
+             . ($special ? "WHERE 1=1" : "LEFT JOIN evenement_recipient_cache erc ON erc.event_id = e.id AND erc.user_id = :u
+                                          LEFT JOIN evenement_target et ON et.event_id = e.id AND et.target_type = 'all'
+                                          WHERE (erc.user_id IS NOT NULL OR et.event_id IS NOT NULL)")
+             . " AND IFNULL(e.category_id, 0) <> 1 AND IFNULL(ec.day_type, '') NOT IN ('s','m') AND DATE(e.start) <= :b AND DATE(IFNULL(e.end, e.start)) >= :a GROUP BY e.id ORDER BY e.start";
+        $q = $db->prepare($sql);
+        $bind = [':a' => $first, ':b' => $last];
+        if (!$special) $bind[':u'] = $uid;
+        $q->execute($bind);
+        $events = []; $evCnt = 0;
+        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $e) {
+            $s = substr($e['start'], 0, 10);
+            $en = $e['end'] ? substr($e['end'], 0, 10) : $s;
+            if ((int)$e['allday'] === 1 && $e['end'] && $en > $s) $en = date('Y-m-d', strtotime('-1 day', strtotime($en)));   // 全天事件的結束日不含當天
+            $time = ((int)$e['allday'] === 1 || substr($e['start'], 11, 5) === '00:00') ? '' : substr($e['start'], 11, 5);
+            $evCnt++;
+            $evs[] = ['t' => (string)$e['title'], 'c' => (string)$e['category_name'], 'h' => $time, 'k' => (string)$e['color'], 's' => $s, 'e' => $en];
+            for ($t = strtotime(max($s, $first)); $t <= strtotime(min($en, $last)); $t += 86400) {
+                $events[date('Y-m-d', $t)][] = ['t' => (string)$e['title'], 'c' => (string)$e['category_name'], 'h' => $time, 'k' => (string)$e['color']];
+            }
         }
-        return ['kpis' => [hd_kpi('今天請假', $todayCnt . ' 人', $todayCnt ? 'warn' : 'ok'), hd_kpi('未來 7 天有假的部門', count($by))],
-                'leave_depts' => array_map(fn($r) => ['dept' => $r[0], 'today' => $r[1], 'soon' => $r[2]], $rows),
-                'note' => $rows ? '' : '今天起 7 天內沒有人請假'];
+        // 假日(s)／補班日(m)：與行事曆頁、請假系統判定工作日同一份資料（event_category.day_type），全公司共通
+        $hol = [];
+        $hq = $db->prepare("SELECT e.title, DATE(e.start) AS d1, DATE(COALESCE(e.end, e.start)) AS d2, e.allday, ec.day_type, ec.color
+                            FROM evenement e JOIN event_category ec ON ec.id = e.category_id
+                            WHERE ec.day_type IN ('s','m') AND DATE(e.start) <= ? AND DATE(COALESCE(e.end, e.start)) >= ?");
+        $hq->execute([$last, $first]);
+        foreach ($hq->fetchAll(PDO::FETCH_ASSOC) as $x) {
+            $en = $x['d2'];
+            if ((int)$x['allday'] === 1 && $en > $x['d1']) $en = date('Y-m-d', strtotime('-1 day', strtotime($en)));
+            for ($t = strtotime(max($x['d1'], $first)); $t <= strtotime(min($en, $last)); $t += 86400) {
+                $hol[date('Y-m-d', $t)][] = ['t' => (string)$x['title'], 'k' => ($x['day_type'] === 'm' ? 'm' : 's'), 'c' => (string)$x['color']];
+            }
+        }
+        $lc = $db->query("SELECT color FROM event_category WHERE id = 1")->fetchColumn();   // 行事曆「休假」類別的顏色
+        $depts = $db->query("SELECT id, name FROM department ORDER BY sort_order, id")->fetchAll(PDO::FETCH_ASSOC);
+        return ['kpis' => [hd_kpi('今天請假', count($todayPeople) . ' 人', $todayPeople ? 'warn' : 'ok'),
+                           hd_kpi('本週有請假', count($weekPeople) . ' 人'), hd_kpi('4 週內行事曆事件', $evCnt . ' 筆')],
+                'cal' => ['start' => $first, 'end' => $last, 'days' => (object)$days, 'events' => (object)$events, 'leaves' => $leaves, 'evs' => $evs, 'hol' => (object)$hol, 'leave_color' => (string)$lc, 'depts' => $depts, 'today' => $today]];
     }
 
-    function hd_bom_rows(PDO $db, string $where, string $order, int $limit = 10, array $extraCols = []): array {
+    /** 「目前在哪一關」文字：沿用快速出貨同一支（sq_bom_progress_map），例「拋光 9/12 加工中」。 */
+    function hd_prog_map(PDO $db, array $boms): array {
+        require_once __DIR__ . '/shipping_lib.php';
+        $out = [];
+        try {
+            foreach (sq_bom_progress_map($db, $boms) as $bom => $p) {
+                $out[$bom] = empty($p['started']) ? sq_progress_label($p) : sq_progress_label($p) . ' ' . $p['state_txt'];
+            }
+        } catch (Throwable $e) { error_log('hd_prog_map: ' . $e->getMessage()); }
+        return $out;
+    }
+
+    function hd_pri_tag($t): string { return $t === 'E' ? '特急' : ($t === 'U' ? '急件' : ''); }
+
+    /** 統一的 BOM 列：客戶、BOM、料號、數量、狀態（在哪一關）＋呼叫端追加欄 */
+    function hd_bom_line(array $r, array $prog, $qty, array $extra = []): array {
+        return array_merge([hd_trim($r['Client_Name'] ?? '', 8), hd_lnk_bom($r['bom']),
+            hd_lnk_part((string)($r['d_id'] ?? ''), $r['d_setting_id'] ?? 0, $r['bom']), (int)$qty, $prog[$r['bom']] ?? ''], $extra);
+    }
+
+    function hd_bom_rows(PDO $db, string $where, string $order, int $limit = 10): array {
         $cnt = (int)$db->query("SELECT COUNT(*) FROM bom b WHERE " . hd_bom_active_sql('b') . " AND $where")->fetchColumn();
-        $st = $db->query("SELECT b.bom, b.Client_Name, b.specification, b.sqty, b.Delivery_date, b.priority_type,
+        $st = $db->query("SELECT b.bom, b.d_id, b.d_setting_id, b.Client_Name, b.sqty, b.Delivery_date, b.priority_type,
                                  DATEDIFF(CURDATE(), b.Delivery_date) AS late
                           FROM bom b WHERE " . hd_bom_active_sql('b') . " AND $where ORDER BY $order LIMIT $limit");
         return [$cnt, $st->fetchAll(PDO::FETCH_ASSOC)];
     }
 
-    function hd_bom_table(array $rows): array {
+    function hd_bom_cols(): array { return ['客戶', 'BOM', '料號', '數量', '狀態', '交期', '急件']; }
+
+    function hd_bom_table(PDO $db, array $rows): array {
+        $prog = hd_prog_map($db, array_column($rows, 'bom'));
         $out = [];
         foreach ($rows as $r) {
             $late = (int)$r['late'];
             $dl = hd_d($r['Delivery_date']);
             if ($r['Delivery_date']) $dl .= $late > 0 ? "（逾 {$late} 天）" : ($late === 0 ? '（今天）' : '（剩 ' . (-$late) . ' 天）');
-            $pri = $r['priority_type'] === 'E' ? '特急' : ($r['priority_type'] === 'U' ? '急件' : '');
-            $out[] = [$r['bom'], hd_trim($r['Client_Name'], 8), hd_trim($r['specification'], 16), (int)$r['sqty'], $dl, $pri];
+            $out[] = hd_bom_line($r, $prog, $r['sqty'], [$dl, hd_pri_tag($r['priority_type'])]);
         }
         return $out;
     }
@@ -216,22 +406,21 @@ if (!function_exists('hd_registry')) {
     function hd_widget_bom_overdue(PDO $db, int $uid, array $ctx): array {
         [$n, $rows] = hd_bom_rows($db, "b.Delivery_date IS NOT NULL AND b.Delivery_date < CURDATE()", "b.Delivery_date ASC");
         return ['kpis' => [hd_kpi('已過交期', $n, $n ? 'bad' : 'ok')],
-                'cols' => ['製令', '客戶', '品名規格', '數量', '交期', '急件'], 'rows' => hd_bom_table($rows), 'more' => max(0, $n - count($rows)),
+                'cols' => hd_bom_cols(), 'rows' => hd_bom_table($db, $rows), 'more' => max(0, $n - count($rows)),
                 'note' => $n ? '依交期由舊到新，最舊的最前面' : '目前沒有已過交期的 BOM'];
     }
 
     function hd_widget_bom_urgent(PDO $db, int $uid, array $ctx): array {
-        $w = "b.priority_type IN ('E','U')";
-        [$n, $rows] = hd_bom_rows($db, $w, "FIELD(b.priority_type,'E','U'), b.Delivery_date IS NULL, b.Delivery_date ASC", 12);
+        [$n, $rows] = hd_bom_rows($db, "b.priority_type IN ('E','U')", "FIELD(b.priority_type,'E','U'), b.Delivery_date IS NULL, b.Delivery_date ASC", 12);
         $e = (int)$db->query("SELECT COUNT(*) FROM bom b WHERE " . hd_bom_active_sql('b') . " AND b.priority_type='E'")->fetchColumn();
         return ['kpis' => [hd_kpi('特急件', $e, $e ? 'bad' : 'ok'), hd_kpi('急件', $n - $e, ($n - $e) ? 'warn' : 'ok')],
-                'cols' => ['製令', '客戶', '品名規格', '數量', '交期', '急件'], 'rows' => hd_bom_table($rows), 'more' => max(0, $n - count($rows))];
+                'cols' => hd_bom_cols(), 'rows' => hd_bom_table($db, $rows), 'more' => max(0, $n - count($rows))];
     }
 
     function hd_widget_bom_due_soon(PDO $db, int $uid, array $ctx): array {
         [$n, $rows] = hd_bom_rows($db, "b.Delivery_date BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 7 DAY)", "b.Delivery_date ASC");
         return ['kpis' => [hd_kpi('7 天內到期', $n, $n ? 'warn' : 'ok')],
-                'cols' => ['製令', '客戶', '品名規格', '數量', '交期', '急件'], 'rows' => hd_bom_table($rows), 'more' => max(0, $n - count($rows))];
+                'cols' => hd_bom_cols(), 'rows' => hd_bom_table($db, $rows), 'more' => max(0, $n - count($rows))];
     }
 
     /** 可移轉到下一關：生管待移轉(P)，或 QC 已按完成但狀態還在 Q。 */
@@ -239,15 +428,14 @@ if (!function_exists('hd_registry')) {
         $base = hd_cur_from_sql() . " WHERE bi.is_schedule_split = 0
                    AND (bi.processing_state = 'P' OR (bi.processing_state = 'Q' AND bi.qc_completed = 1))";
         $n = (int)$db->query("SELECT COUNT(*) $base")->fetchColumn();
-        $st = $db->query("SELECT b.bom, b.Client_Name, pn.ProcessName, bi.sqty, COALESCE(bi.qc_completed_at, bi.QC_check_date) AS t, b.priority_type
+        $st = $db->query("SELECT b.bom, b.d_id, b.d_setting_id, b.Client_Name, bi.sqty, COALESCE(bi.qc_completed_at, bi.QC_check_date) AS t, b.priority_type
                           $base ORDER BY FIELD(b.priority_type,'E','U'), t ASC LIMIT 12");
+        $list = $st->fetchAll(PDO::FETCH_ASSOC);
+        $prog = hd_prog_map($db, array_column($list, 'bom'));
         $rows = [];
-        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
-            $rows[] = [$r['bom'], hd_trim($r['Client_Name'], 8), (string)$r['ProcessName'], (int)$r['sqty'], hd_d($r['t']),
-                       $r['priority_type'] === 'E' ? '特急' : ($r['priority_type'] === 'U' ? '急件' : '')];
-        }
+        foreach ($list as $r) $rows[] = hd_bom_line($r, $prog, $r['sqty'], [hd_d($r['t']), hd_pri_tag($r['priority_type'])]);
         return ['kpis' => [hd_kpi('待生管移轉', $n, $n ? 'warn' : 'ok')],
-                'cols' => ['製令', '客戶', '目前製程', '數量', '檢驗完成', '急件'], 'rows' => $rows, 'more' => max(0, $n - count($rows)),
+                'cols' => ['客戶', 'BOM', '料號', '數量', '狀態', '檢驗完成', '急件'], 'rows' => $rows, 'more' => max(0, $n - count($rows)),
                 'note' => '檢驗已完成、等生管移轉到下一關（急件優先、等最久的在前）'];
     }
 
@@ -256,15 +444,14 @@ if (!function_exists('hd_registry')) {
         $n = (int)$db->query("SELECT COUNT(*) $base")->fetchColumn();
         $today = (int)$db->query("SELECT COUNT(*) FROM qc_check WHERE DATE(QC_check_date) = CURDATE()")->fetchColumn();
         $done7 = (int)$db->query("SELECT COUNT(*) FROM qc_check WHERE QC_check_date >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)")->fetchColumn();
-        $st = $db->query("SELECT b.bom, b.Client_Name, pn.ProcessName, bi.sqty, bi.return_date, b.priority_type $base
+        $st = $db->query("SELECT b.bom, b.d_id, b.d_setting_id, b.Client_Name, bi.sqty, bi.return_date, b.priority_type $base
                           ORDER BY FIELD(b.priority_type,'E','U'), bi.return_date IS NULL, bi.return_date ASC LIMIT 10");
+        $list = $st->fetchAll(PDO::FETCH_ASSOC);
+        $prog = hd_prog_map($db, array_column($list, 'bom'));
         $rows = [];
-        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
-            $rows[] = [$r['bom'], hd_trim($r['Client_Name'], 8), (string)$r['ProcessName'], (int)$r['sqty'], hd_d($r['return_date']),
-                       $r['priority_type'] === 'E' ? '特急' : ($r['priority_type'] === 'U' ? '急件' : '')];
-        }
+        foreach ($list as $r) $rows[] = hd_bom_line($r, $prog, $r['sqty'], [hd_d($r['return_date']), hd_pri_tag($r['priority_type'])]);
         return ['kpis' => [hd_kpi('待驗', $n, $n ? 'warn' : 'ok'), hd_kpi('今天已驗', $today), hd_kpi('近 7 天已驗', $done7)],
-                'cols' => ['製令', '客戶', '製程', '數量', '回廠日', '急件'], 'rows' => $rows, 'more' => max(0, $n - count($rows))];
+                'cols' => ['客戶', 'BOM', '料號', '數量', '狀態', '回廠日', '急件'], 'rows' => $rows, 'more' => max(0, $n - count($rows))];
     }
 
     /** 停留過久：目前製程卡在待驗／待移轉超過 3 天，或加工中超過 14 天（外發加工本來就比較久，門檻放寬）。 */
@@ -275,14 +462,13 @@ if (!function_exists('hd_registry')) {
         $base = hd_cur_from_sql() . " WHERE bi.is_schedule_split = 0 AND bi.processing_state IN ('ing','Q','P') AND $ref IS NOT NULL
                    AND DATEDIFF(CURDATE(), $ref) > CASE bi.processing_state WHEN 'ing' THEN 14 ELSE 3 END";
         $n = (int)$db->query("SELECT COUNT(*) $base")->fetchColumn();
-        $st = $db->query("SELECT b.bom, b.Client_Name, pn.ProcessName, bi.processing_state, DATEDIFF(CURDATE(), $ref) AS d $base ORDER BY d DESC LIMIT 12");
-        $lab = ['ing' => '加工中', 'Q' => '待驗', 'P' => '待移轉'];
+        $st = $db->query("SELECT b.bom, b.d_id, b.d_setting_id, b.Client_Name, bi.sqty, DATEDIFF(CURDATE(), $ref) AS d $base ORDER BY d DESC LIMIT 12");
+        $list = $st->fetchAll(PDO::FETCH_ASSOC);
+        $prog = hd_prog_map($db, array_column($list, 'bom'));
         $rows = [];
-        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
-            $rows[] = [$r['bom'], hd_trim($r['Client_Name'], 8), (string)$r['ProcessName'], $lab[$r['processing_state']] ?? '', (int)$r['d'] . ' 天'];
-        }
+        foreach ($list as $r) $rows[] = hd_bom_line($r, $prog, $r['sqty'], [(int)$r['d'] . ' 天']);
         return ['kpis' => [hd_kpi('停留過久', $n, $n ? 'bad' : 'ok')],
-                'cols' => ['製令', '客戶', '目前製程', '狀態', '已停留'], 'rows' => $rows, 'more' => max(0, $n - count($rows)),
+                'cols' => ['客戶', 'BOM', '料號', '數量', '狀態', '已停留'], 'rows' => $rows, 'more' => max(0, $n - count($rows)),
                 'note' => '目前製程：待驗／待移轉超過 3 天、加工中（外發）超過 14 天；停留最久的在前'];
     }
 
@@ -293,18 +479,16 @@ if (!function_exists('hd_registry')) {
         $map = sq_bom_avail_map($db, $boms);
         $avail = [];
         foreach ($map as $bom => $m) if ((int)$m['avail'] > 0) $avail[$bom] = (int)$m['avail'];
-        $rows = [];
+        $rows = []; $n = count($avail);
         if ($avail) {
             $in = implode(',', array_map(fn($b) => $db->quote((string)$b), array_keys($avail)));
-            foreach ($db->query("SELECT bom, Client_Name, specification, Delivery_date, priority_type FROM bom WHERE bom IN ($in)
-                                  ORDER BY FIELD(priority_type,'E','U'), Delivery_date IS NULL, Delivery_date ASC")->fetchAll(PDO::FETCH_ASSOC) as $r) {
-                $rows[] = [$r['bom'], hd_trim($r['Client_Name'], 8), hd_trim($r['specification'], 16), $avail[$r['bom']], hd_d($r['Delivery_date']),
-                           $r['priority_type'] === 'E' ? '特急' : ($r['priority_type'] === 'U' ? '急件' : '')];
-            }
+            $list = $db->query("SELECT bom, d_id, d_setting_id, Client_Name, Delivery_date, priority_type FROM bom WHERE bom IN ($in)
+                                ORDER BY FIELD(priority_type,'E','U'), Delivery_date IS NULL, Delivery_date ASC LIMIT 12")->fetchAll(PDO::FETCH_ASSOC);
+            $prog = hd_prog_map($db, array_column($list, 'bom'));
+            foreach ($list as $r) $rows[] = hd_bom_line($r, $prog, $avail[$r['bom']], [hd_d($r['Delivery_date']), hd_pri_tag($r['priority_type'])]);
         }
-        $n = count($rows);
         return ['kpis' => [hd_kpi('可出貨製令', $n, $n ? 'ok' : ''), hd_kpi('可出貨總件數', array_sum($avail))],
-                'cols' => ['製令', '客戶', '品名規格', '可出量', '交期', '急件'], 'rows' => array_slice($rows, 0, 12), 'more' => max(0, $n - 12),
+                'cols' => ['客戶', 'BOM', '料號', '可出量', '狀態', '交期', '急件'], 'rows' => $rows, 'more' => max(0, $n - count($rows)),
                 'note' => '可出量＝已完工量扣掉已出貨與報廢，與快速出貨同一口徑'];
     }
 
@@ -365,16 +549,16 @@ if (!function_exists('hd_registry')) {
             hd_kpi('設計待處理', $one("AND $pend", false), 'bad'),
             hd_kpi('我負責的處理中', $one('', true)),
         ];
-        $st = $db->query("SELECT ot.Order_oo, ot.Client_name, ot.Specification, ot.Qty, ot.Delivery_date, ot.is_urgent, u.user_cname,
+        $st = $db->query("SELECT ot.Order_oo, ot.d_id, ot.d_id_ID, ot.Client_name, ot.Specification, ot.Qty, ot.Delivery_date, ot.is_urgent, u.user_cname,
                      $pend AS pend, $open AS opn
                 FROM order_track ot LEFT JOIN `user` u ON u.id = ot.ate
                 WHERE (ot.pmGet IS NULL) AND (ot.Order_status IS NULL OR ot.Order_status <> 6) AND ($pend OR $open) ORDER BY ot.is_urgent DESC, ot.Delivery_date IS NULL, ot.Delivery_date ASC LIMIT 12");
         $rows = [];
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
             $flag = ((int)$r['pend'] ? '設計待處理' : '') . ((int)$r['opn'] ? ((int)$r['pend'] ? '・' : '') . '批圖溝通中' : '');
-            $rows[] = [$r['Order_oo'], hd_trim($r['Client_name'], 8), hd_trim($r['Specification'], 16), (int)$r['Qty'], hd_d($r['Delivery_date']), (string)$r['user_cname'], ((int)$r['is_urgent'] ? '急件・' : '') . $flag];
+            $rows[] = [hd_trim($r['Client_name'], 8), hd_lnk_order($r['Order_oo'], (string)$r['Client_name']), hd_lnk_part(hd_trim($r['d_id'] ?: $r['Specification'], 20), $r['d_id_ID']), (int)$r['Qty'], (string)$r['user_cname'], hd_d($r['Delivery_date']), ((int)$r['is_urgent'] ? '急件・' : '') . $flag];
         }
-        return ['kpis' => $kp, 'cols' => ['訂單', '客戶', '品名規格', '數量', '交期', '設計者', '狀態'], 'rows' => $rows,
+        return ['kpis' => $kp, 'cols' => ['客戶', '訂單', '料號', '數量', '設計者', '交期', '狀態'], 'rows' => $rows,
                 'note' => '只列「批圖溝通中」或「設計待處理」的訂單，急件優先、交期近的在前'];
     }
 
@@ -383,14 +567,14 @@ if (!function_exists('hd_registry')) {
         $w7 = (int)$db->query("SELECT COUNT(*) FROM order_track WHERE $ok AND Order_date >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)")->fetchColumn();
         $mo = (int)$db->query("SELECT COUNT(*) FROM order_track WHERE $ok AND Order_date >= DATE_FORMAT(CURDATE(), '%Y-%m-01')")->fetchColumn();
         $np = (int)$db->query("SELECT COUNT(*) FROM order_track WHERE $ok AND pmGet IS NULL AND Order_date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)")->fetchColumn();
-        $st = $db->query("SELECT Order_oo, Client_name, Specification, Qty, Delivery_date, Order_date, is_urgent FROM order_track
+        $st = $db->query("SELECT Order_oo, d_id, d_id_ID, Client_name, Specification, Qty, Delivery_date, Order_date, is_urgent FROM order_track
                           WHERE $ok AND Order_date >= DATE_SUB(CURDATE(), INTERVAL 7 DAY) ORDER BY Order_date DESC, Order_id DESC LIMIT 10");
         $rows = [];
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
-            $rows[] = [$r['Order_oo'], hd_d($r['Order_date']), hd_trim($r['Client_name'], 8), hd_trim($r['Specification'], 16), (int)$r['Qty'], hd_d($r['Delivery_date']), (int)$r['is_urgent'] ? '急件' : ''];
+            $rows[] = [hd_trim($r['Client_name'], 8), hd_lnk_order($r['Order_oo'], (string)$r['Client_name']), hd_lnk_part(hd_trim($r['d_id'] ?: $r['Specification'], 20), $r['d_id_ID']), (int)$r['Qty'], hd_d($r['Order_date']), hd_d($r['Delivery_date']), (int)$r['is_urgent'] ? '急件' : ''];
         }
         return ['kpis' => [hd_kpi('近 7 天新單', $w7), hd_kpi('本月新單', $mo), hd_kpi('近 30 天尚未轉生管', $np, $np ? 'warn' : 'ok')],
-                'cols' => ['訂單', '下單日', '客戶', '品名規格', '數量', '交期', '急件'], 'rows' => $rows, 'more' => max(0, $w7 - count($rows))];
+                'cols' => ['客戶', '訂單', '料號', '數量', '下單日', '交期', '急件'], 'rows' => $rows, 'more' => max(0, $w7 - count($rows))];
     }
 
     /** 報價未下訂：已核准、近 90 天、沒有任何訂單引用該報價單號，且還在有效期內。 */
