@@ -18,6 +18,7 @@ if (!function_exists('hp_options')) {
             ['path' => 'views/admin/dashboard.php',        'label' => '一般儀表板 (dashboard)'],
             ['path' => 'views/admin/NN_dashboard.php',     'label' => 'NN 儀表板 (NN_dashboard)'],
             ['path' => 'views/admin/NN_dashboard2.php',    'label' => 'NN 儀表板 2 (NN_dashboard2)'],
+            ['path' => 'views/admin/home_dashboard.php',   'label' => '整合首頁（依部門顯示公告／請假／BOM／QC／訂單等卡片）'],
             // [2026-07-08 暫時註記：舊校務遺留 dashboard，移出首頁白名單]
             // ['path' => 'views/admin/teacher_dashboard.php','label' => '教師儀表板 (teacher_dashboard)'],
             // ['path' => 'views/admin/pc_dashboard.php',     'label' => 'PC 儀表板 (pc_dashboard)'],

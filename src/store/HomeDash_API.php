@@ -1,0 +1,66 @@
+<?php
+/**
+ * HomeDash_API.php — 整合首頁卡片 API（唯讀；唯一寫入＝公告「已閱」）
+ *   action=boot            → 這位使用者的身分與要顯示的卡片清單（含排序）
+ *   action=widget&key=xxx  → 單張卡片資料（各卡片獨立呼叫，一張失敗不影響其他張）
+ *   action=notice_read     → POST id=公告編號；把自己標成已閱（只收「發給我」且通知方式不是簽收／回覆者）
+ */
+session_start();
+header('Content-Type: application/json; charset=utf-8');
+require_once __DIR__ . '/../common/DBConnection.php';
+require_once __DIR__ . '/../common/rbac.php';
+require_once __DIR__ . '/../common/home_dash_lib.php';
+
+function hdOut(array $a, int $code = 200) { http_response_code($code); echo json_encode($a, JSON_UNESCAPED_UNICODE); exit; }
+set_exception_handler(function ($e) { error_log('[HomeDash_API] ' . $e->getMessage()); hdOut(['ok' => false, 'error' => '系統錯誤，請稍後再試'], 500); });
+
+$uid = (int)($_SESSION['id'] ?? 0);
+if ($uid <= 0) hdOut(['ok' => false, 'error' => '尚未登入'], 401);
+
+$db = (new DBConnection())->getPDO();
+$fx = rbac_user_features($db, $uid);
+$isAdmin = rbac_has($fx, 'all');
+$groups = hd_user_groups($db, $uid, $isAdmin);
+$ctx = ['groups' => $groups, 'depts' => hd_user_dept_ids($db, $uid), 'is_admin' => $isAdmin];
+$action = $_GET['action'] ?? $_POST['action'] ?? '';
+
+if ($action === 'boot') {
+    $list = [];
+    foreach (hd_widgets_for($groups) as $k => $w) {
+        $list[] = ['key' => $k, 'title' => $w['title'], 'icon' => $w['icon'], 'link' => $w['link']];
+    }
+    $names = ['pm' => '生管', 'sales' => '業務', 'rd' => '技術', 'prod' => '生產', 'qc' => '品管', 'hr' => '管理課', 'gm' => $isAdmin ? '管理員' : '總經理'];
+    hdOut(['ok' => true, 'groups' => array_map(fn($g) => $names[$g] ?? $g, $groups), 'widgets' => $list]);
+}
+
+if ($action === 'widget') {
+    $key = (string)($_GET['key'] ?? '');
+    $reg = hd_widgets_for($groups);                       // 沒有這張卡片資格的人，連資料都不給（後端同規則擋）
+    if (!isset($reg[$key])) hdOut(['ok' => false, 'error' => '沒有這張卡片的檢視資格'], 403);
+    $fn = 'hd_widget_' . $key;
+    if (!function_exists($fn)) hdOut(['ok' => false, 'error' => '卡片不存在'], 404);
+    $t0 = microtime(true);
+    try {
+        $data = $fn($db, $uid, $ctx);
+    } catch (Throwable $e) {
+        error_log("[HomeDash] widget $key: " . $e->getMessage());
+        hdOut(['ok' => false, 'error' => '這張卡片暫時讀不到資料']);
+    }
+    $data['ok'] = true;
+    $data['ms'] = (int)round((microtime(true) - $t0) * 1000);
+    hdOut($data);
+}
+
+if ($action === 'notice_read') {
+    require_once __DIR__ . '/../common/notice_autoread_lib.php';
+    $eid = (int)($_POST['id'] ?? 0);
+    if ($eid <= 0) hdOut(['ok' => false, 'error' => '參數錯誤'], 400);
+    // 只對「確實發給我」且通知方式是一般通知／自動已閱者開放；要簽收或回覆的一律回公告頁處理（那要本人表態）
+    $modes = eg_notice_recipient_modes($db, $eid, [$uid]);
+    $m = $modes[$uid] ?? '';
+    if ($m !== 'read' && $m !== 'autoread') hdOut(['ok' => false, 'error' => $m === '' ? '這則公告不是發給你的' : '這則公告需要簽收或回覆，請到公告頁處理'], 403);
+    eg_notice_mark_read($db, $eid, [$uid], null);
+    hdOut(['ok' => true]);
+}
+
+hdOut(['ok' => false, 'error' => '無效的操作'], 400);
