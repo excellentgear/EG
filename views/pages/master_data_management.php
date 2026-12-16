@@ -24711,10 +24711,13 @@ function pavShowQuoteDetail(qno) {
                 }
                 if (!combined) combined = '<span style="color:#ccc;">—</span>';
                 var tiers = (it.is_tiered && it.tiers) ? it.tiers : [];
+                // 本料號：整列淺黃底，方便在報價單多個品項中辨識
+                var curPn = String(_pav.partNo || '').trim().toLowerCase();
+                var hlBg = (curPn && String(it.product_id || '').trim().toLowerCase() === curPn) ? 'background:#FFF6CC;' : '';
                 if (tiers.length) {
                     // 階梯報價：逐階列出數量區間與單價（品項本身沒有數量與單價）
                     tiers.forEach(function(t, ti) {
-                        html += '<tr style="border-bottom:1px solid '+(ti===tiers.length-1?'#f0f0f0':'#f9f9f9')+';">';
+                        html += '<tr style="'+hlBg+'border-bottom:1px solid '+(ti===tiers.length-1?'#f0f0f0':'#f9f9f9')+';">';
                         if (ti === 0) {
                             html += '<td rowspan="'+tiers.length+'" style="padding:4px 6px;color:#1a5276;font-weight:600;vertical-align:middle;">'+escHtml(it.product_id||'')+'</td>';
                             html += '<td rowspan="'+tiers.length+'" style="padding:4px 6px;line-height:1.6;vertical-align:middle;">'+combined+'<div style="color:#888;font-size:10px;">（階梯報價，單價依訂購數量區間）</div></td>';
@@ -24725,7 +24728,7 @@ function pavShowQuoteDetail(qno) {
                         html += '</tr>';
                     });
                 } else {
-                    html += '<tr style="border-bottom:1px solid #f0f0f0;">';
+                    html += '<tr style="'+hlBg+'border-bottom:1px solid #f0f0f0;">';
                     html += '<td style="padding:4px 6px;color:#1a5276;font-weight:600;">'+escHtml(it.product_id||'')+'</td>';
                     html += '<td style="padding:4px 6px;line-height:1.6;">'+combined+'</td>';
                     html += '<td style="padding:4px 6px;text-align:right;">'+escHtml(String(it.quantity||''))+' '+(it.unit||'')+'</td>';
