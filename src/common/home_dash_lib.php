@@ -318,16 +318,19 @@ if (!function_exists('hd_registry')) {
         $q = $db->prepare("SELECT 1 FROM user_department_position_map WHERE user_id = ? AND position_id = 99 LIMIT 1");
         $q->execute([$uid]);
         if ($q->fetchColumn()) $special = true;
-        if (!$special) { $q = $db->prepare("SELECT state FROM `user` WHERE id = ?"); $q->execute([$uid]); if ((int)$q->fetchColumn() === 90) $special = true; }
-        $sql = "SELECT e.id, e.title, e.start, e.end, e.allday, ec.category_name, ec.color
+        // 注意：行事曆頁 events.php 對 state=90 的共用帳號（報工公用等）是「看全部事件」；首頁刻意不沿用——
+        // 使用者要求「沒參加的會議不該看到」，共用帳號改為只看「自己與所屬成員」被指定的事件。
+        $viewUids = [$uid];
+        try { require_once __DIR__ . '/shared_account_lib.php'; $viewUids = eg_shared_view_uids($db, $uid) ?: [$uid]; } catch (Throwable $e) {}
+        $vIn = implode(',', array_map('intval', $viewUids));
+        $sql = "SELECT e.id, e.title, e.start, e.end, e.allday, e.remark, ec.category_name, ec.color
                 FROM evenement e LEFT JOIN event_category ec ON ec.id = e.category_id "
-             . ($special ? "WHERE 1=1" : "LEFT JOIN evenement_recipient_cache erc ON erc.event_id = e.id AND erc.user_id = :u
+             . ($special ? "WHERE 1=1" : "LEFT JOIN evenement_recipient_cache erc ON erc.event_id = e.id AND erc.user_id IN ($vIn)
                                           LEFT JOIN evenement_target et ON et.event_id = e.id AND et.target_type = 'all'
                                           WHERE (erc.user_id IS NOT NULL OR et.event_id IS NOT NULL)")
              . " AND IFNULL(e.category_id, 0) <> 1 AND IFNULL(ec.day_type, '') NOT IN ('s','m') AND DATE(e.start) <= :b AND DATE(IFNULL(e.end, e.start)) >= :a GROUP BY e.id ORDER BY e.start";
         $q = $db->prepare($sql);
         $bind = [':a' => $first, ':b' => $last];
-        if (!$special) $bind[':u'] = $uid;
         $q->execute($bind);
         $events = []; $evCnt = 0;
         foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $e) {
@@ -336,10 +339,27 @@ if (!function_exists('hd_registry')) {
             if ((int)$e['allday'] === 1 && $e['end'] && $en > $s) $en = date('Y-m-d', strtotime('-1 day', strtotime($en)));   // 全天事件的結束日不含當天
             $time = ((int)$e['allday'] === 1 || substr($e['start'], 11, 5) === '00:00') ? '' : substr($e['start'], 11, 5);
             $evCnt++;
-            $evs[] = ['t' => (string)$e['title'], 'c' => (string)$e['category_name'], 'h' => $time, 'k' => (string)$e['color'], 's' => $s, 'e' => $en];
+            $evs[] = ['t' => (string)$e['title'], 'c' => (string)$e['category_name'], 'h' => $time, 'k' => (string)$e['color'], 's' => $s, 'e' => $en, 'id' => (int)$e['id'], 'r' => (string)$e['remark']];
             for ($t = strtotime(max($s, $first)); $t <= strtotime(min($en, $last)); $t += 86400) {
                 $events[date('Y-m-d', $t)][] = ['t' => (string)$e['title'], 'c' => (string)$e['category_name'], 'h' => $time, 'k' => (string)$e['color']];
             }
+        }
+        if ($evs) {
+            $ids = implode(',', array_unique(array_map(fn($x) => (int)$x['id'], $evs)));
+            $actors = []; $targets = [];
+            foreach ($db->query("SELECT ea.event_id, u.user_cname, d.name AS dn FROM evenement_actor ea JOIN `user` u ON u.id = ea.user_id
+                                 LEFT JOIN user_department_position_map m ON m.user_id = u.id AND m.is_main = 1 LEFT JOIN department d ON d.id = m.department_id
+                                 WHERE ea.event_id IN ($ids) ORDER BY d.sort_order, u.id")->fetchAll(PDO::FETCH_ASSOC) as $a) {
+                $actors[(int)$a['event_id']][] = trim(($a['dn'] ? $a['dn'] . ' ' : '') . $a['user_cname']);
+            }
+            foreach ($db->query("SELECT et.event_id, et.target_type, u.user_cname, d.name AS dn FROM evenement_target et
+                                 LEFT JOIN `user` u ON et.target_type = 'user' AND u.id = et.target_id
+                                 LEFT JOIN department d ON et.target_type = 'department' AND d.id = et.target_id
+                                 WHERE et.event_id IN ($ids)")->fetchAll(PDO::FETCH_ASSOC) as $t) {
+                $targets[(int)$t['event_id']][] = $t['target_type'] === 'all' ? '全體' : (string)($t['dn'] ?: $t['user_cname']);
+            }
+            foreach ($evs as &$x) { $x['p'] = $actors[$x['id']] ?? []; $x['g'] = array_values(array_filter($targets[$x['id']] ?? [])); }
+            unset($x);
         }
         // 假日(s)／補班日(m)：與行事曆頁、請假系統判定工作日同一份資料（event_category.day_type），全公司共通
         $hol = [];

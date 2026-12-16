@@ -115,7 +115,7 @@ $db = (new DBConnection())->getPDO();
         .wk .dn { z-index:1; pointer-events:none; font-size:12px; color:#6b4a22; padding:1px 4px; line-height:20px; white-space:nowrap; overflow:hidden; }
         .wk .dn.td { color:#DD5138; font-weight:700; }
         .wk .dn .hl { font-size:11px; border-radius:3px; padding:0 4px; line-height:16px; display:inline-block; vertical-align:top; margin-top:2px; }
-        .wk .bar { z-index:1; pointer-events:none; margin:1px 2px; padding:0 5px; font-size:11px; line-height:18px; border-radius:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+        .wk .bar { z-index:2; pointer-events:auto; cursor:pointer; margin:1px 2px; padding:0 5px; font-size:11px; line-height:18px; border-radius:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
         .wk .bar.cl { margin-left:0; border-top-left-radius:0; border-bottom-left-radius:0; }
         .wk .bar.cr { margin-right:0; border-top-right-radius:0; border-bottom-right-radius:0; }
         .wk .bar.part { font-style:italic; opacity:.88; }
@@ -195,7 +195,7 @@ $db = (new DBConnection())->getPDO();
     var API = '../../src/store/HomeDash_API.php';
     var BASE = '../../';
     var WIDE = { notice: 1, leave_status: 1, annual_leave: 1 };   // 內容多的卡片佔整列
-    var calState = { start: '', dept: 0, pick: '' }, calData = null;
+    var calState = { start: '', dept: 0, pick: '' }, calData = null, calItems = [];
     var W = [], loaded = {}, curTab = '', seq = 0;
 
     function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -241,6 +241,22 @@ $db = (new DBConnection())->getPDO();
         var st = color ? ' style="background:' + esc(color) + ';color:' + tc(color) + ';"' : '';
         return '<div class="lc-p ' + cls + '"' + st + ' title="' + esc(title || text) + '">' + text + '</div>';
     }
+    function fd(ds) { return ds.replace(/-/g, '.'); }
+    function itemDetail(it) {                           // 點條時下方顯示完整內容
+        var x = it.src, h = '';
+        if (it.k === 'ev') {
+            h = '<b>' + esc(x.t) + '</b>' + (x.c ? '　<span class="hd-tag" style="background:' + esc(x.k) + ';color:' + tc(x.k) + ';">' + esc(x.c) + '</span>' : '')
+              + '<div>時間：' + fd(x.s) + (x.e !== x.s ? ' ～ ' + fd(x.e) : '') + (x.h ? ' ' + esc(x.h) : '　全天') + '</div>'
+              + '<div>參與人員：' + (x.p && x.p.length ? x.p.map(esc).join('、') : '（未指定）') + '</div>'
+              + (x.g && x.g.length ? '<div>廣播對象：' + x.g.map(esc).join('、') + '</div>' : '')
+              + '<div style="white-space:pre-wrap;">內容：' + (x.r ? esc(x.r) : '（無）') + '</div>';
+        } else {
+            var dn = (x.d || []).map(function (id) { var f = (calData.depts || []).filter(function (d) { return d.id == id; })[0]; return f ? f.name : ''; }).filter(Boolean).join('、');
+            h = '<b>' + esc(x.n) + '</b>' + (dn ? '（' + esc(dn) + '）' : '') + '　' + esc(x.t)
+              + '<div>期間：' + fd(x.s) + (x.e !== x.s ? ' ～ ' + fd(x.e) : '') + (x.h ? '　' + esc(x.h) : '　整天') + '</div>';
+        }
+        return h;
+    }
     function shiftDate(ds, n) { var p = ds.split('-'), d = new Date(+p[0], +p[1] - 1, +p[2] + n); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
     function dIdx(ds) { var p = ds.split('-'); return Math.round((Date.UTC(+p[0], +p[1] - 1, +p[2]) - Date.UTC.apply(null, calStart())) / 86400000); }
     function calStart() { var p = calData.start.split('-'); return [+p[0], +p[1] - 1, +p[2]]; }
@@ -252,12 +268,13 @@ $db = (new DBConnection())->getPDO();
         h += '<div class="wkh">' + ['日', '一', '二', '三', '四', '五', '六'].map(function (w, i) { return '<div' + (i % 6 === 0 ? ' class="we"' : '') + '>' + w + '</div>'; }).join('') + '</div>';
         // 把請假與事件統一成「區間條」：事件在上、請假在下
         var items = [];
-        (c.evs || []).forEach(function (e) { items.push({ k: 'ev', s: dIdx(e.s), e: dIdx(e.e), color: e.k, text: (e.h ? e.h + ' ' : '') + e.t, title: (e.h ? e.h + ' ' : '') + e.t + (e.c ? '（' + e.c + '）' : ''), part: false }); });
+        (c.evs || []).forEach(function (e) { items.push({ i: items.length, src: e, k: 'ev', s: dIdx(e.s), e: dIdx(e.e), color: e.k, text: (e.h ? e.h + ' ' : '') + e.t, title: (e.h ? e.h + ' ' : '') + e.t + (e.c ? '（' + e.c + '）' : ''), part: false }); });
         (c.leaves || []).forEach(function (l) {
             if (calState.dept && l.d.indexOf(calState.dept) < 0) return;
             var t = l.n + '・' + l.t + (l.h ? ' ' + l.h : '');
-            items.push({ k: 'lv', s: dIdx(l.s), e: dIdx(l.e), color: c.leave_color, text: t, title: t, part: !!l.h });
+            items.push({ i: items.length, src: l, k: 'lv', s: dIdx(l.s), e: dIdx(l.e), color: c.leave_color, text: t, title: t, part: !!l.h });
         });
+        calItems = items;
         for (var r = 0; r < 4; r++) {
             var lo = r * 7, hi = lo + 6, segs = [];
             items.forEach(function (it) {
@@ -280,7 +297,7 @@ $db = (new DBConnection())->getPDO();
                    + hol.map(function (x) { return ' <span class="hl" style="background:' + esc(x.c) + ';color:' + tc(x.c) + ';" title="' + esc((x.k === 'm' ? '補班日：' : '假日：') + x.t) + '">' + esc((x.k === 'm' ? '補班・' : '') + x.t) + '</span>'; }).join('') + '</div>';
             }
             segs.forEach(function (sg) {
-                h += '<div class="bar' + (sg.it.part ? ' part' : '') + (sg.l ? ' cl' : '') + (sg.r ? ' cr' : '') + '" style="grid-column:' + (sg.a + 1) + ' / ' + (sg.b + 2) + ';grid-row:' + (sg.lane + 2) + ';background:' + esc(sg.it.color) + ';color:' + tc(sg.it.color) + ';" title="' + esc(sg.it.title) + '">' + esc(sg.it.text) + '</div>';
+                h += '<div class="bar' + (sg.it.part ? ' part' : '') + (sg.l ? ' cl' : '') + (sg.r ? ' cr' : '') + '" data-i="' + sg.it.i + '" style="grid-column:' + (sg.a + 1) + ' / ' + (sg.b + 2) + ';grid-row:' + (sg.lane + 2) + ';background:' + esc(sg.it.color) + ';color:' + tc(sg.it.color) + ';" title="' + esc(sg.it.title) + '">' + esc(sg.it.text) + '</div>';
             });
             h += '</div>';
         }
@@ -392,6 +409,11 @@ $db = (new DBConnection())->getPDO();
         });
     });
 
+    $(document).on('click', '.wk .bar', function (ev) {
+        ev.stopPropagation();
+        var it = calItems[+$(this).data('i')];
+        if (it) $('#lcDay').html(itemDetail(it));
+    });
     $('#hdRefresh').on('click', refreshAll);
     $('#btnPageHelp').on('click', function () { document.getElementById('helpUseMask').classList.add('on'); });
     setInterval(function () { if (!document.hidden) refreshAll(); }, 300000);       // 5 分鐘自動更新目前分頁（分頁在背景時不查）
