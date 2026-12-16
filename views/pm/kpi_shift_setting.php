@@ -1,4 +1,6 @@
 <?php
+// 2026-12-16 已統一至「輪值排班表」固定班別排班（views/pages/roster.php）；舊 shift_* 表保留備份、不再使用。
+header('Location: ../pages/roster.php'); exit;
 // EGsystem/views/pm/kpi_shift_setting.php
 ini_set('display_errors', 1);
 error_reporting(E_ALL);

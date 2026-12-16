@@ -466,13 +466,13 @@ function training_category_id(PDO $db, string $trainType): ?int {
     } catch (Throwable $e) { return null; }
 }
 
-/** 固定班別（與輪值排班共用 shift_type：上下班時間僅供帶入參考，break_minutes 用於扣時數） */
+/** 固定班別（與輪值排班共用 roster_shift_type：上下班時間僅供帶入參考，break_minutes 用於扣時數） */
 function training_shifts(PDO $db): array {
     try {
-        return $db->query("SELECT shift_type_id, shift_name, shift_code,
+        return $db->query("SELECT id AS shift_type_id, name AS shift_name, code AS shift_code,
                                   LEFT(start_time,5) AS start_time, LEFT(end_time,5) AS end_time,
                                   break_minutes, is_overnight
-                           FROM shift_type WHERE is_active=1 ORDER BY sort_order, shift_type_id")
+                           FROM roster_shift_type WHERE is_active=1 ORDER BY sort_order, id")
                   ->fetchAll(PDO::FETCH_ASSOC);
     } catch (Throwable $e) { return []; }
 }

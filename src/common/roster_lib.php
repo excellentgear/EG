@@ -1109,3 +1109,21 @@ if (!function_exists('roster_shift_auto_sync')) {
         return ['inserted' => $ins, 'deleted' => $del];
     }
 }
+
+if (!function_exists('eg_shift_minutes')) {
+    /** 某人某日的排定上班分鐘數（班別起訖跨夜算、扣休息）。沒有排班回 null。資料源＝輪值排班表的固定班別。 */
+    function eg_shift_minutes(PDO $pdo, int $uid, string $date): ?int {
+        static $st = null;
+        if ($st === null) $st = $pdo->prepare("SELECT t.start_time,t.end_time,t.is_overnight,t.break_minutes
+            FROM roster_shift_assign a JOIN roster_shift_type t ON t.id=a.shift_type_id WHERE a.user_id=? AND a.work_date=?");
+        $st->execute([$uid, $date]);
+        $tot = null;
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $s = (int)substr($r['start_time'], 0, 2) * 60 + (int)substr($r['start_time'], 3, 2);
+            $e = (int)substr($r['end_time'], 0, 2) * 60 + (int)substr($r['end_time'], 3, 2);
+            if ((int)$r['is_overnight'] || $e <= $s) $e += 1440;
+            $tot = ($tot ?? 0) + max(0, $e - $s - (int)$r['break_minutes']);
+        }
+        return $tot;
+    }
+}

@@ -13,6 +13,7 @@ include_once '../../src/common/DBConnection.php';
 require_once '../../src/common/bom_part_setting_lib.php';
 // 機台顯示名稱（現場編號／機型／多欄位複合…）：與報工紀錄查詢列印頁共用同一份設定（鐵律4）
 require_once '../../src/common/machine_label_lib.php';
+require_once '../../src/common/roster_lib.php';
 $conn   = new DBConnection();
 $pdo    = $conn->getPDO();
 $userId = intval($_SESSION['id'] ?? 0);
@@ -1155,15 +1156,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     $date2=$dw['report_date'];$dow2=date('N',strtotime($date2));
                     foreach(array_filter(explode(',',$dw['user_ids'])) as $wid2){
                         $wid2=intval($wid2);
-                        $eS=$pdo->prepare("SELECT se.shift_type_id,se.custom_start,se.custom_end,se.custom_break,st.total_minutes,st.break_minutes,st.is_overnight FROM shift_exception se LEFT JOIN shift_type st ON st.shift_type_id=se.shift_type_id WHERE se.user_id=? AND se.exception_date=? LIMIT 1");
-                        $eS->execute([$wid2,$date2]);$exc=$eS->fetch(PDO::FETCH_ASSOC);
-                        if($exc){if($exc['shift_type_id']===null)continue;if($exc['custom_start']&&$exc['custom_end']){$s2=strtotime($date2.' '.$exc['custom_start']);$e2t=strtotime($date2.' '.$exc['custom_end']);if($exc['is_overnight'])$e2t+=86400;$theoryMin+=max(0,round(($e2t-$s2)/60)-intval($exc['custom_break']??$exc['break_minutes']??0));}else{$theoryMin+=intval($exc['total_minutes']??0);}$hasSchedule=true;}
-                        else{$sS=$pdo->prepare("SELECT ss.cycle_type,ss.weekdays,ss.month_days,st.total_minutes FROM shift_schedule ss JOIN shift_type st ON st.shift_type_id=ss.shift_type_id WHERE ss.user_id=? AND ss.effective_from<=? AND (ss.effective_to IS NULL OR ss.effective_to>=?) AND st.is_active=1 ORDER BY ss.effective_from DESC LIMIT 5");$sS->execute([$wid2,$date2,$date2]);
-                        foreach($sS->fetchAll(PDO::FETCH_ASSOC) as $sc){
-                            if($sc['cycle_type']==='weekly'){$wds=array_filter(array_map('trim',explode(',',$sc['weekdays']??'')));if(in_array($dow2,$wds)||in_array(strval($dow2),$wds)){$theoryMin+=intval($sc['total_minutes']??0);$hasSchedule=true;break;}}
-                            elseif($sc['cycle_type']==='monthly'){$mds=array_filter(array_map('trim',explode(',',$sc['month_days']??'')));$dom=intval(date('j',strtotime($date2)));if(in_array($dom,$mds)||in_array(strval($dom),$mds)){$theoryMin+=intval($sc['total_minutes']??0);$hasSchedule=true;break;}}
-                            elseif($sc['cycle_type']==='range'){$theoryMin+=intval($sc['total_minutes']??0);$hasSchedule=true;break;}
-                        }}
+                        $m0=eg_shift_minutes($pdo,$wid2,$date2); if($m0!==null){$theoryMin+=$m0;$hasSchedule=true;}
                     }
                 }
                 $r['utilization']=($theoryMin>0)?round(floatval($r['prod_hrs'])/($theoryMin/60)*100,1):null;
@@ -1292,69 +1285,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 
                     $totalMinutes = 0;
                     foreach ($workerIds as $wid) {
-                        // 先查例外日（優先）
-                        $excStmt = $pdo->prepare(
-                            "SELECT se.shift_type_id, se.custom_start, se.custom_end, se.custom_break, se.exception_type,
-                                    st.total_minutes, st.break_minutes, st.start_time, st.end_time, st.is_overnight
-                             FROM shift_exception se
-                             LEFT JOIN shift_type st ON st.shift_type_id=se.shift_type_id
-                             WHERE se.user_id=? AND se.exception_date=? LIMIT 1"
-                        );
-                        $excStmt->execute([$wid, $date]);
-                        $exc = $excStmt->fetch(PDO::FETCH_ASSOC);
-
-                        if ($exc) {
-                            if ($exc['shift_type_id'] === null) {
-                                // 休假，不出勤，工時=0
-                                continue;
-                            }
-                            // 有客製化時間時計算
-                            if ($exc['custom_start'] && $exc['custom_end']) {
-                                $s = strtotime($date.' '.$exc['custom_start']);
-                                $e = strtotime($date.' '.$exc['custom_end']);
-                                if ($exc['is_overnight'] ?? false) $e += 86400;
-                                $brk = intval($exc['custom_break'] ?? $exc['break_minutes'] ?? 0);
-                                $mins = max(0, round(($e-$s)/60) - $brk);
-                            } else {
-                                $mins = intval($exc['total_minutes'] ?? 0);
-                            }
-                            $totalMinutes += $mins;
-                        } else {
-                            // 查週期排班
-                            $schStmt = $pdo->prepare(
-                                "SELECT ss.shift_type_id, ss.cycle_type, ss.weekdays, ss.month_days,
-                                        st.total_minutes
-                                 FROM shift_schedule ss
-                                 JOIN shift_type st ON st.shift_type_id=ss.shift_type_id
-                                 WHERE ss.user_id=? AND ss.effective_from<=? AND (ss.effective_to IS NULL OR ss.effective_to>=?)
-                                   AND st.is_active=1
-                                 ORDER BY ss.effective_from DESC LIMIT 5"
-                            );
-                            $schStmt->execute([$wid, $date, $date]);
-                            $schedules = $schStmt->fetchAll(PDO::FETCH_ASSOC);
-
-                            $matched = false;
-                            foreach ($schedules as $sch) {
-                                if ($sch['cycle_type']==='weekly') {
-                                    $wdays = array_filter(array_map('trim', explode(',', $sch['weekdays']??'')));
-                                    if (in_array($dow, $wdays) || in_array(strval($dow), $wdays)) {
-                                        $totalMinutes += intval($sch['total_minutes']??0);
-                                        $matched = true; break;
-                                    }
-                                } elseif ($sch['cycle_type']==='monthly') {
-                                    $mdays = array_filter(array_map('trim', explode(',', $sch['month_days']??'')));
-                                    $dom = intval(date('j', strtotime($date)));
-                                    if (in_array($dom, $mdays) || in_array(strval($dom), $mdays)) {
-                                        $totalMinutes += intval($sch['total_minutes']??0);
-                                        $matched = true; break;
-                                    }
-                                } elseif ($sch['cycle_type']==='range') {
-                                    $totalMinutes += intval($sch['total_minutes']??0);
-                                    $matched = true; break;
-                                }
-                            }
-                            // 若無排班，預設 0（前端會顯示「需設定排班」）
-                        }
+                        $m1=eg_shift_minutes($pdo,intval($wid),$date); if($m1!==null)$totalMinutes+=$m1;
                     }
                     $utilizationCache[$key] = $totalMinutes; // 分鐘
                 }
@@ -1529,28 +1460,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                         $uids  = array_filter(explode(',', $dw['user_ids']));
                         foreach ($uids as $wid2) {
                             $wid2 = intval($wid2);
-                            // 例外日
-                            $excS2 = $pdo->prepare("SELECT se.shift_type_id,se.custom_start,se.custom_end,se.custom_break,st.total_minutes,st.break_minutes,st.is_overnight FROM shift_exception se LEFT JOIN shift_type st ON st.shift_type_id=se.shift_type_id WHERE se.user_id=? AND se.exception_date=? LIMIT 1");
-                            $excS2->execute([$wid2,$date2]);
-                            $exc2 = $excS2->fetch(PDO::FETCH_ASSOC);
-                            if ($exc2) {
-                                if ($exc2['shift_type_id']===null) continue;
-                                if ($exc2['custom_start']&&$exc2['custom_end']) {
-                                    $s2=strtotime($date2.' '.$exc2['custom_start']);$e2t=strtotime($date2.' '.$exc2['custom_end']);
-                                    if($exc2['is_overnight'])$e2t+=86400;
-                                    $theoryTotalMin+=max(0,round(($e2t-$s2)/60)-intval($exc2['custom_break']??$exc2['break_minutes']??0));
-                                } else { $theoryTotalMin+=intval($exc2['total_minutes']??0); }
-                                $hasSchedule=true;
-                            } else {
-                                $schS2=$pdo->prepare("SELECT ss.cycle_type,ss.weekdays,ss.month_days,st.total_minutes FROM shift_schedule ss JOIN shift_type st ON st.shift_type_id=ss.shift_type_id WHERE ss.user_id=? AND ss.effective_from<=? AND (ss.effective_to IS NULL OR ss.effective_to>=?) AND st.is_active=1 ORDER BY ss.effective_from DESC LIMIT 5");
-                                $schS2->execute([$wid2,$date2,$date2]);
-                                $schs2=$schS2->fetchAll(PDO::FETCH_ASSOC);
-                                foreach($schs2 as $sc2){
-                                    if($sc2['cycle_type']==='weekly'){$wds2=array_filter(array_map('trim',explode(',',$sc2['weekdays']??'')));if(in_array($dow2,$wds2)||in_array(strval($dow2),$wds2)){$theoryTotalMin+=intval($sc2['total_minutes']??0);$hasSchedule=true;break;}}
-                                    elseif($sc2['cycle_type']==='monthly'){$mds2=array_filter(array_map('trim',explode(',',$sc2['month_days']??'')));$dom2=intval(date('j',strtotime($date2)));if(in_array($dom2,$mds2)||in_array(strval($dom2),$mds2)){$theoryTotalMin+=intval($sc2['total_minutes']??0);$hasSchedule=true;break;}}
-                                    elseif($sc2['cycle_type']==='range'){$theoryTotalMin+=intval($sc2['total_minutes']??0);$hasSchedule=true;break;}
-                                }
-                            }
+                            $m2=eg_shift_minutes($pdo,$wid2,$date2); if($m2!==null){$theoryTotalMin+=$m2;$hasSchedule=true;}
                         }
                     }
 
