@@ -332,6 +332,14 @@ function deptSelText(ids){ return ids.length ? '已選 '+ids.length+' 個：'+id
 $(document).on('click', '.dp-btn', function(){
     var $w = $(this).closest('.dept-btns'); if ($w.hasClass('dis')) return;
     $(this).toggleClass('on'); $w.next('.dp-sel').text(deptSelText(btnVals($w)));
+    // 聯絡單：選了部門就自動取消「全體」（全體＝所有人，與指定部門互斥）
+    if ($w.hasClass('f-depts') && $(this).hasClass('on')) $(this).closest('td').find('.sc-tg[data-k="all"]').removeClass('on');
+});
+// 聯絡單：選「全體」時清掉已選部門
+$(document).on('click', '.sc-tg[data-k="all"]', function(){
+    if (!$(this).hasClass('on')) return;
+    var $d = $(this).closest('td').find('.f-depts');
+    $d.find('.dp-btn.on').removeClass('on'); $d.next('.dp-sel').text(deptSelText([]));
 });
 function deptOpts(sel){
     return META.depts.map(function(d){ return '<option value="'+d.id+'"'+((sel||[]).indexOf(String(d.id))>-1?' selected':'')+'>'+esc(d.name)+'</option>'; }).join('');
