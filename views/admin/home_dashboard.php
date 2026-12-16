@@ -30,14 +30,13 @@ $db = (new DBConnection())->getPDO();
         /* 暖色系（ai-rules/10）：一般 #F7E0BD／急 #F0A24B／特急 #DD5138；深底配白字、淺底配深棕字 */
         .hd-wrap { color:#4a3520; }
         .hd-top { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin:6px 0 14px; }
+        .hd-top .hd-btn { flex:0 0 auto; }
         .hd-top h2 { margin:0; font-size:20px; color:#4a3520; }
         .hd-who { font-size:13px; color:#8a6a45; }
         .hd-top .hd-sp { flex:1; }
-        .hd-btn { height:30px; font-size:13px; padding:0 12px; border:1px solid #d98a33; border-radius:15px; background:#fff; color:#8a4b0f; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; gap:5px; }
+        .hd-btn { box-sizing:border-box; height:30px; margin:0; font:inherit; font-size:13px; line-height:1; padding:0 12px; border:1px solid #d98a33; border-radius:15px; background:#fff; color:#8a4b0f; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; justify-content:center; gap:5px; vertical-align:middle; white-space:nowrap; }
         .hd-btn:hover { background:#d98a33; color:#fff; text-decoration:none; }
-        .page-help-btn { height:30px; font-size:13px; padding:0 12px; border:1px solid #d98a33; border-radius:15px; background:#fff; color:#8a4b0f; cursor:pointer; }
-        .page-help-btn:hover { background:#d98a33; color:#fff; }
-        @media print { .page-help-btn, .hd-btn { display:none !important; } }
+        @media print { .hd-btn { display:none !important; } }
 
         .hd-tabs { display:flex; flex-wrap:wrap; gap:4px; margin:0 0 12px; border-bottom:2px solid #ead9bd; }
         .hd-tab { border:0; background:transparent; padding:8px 16px; font-size:14px; color:#8a6a45; cursor:pointer; border-radius:6px 6px 0 0; margin-bottom:-2px; border-bottom:2px solid transparent; }
@@ -145,7 +144,7 @@ $db = (new DBConnection())->getPDO();
                     <a class="hd-btn" id="hdCalBtn" href="../pages/calendar.php" style="display:none;"><i class="fa fa-calendar"></i> 行事曆</a>
                     <button class="hd-btn" id="hdRefresh"><i class="fa fa-refresh"></i> 重新整理</button>
                     <a class="hd-btn" href="dashboard.php" title="回到舊版首頁（行事曆＋員工特休）"><i class="fa fa-undo"></i> 舊版首頁</a>
-                    <button class="page-help-btn" id="btnPageHelp"><i class="fa fa-question-circle"></i> 使用說明</button>
+                    <button class="hd-btn" id="btnPageHelp"><i class="fa fa-question-circle"></i> 使用說明</button>
                 </div>
                 <div class="hd-tabs" id="hdTabs"></div>
                 <div id="hdPanes"><div class="hd-load">載入中…</div></div>
@@ -171,7 +170,7 @@ $db = (new DBConnection())->getPDO();
         </ul>
         <h4>各項說明</h4>
         <ul>
-            <li><b>請假與行事曆</b>：從<b>本週（週日起）</b>往後共 4 週，顯示各部門已核准的請假，以及你看得到的行事曆事件（會議等，可見範圍與行事曆頁相同）；可按「上週／下週」移動、依部門篩選請假，點某一天在下方看當天完整名單（兼任兩個部門的人，在兩個部門都會出現）。</li>
+            <li><b>請假與行事曆</b>：從<b>本週（週日起）</b>往後共 4 週，顯示各部門已核准的請假，（請假全公司公開），以及你看得到的行事曆事件（會議等，可見範圍與行事曆頁相同，沒有權限的事件不會出現）；可按「上週／下週」移動，點某一天在下方看當天完整名單（兼任兩個部門的人，在兩個部門都會出現）。</li>
             <li><b>BOM 表格</b>統一顯示：客戶、BOM、料號、數量、狀態（目前在第幾關、什麼狀態）。只算未結案的製令。</li>
             <li><b>可移轉到下一關</b>：目前製程檢驗已完成、等生管移轉的製令。<b>停留過久</b>：目前製程待驗或待移轉超過 3 天、外發加工中超過 14 天。<b>可出貨</b>：已完工扣掉已出貨與報廢後還能出的量（與快速出貨同一口徑）。</li>
             <li><b>公告・通知・聯絡單</b>：發給你、你的部門或全體的（近 30 天），未閱的紅點置頂；<b>沒有任何內容時這張卡片不會出現</b>。一般項目可直接按「已閱」；需要簽收或回覆的請按「前往」處理。</li>
@@ -248,9 +247,8 @@ $db = (new DBConnection())->getPDO();
     function renderCal() {
         var c = calData, pick = calState.pick || c.today;
         var h = '<div class="lc-bar"><button class="hd-btn" data-lc="-7">‹ 上週</button><b>' + esc(c.start.slice(5).replace('-', '/')) + ' ～ ' + esc(c.end.slice(5).replace('-', '/')) + '</b><button class="hd-btn" data-lc="7">下週 ›</button>'
-              + '<button class="hd-btn" data-lc="0">本週</button><select id="lcDept" title="只篩請假；行事曆事件不受部門篩選影響"><option value="0">全部部門</option>'
-              + c.depts.map(function (d) { return '<option value="' + d.id + '"' + (calState.dept == d.id ? ' selected' : '') + '>' + esc(d.name) + '</option>'; }).join('') + '</select>'
-              + '<span class="hd-note" style="margin:0;">顏色與行事曆頁相同；跨日的假與事件整列連續顯示，非整天的標出時段；假日整格淡紅</span></div>';
+              + '<button class="hd-btn" data-lc="0">本週</button>'
+              + '<span class="hd-note" style="margin:0;">請假全公司公開；其他事件依你在行事曆頁的可見範圍。顏色同行事曆頁，跨日整列顯示，非整天標出時段，假日整格淡紅</span></div>';
         h += '<div class="wkh">' + ['日', '一', '二', '三', '四', '五', '六'].map(function (w, i) { return '<div' + (i % 6 === 0 ? ' class="we"' : '') + '>' + w + '</div>'; }).join('') + '</div>';
         // 把請假與事件統一成「區間條」：事件在上、請假在下
         var items = [];
@@ -377,7 +375,6 @@ $db = (new DBConnection())->getPDO();
         calState.pick = '';
         loadWidget({ key: 'leave_status' }, { start: v === 0 ? '' : shiftDate(calState.start, v) });
     });
-    $(document).on('change', '#lcDept', function () { calState.dept = +$(this).val(); redrawCal(); });
     $(document).on('click', '.wk', function (ev) {            // 條與格子都可點：依游標 x 座標換算是這週的哪一天
         var r = this.getBoundingClientRect(), col = Math.min(6, Math.max(0, Math.floor((ev.clientX - r.left) / r.width * 7)));
         calState.pick = shiftDate(calState.start, (+$(this).data('w')) * 7 + col);
