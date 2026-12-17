@@ -60,6 +60,11 @@ $db = (new DBConnection())->getPDO();
         .hd-kpi.ok   { background:#F7E0BD; }
         .hd-kpi.warn { background:#F0A24B; }
         .hd-kpi.bad  { background:#DD5138; color:#fff; }
+        .hd-kpi[data-kf] { cursor:pointer; user-select:none; transition:box-shadow .12s; }
+        .hd-kpi[data-kf]:hover { box-shadow:0 0 0 2px #c98a3a; }
+        .hd-kpi.sel { box-shadow:0 0 0 3px #6b4a22; }
+        .hd-tbl tr.urg td { background:#FBE4DE; }            /* 急件：淺紅底 */
+        .hd-tbl tr.urg.e td { background:#F6CFC5; }          /* 特急：稍深一點 */
         .hd-tbl { width:100%; border-collapse:collapse; table-layout:auto; }
         .hd-tbl th { background:#f7ebd2; color:#6b4a22; font-weight:600; padding:4px 6px; text-align:left; white-space:nowrap; border-bottom:1px solid #e3cfa8; font-size:12px; }
         .hd-tbl td { padding:4px 6px; border-bottom:1px solid #f0e4cc; vertical-align:top; line-height:1.4; }
@@ -221,12 +226,15 @@ if (eg_ui_lang($db, (int)$_SESSION['id']) === 'vi') {
     function kv(v) { return VI ? tk(String(v).replace(/(\d+)\s*人/, '$1 người')) : v; }
     var GRP_VI = { '生管': 'Quản lý SX', '業務': 'Kinh doanh', '技術': 'Kỹ thuật', '生產': 'Sản xuất', '品管': 'QC', '管理課': 'Phòng hành chính', '總經理': 'Tổng giám đốc', '管理員': 'Quản trị viên' };
 
-    function kpis(list) {
+    var kfState = {};                                   // 各卡片目前選到的數字卡（點同一張再點一次＝取消）
+    function kpis(list, kf) {
         if (!list || !list.length) return '';
         return '<div class="hd-kpis">' + list.map(function (k) {
-            return '<div class="hd-kpi ' + esc(k.tone || '') + '"><b>' + esc(kv(k.value)) + '</b><span>' + esc(k.label) + '</span></div>';
+            var can = k.key ? ' data-kf="' + esc(k.key) + '" title="' + esc(TX('點一下只看這一類，再點一次取消', 'Bấm để lọc, bấm lần nữa để bỏ')) + '"' : '';
+            return '<div class="hd-kpi ' + esc(k.tone || '') + (k.key && k.key === kf ? ' sel' : '') + '"' + can + '><b>' + esc(kv(k.value)) + '</b><span>' + esc(tk(k.label)) + '</span></div>';
         }).join('') + '</div>';
     }
+    function TX(zh, vi) { return (typeof VI !== 'undefined' && VI) ? vi : zh; }
     function cell(v) {
         if (v && typeof v === 'object') return '<a href="' + BASE + esc(v.h) + '" target="_blank" rel="noopener">' + esc(v.t) + '</a>';   // 後端依權限才會給 h
         var t = String(v == null ? '' : v);
@@ -239,7 +247,11 @@ if (eg_ui_lang($db, (int)$_SESSION['id']) === 'vi') {
     function table(cols, rows) {
         if (!rows || !rows.length) return '';
         var h = '<table class="hd-tbl"><thead><tr>' + cols.map(function (c) { return '<th>' + esc(tk(c)) + '</th>'; }).join('') + '</tr></thead><tbody>';
-        rows.forEach(function (r) { h += '<tr>' + r.map(function (v) { return '<td>' + cell(v) + '</td>'; }).join('') + '</tr>'; });
+        rows.forEach(function (r) {
+            var urg = '';
+            r.forEach(function (v) { if (typeof v === 'string') { if (/^特急(・|$)/.test(v)) urg = 'urg e'; else if (!urg && /^(急件|急)(・|$)/.test(v)) urg = 'urg'; } });
+            h += '<tr' + (urg ? ' class="' + urg + '"' : '') + '>' + r.map(function (v) { return '<td>' + cell(v) + '</td>'; }).join('') + '</tr>';
+        });
         return h + '</tbody></table>';
     }
 
@@ -327,7 +339,7 @@ if (eg_ui_lang($db, (int)$_SESSION['id']) === 'vi') {
     function redrawCal() { $('#hdc-leave_status .hd-cb').html(kpis(calData.kpis) + renderCal()); }
 
     function render(key, d) {
-        var h = kpis(d.kpis);
+        var h = kpis(d.kpis, d.kf);
         if (key === 'notice') {
             if (d.empty) { $('#hdc-notice').hide().addClass('empty'); checkPane('home'); return ''; }   // 沒有任何公告／通知／聯絡單就整張卡片不顯示
             $('#hdc-notice').show().removeClass('empty');
@@ -360,11 +372,18 @@ if (eg_ui_lang($db, (int)$_SESSION['id']) === 'vi') {
         var $b = $('#hdc-' + w.key + ' .hd-cb');
         if (!$b.length) return;
         var my = ++seq; $b.data('seq', my);
-        $.getJSON(API, $.extend({ action: 'widget', key: w.key }, extra || {})).done(function (d) {
+        var ex = $.extend({}, extra || {}); if (kfState[w.key]) ex.kf = kfState[w.key];
+        $.getJSON(API, $.extend({ action: 'widget', key: w.key }, ex)).done(function (d) {
             if ($b.data('seq') !== my) return;
             $b.html(d.ok ? render(w.key, d) : '<div class="hd-err">' + esc(d.error || '讀取失敗') + '</div>');
         }).fail(function () { $b.html('<div class="hd-err">這張卡片暫時讀不到資料</div>'); });
     }
+    $(document).on('click', '.hd-kpi[data-kf]', function () {
+        var $c = $(this).closest('.hd-card'); var key = ($c.attr('id') || '').replace('hdc-', '');
+        var w = W.filter(function (x) { return x.key === key; })[0]; if (!w) return;
+        var f = $(this).data('kf'); kfState[key] = (kfState[key] === f) ? '' : f;
+        loadWidget(w, null);
+    });
     function checkPane(t) {                          // 分頁內所有卡片都被隱藏（例如只有公告卡片且沒有公告）→ 分頁鈕也不顯示
         var $p = $('.hd-pane[data-pane="' + t + '"]');
         var any = $p.find('.hd-card').filter(function () { return !$(this).hasClass('empty'); }).length > 0;

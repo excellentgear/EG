@@ -112,8 +112,8 @@ if (!function_exists('hd_registry')) {
                 LEFT JOIN process_no pn ON pn.ProcessNo = bi.process_no";
     }
 
-    function hd_kpi(string $label, $value, string $tone = ''): array {
-        return ['label' => $label, 'value' => $value, 'tone' => $tone];
+    function hd_kpi(string $label, $value, string $tone = '', string $key = ''): array {
+        return ['label' => $label, 'value' => $value, 'tone' => $tone, 'key' => $key];
     }
 
     function hd_d($v): string {
@@ -442,9 +442,12 @@ if (!function_exists('hd_registry')) {
     }
 
     function hd_widget_bom_urgent(PDO $db, int $uid, array $ctx): array {
-        [$n, $rows] = hd_bom_rows($db, "b.priority_type IN ('E','U')", "FIELD(b.priority_type,'E','U'), b.Delivery_date IS NULL, b.Delivery_date ASC", 12);
+        $kf = $ctx['kf'] ?? '';
+        $w = $kf === 'E' ? "b.priority_type='E'" : ($kf === 'U' ? "b.priority_type='U'" : "b.priority_type IN ('E','U')");
+        [$n, $rows] = hd_bom_rows($db, $w, "FIELD(b.priority_type,'E','U'), b.Delivery_date IS NULL, b.Delivery_date ASC", 12);
         $e = (int)$db->query("SELECT COUNT(*) FROM bom b WHERE " . hd_bom_active_sql('b') . " AND b.priority_type='E'")->fetchColumn();
-        return ['kpis' => [hd_kpi('特急件', $e, $e ? 'bad' : 'ok'), hd_kpi('急件', $n - $e, ($n - $e) ? 'warn' : 'ok')],
+        $u = (int)$db->query("SELECT COUNT(*) FROM bom b WHERE " . hd_bom_active_sql('b') . " AND b.priority_type='U'")->fetchColumn();
+        return ['kpis' => [hd_kpi('特急件', $e, $e ? 'bad' : 'ok', 'E'), hd_kpi('急件', $u, $u ? 'warn' : 'ok', 'U')], 'kf' => $kf,
                 'cols' => hd_bom_cols(), 'rows' => hd_bom_table($db, $rows), 'more' => max(0, $n - count($rows))];
     }
 
@@ -475,13 +478,27 @@ if (!function_exists('hd_registry')) {
         $n = (int)$db->query("SELECT COUNT(*) $base")->fetchColumn();
         $today = (int)$db->query("SELECT COUNT(*) FROM qc_check WHERE DATE(QC_check_date) = CURDATE()")->fetchColumn();
         $done7 = (int)$db->query("SELECT COUNT(*) FROM qc_check WHERE QC_check_date >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)")->fetchColumn();
+        $kf = $ctx['kf'] ?? '';
+        $kpQ = [hd_kpi('待驗', $n, $n ? 'warn' : 'ok', 'wait'), hd_kpi('今天已驗', $today, '', 'today'), hd_kpi('近 7 天已驗', $done7, '', 'd7')];
+        if ($kf === 'today' || $kf === 'd7') {        // 已驗清單：最近驗的在前
+            $since = $kf === 'today' ? 'CURDATE()' : 'DATE_SUB(CURDATE(), INTERVAL 7 DAY)';
+            $sq = $db->query("SELECT b.bom, b.d_id, b.d_setting_id, b.Client_Name, bi.sqty, qc.QC_check_date AS t, b.priority_type
+                              FROM qc_check qc JOIN bom_ing bi ON bi.bom_ing_fid = qc.bom_ing_fid_ref JOIN bom b ON b.bom = bi.bom
+                              WHERE qc.QC_check_date >= $since ORDER BY qc.QC_check_date DESC LIMIT 12");
+            $l2 = $sq->fetchAll(PDO::FETCH_ASSOC);
+            $pg = hd_prog_map($db, array_column($l2, 'bom'));
+            $rw = [];
+            foreach ($l2 as $r) $rw[] = hd_bom_line($r, $pg, $r['sqty'], [hd_d($r['t']), hd_pri_tag($r['priority_type'])]);
+            $tot = $kf === 'today' ? $today : $done7;
+            return ['kpis' => $kpQ, 'kf' => $kf, 'cols' => ['客戶', 'BOM', '料號', '數量', '狀態', '驗畢日', '急件'], 'rows' => $rw, 'more' => max(0, $tot - count($rw))];
+        }
         $st = $db->query("SELECT b.bom, b.d_id, b.d_setting_id, b.Client_Name, bi.sqty, bi.return_date, b.priority_type $base
                           ORDER BY FIELD(b.priority_type,'E','U'), bi.return_date IS NULL, bi.return_date ASC LIMIT 10");
         $list = $st->fetchAll(PDO::FETCH_ASSOC);
         $prog = hd_prog_map($db, array_column($list, 'bom'));
         $rows = [];
         foreach ($list as $r) $rows[] = hd_bom_line($r, $prog, $r['sqty'], [hd_d($r['return_date']), hd_pri_tag($r['priority_type'])]);
-        return ['kpis' => [hd_kpi('待驗', $n, $n ? 'warn' : 'ok'), hd_kpi('今天已驗', $today), hd_kpi('近 7 天已驗', $done7)],
+        return ['kpis' => $kpQ, 'kf' => $kf,
                 'cols' => ['客戶', 'BOM', '料號', '數量', '狀態', '回廠日', '急件'], 'rows' => $rows, 'more' => max(0, $n - count($rows))];
     }
 
@@ -535,13 +552,15 @@ if (!function_exists('hd_registry')) {
                 $m = $map[(int)$r['id']] ?? [];
                 $label = (string)($m['label'] ?? ($m['status']['label'] ?? '處理中'));
                 $by[$label] = ($by[$label] ?? 0) + 1;
-                if (count($rows) < 10) $rows[] = [$r['abnormal_order_no'], hd_trim($r['client_name'], 8), hd_trim($r['part_no'], 16), hd_d($r['fill_date'] ?: $r['occurrence_date']), $label];
+                if (count($rows) < 10 && (($ctx['kf'] ?? '') === '' || $ctx['kf'] === '__all' || $ctx['kf'] === $label)) $rows[] = [$r['abnormal_order_no'], hd_trim($r['client_name'], 8), hd_trim($r['part_no'], 16), hd_d($r['fill_date'] ?: $r['occurrence_date']), $label];
             }
         }
-        $kp = [hd_kpi('未結案', $n, $n ? 'warn' : 'ok')];
+        $kp = [hd_kpi('未結案', $n, $n ? 'warn' : 'ok', '__all')];
         arsort($by);
-        foreach (array_slice($by, 0, 3, true) as $l => $c) $kp[] = hd_kpi($l, $c);
-        return ['kpis' => $kp, 'cols' => ['單號', '客戶', '料號', '日期', '狀態'], 'rows' => $rows, 'more' => max(0, $n - count($rows))];
+        foreach (array_slice($by, 0, 3, true) as $l => $c) $kp[] = hd_kpi($l, $c, '', $l);
+        $kf = $ctx['kf'] ?? '';
+        $shown = ($kf === '' || $kf === '__all') ? $n : ($by[$kf] ?? 0);
+        return ['kpis' => $kp, 'kf' => $kf, 'cols' => ['單號', '客戶', '料號', '日期', '狀態'], 'rows' => $rows, 'more' => max(0, $shown - count($rows))];
     }
 
     function hd_widget_machine_report(PDO $db, int $uid, array $ctx): array {
@@ -556,9 +575,12 @@ if (!function_exists('hd_registry')) {
             if (!$r['last_d'] && !(int)$r['cnt']) continue;     // 從沒報過工的機台不列
             $total++;
             if ((int)$r['cnt'] > 0) $act++; else $idle++;
+            $kfm = $ctx['kf'] ?? '';
+            if ($kfm === 'act' && !(int)$r['cnt']) continue;
+            if ($kfm === 'idle' && (int)$r['cnt']) continue;
             $rows[] = [$r['nm'], (int)$r['cnt'] ? ((int)$r['cnt'] . ' 筆') : '今天尚未報工', (int)$r['qty'], hd_d($r['last_d'])];
         }
-        return ['kpis' => [hd_kpi('今天有報工的機台', $act, $act ? 'ok' : 'warn'), hd_kpi('今天尚未報工', $idle, $idle ? 'warn' : 'ok')],
+        return ['kpis' => [hd_kpi('今天有報工的機台', $act, $act ? 'ok' : 'warn', 'act'), hd_kpi('今天尚未報工', $idle, $idle ? 'warn' : 'ok', 'idle')], 'kf' => $ctx['kf'] ?? '',
                 'cols' => ['機台', '今天報工', '今天產量', '最近報工日'], 'rows' => array_slice($rows, 0, 14), 'more' => max(0, count($rows) - 14),
                 'note' => '只列有報工紀錄的機台；假日或機台閒置時「今天尚未報工」是正常的'];
     }
@@ -572,25 +594,27 @@ if (!function_exists('hd_registry')) {
         $pend = "(
 " . oda_pending_exists_sql('ot') . "
 )";
-        $base = "FROM order_track ot WHERE (ot.pmGet IS NULL) AND (ot.Order_status IS NULL OR ot.Order_status <> 6)";
-        $one = fn(string $extra, bool $mine) => (int)$db->query("SELECT COUNT(*) $base $extra" . ($mine ? " AND ot.ate = " . (int)$uid : ''))->fetchColumn();
-        $kp = [
-            hd_kpi('處理中（未轉生管）', $one('', false), ''),
-            hd_kpi('批圖溝通中', $one("AND $open", false), 'warn'),
-            hd_kpi('設計待處理', $one("AND $pend", false), 'bad'),
-            hd_kpi('我負責的處理中', $one('', true)),
-        ];
+        // 只看「登入者本人是設計者」的訂單（order_track.ate），別人的不列
+        $base = "FROM order_track ot WHERE (ot.pmGet IS NULL) AND (ot.Order_status IS NULL OR ot.Order_status <> 6) AND ot.ate = " . (int)$uid;
+        $cnt = fn(string $extra) => (int)$db->query("SELECT COUNT(*) $base $extra")->fetchColumn();
+        $nAll = $cnt(''); $nOpen = $cnt("AND $open"); $nPend = $cnt("AND $pend");
+        $nUrg = $cnt("AND ot.is_urgent = 1");
+        $kf = $ctx['kf'] ?? '';
+        $where = $kf === 'open' ? "AND $open" : ($kf === 'pend' ? "AND $pend" : ($kf === 'urg' ? "AND ot.is_urgent = 1" : ($kf === 'all' ? '' : "AND ($pend OR $open)")));
+        $total = $kf === 'open' ? $nOpen : ($kf === 'pend' ? $nPend : ($kf === 'urg' ? $nUrg : ($kf === 'all' ? $nAll : $cnt("AND ($pend OR $open)"))));
         $st = $db->query("SELECT ot.Order_oo, ot.d_id, ot.d_id_ID, ot.Client_name, ot.Specification, ot.Qty, ot.Delivery_date, ot.is_urgent, u.user_cname,
                      $pend AS pend, $open AS opn
                 FROM order_track ot LEFT JOIN `user` u ON u.id = ot.ate
-                WHERE (ot.pmGet IS NULL) AND (ot.Order_status IS NULL OR ot.Order_status <> 6) AND ($pend OR $open) ORDER BY ot.is_urgent DESC, ot.Delivery_date IS NULL, ot.Delivery_date ASC LIMIT 12");
+                WHERE (ot.pmGet IS NULL) AND (ot.Order_status IS NULL OR ot.Order_status <> 6) AND ot.ate = " . (int)$uid . " $where
+                ORDER BY ot.is_urgent DESC, ot.Delivery_date IS NULL, ot.Delivery_date ASC LIMIT 12");
         $rows = [];
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
             $flag = ((int)$r['pend'] ? '設計待處理' : '') . ((int)$r['opn'] ? ((int)$r['pend'] ? '・' : '') . '批圖溝通中' : '');
-            $rows[] = [hd_trim($r['Client_name'], 8), hd_lnk_order($r['Order_oo'], (string)$r['Client_name']), hd_lnk_part(hd_trim($r['d_id'] ?: $r['Specification'], 20), $r['d_id_ID']), (int)$r['Qty'], (string)$r['user_cname'], hd_d($r['Delivery_date']), ((int)$r['is_urgent'] ? '急件・' : '') . $flag];
+            $rows[] = [hd_trim($r['Client_name'], 8), hd_lnk_order($r['Order_oo'], (string)$r['Client_name']), hd_lnk_part(hd_trim($r['d_id'] ?: $r['Specification'], 20), $r['d_id_ID']), (int)$r['Qty'], hd_d($r['Delivery_date']), ((int)$r['is_urgent'] ? '急件・' : '') . $flag];
         }
-        return ['kpis' => $kp, 'cols' => ['客戶', '訂單', '料號', '數量', '設計者', '交期', '狀態'], 'rows' => $rows,
-                'note' => '只列「批圖溝通中」或「設計待處理」的訂單，急件優先、交期近的在前'];
+        return ['kpis' => [hd_kpi('我的處理中（未轉生管）', $nAll, '', 'all'), hd_kpi('批圖溝通中', $nOpen, 'warn', 'open'), hd_kpi('設計待處理', $nPend, 'bad', 'pend'), hd_kpi('急件', $nUrg, $nUrg ? 'bad' : '', 'urg')],
+                'kf' => $kf, 'cols' => ['客戶', '訂單', '料號', '數量', '交期', '狀態'], 'rows' => $rows, 'more' => max(0, $total - count($rows)),
+                'note' => '只列你自己是設計者的訂單；預設為「批圖溝通中」或「設計待處理」，急件優先、交期近的在前'];
     }
 
     function hd_widget_new_orders(PDO $db, int $uid, array $ctx): array {
@@ -598,14 +622,18 @@ if (!function_exists('hd_registry')) {
         $w7 = (int)$db->query("SELECT COUNT(*) FROM order_track WHERE $ok AND Order_date >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)")->fetchColumn();
         $mo = (int)$db->query("SELECT COUNT(*) FROM order_track WHERE $ok AND Order_date >= DATE_FORMAT(CURDATE(), '%Y-%m-01')")->fetchColumn();
         $np = (int)$db->query("SELECT COUNT(*) FROM order_track WHERE $ok AND pmGet IS NULL AND Order_date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)")->fetchColumn();
+        $kf = $ctx['kf'] ?? '';
+        $wh = $kf === 'mo' ? "Order_date >= DATE_FORMAT(CURDATE(), '%Y-%m-01')"
+            : ($kf === 'np' ? "pmGet IS NULL AND Order_date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)" : "Order_date >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)");
         $st = $db->query("SELECT Order_oo, d_id, d_id_ID, Client_name, Specification, Qty, Delivery_date, Order_date, is_urgent FROM order_track
-                          WHERE $ok AND Order_date >= DATE_SUB(CURDATE(), INTERVAL 7 DAY) ORDER BY Order_date DESC, Order_id DESC LIMIT 10");
+                          WHERE $ok AND $wh ORDER BY Order_date DESC, Order_id DESC LIMIT 10");
         $rows = [];
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
             $rows[] = [hd_trim($r['Client_name'], 8), hd_lnk_order($r['Order_oo'], (string)$r['Client_name']), hd_lnk_part(hd_trim($r['d_id'] ?: $r['Specification'], 20), $r['d_id_ID']), (int)$r['Qty'], hd_d($r['Order_date']), hd_d($r['Delivery_date']), (int)$r['is_urgent'] ? '急件' : ''];
         }
-        return ['kpis' => [hd_kpi('近 7 天新單', $w7), hd_kpi('本月新單', $mo), hd_kpi('近 30 天尚未轉生管', $np, $np ? 'warn' : 'ok')],
-                'cols' => ['客戶', '訂單', '料號', '數量', '下單日', '交期', '急件'], 'rows' => $rows, 'more' => max(0, $w7 - count($rows))];
+        $tot = $kf === 'mo' ? $mo : ($kf === 'np' ? $np : $w7);
+        return ['kpis' => [hd_kpi('近 7 天新單', $w7, '', 'w7'), hd_kpi('本月新單', $mo, '', 'mo'), hd_kpi('近 30 天尚未轉生管', $np, $np ? 'warn' : 'ok', 'np')], 'kf' => $kf,
+                'cols' => ['客戶', '訂單', '料號', '數量', '下單日', '交期', '急件'], 'rows' => $rows, 'more' => max(0, $tot - count($rows))];
     }
 
     /** 報價未下訂：已核准、近 90 天、沒有任何訂單引用該報價單號，且還在有效期內。 */
@@ -639,14 +667,15 @@ if (!function_exists('hd_registry')) {
 
     function hd_widget_tool_inq(PDO $db, int $uid, array $ctx): array {
         $n = (int)$db->query("SELECT COUNT(*) FROM tool_inq WHERE IFNULL(is_closed,0) = 0")->fetchColumn();
-        $st = $db->query("SELECT inq_no, inq_date, customer_text, part_no_text, tool_type, qty, DATEDIFF(CURDATE(), inq_date) AS d FROM tool_inq WHERE IFNULL(is_closed,0) = 0 ORDER BY inq_date ASC LIMIT 10");
+        $st = $db->query("SELECT inq_no, inq_date, customer_text, part_no_text, tool_type, qty, DATEDIFF(CURDATE(), inq_date) AS d FROM tool_inq WHERE IFNULL(is_closed,0) = 0" . (($ctx['kf'] ?? '') === 'old' ? " AND inq_date < DATE_SUB(CURDATE(), INTERVAL 14 DAY)" : '') . " ORDER BY inq_date ASC LIMIT 10");
         $rows = [];
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
             $rows[] = [$r['inq_no'], hd_d($r['inq_date']), hd_trim($r['customer_text'], 8), hd_trim($r['part_no_text'], 16), (string)$r['tool_type'], (int)$r['qty'], (int)$r['d'] . ' 天'];
         }
         $old = (int)$db->query("SELECT COUNT(*) FROM tool_inq WHERE IFNULL(is_closed,0) = 0 AND inq_date < DATE_SUB(CURDATE(), INTERVAL 14 DAY)")->fetchColumn();
-        return ['kpis' => [hd_kpi('詢價中（未結案）', $n, $n ? 'warn' : 'ok'), hd_kpi('超過 14 天未結案', $old, $old ? 'bad' : 'ok')],
-                'cols' => ['詢價單', '日期', '客戶', '料號', '刀具', '數量', '已過'], 'rows' => $rows, 'more' => max(0, $n - count($rows))];
+        $kfi = $ctx['kf'] ?? '';
+        return ['kpis' => [hd_kpi('詢價中（未結案）', $n, $n ? 'warn' : 'ok', 'all'), hd_kpi('超過 14 天未結案', $old, $old ? 'bad' : 'ok', 'old')], 'kf' => $kfi,
+                'cols' => ['詢價單', '日期', '客戶', '料號', '刀具', '數量', '已過'], 'rows' => $rows, 'more' => max(0, ($kfi === 'old' ? $old : $n) - count($rows))];
     }
 
     /** 請購品狀態：一般人看自己申請的未完成請購；總經理／管理員看全公司。 */
@@ -659,14 +688,17 @@ if (!function_exists('hd_registry')) {
         $by = $db->query("SELECT status, COUNT(*) c FROM purchase_request WHERE $w GROUP BY status ORDER BY c DESC")->fetchAll(PDO::FETCH_KEY_PAIR);
         $lab = defined('PURCHASE_STATUS') ? PURCHASE_STATUS : [];
         $kp = [hd_kpi($all ? '全公司未完成請購' : '我的未完成請購', $n, $n ? 'warn' : 'ok')];
-        foreach (array_slice($by, 0, 3, true) as $s => $c) $kp[] = hd_kpi($lab[$s] ?? $s, $c);
-        $st = $db->query("SELECT req_no, title, status, need_date, requester_name, is_urgent FROM purchase_request WHERE $w
+        $kp[0]['key'] = '__all';
+        foreach (array_slice($by, 0, 3, true) as $s => $c) $kp[] = hd_kpi($lab[$s] ?? $s, $c, '', $s);
+        $kfp = $ctx['kf'] ?? '';
+        $wf = ($kfp !== '' && $kfp !== '__all' && isset($by[$kfp])) ? " AND status = " . $db->quote($kfp) : '';
+        $st = $db->query("SELECT req_no, title, status, need_date, requester_name, is_urgent FROM purchase_request WHERE $w$wf
                           ORDER BY is_urgent DESC, need_date IS NULL, need_date ASC LIMIT 10");
         $rows = [];
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
             $rows[] = [$r['req_no'], hd_trim($r['title'], 16), $lab[$r['status']] ?? $r['status'], hd_d($r['need_date']), (string)$r['requester_name'], (int)$r['is_urgent'] ? '急' : ''];
         }
-        return ['kpis' => $kp, 'cols' => ['請購單', '品名', '狀態', '需求日', '申請人', '急'], 'rows' => $rows, 'more' => max(0, $n - count($rows)),
+        return ['kpis' => $kp, 'kf' => $kfp, 'cols' => ['請購單', '品名', '狀態', '需求日', '申請人', '急'], 'rows' => $rows, 'more' => max(0, ($wf ? ($by[$kfp] ?? 0) : $n) - count($rows)),
                 'note' => $all ? '' : '只列你自己申請且尚未到貨的請購'];
     }
 

@@ -41,6 +41,8 @@ if ($action === 'widget') {
     $fn = 'hd_widget_' . $key;
     if (!function_exists($fn)) hdOut(['ok' => false, 'error' => '卡片不存在'], 404);
     $ctx['start'] = (string)($_GET['start'] ?? '');
+    // 卡片上方數字卡的篩選鍵（英數、底線、冒號、連字號、中文；其餘一律當沒給）
+    $ctx['kf'] = preg_match('/^[\w:\-\x{4e00}-\x{9fff}]{1,40}$/u', (string)($_GET['kf'] ?? '')) ? (string)$_GET['kf'] : '';
     $t0 = microtime(true);
     try {
         $data = $fn($db, $uid, $ctx);
