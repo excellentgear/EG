@@ -476,6 +476,7 @@ window.GEAR_TOOL_DOCK_OFFSET_SEL = <?= json_encode($gear_tool_dock_offset) ?>;
                                 <input type="number" id="g-cust-m-up" class="gear-input" placeholder="例：58.341" step="any">
                             </div>
                             <button class="btn-gear-m3" style="flex-shrink:0;white-space:nowrap;" onclick="calcCustM2X()" title="由客戶跨銷徑/球徑與 M 上下限反推轉位係數 x，自動代入上方轉位係數欄並執行計算"><i class="fa fa-undo"></i> 回推轉位</button>
+                            <button class="btn-gear-clr" style="flex-shrink:0;white-space:nowrap;" onclick="calcCustToInternal()" title="沿用目前（外齒回推出的）轉位係數 x、模數、壓力角、螺旋角，切換為內齒模式計算跨銷徑與跨銷值（齒數 z 請依內齒修改）"><i class="fa fa-exchange"></i> 帶入內齒</button>
                         </div>
                         <div id="g-cust-x-out" style="display:none;margin-top:6px;font-size:11px;color:#4a148c;font-family:'Consolas','Courier New',monospace;">
                             回推 x：上限 <span id="g-cust-x-up" style="font-weight:700;">—</span>　下限 <span id="g-cust-x-dn" style="font-weight:700;">—</span>　採用 <span id="g-cust-x-mid" style="font-weight:700;color:#1e7e34;">—</span>（依客戶 M 上限回推，已代入轉位係數 x）
@@ -1787,7 +1788,7 @@ window.GEAR_TOOL_DOCK_OFFSET_SEL = <?= json_encode($gear_tool_dock_offset) ?>;
         var u = s ? s.value : 'M';
         var m = gearMnToM();
         if (u !== 'M' && m !== null) {
-            disp.textContent = '= M' + fmtNum(m, 6);
+            disp.textContent = '= M' + m.toFixed(3);   // DP/CP 換算 M 固定顯示小數 3 位（內部計算仍用完整精度）
             disp.style.display = 'block';
         } else {
             disp.style.display = 'none';
@@ -1904,7 +1905,7 @@ window.GEAR_TOOL_DOCK_OFFSET_SEL = <?= json_encode($gear_tool_dock_offset) ?>;
             showWarn('g-cust-warn', (_cb.x_mid <= -2 + 1e-6 || _cb.x_mid >= 5 - 1e-6)
                 ? '回推 x 逼近求解邊界 (−2~5)，請確認 M 值、dp 與齒型（外齒/內齒）是否正確' : '');
             var _gx = document.getElementById('g-x');
-            if (_gx) _gx.value = fmtNum(gRound(_cb.x_mid, 5), 5);
+            if (_gx) _gx.value = fmtNum(gRound(_cb.x_mid, 8), 8);   // 回推轉位顯示 8 位小數（與輔助軟體一致，且後續計算直接用此精度）
         } else {
             hideCustOutputs(); showWarn('g-cust-warn', '');
         }
@@ -2106,9 +2107,9 @@ window.GEAR_TOOL_DOCK_OFFSET_SEL = <?= json_encode($gear_tool_dock_offset) ?>;
     }
     // 顯示「回推 x 上/下/中值」明細
     function showCustBackXBreakdown(cb) {
-        gSetText('g-cust-x-up', cb.x_up !== null ? fmtNum(gRound(cb.x_up, 5), 5) : '—');
-        gSetText('g-cust-x-dn', cb.x_dn !== null ? fmtNum(gRound(cb.x_dn, 5), 5) : '—');
-        gSetText('g-cust-x-mid', fmtNum(gRound(cb.x_mid, 5), 5));
+        gSetText('g-cust-x-up', cb.x_up !== null ? fmtNum(cb.x_up, 8) : '—');
+        gSetText('g-cust-x-dn', cb.x_dn !== null ? fmtNum(cb.x_dn, 8) : '—');
+        gSetText('g-cust-x-mid', fmtNum(cb.x_mid, 8));
         var box = document.getElementById('g-cust-x-out'); if (box) box.style.display = 'block';
     }
     // 隱藏客戶回推明細與右側換算列（含客戶規格建議滾齒列）
@@ -2207,6 +2208,19 @@ window.GEAR_TOOL_DOCK_OFFSET_SEL = <?= json_encode($gear_tool_dock_offset) ?>;
             alert('請填寫客戶 M 上限或下限（至少一項）'); return;
         }
         calcGearM1();  // calcGearM1 內含自動回推轉位、帶入 x、右側顯示我方球徑 M 換算
+    };
+
+    // ── 外齒 → 內齒：沿用外齒回推出的 x（及 mn、αn、β），切到內齒模式算跨銷徑/跨銷值 ──
+    //    客戶 M 上下限是外齒的量測值，帶入內齒後必須清掉，否則內齒計算又會用它重新回推 x 而蓋掉外齒的 x。
+    window.calcCustToInternal = function() {
+        if (_gearInternal) { alert('目前已是內齒模式'); return; }
+        if (gFloat('g-x') === null) { alert('請先以外齒回推出轉位係數 x（或直接填入 x）'); return; }
+        var z = gInt('g-z');
+        ['g-cust-m-up','g-cust-m-dn','g-cust-dp'].forEach(function(id){ var e = document.getElementById(id); if (e) e.value = ''; });
+        setGearMode('int');
+        var zEl = document.getElementById('g-z'); if (zEl) { zEl.focus(); zEl.select(); }
+        if (z) calcGearM1();
+        showWarn('g-m1-warn', '已帶入外齒的 x 轉為內齒模式；齒數 z 目前沿用外齒的 ' + (z || '—') + '，請改成內齒齒數後再按「計算齒輪」。');
     };
 
     // ══ 模組二：跨齒厚 → 跨珠值 ════════════════════════════════════════════
@@ -2705,7 +2719,7 @@ window.GEAR_TOOL_DOCK_OFFSET_SEL = <?= json_encode($gear_tool_dock_offset) ?>;
         if (x < x_min - 0.001) warns.push('根切警告：x(' + fmtNum(x,4) + ') < x_min(' + fmtNum(x_min,4) + ')');
         if (x < -2 || x > 5) warns.push('x = ' + fmtNum(x,4) + ' 超出一般範圍 (−2 ~ 5)');
 
-        setOut('rx-da-x', fmtNum(gRound(x,5), 5), 'val-ok');
+        setOut('rx-da-x', fmtNum(x, 8), 'val-ok');
         setOut('rx-da-verify', fmtNum(da_verify, 4));
         showWarn('g-rx-da-warn', warns.length ? warns.join('；') : '');
     };
@@ -2731,7 +2745,7 @@ window.GEAR_TOOL_DOCK_OFFSET_SEL = <?= json_encode($gear_tool_dock_offset) ?>;
         if (x < x_min - 0.001) warns.push('根切警告：x(' + fmtNum(x,4) + ') < x_min(' + fmtNum(x_min,4) + ')');
         if (x < -2 || x > 5) warns.push('x = ' + fmtNum(x,4) + ' 超出一般範圍 (−2 ~ 5)');
 
-        setOut('rx-wk-x', fmtNum(gRound(x,5), 5), 'val-ok');
+        setOut('rx-wk-x', fmtNum(x, 8), 'val-ok');
         setOut('rx-wk-verify', fmtNum(Wk_verify, 4));
         showWarn('g-rx-wk-warn', warns.length ? warns.join('；') : '');
     };
