@@ -82,6 +82,8 @@ function ai_ensure(PDO $db): void {
         role VARCHAR(8) NOT NULL COMMENT 'main 主檔案／attach 附件',
         PRIMARY KEY (kind, file_id)
     ) DEFAULT CHARSET=utf8mb4 COMMENT='歷史檔案匯入：每個檔案是主檔案還是附件（可多個主檔案）'");
+    if (!in_array('parent_id', $db->query("SHOW COLUMNS FROM archive_file_role")->fetchAll(PDO::FETCH_COLUMN), true))
+        $db->exec("ALTER TABLE archive_file_role ADD COLUMN parent_id INT NULL COMMENT '附件所屬的主檔案 file_id；NULL＝屬於整筆資料'");
     $done = true;
 }
 
@@ -93,18 +95,26 @@ function ai_files_with_role(PDO $db, string $type, array $files): array {
     $k = ai_role_kind($type);
     $in = implode(',', array_map('intval', array_column($files, 'id')));
     $m = [];
-    foreach ($db->query("SELECT file_id, role FROM archive_file_role WHERE kind='$k' AND file_id IN ($in)")->fetchAll(PDO::FETCH_ASSOC) as $r) $m[(int)$r['file_id']] = $r['role'];
-    foreach ($files as $i => &$f) $f['role'] = $m[(int)$f['id']] ?? ($i === 0 ? 'main' : 'attach');
+    foreach ($db->query("SELECT file_id, role, parent_id FROM archive_file_role WHERE kind='$k' AND file_id IN ($in)")->fetchAll(PDO::FETCH_ASSOC) as $r) $m[(int)$r['file_id']] = $r;
+    foreach ($files as $i => &$f) {
+        $f['role'] = $m[(int)$f['id']]['role'] ?? ($i === 0 ? 'main' : 'attach');
+        $f['parent_id'] = $f['role'] === 'attach' ? (int)($m[(int)$f['id']]['parent_id'] ?? 0) : 0;
+    }
     return $files;
 }
 
-function ai_set_role(PDO $db, string $type, int $fileId, string $role): void {
+function ai_set_role(PDO $db, string $type, int $fileId, string $role, int $parentId = 0): void {
     if (!in_array($role, ['main', 'attach'], true)) throw new RuntimeException('角色不正確');
     $k = ai_role_kind($type);
     $tb = ['ev' => ['live_event_file', 'id'], 'mt' => ['meeting_attach', 'attach_id'], 'as' => ['as_doc_history_file', 'id']][$k];
     $c = $db->prepare("SELECT COUNT(*) FROM {$tb[0]} WHERE {$tb[1]}=?"); $c->execute([$fileId]);
     if (!(int)$c->fetchColumn()) throw new RuntimeException('找不到這個檔案');
-    $db->prepare("REPLACE INTO archive_file_role (kind, file_id, role) VALUES (?,?,?)")->execute([$k, $fileId, $role]);
+    if ($role !== 'attach' || $parentId === $fileId) $parentId = 0;
+    if ($parentId) {
+        $c = $db->prepare("SELECT COUNT(*) FROM {$tb[0]} WHERE {$tb[1]}=?"); $c->execute([$parentId]);
+        if (!(int)$c->fetchColumn()) throw new RuntimeException('找不到所屬的主檔案');
+    }
+    $db->prepare("REPLACE INTO archive_file_role (kind, file_id, role, parent_id) VALUES (?,?,?,?)")->execute([$k, $fileId, $role, $parentId ?: null]);
 }
 
 /** AS 文件歷史掃描檔的用途（不一定是舊版；使用者定義的三種） */
@@ -664,7 +674,7 @@ function ai_ia_hist_list(PDO $db, string $kw, int $year, int $page, int $size): 
  * 只能加到「本功能匯入」的資料；檔名重複一律擋下；留稽核紀錄。
  * @return array ['count'=>追加幾個檔案, 'name'=>該筆名稱]
  */
-function ai_imp_append(PDO $db, string $type, int $id, int $uid, string $uname, array $files, string $role = 'attach'): array {
+function ai_imp_append(PDO $db, string $type, int $id, int $uid, string $uname, array $files, string $role = 'attach', int $parentId = 0): array {
     ai_assert_no_dups($db, $files);
     if (!in_array($role, ['main', 'attach'], true)) $role = 'attach';
     $saved = []; $newIds = []; $dir = ''; $name = '';
@@ -713,7 +723,7 @@ function ai_imp_append(PDO $db, string $type, int $id, int $uid, string $uname, 
         foreach ($saved as $x) @unlink($x['path']);
         throw $e;
     }
-    try { foreach ($newIds as $nid) ai_set_role($db, $type, $nid, $role); } catch (Throwable $e) { error_log('[archive_import] role ' . $e->getMessage()); }
+    try { foreach ($newIds as $nid) ai_set_role($db, $type, $nid, $role, $parentId); } catch (Throwable $e) { error_log('[archive_import] role ' . $e->getMessage()); }
     try {
         $db->prepare("INSERT INTO audit_log (action_type,target_type,target_id,target_name,changes,user_id,operator) VALUES (?,?,?,?,?,?,?)")
            ->execute(['update', 'archive_' . $type, $id, mb_substr($name, 0, 190), '追加歷史檔案（' . ($role === 'main' ? '主檔案' : '附件') . '）' . count($files) . ' 個', $uid, $uname]);

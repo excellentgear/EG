@@ -47,6 +47,7 @@ if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16)
         .ai-pager { display:flex; align-items:center; gap:6px; font-size:13px; color:#5b3a1e; }
         .ai-role { display:inline-block; font-size:11px; line-height:16px; padding:0 6px; border-radius:8px; text-decoration:none; }
         .ai-role.main { background:#DD5138; color:#fff; } .ai-role.sub { background:#F7E0BD; color:#6b4a1e; }
+        .ai-grp { margin-bottom:5px; } .ai-sub { margin-left:16px; } .ai-orph { font-size:12px; color:#8a6d3b; margin:2px 0; }
         .ai-file { display:inline-block; margin:1px 6px 1px 0; font-size:12px; word-break:break-all; }
         .ai-card { background:#fff; border:1px solid #F0D9B5; border-radius:8px; padding:12px 14px; margin:10px 0; }
         .ai-card h5 { margin:0 0 8px; color:#8A5A2B; font-weight:bold; }
@@ -184,7 +185,8 @@ if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16)
         <input type="file" id="appendFile" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.gif,.webp,.bmp">
         <div style="margin-top:8px;">這些檔案是：
             <label style="font-weight:normal;margin:0 10px;"><input type="radio" name="appendRole" value="attach" checked> 附件（原本這份文件的附檔）</label>
-            <label style="font-weight:normal;"><input type="radio" name="appendRole" value="main"> 主檔案（可以有多個）</label></div>
+            <label style="font-weight:normal;"><input type="radio" name="appendRole" value="main"> 主檔案（可以有多個）</label>
+            <div id="appendParentWrap" style="margin-top:6px;">附件屬於：<select id="appendParent" class="form-control input-sm" style="display:inline-block;width:auto;max-width:380px;" data-eg-skip></select></div></div>
         <div class="text-muted" style="font-size:12px;margin-top:6px;">可一次選多個檔案（PDF、Word、Excel 或圖片，單檔 50MB）。檔名與已匯入過的完全相同者會被擋下。</div>
         <div id="appendMsg" class="ai-msg" style="margin-top:8px;"></div>
     </div>
@@ -579,28 +581,45 @@ function shortScope(sc){
     if (parts.length <= MAX) return esc(sc);
     return '<span title="'+esc(sc)+'">'+esc(parts.slice(0, MAX).join('、'))+'… <b>等 '+parts.length+' 項</b></span>';
 }
-function filesHtml(type, files){
-    var h = (files||[]).map(function(f){ var nm = String(f.name||'').replace(/\.[A-Za-z0-9]{1,5}$/, '');
-        var mn = f.role === 'main';
-        return '<span class="ai-file"><a class="ai-role '+(mn?'main':'sub')+'" href="#" data-fid="'+f.id+'" data-role="'+(mn?'main':'attach')+'" title="點一下切換主檔案／附件（可有多個主檔案）">'+(mn?'主檔案':'附件')+'</a> '
-            +'<a title="'+esc(f.name)+'" href="'+FILE_URL[type](f)+'" target="_blank" rel="noopener"><i class="fa fa-file-o"></i> '+esc(nm)+'</a></span><br>'; }).join('');
-    return h ? '<div style="max-width:340px;">'+h+'</div>' : '<span class="text-muted">—</span>';
+var IMPFILES = {};
+function filesHtml(type, files, r){
+    files = files || []; var rid = r ? r.id : 0; IMPFILES[rid] = files;
+    var link = function(f){ var nm = String(f.name||'').replace(/\.[A-Za-z0-9]{1,5}$/, '');
+        return '<a title="'+esc(f.name)+'" href="'+FILE_URL[type](f)+'" target="_blank" rel="noopener"><i class="fa fa-file-o"></i> '+esc(nm)+'</a>'; };
+    var tag = function(f){ var mn = f.role === 'main';
+        return '<a class="ai-role '+(mn?'main':'sub')+'" href="#" data-rid="'+rid+'" data-fid="'+f.id+'" data-role="'+(mn?'main':'attach')+'" title="'+(mn?'點一下改為附件':'點一下改歸屬的主檔案，或改為主檔案')+'">'+(mn?'主檔案':'附件')+'</a>'; };
+    var mains = files.filter(function(f){ return f.role === 'main'; }), mid = {};
+    mains.forEach(function(f){ mid[f.id] = true; });
+    var orphan = files.filter(function(f){ return f.role !== 'main' && !mid[f.parent_id]; });
+    var h = '';
+    mains.forEach(function(m){
+        h += '<div class="ai-grp"><div class="ai-file">'+tag(m)+' '+link(m)+'</div>';
+        files.filter(function(f){ return f.role !== 'main' && f.parent_id == m.id; }).forEach(function(f){
+            h += '<div class="ai-file ai-sub">└ '+tag(f)+' '+link(f)+'</div>'; });
+        h += '</div>';
+    });
+    if (orphan.length) {
+        h += '<div class="ai-grp">' + (mains.length ? '<div class="ai-orph">▸ 「'+esc((r && r.title) || '這筆資料')+'」整體的附件</div>' : '');
+        orphan.forEach(function(f){ h += '<div class="ai-file'+(mains.length?' ai-sub':'')+'">'+tag(f)+' '+link(f)+'</div>'; });
+        h += '</div>';
+    }
+    return h ? '<div style="max-width:420px;">'+h+'</div>' : '<span class="text-muted">—</span>';
 }
 function renderList(rows){
     var t = LST.type, head, fn;
     var D = function(d){ return d ? esc(egFmtDate(d)) : '—'; }, DT = function(d){ return d ? esc(egFmtDate(d, true)) : '—'; };
     if (t === 'announce') {
         head = '<tr><th>公告編號</th><th>公告日期</th><th>標題</th><th>對象</th><th>到期日</th><th>檔案</th><th>匯入時間</th><th></th></tr>';
-        fn = function(r){ return '<td>'+esc(r.event_no)+'</td><td>'+D(r.eventdate)+'</td><td>'+esc(r.title)+'</td><td>'+esc(r.scope)+'</td><td>'+(r.enddate?D(r.enddate):'長期')+'</td><td>'+filesHtml(t,r.files)+'</td><td>'+DT(r.created_at)+'</td>'; };
+        fn = function(r){ return '<td>'+esc(r.event_no)+'</td><td>'+D(r.eventdate)+'</td><td>'+esc(r.title)+'</td><td>'+esc(r.scope)+'</td><td>'+(r.enddate?D(r.enddate):'長期')+'</td><td>'+filesHtml(t,r.files,r)+'</td><td>'+DT(r.created_at)+'</td>'; };
     } else if (t === 'contact') {
         head = '<tr><th>聯絡單單號</th><th>聯絡單日期</th><th>標題</th><th>對象</th><th>到期日</th><th>檔案</th><th>匯入時間</th><th></th></tr>';
-        fn = function(r){ return '<td>'+esc(r.contact_no||'')+'</td><td>'+D(r.eventdate)+'</td><td>'+esc(r.title)+'</td><td>'+esc(r.scope)+'</td><td>'+(r.enddate?D(r.enddate):'長期')+'</td><td>'+filesHtml(t,r.files)+'</td><td>'+DT(r.created_at)+'</td>'; };
+        fn = function(r){ return '<td>'+esc(r.contact_no||'')+'</td><td>'+D(r.eventdate)+'</td><td>'+esc(r.title)+'</td><td>'+esc(r.scope)+'</td><td>'+(r.enddate?D(r.enddate):'長期')+'</td><td>'+filesHtml(t,r.files,r)+'</td><td>'+DT(r.created_at)+'</td>'; };
     } else if (t === 'meeting') {
         head = '<tr><th>會議日期</th><th>名稱</th><th>內稽</th><th>非會議</th><th>可看範圍</th><th>檔案</th><th>匯入時間</th><th></th></tr>';
-        fn = function(r){ return '<td>'+D(r.meeting_date)+'</td><td>'+esc(r.title)+'</td><td style="text-align:center;"><input type="checkbox" class="imp-ia" data-eg-skip'+(+r.ia_flag?' checked':'')+' title="勾選＝同時列入內部稽核查詢"></td><td style="text-align:center;"><input type="checkbox" class="imp-ia" data-col="non_meeting" data-eg-skip'+(+r.non_meeting?' checked':'')+' title="勾選＝這不是會議（附屬文件），不列在會議記錄頁"></td><td>'+(r.scope_name?'<span title="'+esc(r.scope)+'"><i class="fa fa-list-alt"></i> '+esc(r.scope_name)+'</span>':shortScope(r.scope))+'</td><td>'+filesHtml(t,r.files)+'</td><td>'+DT(r.created_at)+'</td>'; };
+        fn = function(r){ return '<td>'+D(r.meeting_date)+'</td><td>'+esc(r.title)+'</td><td style="text-align:center;"><input type="checkbox" class="imp-ia" data-eg-skip'+(+r.ia_flag?' checked':'')+' title="勾選＝同時列入內部稽核查詢"></td><td style="text-align:center;"><input type="checkbox" class="imp-ia" data-col="non_meeting" data-eg-skip'+(+r.non_meeting?' checked':'')+' title="勾選＝這不是會議（附屬文件），不列在會議記錄頁"></td><td>'+(r.scope_name?'<span title="'+esc(r.scope)+'"><i class="fa fa-list-alt"></i> '+esc(r.scope_name)+'</span>':shortScope(r.scope))+'</td><td>'+filesHtml(t,r.files,r)+'</td><td>'+DT(r.created_at)+'</td>'; };
     } else {
         head = '<tr><th>對應 AS 文件</th><th>用途</th><th>版次</th><th>日期</th><th>名稱</th><th>檔案</th><th>匯入時間</th><th></th></tr>';
-        fn = function(r){ return '<td>'+esc((r.doc_no||'')+' '+(r.doc_name||''))+'</td><td>'+esc((META.purposes||{})[r.purpose]||'—')+'</td><td>'+esc(r.version_label||'—')+'</td><td>'+D(r.file_date)+'</td><td>'+esc(r.title||'')+'</td><td>'+filesHtml(t,r.files)+'</td><td>'+DT(r.created_at)+'</td>'; };
+        fn = function(r){ return '<td>'+esc((r.doc_no||'')+' '+(r.doc_name||''))+'</td><td>'+esc((META.purposes||{})[r.purpose]||'—')+'</td><td>'+esc(r.version_label||'—')+'</td><td>'+D(r.file_date)+'</td><td>'+esc(r.title||'')+'</td><td>'+filesHtml(t,r.files,r)+'</td><td>'+DT(r.created_at)+'</td>'; };
     }
     $('#impHead').html(head);
     var h = rows.map(function(r){
@@ -698,23 +717,39 @@ $('#pickKw').on('keydown', function(e){ if (e.which===13) { e.preventDefault(); 
 $('#pickPrev').on('click', function(){ if (PK.page>1) { PK.page--; loadPick(); } });
 $('#pickNext').on('click', function(){ PK.page++; loadPick(); });
 
-/* 點標籤切換主檔案／附件 */
+/* 點標籤：主檔案→改為附件；附件→挑它屬於哪個主檔案（或整筆資料）／改為主檔案 */
+function setRole(fid, role, parent){
+    $.post(API, {action:'imp_file_role', csrf:CSRF, type:LST.type, file_id:fid, role:role, parent_id:parent||0}, null, 'json')
+     .done(function(){ loadList(); }).fail(function(x){ alert((x.responseJSON && x.responseJSON.error) || '切換失敗'); loadList(); });
+}
 $(document).on('click', '.ai-role', function(e){
-    e.preventDefault(); var $a = $(this), nr = $a.data('role') === 'main' ? 'attach' : 'main';
-    $.post(API, {action:'imp_file_role', csrf:CSRF, type:LST.type, file_id:$a.data('fid'), role:nr}, null, 'json')
-     .done(function(){ loadList(); }).fail(function(x){ alert((x.responseJSON && x.responseJSON.error) || '切換失敗'); });
+    e.preventDefault(); var $a = $(this), fid = $a.data('fid');
+    if ($a.data('role') === 'main') { setRole(fid, 'attach', 0); return; }
+    var files = IMPFILES[$a.data('rid')] || [], cur = 0;
+    files.forEach(function(f){ if (f.id == fid) cur = f.parent_id || 0; });
+    var o = '<option value="">屬於整筆資料</option>';
+    files.forEach(function(f){ if (f.role === 'main') o += '<option value="'+f.id+'"'+(cur==f.id?' selected':'')+'>屬於主檔案：'+esc(String(f.name).slice(0,30))+'</option>'; });
+    o += '<option value="__main">改為主檔案</option>';
+    var $s = $('<select class="form-control input-sm" style="display:inline-block;width:auto;max-width:300px;" data-eg-skip>'+o+'</select>');
+    $a.replaceWith($s); $s.focus();
+    $s.on('change', function(){ var v = this.value; v === '__main' ? setRole(fid, 'main', 0) : setRole(fid, 'attach', v); })
+      .on('blur', function(){ loadList(); });
 });
 /* ───── 已匯入分頁的「追加檔案」 ───── */
 var AP = {type:'', id:0};
 $(document).on('click', '.imp-add', function(e){
     e.preventDefault(); var $tr = $(this).closest('tr');
     AP = {type:LST.type, id:$tr.data('id')}; $('#appendName').text($tr.data('name')); $('#appendFile').val(''); $('#appendMsg').text('').removeClass('good bad');
+    var o = '<option value="">整筆資料（不屬於特定主檔案）</option>';
+    (IMPFILES[AP.id] || []).forEach(function(f){ if (f.role === 'main') o += '<option value="'+f.id+'">'+esc(f.name)+'</option>'; });
+    $('#appendParent').html(o); $('input[name=appendRole][value=attach]').prop('checked', true); $('#appendParentWrap').show();
     $('#appendMask').addClass('show');
 });
+$(document).on('change', 'input[name=appendRole]', function(){ $('#appendParentWrap').toggle($('input[name=appendRole]:checked').val() === 'attach'); });
 $('#appendGo').on('click', function(){
     var fl = $('#appendFile')[0].files;      // 直接讀 input.files，不依賴 change 事件
     if (!fl || !fl.length) { $('#appendMsg').text('請先選擇檔案').addClass('bad'); return; }
-    var fd = new FormData(); fd.append('action','imp_append'); fd.append('csrf', CSRF); fd.append('type', AP.type); fd.append('id', AP.id); fd.append('role', $('input[name=appendRole]:checked').val() || 'attach');
+    var fd = new FormData(); fd.append('action','imp_append'); fd.append('csrf', CSRF); fd.append('type', AP.type); fd.append('id', AP.id); fd.append('role', $('input[name=appendRole]:checked').val() || 'attach'); fd.append('parent_id', $('#appendParent').val() || 0);
     var idx = []; Array.prototype.forEach.call(fl, function(f, k){ fd.append('files[]', f); idx.push(k); }); fd.append('idx', idx.join(','));
     $('#appendGo').prop('disabled', true); $('#appendMsg').text('上傳中…').removeClass('good bad');
     $.ajax({url:API, type:'POST', data:fd, processData:false, contentType:false, dataType:'json'})

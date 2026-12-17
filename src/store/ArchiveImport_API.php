@@ -143,7 +143,7 @@ if ($action === 'imp_append') {
     $idx = array_values(array_filter(explode(',', (string)($_POST['idx'] ?? '')), 'strlen'));
     try {
         $files = ai_pick_files($_FILES['files'] ?? [], $idx);
-        $r = ai_imp_append($db, $type, (int)($_POST['id'] ?? 0), $uid, $P['uname'], $files, (string)($_POST['role'] ?? 'attach'));
+        $r = ai_imp_append($db, $type, (int)($_POST['id'] ?? 0), $uid, $P['uname'], $files, (string)($_POST['role'] ?? 'attach'), (int)($_POST['parent_id'] ?? 0));
     } catch (RuntimeException $e) { jerr($e->getMessage()); }
     catch (Throwable $e) { error_log('[archive_import] append ' . $e->getMessage()); jerr('追加失敗：' . $e->getMessage(), 500); }
     jout($r);
@@ -152,7 +152,7 @@ if ($action === 'imp_append') {
 if ($action === 'imp_file_role') {
     $type = $_POST['type'] ?? '';
     if (!in_array($type, ai_types($P), true)) jerr('沒有此類型的權限', 403);
-    try { ai_set_role($db, $type, (int)($_POST['file_id'] ?? 0), (string)($_POST['role'] ?? '')); }
+    try { ai_set_role($db, $type, (int)($_POST['file_id'] ?? 0), (string)($_POST['role'] ?? ''), (int)($_POST['parent_id'] ?? 0)); }
     catch (RuntimeException $e) { jerr($e->getMessage()); }
     jout(['role' => $_POST['role']]);
 }
