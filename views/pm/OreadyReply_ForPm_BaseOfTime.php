@@ -3458,6 +3458,23 @@ echo "</script>\n";
         var shipped = Number(row.bound_ships && row.bound_ships.qty) || 0;
         return { ret: ready, shipped: shipped, left: Math.max(0, ready - shipped) };
     }
+    /* 上一關由異常單確認報廢的數量（非廠商分批提報者）。這些貨已經報廢、不會再發到下一關，
+       所以下一關的「未發」缺口要扣掉它（否則上一關報廢的 N pcs 會被當成下一關還沒發的貨）。 */
+    function ocPrevStageScrap(row, proc) {
+        try {
+            var procs = (window.ingActiveMap || {})[String((row && row.bom) || '').trim()] || [];
+            var g = ocGrp(proc), pg = -1;
+            procs.forEach(function (q) { var gq = ocGrp(q); if (gq < g && gq > pg) pg = gq; });
+            if (pg < 0) return 0;
+            var nos = {};
+            procs.forEach(function (q) { if (ocGrp(q) === pg) nos[String(q.process_no || '')] = 1; });
+            var s = 0;
+            (Array.isArray(row.qab_tags) ? row.qab_tags : []).forEach(function (t) {
+                if (t.kind === 'remake' && !t.from_batch && nos[String(t.proc_no || '')]) s += Number(t.main_qty) || 0;
+            });
+            return s;
+        } catch (e) { return 0; }
+    }
     // 這一站（這個廠商）發出去的貨，移轉憑單已經全部移走（憑單合計 >= 該廠商在這一關的發單量）→ 已移轉，不再算加工中
     function ocXferDone(p, procs) {
         if (!p || String(p.processing_state || '') !== 'ing' || Number(p.sn_cnt) !== 1) return false;
@@ -3526,7 +3543,7 @@ echo "</script>\n";
         var head = document.createElement('div');
         head.style.cssText = 'margin-top:1px;white-space:nowrap;';
         var _idleWd = (m.wd_idle !== undefined) ? (Number(m.wd_idle) || 0) : Math.min(Number(m.unsent) || 0, Number(m.wd) || 0);   // 取回的不算未發
-        var _unsentReal = Math.max(0, (Number(m.unsent) || 0) - _idleWd);
+        var _unsentReal = Math.max(0, (Number(m.unsent) || 0) - _idleWd - (Number(ctx && ctx.prevScrap) || 0));   // 上一關報廢的不算未發
         head.textContent = (_unsentReal > 1e-9 ? '未發 ' + _obNum(_unsentReal) + '・' : '') + '回 ' + _obNum(ret) + '／送 ' + _obNum(send) + (out > 0 ? '・外 ' + _obNum(out) : '') + (Number(m.wd) > 0 ? '・取回 ' + _obNum(m.wd) : '') + (scrap > 0 ? '・廢 ' + _obNum(scrap) : '');
         head.title = '分批回廠：已回廠 ' + _obNum(ret) + '，送出 ' + _obNum(send) + '，尚在外 ' + _obNum(out) + '，報廢 ' + _obNum(scrap) + '（點一下展開各批次）';
         box.appendChild(head);
@@ -6690,7 +6707,7 @@ echo "</script>\n";
                         var _bCan = !!(window.EG_OR_QTY_SETTABLE && (window.featMarkReturned || (window.displayPermissionCode !== 'D+R' && !window.isCRU && window.userStatus == 1)));
                         // 有批次還在外面（個別有加工中按鈕）時，不再另外顯示整關的狀態按鈕，免得同一關重複出現兩個加工中／QC待驗
                         _hideStChip = !!(_bCan && _obm.batches.length > 1 && _obm.batches.some(function (b) { return (Number(b.outside) || 0) > 0; }));
-                        _pDiv.appendChild(obBatchSummaryEl(_obm, _exScrap, { can: _bCan, stQ: (String(_proc.processing_state || '') === 'Q' || String(_proc.processing_state || '') === 'P'), md: formatDateAsMd(_proc.QC_check_date || _proc.return_date || _proc.xfer_date), open: function (b) {
+                        _pDiv.appendChild(obBatchSummaryEl(_obm, _exScrap, { prevScrap: ocPrevStageScrap(row, _proc), can: _bCan, stQ: (String(_proc.processing_state || '') === 'Q' || String(_proc.processing_state || '') === 'P'), md: formatDateAsMd(_proc.QC_check_date || _proc.return_date || _proc.xfer_date), open: function (b) {
                             openOutsourceReturnModal(Object.assign({}, _proc, { maker_id_no: b.no || _proc.maker_id_no, maker_id: b.maker || _proc.maker_id, prefer_batch_id: b.id }), { bom: row.bom, bom_sn: _proc.bom_sn, d_id: row.d_id });
                         } }));
                     } else {
@@ -6871,7 +6888,21 @@ echo "</script>\n";
                         // Gentelella 的 .btn 自帶 margin-bottom:5px，在這種一行一顆的小按鈕上
                         // 只會讓狀態列平白高 5px（外觀不變，純粹是下方留白）
                         _aBtn.style.marginBottom = '0';
-                        if (_lastShipE) {
+                        // 最後一關（後面已沒有關卡）已移轉、但已無待出貨量：原本點下去只是對已是 E 的狀態再寫一次＝看起來沒反應，
+                        // 改成開快速出貨（可查看此製令綁定的出貨單）；有後續關卡的「已移轉」維持原行為
+                        var _lastDoneE = false;
+                        if (_effectiveSt === 'E' && !_lastShipE && window.canShipQuick) {
+                            try {
+                                var _bmE = String(row.bom || '').trim(), _gE = ocGrp(_proc);
+                                _lastDoneE = !(Array.isArray(window.bomPSList) ? window.bomPSList : []).some(function (q) { return q && String(q.bom || '').trim() === _bmE && parseInt(q.is_consumed || 0, 10) !== 1 && parseInt(q.bom_sn, 10) > _gE; });
+                            } catch (e) {}
+                        }
+                        if (_lastDoneE) {
+                            var _shipBomD = String(row.bom || '').trim();
+                            _aBtn.style.cursor = 'pointer';
+                            _aBtn.title = '最後一關已移轉：點擊開啟快速出貨（查看此製令綁定的訂單與出貨）';
+                            _aBtn.onclick = function (e) { if (e) { e.preventDefault(); e.stopPropagation(); } window.open('../Sales/Shipping_Quick.php?bom=' + encodeURIComponent(_shipBomD), '_blank', 'noopener'); return false; };
+                        } else if (_lastShipE) {
                             // 待出貨鈕的點擊行為已在上面設定好，不要被「已移轉」的預設行為覆蓋
                         } else if (window.isCRU && !window.featTransfer) {
                             _aBtn.title = '無執行權限 (C+R+U 業務受限)';
@@ -7668,7 +7699,41 @@ echo "</script>\n";
                                 _pmTot = Math.max(0, _pmTot - _shortUp - _badUp);
                                 var _pH = '<div style="font-size:10.5px;font-weight:600;color:#444;margin-bottom:2px;">' + escapeHtml(processInfo.ProcessName || '')
                                         + ' <span style="color:#337ab7;font-weight:normal;font-size:9px;background:#e8f0fe;border-radius:8px;padding:1px 5px;">分' + _pm.batches.length + '批</span></div>';
+                                // 同一廠商「連續」5 批（含）以上且都已回廠、沒有在外的：濃縮成一行「廠商 總數 pcs 最早發單~最後回廠 已回」，點「…」展開看各批
+                                var _bList = _pm.batches, _bSkip = {}, _bSum = {};
+                                (function () {
+                                    var i0 = 0;
+                                    while (i0 < _bList.length) {
+                                        var k0 = String(_bList[i0].no || _bList[i0].maker || ''), j0 = i0;
+                                        while (j0 < _bList.length && String(_bList[j0].no || _bList[j0].maker || '') === k0 && (Number(_bList[j0].outside) || 0) <= 1e-9 && (Number(_bList[j0].ret) || 0) > 1e-9) j0++;
+                                        if (j0 - i0 >= 5) {
+                                            var tot0 = 0, min0 = '', max0 = '';
+                                            for (var x0 = i0; x0 < j0; x0++) {
+                                                var bb = _bList[x0]; tot0 += Number(bb.ret) || 0;
+                                                var sd = String(bb.send_date || ''); if (sd && (!min0 || sd < min0)) min0 = sd;
+                                                var rl = (bb.returns && bb.returns.length) ? String(bb.returns[bb.returns.length - 1].date || '') : ''; if (rl && rl > max0) max0 = rl;
+                                                if (x0 > i0) _bSkip[x0] = 1;
+                                            }
+                                            _bSum[i0] = { n: j0 - i0, tot: tot0, min: min0, max: max0, end: j0 };
+                                            i0 = j0;
+                                        } else i0 = (j0 > i0) ? j0 : i0 + 1;
+                                    }
+                                })();
+                                var _bIdx = -1, _bGrpOpen = '';
                                 _pm.batches.forEach(function (b) {
+                                    _bIdx++;
+                                    if (_bSum[_bIdx]) {
+                                        var _sm = _bSum[_bIdx], _gid = 'bg' + Math.random().toString(36).slice(2, 9);
+                                        var _smMk = egVP(b.maker || b.no || '');
+                                        var _smOd = formatDynamicProcessDate(_sm.min), _smRd = formatDynamicProcessDate(_sm.max);
+                                        _pH += '<div style="border-left:2px solid #c5d5f5;padding:1px 0 1px 5px;margin:2px 0;font-size:10px;line-height:1.4;">'
+                                            + '<span style="background:#cfe3fb;color:#123d73;font-weight:bold;padding:0 4px;border-radius:3px;line-height:1.4;" title="連續 ' + _sm.n + ' 批同一廠商已全數回廠，合計 ' + _obNum(_sm.tot) + ' pcs">已回 ' + _obNum(_sm.tot) + ' pcs</span>'
+                                            + (_smMk ? '<br><span style="color:#555;">' + escapeHtml(_smMk) + '</span>' : '')
+                                            + (_smOd && _smRd ? '<span style="color:#2a7ae2;"> ' + _smOd + '~' + _smRd + '</span>' : '')
+                                            + ' <a href="javascript:void(0)" style="font-weight:bold;color:#337ab7;text-decoration:none;" title="展開／收合這 ' + _sm.n + ' 批" onclick="var d=document.getElementById(\'' + _gid + '\');if(d){d.style.display=d.style.display===\'none\'?\'block\':\'none\';}return false;">…' + _sm.n + '批</a></div>'
+                                            + '<div id="' + _gid + '" style="display:none;">';
+                                        _bGrpOpen = _gid;
+                                    }
                                     var _bMk = egVP(b.maker || b.no || ''), _bOd = formatDynamicProcessDate(b.send_date || '');
                                     var _bLast = (b.returns && b.returns.length) ? b.returns[b.returns.length - 1].date : '';
                                     var _bRd = _bLast ? formatDynamicProcessDate(_bLast) : '';
@@ -7680,6 +7745,7 @@ echo "</script>\n";
                                         + (_bOd && _bRd ? '<span style="color:#2a7ae2;"> ' + _bOd + '~' + _bRd + '</span>'
                                             : (_bOd ? '<span style="color:#aaa;"> ' + _bOd + '</span>' : '') + (_bRd ? '<span style="color:#2a7ae2;"> 回:' + _bRd + '</span>' : ((Number(b.ret) || 0) > 1e-9 && _bOut <= 1e-9 ? '<span style="color:#2a7ae2;"> 回</span>' : '')))
                                         + ' ' + _bSt + '</div>';
+                                    if (_bGrpOpen && Object.keys(_bSum).some(function (k) { return _bSum[k].end - 1 === _bIdx; })) { _pH += '</div>'; _bGrpOpen = ''; }
                                 });
                                 if (_pmTot > 0 && _pmSend < _pmTot - 1e-9) {
                                     // 缺口分兩種：上一關已經回來、只是還沒發到這一關＝「未發」；上一關的貨還沒回來＝「未到此關」
@@ -7695,7 +7761,7 @@ echo "</script>\n";
                                             else if (String(q.processing_state || '') !== 'ing') _pgRet += _pmTot;
                                             else _pgRet += Number(q.xfer_qty) || 0;
                                         });
-                                        _pgAvail = Math.min(_pmTot, _pgRet);
+                                        _pgAvail = Math.min(_pmTot, Math.max(0, _pgRet - ocPrevStageScrap(row, processInfo)));   // 上一關報廢的不會再發過來
                                     }
                                     var _pgUnsent = Math.max(0, _pgAvail - _pmSend), _pgNotYet = Math.max(0, _pmTot - Math.max(_pgAvail, _pmSend));
                                     // 取回（含取回要改發別間）一律認定為「取回未加工」，不算未發
