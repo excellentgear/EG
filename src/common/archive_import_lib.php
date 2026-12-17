@@ -625,6 +625,55 @@ function ai_imp_split(PDO $db, string $type, int $fileId, int $uid, string $unam
     return ['name' => $name];
 }
 
+/** 改名稱：scope='record' 改這一筆的名稱（公告／聯絡單標題、會議名稱、AS 歷史檔名稱）；scope='file' 改單一檔案的顯示檔名（副檔名固定不變） */
+function ai_imp_rename(PDO $db, string $type, string $scope, int $id, string $new, int $uid, string $uname): array {
+    $new = trim(preg_replace('/[\r\n\t]+/', ' ', $new));
+    if ($new === '') throw new RuntimeException('名稱不可空白');
+    $ev = ($type === 'announce' || $type === 'contact');
+    if ($scope === 'record') {
+        $new = mb_substr($new, 0, 100);
+        if ($ev) {
+            $st = $db->prepare("UPDATE live_event SET title=? WHERE id=? AND source='歷史檔案' AND kind=?"); $st->execute([$new, $id, ai_ev_kind($type)]);
+            $c = $db->prepare("SELECT COUNT(*) FROM live_event WHERE id=? AND source='歷史檔案' AND kind=?"); $c->execute([$id, ai_ev_kind($type)]);
+        } elseif ($type === 'meeting') {
+            $st = $db->prepare("UPDATE meeting_record SET subject=? WHERE meeting_id=? AND is_archive=1"); $st->execute([$new, $id]);
+            $c = $db->prepare("SELECT COUNT(*) FROM meeting_record WHERE meeting_id=? AND is_archive=1"); $c->execute([$id]);
+        } else {
+            $q = $db->prepare("SELECT doc_id, group_key FROM as_doc_history_file WHERE id=?"); $q->execute([$id]); $h = $q->fetch(PDO::FETCH_ASSOC);
+            if (!$h) throw new RuntimeException('找不到這一筆');
+            $st = $db->prepare($h['group_key'] ? "UPDATE as_doc_history_file SET title=? WHERE doc_id=? AND group_key=?" : "UPDATE as_doc_history_file SET title=? WHERE id=? AND ?=?");
+            $h['group_key'] ? $st->execute([$new, $h['doc_id'], $h['group_key']]) : $st->execute([$new, $id, 1, 1]);
+            $c = $db->query("SELECT 1");
+        }
+        if (!(int)$c->fetchColumn()) throw new RuntimeException('找不到這一筆（可能已被刪除）');
+        $target = $new;
+    } else {
+        if ($ev) { $q = $db->prepare("SELECT f.original_filename AS nm FROM live_event_file f JOIN live_event le ON le.id=f.live_event_id AND le.source='歷史檔案' WHERE f.id=?"); }
+        elseif ($type === 'meeting') { $q = $db->prepare("SELECT a.original_name AS nm FROM meeting_attach a JOIN meeting_record m ON m.meeting_id=a.meeting_id AND m.is_archive=1 WHERE a.attach_id=?"); }
+        else { $q = $db->prepare("SELECT original_name AS nm FROM as_doc_history_file WHERE id=?"); }
+        $q->execute([$id]); $old = $q->fetchColumn();
+        if ($old === false) throw new RuntimeException('找不到這個檔案');
+        $ext = strtolower(pathinfo((string)$old, PATHINFO_EXTENSION));
+        $base = $ext !== '' && strtolower(substr($new, -(strlen($ext) + 1))) === '.' . $ext ? substr($new, 0, -(strlen($ext) + 1)) : $new;
+        $base = trim(str_replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], '', $base));
+        if ($base === '') throw new RuntimeException('檔名不可空白');
+        $new = mb_substr($base, 0, 150) . ($ext !== '' ? '.' . $ext : '');
+        if ($new !== $old) {
+            $d = ai_find_dups($db, [$new]);
+            if ($d) throw new RuntimeException("檔名「{$new}」已經存在（" . reset($d) . '）');
+        }
+        if ($ev) $db->prepare("UPDATE live_event_file SET original_filename=?, file_name=? WHERE id=?")->execute([$new, $new, $id]);
+        elseif ($type === 'meeting') $db->prepare("UPDATE meeting_attach SET original_name=? WHERE attach_id=?")->execute([$new, $id]);
+        else $db->prepare("UPDATE as_doc_history_file SET original_name=? WHERE id=?")->execute([$new, $id]);
+        $target = $new;
+    }
+    try {
+        $db->prepare("INSERT INTO audit_log (action_type,target_type,target_id,target_name,changes,user_id,operator) VALUES (?,?,?,?,?,?,?)")
+           ->execute(['update', 'archive_' . $type, $id, mb_substr($target, 0, 190), $scope === 'file' ? '改檔名' : '改名稱', $uid, $uname]);
+    } catch (Throwable $e) { error_log('[archive_import] rename audit ' . $e->getMessage()); }
+    return ['name' => $target];
+}
+
 function ai_imp_merge(PDO $db, string $type, int $fromId, int $toId, int $uid, string $uname): array {
     if ($fromId <= 0 || $toId <= 0 || $fromId === $toId) throw new RuntimeException('請選擇另一筆已匯入的資料');
     $db->beginTransaction();

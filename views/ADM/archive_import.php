@@ -587,7 +587,7 @@ function filesHtml(type, files, r){
     var link = function(f){ var nm = String(f.name||'').replace(/\.[A-Za-z0-9]{1,5}$/, '');
         return '<a title="'+esc(f.name)+'" href="'+FILE_URL[type](f)+'" target="_blank" rel="noopener"><i class="fa fa-file-o"></i> '+esc(nm)+'</a>'; };
     var tag = function(f){ var mn = f.role === 'main';
-        return '<a class="ai-role '+(mn?'main':'sub')+'" href="#" data-rid="'+rid+'" data-fid="'+f.id+'" data-role="'+(mn?'main':'attach')+'" title="'+(mn?'點一下改為附件':'點一下改歸屬的主檔案，或改為主檔案')+'">'+(mn?'主檔案':'附件')+'</a>'+(type==='meeting'||type==='asdoc'?' <a href="#" class="ai-split text-warning" data-fid="'+f.id+'" data-name="'+esc(f.name)+'" title="放錯了？把這個檔案拆成獨立一筆"><i class="fa fa-share-square-o"></i></a>':''); };
+        return '<a class="ai-role '+(mn?'main':'sub')+'" href="#" data-rid="'+rid+'" data-fid="'+f.id+'" data-role="'+(mn?'main':'attach')+'" title="'+(mn?'點一下改為附件':'點一下改歸屬的主檔案，或改為主檔案')+'">'+(mn?'主檔案':'附件')+'</a>'+' <a href="#" class="ai-ren text-info" data-fid="'+f.id+'" data-name="'+esc(f.name)+'" title="修改檔名（副檔名不變）"><i class="fa fa-pencil"></i></a>'+(type==='meeting'||type==='asdoc'?' <a href="#" class="ai-split text-warning" data-fid="'+f.id+'" data-name="'+esc(f.name)+'" title="放錯了？把這個檔案拆成獨立一筆"><i class="fa fa-share-square-o"></i></a>':''); };
     var mains = files.filter(function(f){ return f.role === 'main'; }), mid = {};
     mains.forEach(function(f){ mid[f.id] = true; });
     var orphan = files.filter(function(f){ return f.role !== 'main' && !mid[f.parent_id]; });
@@ -620,8 +620,9 @@ function renderList(rows){
     }
     $('#impHead').html(head);
     var h = rows.map(function(r){
-        return '<tr data-id="'+r.id+'" data-name="'+esc((r.contact_no ? r.contact_no+' ' : '')+(r.title||r.doc_no||''))+'">'+fn(r)
+        return '<tr data-id="'+r.id+'" data-name="'+esc((r.contact_no ? r.contact_no+' ' : '')+(r.title||r.doc_no||''))+'" data-title="'+esc(r.title||'')+'">'+fn(r)
             + '<td style="text-align:center;white-space:nowrap;"><a href="#" class="imp-add text-success" title="追加檔案到這一筆"><i class="fa fa-plus-circle"></i></a> '
+            + ' <a href="#" class="imp-ren text-info" title="修改這一筆的名稱"><i class="fa fa-pencil"></i></a> '
             + '<a href="#" class="imp-merge text-warning" title="併入其他已匯入的資料（檔名保留）"><i class="fa fa-compress"></i></a> '
             + '<a href="#" class="imp-del text-danger" title="刪除（含檔案）"><i class="fa fa-trash"></i></a></td></tr>'; }).join('');
     $('#impBody').html(h || '<tr><td colspan="9" class="text-muted">'+(LST.kw?'沒有符合的資料':'尚無已匯入的資料')+'</td></tr>');
@@ -714,6 +715,14 @@ $('#pickKw').on('keydown', function(e){ if (e.which===13) { e.preventDefault(); 
 $('#pickPrev').on('click', function(){ if (PK.page>1) { PK.page--; loadPick(); } });
 $('#pickNext').on('click', function(){ PK.page++; loadPick(); });
 
+function doRename(scope, id, cur){
+    var nv = prompt(scope === 'file' ? '修改檔名（副檔名不變）：' : '修改名稱：', cur);
+    if (nv === null || $.trim(nv) === '' || $.trim(nv) === cur) return;
+    $.post(API, {action:'imp_rename', csrf:CSRF, type:LST.type, scope:scope, id:id, name:nv}, null, 'json')
+     .done(function(){ loadList(); }).fail(function(x){ alert((x.responseJSON && x.responseJSON.error) || '修改失敗'); });
+}
+$(document).on('click', '.ai-ren', function(e){ e.preventDefault(); doRename('file', $(this).data('fid'), String($(this).data('name'))); });
+$(document).on('click', '.imp-ren', function(e){ e.preventDefault(); var $tr = $(this).closest('tr'); doRename('record', $tr.data('id'), String($tr.data('title') || '')); });
 $(document).on('click', '.ai-split', function(e){
     e.preventDefault(); var fid = $(this).data('fid'), nm = $(this).data('name');
     if (!confirm('把「'+nm+'」（連同歸屬它的附件）拆成獨立一筆？\n新的一筆名稱與日期取自檔名，可看範圍沿用原本這一筆。')) return;
