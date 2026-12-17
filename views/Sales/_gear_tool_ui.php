@@ -2211,7 +2211,7 @@ window.GEAR_TOOL_DOCK_OFFSET_SEL = <?= json_encode($gear_tool_dock_offset) ?>;
     };
 
     // ── 外齒 → 「內齒計算（跨銷距）」視窗：帶入模數(mm)、壓力角、螺旋角、轉位係數 x ──
-    //    齒數 z 不帶（內齒齒數與外齒不同，由使用者自填）；x 取外齒目前（回推出）的完整精度。
+    //    齒數 z 沿用外齒的（內齒不同時由使用者直接改）；x 取外齒目前（回推出）的完整精度。
     window.calcCustToInternal = function() {
         if (typeof window.openInGearTool !== 'function') { alert('內齒計算工具未載入'); return; }
         var xv = gFloat('g-x');
@@ -2225,7 +2225,8 @@ window.GEAR_TOOL_DOCK_OFFSET_SEL = <?= json_encode($gear_tool_dock_offset) ?>;
         window.openInGearTool();
         var put = function(id, v){ var e = document.getElementById(id); if (!e) return; e.value = v; e.dispatchEvent(new Event('input', {bubbles:true})); };
         put('ig-m', fmtNum(mn, 8)); put('ig-al', fmtNum(an, 8)); put('ig-beta', fmtNum(bt, 8)); put('ig-x', fmtNum(xv, 8));
-        var zEl = document.getElementById('ig-z'); if (zEl) { zEl.value = ''; zEl.dispatchEvent(new Event('input', {bubbles:true})); setTimeout(function(){ zEl.focus(); }, 80); }
+        var zv = gInt('g-z'); if (zv) put('ig-z', String(zv));
+        var zEl = document.getElementById('ig-z'); if (zEl) setTimeout(function(){ zEl.focus(); zEl.select(); }, 80);   // 沿用外齒齒數，內齒不同時可直接改
     };
 
     // ══ 模組二：跨齒厚 → 跨珠值 ════════════════════════════════════════════
