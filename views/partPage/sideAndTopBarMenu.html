@@ -193,8 +193,19 @@ if (!empty($user_permissions) && isset($user_permissions[0]['KPI_vw'])) {
                 }
                 ?>
                 <ul class="nav side-menu">
+                    <?php
+                    // 首頁連結：僅當登入導向解析結果是「整合首頁」時才改連過去；其餘（含解析失敗）維持原本 dashboard.php，不影響其他使用者
+                    $__homeHref = '../admin/dashboard.php';
+                    try {
+                        @include_once __DIR__ . '/../../src/common/homepage.php';
+                        if (function_exists('hp_resolve_home_page') && !empty($user['id'])) {
+                            $__hp = hp_resolve_home_page($conn->getPDO(), (int)$user['id']);
+                            if ($__hp === 'views/admin/home_dashboard.php') $__homeHref = '../admin/home_dashboard.php';
+                        }
+                    } catch (Throwable $e) { /* 維持預設 */ }
+                    ?>
                     <li>
-                        <a href="../admin/dashboard.php"><i class="fa fa-home"></i> 首頁</a>
+                        <a href="<?= $__homeHref ?>"><i class="fa fa-home"></i> 首頁</a>
                     </li>
                 <?php
                 // 動態生成選單邏輯
