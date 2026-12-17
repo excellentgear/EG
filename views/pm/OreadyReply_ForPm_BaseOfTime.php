@@ -5442,13 +5442,13 @@ echo "</script>\n";
             }
         } else if (el) el.remove();
     }
-    function egEnsureFull(cb) {
+    function egEnsureFull(cb, silent) {   // silent＝背景預載（不顯示提示、不攔截畫面更新）
         if (!window.__egPartial) { if (cb) cb(); return; }
         (window.__egFullQ = window.__egFullQ || []).push(cb);
-        window.__egNeedFull = true;
-        if (window.__egFullLoading) return;
+        if (!silent) window.__egNeedFull = true;
+        if (window.__egFullLoading) { if (!silent) egLoadingToast(true); return; }
         window.__egFullLoading = true;
-        egLoadingToast(true);
+        if (!silent) egLoadingToast(true);
         var done = function () {
             clearTimeout(window.__egFullWatch);
             window.__egFullLoading = false; egLoadingToast(false);
@@ -5471,7 +5471,7 @@ echo "</script>\n";
         function gate(e) {
             if (!window.__egPartial || !isFilterTarget(e.target)) return;
             window.__egNeedFull = true;
-            if (!window.__egFullLoading) egEnsureFull(null);
+            if (!window.__egFullLoading) egEnsureFull(null); else egLoadingToast(true);
             // 下拉選單：選項只含第一頁的資料，先別讓它開（會是不完整的清單），載入完成後請使用者再按一次
             if (e.type === 'mousedown' && e.target.tagName === 'SELECT' && e.target.id !== 'records-per-page') {
                 e.preventDefault();
@@ -5481,6 +5481,8 @@ echo "</script>\n";
         document.addEventListener('mousedown', gate, true);
         document.addEventListener('focusin', gate, true);
         document.addEventListener('keydown', function (e) { if (e.key && e.key.length === 1 || e.key === 'Enter' || e.key === 'Backspace') gate(e); }, true);
+        // 第一頁畫好後約 1.5 秒，在背景把其餘資料載進來：開頁維持很快，使用者通常還沒操作資料就好了
+        window.addEventListener('load', function () { setTimeout(function () { try { if (window.__egPartial) egEnsureFull(null, true); } catch (e) {} }, 1500); });
     })();
 
     // 2. 替換 fetchDataAndFilter 函數 (加入 isSelectFocused 檢查)
