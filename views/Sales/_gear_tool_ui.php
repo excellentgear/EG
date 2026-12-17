@@ -2225,7 +2225,7 @@ window.GEAR_TOOL_DOCK_OFFSET_SEL = <?= json_encode($gear_tool_dock_offset) ?>;
         if (typeof window.closeGearTool === 'function') window.closeGearTool();   // 關閉外齒（齒輪計算）視窗，改開內齒視窗
         window.openInGearTool();
         var put = function(id, v){ var e = document.getElementById(id); if (!e) return; e.value = v; e.dispatchEvent(new Event('input', {bubbles:true})); };
-        put('ig-m', fmtNum(mn, 8)); put('ig-al', fmtNum(an, 8)); put('ig-beta', fmtNum(bt, 8)); put('ig-x', fmtNum(xv, 8));
+        put('ig-m', fmtNum(mn, 3)); put('ig-al', fmtNum(an, 8)); put('ig-beta', fmtNum(bt, 8)); put('ig-x', fmtNum(xv, 8));
         var zv = gInt('g-z'); if (zv) put('ig-z', String(zv));
         var zEl = document.getElementById('ig-z'); if (zEl) setTimeout(function(){ zEl.focus(); zEl.select(); }, 80);   // 沿用外齒齒數，內齒不同時可直接改
     };
