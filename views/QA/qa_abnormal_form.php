@@ -1234,7 +1234,7 @@ function kattLoad(kind){
                     + '<button type="button" class="btn btn-default btn-xs katt-del" data-id="' + a.id + '" title="刪除">×</button>' : '')
                 + '</div>';
         }).join('');
-        h += '<div style="display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap;">'
+        if (Number(res && res.can_up)) h += '<div style="display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap;">'
            + '<input type="file" class="katt-file" multiple style="max-width:240px;">'
            + '<input type="text" class="katt-desc" maxlength="255" placeholder="附件說明（選填，同一次上傳的檔案共用）" style="flex:1;min-width:200px;">'
            + '<button type="button" class="btn btn-warm-o btn-xs katt-up"><i class="fa fa-upload"></i> 上傳</button></div>';

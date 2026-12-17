@@ -66,6 +66,16 @@ $qaAttDescEnsure = function () use ($db) {
         if (!$c) $db->exec("ALTER TABLE qa_abnormal_attachments ADD COLUMN `description` VARCHAR(255) NULL COMMENT '附件說明(非必填)'");
     } catch (Throwable $e) {}
 };
+/* 扣款／補做附件：只有「能填寫該區塊的人」可上傳（扣款＝生管填寫者；補做＝被通知回填的業務或可修改回覆者；管理員皆可） */
+$qaAttCanUp = function (string $kind, array $o) use ($db, $perms, $uid) {
+    if (!empty($perms['canAdmin'])) return true;
+    if ($kind === 'deduct') return !empty($perms['canDeductFill']);
+    if ($kind === 'remake') {
+        $v = qab_remake_view($db, $o, $uid, false);
+        return $v && (!empty($v['can_respond']) || !empty($v['can_edit']));
+    }
+    return true;
+};
 /* ── 小工具 ───────────────────────────────────────────── */
 $intOrNull = function ($v) { $v = trim((string)$v); return $v === '' ? null : (int)$v; };
 $numOrNull = function ($v) { $v = trim((string)$v); return ($v === '' || !is_numeric($v)) ? null : (float)$v; };
@@ -1626,6 +1636,8 @@ case 'att_list': {
                           FROM qa_abnormal_attachments a LEFT JOIN `user` u ON u.id=a.created_by
                          WHERE a.abnormal_order_id=? $kindSql ORDER BY a.id");
     $st->execute([$oid]);
+    $canUp = true;
+    if ($kind !== '') { $oo = qab_order($db, $oid); $canUp = $oo ? (bool)$qaAttCanUp($kind, $oo) : false; }
     $rows = [];
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
         $nm = (string)($r['original_filename'] ?: $r['file_name']);
@@ -1634,13 +1646,14 @@ case 'att_list': {
                    'size' => (int)$r['file_size'], 'desc' => (string)($r['description'] ?? ''), 'by' => (string)$r['user_cname'], 'at' => (string)$r['created_at'],
                    'can_del' => ((int)$r['created_by'] === $uid || $perms['canAdmin']) ? 1 : 0];
     }
-    jout(true, ['rows' => $rows]);
+    jout(true, ['rows' => $rows, 'can_up' => $canUp ? 1 : 0]);
 }
 case 'att_upload': {
     $kind = (string)($_POST['kind'] ?? '');
     if ($kind !== '' && !in_array($kind, $qaAttKinds, true)) jerr('附件種類不正確');
     $o = $mustOrder((int)($_POST['id'] ?? 0), $kind === '');   // 扣款／補做這兩區結案後還要填，所以不擋已結案
     if (!qab_can_view_order($db, $perms, (int)$o['id'])) jerr('沒有上傳附件的權限');
+    if ($kind !== '' && !$qaAttCanUp($kind, $o)) jerr('只有可填寫這個區塊的人才能上傳附件');
     $qaAttDescEnsure();
     $desc = mb_substr(trim((string)($_POST['description'] ?? '')), 0, 255);
     require_once __DIR__ . '/../common/attachment_lib.php';
