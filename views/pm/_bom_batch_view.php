@@ -209,7 +209,7 @@ body.eg-cp-on .x_title h2{max-width:100%;}
     // 個人「沒自己動過開關」時套用它；動過的人以自己的選擇為準（使用者拍板）。
     function companyDefault() {
         var v = String(window.EG_BV_DEFAULT || 'none');
-        return (v === 'lane' || v === 'flow' || v === 'both') ? v : 'none';
+        return (v === 'lane' || v === 'both') ? 'lane' : 'none';   // 舊的 flow／both 已無流程圖，both 視為泳道
     }
     function defaultPref() {
         var d = companyDefault();
@@ -234,8 +234,8 @@ body.eg-cp-on .x_title h2{max-width:100%;}
         try { localStorage.removeItem(LS_KEY); } catch (e) {}
         _pref = null;
     }
-    function on(k) { return !!readPref()[k]; }
-    function anyOn() { var p = readPref(); return !!(p.lane || p.flow || p.compact); }
+    function on(k) { if (k === 'flow') return false; return !!readPref()[k]; }   // 「流程圖」功能已取消（2026-12-17 使用者指示），舊設定一律視為關閉
+    function anyOn() { var p = readPref(); return !!(p.lane || p.compact); }
 
     function esc(s) {
         if (s === null || s === undefined) return '';
@@ -1093,23 +1093,21 @@ body.eg-cp-on .x_title h2{max-width:100%;}
         var m = document.createElement('div');
         m.id = 'eg-bv-menu';
         m.className = 'eg-bv-menu';
-        var dnames = { none: '都不開啟', lane: '泳道表格', flow: '流程圖', both: '兩種都開' };
+        var dnames = { none: '都不開啟', lane: '泳道表格' };
         var cd = companyDefault();
         m.innerHTML =
             '<label><input type="checkbox" id="eg-bv-lane"' + (p.lane ? ' checked' : '') + '>泳道表格（發單日摘要＋製程欄批次）</label>' +
-            '<label><input type="checkbox" id="eg-bv-flow"' + (p.flow ? ' checked' : '') + '>流程圖（該列下方展開站點連線）</label>' +
             '<label><input type="checkbox" id="eg-bv-compact"' + (p.compact ? ' checked' : '') + '>啟用流向圖與緊湊製程模式</label>' +
             '<hr><div class="eg-bv-hint">三種可以分開開、也可以一起開。<br>' +
             '設定只存在你自己的瀏覽器，<b>不會影響其他人</b>。<br>' +
-            '泳道／流程圖只有<b>拆過批</b>的 BOM 會換成新版面；緊湊製程模式則所有 BOM 的製程欄都會改成膠囊（已完工的收成一顆綠鈕，點膠囊開右側流向圖）。<br>' +
-            '開啟流程圖時，發單日欄只留「目前這一關」，各批次的狀態按鈕與檢驗燈號改到流程圖裡按。<br>' +
+            '泳道表格只有<b>拆過批</b>的 BOM 會換成新版面；緊湊製程模式則所有 BOM 的製程欄都會改成膠囊（已完工的收成一顆綠鈕，點膠囊開右側流向圖）。<br>' +
             '目前公司預設：<b>' + esc(dnames[cd] || cd) + '</b>' +
             (usingCompanyDefault() ? '（你正在套用公司預設）' : '') + '</div>' +
             '<div style="margin-top:6px;"><button type="button" id="eg-bv-reset" class="btn btn-xs btn-default">還原成公司預設</button></div>' +
             (window.EG_BV_CAN_SET_DEFAULT ?
               '<hr><div class="eg-bv-hint"><b>管理員：設定公司預設</b><br>只影響「沒有自己動過開關」的人。</div>' +
               '<select id="eg-bv-cdef" class="form-control input-sm" style="margin-top:4px;">' +
-                ['none','lane','flow','both'].map(function (k) {
+                ['none','lane'].map(function (k) {
                     return '<option value="' + k + '"' + (k === cd ? ' selected' : '') + '>' + esc(dnames[k]) + '</option>';
                 }).join('') +
               '</select><div id="eg-bv-cdef-msg" style="font-size:10.5px;margin-top:3px;min-height:14px;"></div>'
@@ -1119,7 +1117,6 @@ body.eg-cp-on .x_title h2{max-width:100%;}
         m.style.left = Math.max(6, Math.min(r.left, window.innerWidth - m.offsetWidth - 10)) + 'px';
         m.style.top  = (r.bottom + window.scrollY + 4) + 'px';
         m.querySelector('#eg-bv-lane').onchange = function () { var q = readPref(); q.lane = this.checked; writePref(q); refresh(); };
-        m.querySelector('#eg-bv-flow').onchange = function () { var q = readPref(); q.flow = this.checked; writePref(q); refresh(); };
         m.querySelector('#eg-bv-compact').onchange = function () { var q = readPref(); q.compact = this.checked; writePref(q); if (!this.checked) closeFlow(); refresh(); };
         m.querySelector('#eg-bv-reset').onclick = function () { resetToCompanyDefault(); m.remove(); refresh(); };
         var cdefSel = m.querySelector('#eg-bv-cdef');
@@ -1225,7 +1222,7 @@ body.eg-cp-on .x_title h2{max-width:100%;}
         var btn = document.createElement('button');
         btn.type = 'button';
         btn.id = 'eg-bv-toggle';
-        btn.title = '拆批的 BOM 用新版面顯示（泳道表格／流程圖），設定只存在你自己的瀏覽器';
+        btn.title = '拆批的 BOM 用新版面顯示（泳道表格／緊湊製程），設定只存在你自己的瀏覽器';
         btn.onclick = function (e) { e.stopPropagation(); buildMenu(btn); };
         anchor.insertAdjacentElement('afterend', btn);
         // 「未設定齒輪規格」篩選鈕（批次檢視右側）：只看工件種類G且沒有齒輪規格的料號
