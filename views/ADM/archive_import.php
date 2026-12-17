@@ -587,7 +587,7 @@ function filesHtml(type, files, r){
     var link = function(f){ var nm = String(f.name||'').replace(/\.[A-Za-z0-9]{1,5}$/, '');
         return '<a title="'+esc(f.name)+'" href="'+FILE_URL[type](f)+'" target="_blank" rel="noopener"><i class="fa fa-file-o"></i> '+esc(nm)+'</a>'; };
     var tag = function(f){ var mn = f.role === 'main';
-        return '<a class="ai-role '+(mn?'main':'sub')+'" href="#" data-rid="'+rid+'" data-fid="'+f.id+'" data-role="'+(mn?'main':'attach')+'" title="'+(mn?'點一下改為附件':'點一下改歸屬的主檔案，或改為主檔案')+'">'+(mn?'主檔案':'附件')+'</a>'; };
+        return '<a class="ai-role '+(mn?'main':'sub')+'" href="#" data-rid="'+rid+'" data-fid="'+f.id+'" data-role="'+(mn?'main':'attach')+'" title="'+(mn?'點一下改為附件':'點一下改歸屬的主檔案，或改為主檔案')+'">'+(mn?'主檔案':'附件')+'</a>'+(type==='meeting'||type==='asdoc'?' <a href="#" class="ai-split text-warning" data-fid="'+f.id+'" data-name="'+esc(f.name)+'" title="放錯了？把這個檔案拆成獨立一筆"><i class="fa fa-share-square-o"></i></a>':''); };
     var mains = files.filter(function(f){ return f.role === 'main'; }), mid = {};
     mains.forEach(function(f){ mid[f.id] = true; });
     var orphan = files.filter(function(f){ return f.role !== 'main' && !mid[f.parent_id]; });
@@ -714,6 +714,13 @@ $('#pickKw').on('keydown', function(e){ if (e.which===13) { e.preventDefault(); 
 $('#pickPrev').on('click', function(){ if (PK.page>1) { PK.page--; loadPick(); } });
 $('#pickNext').on('click', function(){ PK.page++; loadPick(); });
 
+$(document).on('click', '.ai-split', function(e){
+    e.preventDefault(); var fid = $(this).data('fid'), nm = $(this).data('name');
+    if (!confirm('把「'+nm+'」（連同歸屬它的附件）拆成獨立一筆？\n新的一筆名稱與日期取自檔名，可看範圍沿用原本這一筆。')) return;
+    $.post(API, {action:'imp_split', csrf:CSRF, type:LST.type, file_id:fid}, null, 'json')
+     .done(function(r){ alert('已拆出：'+r.name); loadList(); })
+     .fail(function(x){ alert((x.responseJSON && x.responseJSON.error) || '拆出失敗'); });
+});
 /* 點標籤：主檔案→改為附件；附件→挑它屬於哪個主檔案（或整筆資料）／改為主檔案 */
 function setRole(fid, role, parent){
     $.post(API, {action:'imp_file_role', csrf:CSRF, type:LST.type, file_id:fid, role:role, parent_id:parent||0}, null, 'json')

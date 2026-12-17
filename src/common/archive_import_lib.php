@@ -578,6 +578,53 @@ function ai_imp_delete(PDO $db, string $type, int $id, int $uid, string $uname):
  * 來源那一筆（表頭）刪除，實體檔不動。兩筆都必須是「本功能匯入」的；AS 文件必須屬於同一份文件。
  * @return array ['count'=>搬了幾個檔案, 'from'=>來源名稱, 'to'=>目標名稱]
  */
+/** 把一個檔案（連同歸屬它的附件）從目前這筆拆出去，自己變成一筆新的已匯入資料。名稱／日期取自檔名，其餘（可看範圍、內稽旗標、用途…）沿用原本那筆。 */
+function ai_imp_split(PDO $db, string $type, int $fileId, int $uid, string $uname): array {
+    if ($type !== 'meeting' && $type !== 'asdoc') throw new RuntimeException('公告與聯絡單目前不支援拆出，請刪除後重新匯入');
+    $db->beginTransaction();
+    try {
+        if ($type === 'meeting') {
+            $q = $db->prepare("SELECT a.attach_id, a.meeting_id, a.original_name, a.file_name FROM meeting_attach a JOIN meeting_record m ON m.meeting_id=a.meeting_id AND m.is_archive=1 WHERE a.attach_id=? AND a.status='active' FOR UPDATE");
+            $q->execute([$fileId]); $f = $q->fetch(PDO::FETCH_ASSOC);
+            if (!$f) throw new RuntimeException('找不到這個檔案');
+            $c = $db->prepare("SELECT COUNT(*) FROM meeting_attach WHERE meeting_id=? AND status='active'"); $c->execute([$f['meeting_id']]);
+            if ((int)$c->fetchColumn() < 2) throw new RuntimeException('這筆只剩這一個檔案，不用拆');
+            [$title, $date] = ai_parse_filename((string)($f['original_name'] ?: $f['file_name']));
+            $src = $db->prepare("SELECT * FROM meeting_record WHERE meeting_id=?"); $src->execute([$f['meeting_id']]); $m = $src->fetch(PDO::FETCH_ASSOC);
+            $date = $date && $date < date('Y-m-d') ? $date : $m['meeting_date'];
+            $db->prepare("INSERT INTO meeting_record (subject, meeting_date, recorder_user_id, recorder_name, status, created_by, created_by_name, updated_at, is_archive, archive_depts, ia_flag, non_meeting)
+                          VALUES (?,?,?,?, 'done', ?,?, NOW(), 1, ?, ?, ?)")
+               ->execute([$title, $date, $m['recorder_user_id'], $m['recorder_name'], $m['created_by'], $m['created_by_name'], $m['archive_depts'], $m['ia_flag'], $m['non_meeting']]);
+            $newId = (int)$db->lastInsertId();
+            $ids = [$fileId];
+            $ch = $db->prepare("SELECT file_id FROM archive_file_role WHERE kind='mt' AND parent_id=?"); $ch->execute([$fileId]);
+            foreach ($ch->fetchAll(PDO::FETCH_COLUMN) as $x) $ids[] = (int)$x;
+            $in = implode(',', array_map('intval', $ids));
+            $db->exec("UPDATE meeting_attach SET meeting_id=$newId WHERE attach_id IN ($in) AND meeting_id=" . (int)$f['meeting_id']);
+            $db->prepare("REPLACE INTO archive_file_role (kind, file_id, role, parent_id) VALUES ('mt',?,'main',NULL)")->execute([$fileId]);
+            $name = $title;
+        } else {
+            $q = $db->prepare("SELECT * FROM as_doc_history_file WHERE id=? FOR UPDATE"); $q->execute([$fileId]); $f = $q->fetch(PDO::FETCH_ASSOC);
+            if (!$f) throw new RuntimeException('找不到這個檔案');
+            if (!$f['group_key']) throw new RuntimeException('這筆只有這一個檔案，不用拆');
+            [$title, $date] = ai_parse_filename((string)$f['original_name']);
+            $ids = [$fileId];
+            $ch = $db->prepare("SELECT file_id FROM archive_file_role WHERE kind='as' AND parent_id=?"); $ch->execute([$fileId]);
+            foreach ($ch->fetchAll(PDO::FETCH_COLUMN) as $x) $ids[] = (int)$x;
+            $in = implode(',', array_map('intval', $ids));
+            $gk = substr(md5(uniqid('', true)), 0, 16);
+            $db->prepare("UPDATE as_doc_history_file SET group_key=?, title=?, file_date=COALESCE(?, file_date) WHERE id IN ($in) AND doc_id=? AND group_key=?")
+               ->execute([$gk, $title, ($date && $date < date('Y-m-d')) ? $date : null, $f['doc_id'], $f['group_key']]);
+            $db->prepare("REPLACE INTO archive_file_role (kind, file_id, role, parent_id) VALUES ('as',?,'main',NULL)")->execute([$fileId]);
+            $name = $title; $newId = $fileId;
+        }
+        $db->prepare("INSERT INTO audit_log (action_type,target_type,target_id,target_name,changes,user_id,operator) VALUES (?,?,?,?,?,?,?)")
+           ->execute(['update', 'archive_' . $type, $newId, mb_substr($name, 0, 190), '拆成獨立一筆', $uid, $uname]);
+        $db->commit();
+    } catch (Throwable $e) { if ($db->inTransaction()) $db->rollBack(); throw $e; }
+    return ['name' => $name];
+}
+
 function ai_imp_merge(PDO $db, string $type, int $fromId, int $toId, int $uid, string $uname): array {
     if ($fromId <= 0 || $toId <= 0 || $fromId === $toId) throw new RuntimeException('請選擇另一筆已匯入的資料');
     $db->beginTransaction();
