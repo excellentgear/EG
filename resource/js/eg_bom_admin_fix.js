@@ -139,6 +139,14 @@
             + '#egaf-drawer .sn-card.fold .sn-b{display:none;}'
             + '#egaf-drawer .sn-b .it{margin-bottom:4px;}'
             + '#egaf-drawer .sn-b .it>b{display:none;}'
+            + '#egaf-drawer .fg{display:flex;align-items:flex-start;padding:6px 4px 10px;position:relative;z-index:1;}'
+            + '#egaf-drawer .fg-col{flex:0 0 244px;display:flex;flex-direction:column;gap:10px;}'
+            + '#egaf-drawer .fg-lane{flex:0 0 244px;margin:0 46px;display:flex;flex-direction:column;gap:10px;padding-top:32px;}'
+            + '#egaf-drawer .fg-h{background:#F6E2C6;color:#6B4423;font-weight:bold;padding:4px 8px;border-radius:5px;display:flex;flex-direction:column;}'
+            + '#egaf-drawer .fg-h small{font-weight:normal;color:#7a4a10;font-size:11px;}'
+            + '#egaf-drawer .fg-lh{font-size:11px;color:#C0561F;font-weight:bold;text-align:center;margin:-22px 0 -4px;}'
+            + '#egaf-drawer .fg-empty{color:#aaa;font-size:11px;text-align:center;border:1px dashed #E4D3BC;border-radius:5px;padding:8px;}'
+            + '#egaf-drawer .fg .fl-b,#egaf-drawer .fg .fl-t{position:relative;background:#fff;}'
             + '#egaf-drawer .wn{background:#FDECEA;border:1px solid #E9A59C;color:#c0261b;border-radius:4px;padding:6px 10px;margin-bottom:6px;font-size:12px;line-height:1.6;}';
         document.head.appendChild(st);
         drawer = document.createElement('div');
@@ -147,7 +155,7 @@
             + '<button type="button" id="egaf-save" class="btn btn-warning btn-xs">儲存</button> <button type="button" id="egaf-saveend" class="btn btn-danger btn-xs">儲存並結束</button> '
             + '<button type="button" id="egaf-x" style="border:none;background:none;font-size:20px;cursor:pointer;color:#999;line-height:1;" title="關閉（不上鎖）">×</button></span></div>'
             + '<div class="f"><div id="egaf-chips"></div><div style="margin:3px 0;font-size:12px;">BOM總數：<input type="number" id="egaf-bq" min="1" style="width:90px;height:24px;font-size:12px;" title="整張BOM的發單總數（bom.sqty）；改少且已有發單／回廠／QC時會再確認一次"> <button type="button" class="btn btn-default btn-xs" id="egaf-bq-save">修改BOM總數</button></div><div style="margin-top:2px;">製程：<select id="egaf-st" style="height:24px;font-size:12px;"></select> '
-            + '<span style="margin-right:8px;"><button type="button" class="btn btn-default btn-xs" id="egaf-v-time">時間軸</button><button type="button" class="btn btn-default btn-xs" id="egaf-v-flow">分支</button></span> <label style="margin:0 8px 0 0;font-weight:normal;cursor:pointer;" title="ERP 匯入的移轉憑單，預設鎖定日期／數量；取消勾選才能改（改了會同步更新移轉憑單）"><input type="checkbox" id="egaf-lock" checked style="height:auto;"> 鎖定ERP移轉憑單</label><button type="button" class="btn btn-success btn-xs" id="egaf-new-send">＋新增發單</button> <button type="button" class="btn btn-success btn-xs" id="egaf-new-ret">＋新增回廠／報廢</button></div>'
+            + '<span style="margin-right:8px;"><button type="button" class="btn btn-default btn-xs" id="egaf-v-time">時間軸</button><button type="button" class="btn btn-default btn-xs" id="egaf-v-flow">流向圖</button></span> <label style="margin:0 8px 0 0;font-weight:normal;cursor:pointer;" title="ERP 匯入的移轉憑單，預設鎖定日期／數量；取消勾選才能改（改了會同步更新移轉憑單）"><input type="checkbox" id="egaf-lock" checked style="height:auto;"> 鎖定ERP移轉憑單</label><button type="button" class="btn btn-success btn-xs" id="egaf-new-send">＋新增發單</button> <button type="button" class="btn btn-success btn-xs" id="egaf-new-ret">＋新增回廠／報廢</button></div>'
             + '<div class="nw" id="egaf-nw-send">廠商 <input id="egaf-mk" autocomplete="off" style="width:190px;" placeholder="輸入編號或名稱，下方即時列出"> 數量 <input type="number" min="0" step="any" id="egaf-ns-q" style="width:70px;"> 送出日 <input type="date" id="egaf-ns-d" style="width:125px;"> <button type="button" class="btn btn-warning btn-xs" id="egaf-ns-go">新增</button></div>'
             + '<div class="nw" id="egaf-nw-ret"><span class="gf"><b>發單批次</b><select id="egaf-nr-b" style="max-width:200px;"></select></span><span class="gf"><b>回廠</b><input type="number" min="0" step="any" id="egaf-nr-r" style="width:60px;"></span><span class="gf gf-s"><b>報廢</b><input type="number" min="0" step="any" id="egaf-nr-s" style="width:60px;"></span><span class="gf gf-w"><b>取回</b><input type="number" min="0" step="any" id="egaf-nr-w" style="width:60px;"></span><span class="gf gf-sh" title="發單數比實際送到廠商手上的多。不開異常單，只記進異常統計"><b>發單短少</b><input type="number" min="0" step="any" id="egaf-nr-sh" style="width:60px;"></span><span class="gf gf-bm" title="發出去的料本身不良。與報廢一樣自動開異常單"><b>發料不良</b><input type="number" min="0" step="any" id="egaf-nr-bm" style="width:60px;"></span><span class="gf"><b>日期</b><input type="date" id="egaf-nr-d" style="width:125px;"></span> <button type="button" class="btn btn-warning btn-xs" id="egaf-nr-go">新增</button></div>'
             + '<div id="egaf-msg" style="min-height:16px;font-size:12px;font-weight:bold;margin-top:3px;"></div></div>'
@@ -158,6 +166,9 @@
             var vs = document.createElement('button'); vs.type = 'button'; vs.className = 'btn btn-default btn-xs'; vs.id = 'egaf-v-sn'; vs.textContent = '製程順序';
             vt.parentNode.insertBefore(vs, vt);
             vs.onclick = function () { viewMode = 'sn'; render(); };
+            var vtr = document.createElement('button'); vtr.type = 'button'; vtr.className = 'btn btn-default btn-xs'; vtr.id = 'egaf-v-tree'; vtr.textContent = '樹狀(舊)'; vtr.title = '舊版分支樹狀排版';
+            vtr.onclick = function () { viewMode = 'tree'; render(); };
+            var vf0 = drawer.querySelector('#egaf-v-flow'); if (vf0) vf0.parentNode.appendChild(vtr);
             var lb = document.createElement('label'); lb.style.cssText = 'margin:0 8px 0 4px;font-weight:normal;cursor:pointer;';
             lb.title = '只顯示有異常標籤（時序倒掛／無回廠紀錄／漏建發單）的關卡';
             lb.innerHTML = '<input type="checkbox" id="egaf-anom"> 只看異常關卡';
@@ -334,8 +345,9 @@
         (function () { var vs = drawer.querySelector('#egaf-v-sn'); if (vs) { vs.style.fontWeight = viewMode === 'sn' ? 'bold' : 'normal'; vs.style.background = viewMode === 'sn' ? '#F6D9CC' : ''; } var ao = drawer.querySelector('#egaf-anom'); if (ao) { ao.checked = anomOnly; ao.parentNode.style.display = viewMode === 'sn' ? '' : 'none'; } })();
         drawer.querySelector('#egaf-v-time').style.fontWeight = viewMode === 'time' ? 'bold' : 'normal'; drawer.querySelector('#egaf-v-time').style.background = viewMode === 'time' ? '#F6D9CC' : '';
         drawer.querySelector('#egaf-v-flow').style.fontWeight = viewMode === 'flow' ? 'bold' : 'normal'; drawer.querySelector('#egaf-v-flow').style.background = viewMode === 'flow' ? '#F6D9CC' : '';
-        drawer.classList.toggle('wide', viewMode === 'flow');
-        if (viewMode === 'flow') { renderFlow(); return; }
+        drawer.classList.toggle('wide', viewMode === 'flow' || viewMode === 'tree');
+        if (viewMode === 'flow') { renderFlow(true); return; }
+        if (viewMode === 'tree') { renderFlow(false); return; }
         if (viewMode === 'sn') { renderSn(); return; }
         var html = '', last = null, shown = 0;
         rows.forEach(function (x) {
@@ -463,7 +475,7 @@
         updDn();
     }
     // ── 分支檢視：每關 → 發單批次 → 它的回廠與出去的移轉憑單 → 接到下一關哪個發單。流向是系統依日期＋數量推測的，可用下拉或拖放修正 ──
-    function renderFlow() {
+    function renderFlow(graph) {
         var rows = DATA.rows || [], flow = DATA.flow || {}, sts = DATA.stations || [], body = drawer.querySelector('#egaf-body');
         var sends = {}, stOf = {};
         sts.forEach(function (s) { stOf[s.fid] = s; });
@@ -501,10 +513,14 @@
         bsAll.sort(function (x, y) { return (x.sn - y.sn) || (x.date < y.date ? -1 : x.date > y.date ? 1 : x.id - y.id); });
         var seen = {};
         // 橫向樹：左邊是上一關，右邊是它長出去的分支；每個分支一欄、用線接回上一個節點
+        // 發單批次卡片（樹狀與流向圖版面共用）
+        function bcard(b) {
+            return '<div class="fl-b ecard" style="margin:0;" draggable="true" title="可拖到上一關的移轉憑單卡片上，設為它的接續發單" data-batch="' + b.id + '" data-sn="' + b.sn + '" data-fid="' + b.fid + '"><div style="margin-bottom:1px;"><span style="background:#C0561F;color:#fff;border-radius:3px;padding:0 5px;font-size:11px;">' + esc(stOf[b.fid] ? stOf[b.fid].label : '') + '</span> <b>' + esc(b.maker || '未登記廠商') + '</b></div>' + rowHtml(b)
+                + rows.filter(function (r) { return r.kind === 'return' && r.batch_id === b.id; }).map(function (r) { return rowHtml(r); }).join('') + '</div>';
+        }
         function bnode(b) {
             seen[b.id] = true;
-            var h = '<div class="fl-b ecard" style="margin:0;" draggable="true" title="可拖到上一關的移轉憑單卡片上，設為它的接續發單" data-batch="' + b.id + '" data-sn="' + b.sn + '" data-fid="' + b.fid + '"><div style="margin-bottom:1px;"><span style="background:#C0561F;color:#fff;border-radius:3px;padding:0 5px;font-size:11px;">' + esc(stOf[b.fid] ? stOf[b.fid].label : '') + '</span> <b>' + esc(b.maker || '未登記廠商') + '</b></div>' + rowHtml(b)
-                + rows.filter(function (r) { return r.kind === 'return' && r.batch_id === b.id; }).map(function (r) { return rowHtml(r); }).join('') + '</div>';
+            var h = bcard(b);
             var outs = tfs.filter(function (t) { return flow[t.id] && flow[t.id].src === b.id; });
             var kids = outs.map(function (t) { return '<div class="tk">' + tnode(t) + '</div>'; }).join('');
             // 沒有憑單可掛、由管理員直接拖到這一批底下的下一關發單批次
@@ -531,6 +547,26 @@
         }
         html += '<div class="flw"><div class="flw-main">';
         // 第一關的所有發單批次（含併入第一關的 SN）是同一關下的不同分支：共用一個「第1關」根節點，各批往下各自長
+            if (graph) {
+                // 流向圖版面：一個製程一欄（發單批次卡片），欄與欄之間是「移轉憑單」欄；卡片都是可直接修改的原卡片，
+                // 批次→憑單→下一關批次用曲線連起來（連線依「來源／接續發單」資料畫，拖放或下拉改了就會跟著變）
+                var seenSn = {}, snList = [], unSet = {};
+                sts.slice().sort(function (a, b) { return (a.sn || 0) - (b.sn || 0); }).forEach(function (s) { if (!seenSn[s.sn]) { seenSn[s.sn] = 1; snList.push(s); } });
+                tfs.forEach(function (t) { var fl = flow[t.id]; if (!(fl && (fl.src || (fl.dst && sends[fl.dst])))) unSet[t.id] = true; });
+                html += '<div class="fg">';
+                snList.forEach(function (s, si) {
+                    var bl = bsAll.filter(function (b) { return b.sn === s.sn; }), tl = tfs.filter(function (t) { return t.sn === s.sn && !unSet[t.id]; });
+                    var sendQ = 0, retQ = 0;
+                    bl.forEach(function (b) { sendQ += parseFloat(b.send_qty) || 0; });
+                    rows.forEach(function (r) { if (r.kind === 'return' && r.sn === s.sn) retQ += parseFloat(r.return_qty) || 0; });
+                    html += '<div class="fg-col"><div class="fg-h">' + esc(s.label) + '<small>發 ' + nz(sendQ) + '　回 ' + nz(retQ) + (bl.length > 1 ? '　' + bl.length + ' 批' : '') + '</small></div>'
+                        + (bl.length ? bl.map(bcard).join('') : '<div class="fg-empty">這一關沒有發單</div>') + '</div>';
+                    html += '<div class="fg-lane">' + (tl.length ? '<div class="fg-lh">移轉憑單</div>' + tl.map(chip).join('') : '') + '</div>';
+                });
+                var restT = tfs.filter(function (t) { return !seenSn[t.sn] && !unSet[t.id]; });
+                if (restT.length) html += '<div class="fg-col"><div class="fg-h" style="background:#FDECEA;color:#b8431f;">未對應關卡的移轉憑單</div>' + restT.map(chip).join('') + '</div>';
+                html += '</div>';
+            } else {
         var roots = bsAll.filter(function (b) { return !isDst[b.id]; }), firstSn = sts[0] && sts[0].sn;
         function rootGroup(list, title, warn) {
             if (!list.length) return '';
@@ -545,6 +581,7 @@
         if (linkedNoSrc.length) html += '<div style="margin:8px 0;padding:6px 0;border-bottom:1px dashed #E4D3BC;"><div class="tn"><div class="fl-b" style="margin:0;padding:3px 12px;font-weight:bold;border-left-color:#b8431f;color:#b8431f;">來源發單不明的移轉憑單（已接到下一關，可拖到來源發單補齊）</div><div class="tk-col">'
             + linkedNoSrc.map(function (t) { return '<div class="tk">' + tnode(t) + '</div>'; }).join('') + '</div></div></div>';
         bsAll.forEach(function (b) { if (!seen[b.id]) html += '<div style="margin:8px 0;"><div style="color:#b8431f;font-size:11px;">循環連結，請檢查流向</div>' + bnode(b) + '</div>'; });
+            }
         html += '</div>';
         var un = tfs.filter(function (t) { var fl = flow[t.id]; return !(fl && (fl.src || (fl.dst && sends[fl.dst]))); });
         html += '<div class="flw-side"><div class="fl-un" data-batch="0" data-fid="' + (un[0] ? un[0].fid : 0) + '" style="margin:0;min-height:60px;"><div style="color:#b8431f;font-size:12px;font-weight:bold;margin-bottom:4px;">⚠ 找不到來源發單的移轉憑單（' + un.length + '）</div><div style="color:#999;font-size:11px;margin-bottom:4px;">拖到左邊對的發單卡片，或用下拉指定</div><div style="display:flex;flex-direction:column;gap:6px;">';
@@ -553,6 +590,53 @@
         body.innerHTML = html;
         body.querySelectorAll('.it').forEach(function (it) { bindRow(it); });
         applyLock();
+        // 流向圖版面的連線：來源發單 → 移轉憑單 → 接續發單（有拆分就每個接續批次一條、標件數）；手動接上的批次用綠色虛線
+        function drawGraph() {
+            var main = body.querySelector('.flw-main');
+            if (!main || !body.querySelector('.fg')) return;
+            var old = main.querySelector('svg.fg-svg'); if (old) old.parentNode.removeChild(old);
+            main.style.position = 'relative';
+            var NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
+            svg.setAttribute('class', 'fg-svg');
+            svg.setAttribute('style', 'position:absolute;left:0;top:0;pointer-events:none;overflow:visible;z-index:0;');
+            svg.setAttribute('width', main.scrollWidth); svg.setAttribute('height', main.scrollHeight);
+            svg.innerHTML = '<defs><marker id="fg-ar" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#C0561F"/></marker><marker id="fg-ar2" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#2E8B57"/></marker></defs>';
+            var mr = main.getBoundingClientRect();
+            function bx(el) { var r = el.getBoundingClientRect(); return { l: r.left - mr.left + main.scrollLeft, r: r.right - mr.left + main.scrollLeft, y: (r.top + r.bottom) / 2 - mr.top + main.scrollTop }; }
+            function link(ea, eb, color, dash, label, mk) {
+                var a = bx(ea), b = bx(eb), x1, x2;
+                if (b.l >= a.r - 1) { x1 = a.r; x2 = b.l; } else { x1 = a.l; x2 = b.r; }
+                var dx = Math.max(30, Math.abs(x2 - x1) / 2) * (x2 >= x1 ? 1 : -1);
+                var p = document.createElementNS(NS, 'path');
+                p.setAttribute('d', 'M' + x1 + ',' + a.y + ' C' + (x1 + dx) + ',' + a.y + ' ' + (x2 - dx) + ',' + b.y + ' ' + x2 + ',' + b.y);
+                p.setAttribute('fill', 'none'); p.setAttribute('stroke', color); p.setAttribute('stroke-width', '2.5'); p.setAttribute('stroke-opacity', '0.85');
+                if (dash) p.setAttribute('stroke-dasharray', '6 4');
+                p.setAttribute('marker-end', 'url(#' + mk + ')');
+                svg.appendChild(p);
+                if (label) {
+                    var tx = document.createElementNS(NS, 'text');
+                    tx.setAttribute('x', (x1 + x2) / 2); tx.setAttribute('y', (a.y + b.y) / 2 - 5); tx.setAttribute('text-anchor', 'middle');
+                    tx.setAttribute('font-size', '11'); tx.setAttribute('font-weight', '700'); tx.setAttribute('fill', color);
+                    tx.setAttribute('style', 'paint-order:stroke;stroke:#fff;stroke-width:3px;');
+                    tx.textContent = label;
+                    svg.appendChild(tx);
+                }
+            }
+            tfs.forEach(function (t) {
+                var fl = flow[t.id], ce = main.querySelector('.fl-t[data-tid="' + t.id + '"]');
+                if (!fl || !ce) return;
+                if (fl.src) { var sb = main.querySelector('.fl-b[data-batch="' + fl.src + '"]'); if (sb) link(sb, ce, '#C0561F', false, '', 'fg-ar'); }
+                var ds = [];
+                if (fl.alloc && fl.alloc.length) fl.alloc.forEach(function (a) { ds.push({ id: a.batch_id, q: a.qty }); }); else if (fl.dst) ds.push({ id: fl.dst, q: t.qty });
+                ds.forEach(function (d) { var db = main.querySelector('.fl-b[data-batch="' + d.id + '"]'); if (db) link(ce, db, '#C0561F', false, nz(d.q) + ' 件', 'fg-ar'); });
+            });
+            Object.keys(bpar).forEach(function (k) {
+                var pe = main.querySelector('.fl-b[data-batch="' + bpar[k] + '"]'), ce = main.querySelector('.fl-b[data-batch="' + k + '"]');
+                if (pe && ce) link(pe, ce, '#2E8B57', true, '手動接上', 'fg-ar2');
+            });
+            main.appendChild(svg);
+        }
+        if (graph) setTimeout(drawGraph, 0);
         // 合流：從「合流」小標籤畫一條線連回它進入的發單卡片
         (function drawMerge() {
             var main = body.querySelector('.flw-main');

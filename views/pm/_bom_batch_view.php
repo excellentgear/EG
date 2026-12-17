@@ -464,6 +464,31 @@ td.eg-cp-td{vertical-align:top;}
         });
     }
 
+    /* ── 緊湊製程模式：上方「1 2 3 … N」的製程編號表頭合併成一格（每列的膠囊整排橫跨所有製程欄，編號已無意義）── */
+    function syncCpHeader() {
+        var tbl = document.getElementById('table-DOWN');
+        var hrow = tbl && tbl.querySelector('thead tr');
+        if (!hrow) return;
+        var proc = [].filter.call(hrow.children, function (th) {
+            return /^\d+$/.test(String(th.getAttribute('data-eg-cp-o') != null ? th.getAttribute('data-eg-cp-o') : th.textContent).trim());
+        });
+        if (!proc.length) return;
+        if (on('compact')) {
+            proc.forEach(function (th, i) {
+                if (th.getAttribute('data-eg-cp-o') == null) th.setAttribute('data-eg-cp-o', String(th.textContent).trim());
+                if (i === 0) { th.colSpan = proc.length; th.textContent = '製程狀況（點膠囊看流向圖）'; th.style.display = ''; th.style.textAlign = 'left'; th.style.width = 'auto'; }
+                else th.style.display = 'none';
+            });
+        } else {
+            proc.forEach(function (th) {
+                var o = th.getAttribute('data-eg-cp-o');
+                if (o == null) return;
+                th.textContent = ' ' + o; th.colSpan = 1; th.style.display = ''; th.style.textAlign = ''; th.style.width = '5px';
+                th.removeAttribute('data-eg-cp-o');
+            });
+        }
+    }
+
     /* 圖例顯不顯示 */
     function syncLegend() {
         var lg = document.getElementById('eg-bv-legend');
@@ -479,7 +504,7 @@ td.eg-cp-td{vertical-align:top;}
         if (_syncTimer) clearTimeout(_syncTimer);
         _syncTimer = setTimeout(function () {
             _syncTimer = null;
-            try { syncLegend(); markHeaders(); } catch (e) {}
+            try { syncLegend(); markHeaders(); syncCpHeader(); } catch (e) {}
         }, 80);
     }
     function watchTable() {
@@ -756,9 +781,11 @@ td.eg-cp-td{vertical-align:top;}
         }
         // 整排膠囊放進第一格並橫跨所有製程欄，其餘製程格移除（內容已搬進明細卡，不遺失）
         var td0 = pcs[0];
-        for (i = 1; i < n; i++) pcs[i].parentNode.removeChild(pcs[i]);
+        for (i = 1; i < pcs.length; i++) pcs[i].parentNode.removeChild(pcs[i]);
         while (td0.firstChild) td0.removeChild(td0.firstChild);
-        td0.colSpan = n;
+        td0.colSpan = pcs.length;
+        td0.style.minWidth = '520px';
+        td0.style.textAlign = 'left';
         td0.classList.add('eg-cp-td');
         td0.removeAttribute('title');
         td0.style.cursor = 'default';
@@ -1182,6 +1209,7 @@ td.eg-cp-td{vertical-align:top;}
     window.EGBatchView = {
         decorateRow: decorateRow,
         markHeaders: markHeaders,
+        syncHeader: syncCpHeader,
         isOn: anyOn,
         setTagOptions: setTagOptions,
         // 設定被本頁以外的地方改掉時（其他分頁、或手動改 localStorage）用來讓快取失效
