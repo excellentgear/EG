@@ -854,7 +854,7 @@ function sq_pending_orders(PDO $db, array $f): array
     // 排序（sort 欄位 + dir 方向；預設可立即出貨者優先、再依訂單號由舊到新）
     $sort = $f['sort'] ?? 'delivery';
     $dir  = (($f['dir'] ?? 'asc') === 'desc') ? -1 : 1;
-    usort($out, function ($a, $b) use ($sort, $dir) {
+    $cmpMain = function ($a, $b) use ($sort, $dir) {
         switch ($sort) {
             case 'order_oo': return $dir * strnatcasecmp($a['order_oo'], $b['order_oo']);
             case 'd_id':     return $dir * strnatcasecmp($a['d_id'], $b['d_id']);
@@ -868,6 +868,13 @@ function sq_pending_orders(PDO $db, array $f): array
                 // 訂單號（OO+民國年月日+流水號，自然排序即時間序）
                 return strnatcasecmp($a['order_oo'], $b['order_oo']);
         }
+    };
+    // 同一訂單號的各交期列一律依交期由舊到新往下排（母單拆批後的子批次也依此），最後以訂單 id 定序
+    usort($out, function ($a, $b) use ($cmpMain) {
+        return $cmpMain($a, $b)
+            ?: strnatcasecmp((string)$a['order_oo'], (string)$b['order_oo'])
+            ?: strcmp((string)($a['delivery_date'] ?: '9999-12-31'), (string)($b['delivery_date'] ?: '9999-12-31'))
+            ?: ((int)($a['order_id'] ?? $a['Order_id'] ?? 0) <=> (int)($b['order_id'] ?? $b['Order_id'] ?? 0));
     });
 
     $total   = count($out);
@@ -1982,16 +1989,18 @@ function sq_bom_bind_apply(PDO $db, string $bom, array $pairs, string $userId, b
     if ($ids) {
         try {
             require_once __DIR__ . '/trace_chain_lib.php';
-            $ob = $db->prepare("SELECT ot.Order_id, ot.Qty, ot.unit_price FROM order_track ot
+            // 數量用有效數量（母單扣掉拆批子單）、已全數拆批的母單不參與；依交期由早到晚分（使用者要求：出貨依各交期批次順序沖）
+            $ob = $db->prepare("SELECT ot.Order_id, (ot.Qty - COALESCE((SELECT SUM(c.Qty) FROM order_track c WHERE c.parent_order_id = ot.Order_id),0)) AS Qty, ot.unit_price FROM order_track ot
                                  WHERE (ot.Order_status IS NULL OR ot.Order_status NOT IN (6,9))
                                    AND ot.Order_id IN (SELECT order_id FROM bom_order_process_map WHERE bom = ?
                                                        UNION SELECT CAST(o_order_id AS UNSIGNED) FROM bom WHERE bom = ? AND o_order_id REGEXP '^[0-9]+\$')
-                                 ORDER BY ot.Order_date, ot.Order_id");
+                                 HAVING Qty > 0
+                                 ORDER BY ot.Delivery_date, ot.Order_date, ot.Order_id");
             $ob->execute([$bom, $bom]);
             $bo = $ob->fetchAll(PDO::FETCH_ASSOC);
             $boOthers = $bo;
             if ($orderId > 0) {   // 從訂單點進來：只綁這張訂單（不依規則挑別張），訂單本身即使已結案也照綁
-                $oo = $db->prepare("SELECT Order_id, Qty, unit_price FROM order_track WHERE Order_id = ?");
+                $oo = $db->prepare("SELECT Order_id, (Qty - COALESCE((SELECT SUM(c.Qty) FROM order_track c WHERE c.parent_order_id = order_track.Order_id),0)) AS Qty, unit_price FROM order_track WHERE Order_id = ?");
                 $oo->execute([$orderId]);
                 $bo = $oo->fetchAll(PDO::FETCH_ASSOC);
                 // 點進來的訂單先分；它分滿後，出貨單剩下的量接著分給同一張製令綁定的其他未結案訂單（例：出 102、兩筆訂單各 100 → 100＋2）
@@ -2014,7 +2023,7 @@ function sq_bom_bind_apply(PDO $db, string $bom, array $pairs, string $userId, b
                 foreach ($cands as $c) {
                     if ($left <= 0) break;
                     $take = min($left, $c['free']);
-                    $r = tc_link($db, 'order_ship', $c['id'], $isId, $take, $user, 'map');
+                    $r = tc_link($db, 'order_ship', $c['id'], $isId, $take, $user, 'map', ['skip_client_check' => true]);   // 出貨單是使用者明確綁到這張製令的（子客戶名稱可能不同，如「緯翔開發」），不再卡客戶名稱
                     if (!empty($r['success'])) { $left -= $take; $linked++; }
                 }
                 // 所有訂單都分滿了仍有剩（真正的超交）：掛回點進來的那張訂單，原因記「可超交」
@@ -2569,4 +2578,46 @@ function sq_price_batch(PDO $db, array $in, bool $apply, array $user): array
     $out['updated'] = $n;
     $out['message'] = "已將 {$n} 筆出貨明細的單價由 {$oldP} 改為 {$newP}（其他單價的 {$res['other']} 筆不受影響）";
     return $out;
+}
+
+/**
+ * 這張製令已綁的出貨單若還有沒分給任何訂單的量，依「交期由早到晚」分給製令綁定的未結案訂單
+ * （母單已全數拆批者不參與），單價相同者優先。回傳新增的分配筆數。
+ */
+function sq_bom_realloc_ships(PDO $db, string $bom, int $userId): int
+{
+    require_once __DIR__ . '/trace_chain_lib.php';
+    $ob = $db->prepare("SELECT ot.Order_id, (ot.Qty - COALESCE((SELECT SUM(c.Qty) FROM order_track c WHERE c.parent_order_id = ot.Order_id),0)) AS Qty, ot.unit_price FROM order_track ot
+                         WHERE (ot.Order_status IS NULL OR ot.Order_status NOT IN (6,9))
+                           AND ot.Order_id IN (SELECT order_id FROM bom_order_process_map WHERE bom = ?
+                                               UNION SELECT CAST(o_order_id AS UNSIGNED) FROM bom WHERE bom = ? AND o_order_id REGEXP '^[0-9]+\$')
+                         HAVING Qty > 0 ORDER BY ot.Delivery_date, ot.Order_date, ot.Order_id");
+    $ob->execute([$bom, $bom]);
+    $bo = $ob->fetchAll(PDO::FETCH_ASSOC);
+    if (!$bo) return 0;
+    $ids = $db->prepare("SELECT m.IS_id FROM is_bom_map m WHERE m.bom = ? ORDER BY m.IS_id");
+    $ids->execute([$bom]);
+    $user = ['id' => $userId, 'name' => (string)$userId];
+    $linked = 0;
+    foreach ($ids->fetchAll(PDO::FETCH_COLUMN) as $isId) {
+        $isId = (int)$isId;
+        $sq = $db->prepare("SELECT Qty, Unit_price FROM is_list WHERE IS_id = ?"); $sq->execute([$isId]);
+        $sr = $sq->fetch(PDO::FETCH_ASSOC); if (!$sr) continue;
+        tc_seed_is_order($db, $isId);
+        $left = (int)$sr['Qty'] - tc_allocated($db, 'order_ship', 'ship', $isId);
+        if ($left <= 0) continue;
+        $cands = [];
+        foreach ($bo as $o) {
+            $free = (int)$o['Qty'] - tc_allocated($db, 'order_ship', 'order', (int)$o['Order_id']);
+            if ($free > 0) $cands[] = ['id' => (int)$o['Order_id'], 'free' => $free, 'pm' => abs((float)$o['unit_price'] - (float)$sr['Unit_price']) < 0.01 ? 0 : 1];
+        }
+        usort($cands, fn($a, $b) => $a['pm'] <=> $b['pm']);
+        foreach ($cands as $c) {
+            if ($left <= 0) break;
+            $take = min($left, $c['free']);
+            $r = tc_link($db, 'order_ship', $c['id'], $isId, $take, $user, 'map', ['skip_client_check' => true]);
+            if (!empty($r['success'])) { $left -= $take; $linked++; } else error_log('realloc: ' . ($r['message'] ?? ''));
+        }
+    }
+    return $linked;
 }

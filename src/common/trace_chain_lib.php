@@ -786,7 +786,7 @@ function tc_link(PDO $db, string $type, $fromId, $toId, int $qty, ?array $user =
         if ($qty <= 0) return ['success' => false, 'message' => '分配數量必須大於 0'];
 
         $ca = trim((string)$a['client']); $cb = trim((string)$b['client']);
-        if ($ca !== '' && $cb !== '' && $ca !== $cb)
+        if ($ca !== '' && $cb !== '' && $ca !== $cb && empty($opt['skip_client_check']))
             return ['success' => false, 'message' => "客戶不同不可對應：{$a['no']}（{$ca}）↔ {$b['no']}（{$cb}）"];
 
         // 分配量不可超過單據本身的數量（要先扣掉這一條既有分配，否則改量會被自己擋住）
