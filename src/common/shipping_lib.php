@@ -641,7 +641,7 @@ function sq_pending_orders(PDO $db, array $f): array
         LEFT JOIN (" . sq_split_child_qty_sql() . ") ch ON ch.pid = ot.Order_id
         LEFT JOIN customer_list cl ON cl.customer_id = ot.Client_name_ID
         LEFT JOIN d_setting   ds ON ds.d_id = ot.d_id_ID
-        WHERE " . implode(' AND ', $where) . (!empty($f['include_closed']) ? "" : "
+        WHERE (ch.cq IS NULL OR ot.Qty - ch.cq > 0) AND " . implode(' AND ', $where) . (!empty($f['include_closed']) ? "" : "
         HAVING eff_qty - shipped_qty > 0");
 
     $st = $db->prepare($sql);
