@@ -1725,8 +1725,8 @@ function sq_bom_bind_candidates(PDO $db, string $bom): array
         foreach ($aq2->fetchAll(PDO::FETCH_ASSOC) as $ar) $bomAlloc[(int)$ar['order_id']] = (int)$ar['allocated_qty'];
     } catch (Throwable $e) {}
     foreach ($oRows as $o) {
-        // 母單已全數拆成子批次（有效數量 0）且沒有分配量＝實際交期都在子批次上，不重複列出
-        if ((int)$o['Qty'] <= 0 && empty($bomAlloc[(int)$o['Order_id']])) continue;
+        // 母單已全數拆成子批次（有效數量 0）＝實際交期都在子批次上，不重複列出（母單上殘留的分配量不顯示）
+        if ((int)$o['Qty'] <= 0) continue;
         $gear = $o['d_id_ID'] !== null ? ($gm[(int)$o['d_id_ID']] ?? '') : '';
         $oi[] = ['oo' => (string)$o['Order_oo'], 'client' => (string)$o['Client_name'], 'part' => (string)$o['d_id'],
                  'spec' => sq_desc_text($o['part_spec'], $gear, $o['proc'], $o['Specification']),
