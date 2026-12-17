@@ -6631,7 +6631,7 @@ echo "</script>\n";
                 })();
                 _displayProcs.forEach(function(_proc, _pi) {
                     // 最後一關的待出貨量已全數由綁定出貨單出完：這一關不再顯示（出貨紀錄看客戶欄）
-                    if (String(_proc.processing_state || '') === 'ing') { var _lsi0 = ocLastShipInfo(row, _proc); if (_lsi0 && _lsi0.shipped > 0 && _lsi0.left <= 0) return; }
+                    if (['ing', 'E', 'Q', 'P'].indexOf(String(_proc.processing_state || '')) >= 0) { var _lsi0 = ocLastShipInfo(row, _proc); if (_lsi0 && _lsi0.shipped > 0 && _lsi0.left <= 0) return; }
                     // 已全數回廠、只是還有數量沒發到下一關（沒有發單批次的關卡）：只顯示「回廠日（有QC檢驗＝最後一筆檢驗完成日）　未發<下一製程> N」
                     if (_xoPartial(_proc)) {
                         var _pm0 = (window.obBatchMap || {})[String(_proc.bom_ing_fid)];
