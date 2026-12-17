@@ -595,17 +595,23 @@ if (!function_exists('hd_registry')) {
 " . oda_pending_exists_sql('ot') . "
 )";
         // 只看「登入者本人是設計者」的訂單（order_track.ate），別人的不列
-        $base = "FROM order_track ot WHERE (ot.pmGet IS NULL) AND (ot.Order_status IS NULL OR ot.Order_status <> 6) AND ot.ate = " . (int)$uid;
+        // 判定與訂單追蹤（NewOrder_Track.php）卡片一致：只算未結案（Order_status IS NULL，已結案9／暫停6都不算）、
+        // 「處理中」＝尚未轉生管，或被標成需補件而待設計補發圖者（qrt_pin_sql）；批圖溝通中／設計待處理一律須尚未轉生管
+        require_once __DIR__ . '/qab_remake_track_lib.php';
+        // 另外追蹤頁一律排除拆批子單（parent_order_id 有值者，母單才是清單上的那一筆）
+        $scope = "(ot.parent_order_id IS NULL OR ot.parent_order_id = 0) AND (ot.pmGet IS NULL OR " . qrt_pin_sql('ot') . ") AND ot.Order_status IS NULL AND ot.ate = " . (int)$uid;
+        $base = "FROM order_track ot WHERE $scope";
+        $np = "ot.pmGet IS NULL";
         $cnt = fn(string $extra) => (int)$db->query("SELECT COUNT(*) $base $extra")->fetchColumn();
-        $nAll = $cnt(''); $nOpen = $cnt("AND $open"); $nPend = $cnt("AND $pend");
-        $nUrg = $cnt("AND ot.is_urgent = 1");
+        $nAll = $cnt(''); $nOpen = $cnt("AND $np AND $open"); $nPend = $cnt("AND $np AND $pend");
+        $nUrg = $cnt("AND ot.is_urgent = 1 AND $np");
         $kf = $ctx['kf'] ?? '';
-        $where = $kf === 'open' ? "AND $open" : ($kf === 'pend' ? "AND $pend" : ($kf === 'urg' ? "AND ot.is_urgent = 1" : ($kf === 'all' ? '' : "AND ($pend OR $open)")));
-        $total = $kf === 'open' ? $nOpen : ($kf === 'pend' ? $nPend : ($kf === 'urg' ? $nUrg : ($kf === 'all' ? $nAll : $cnt("AND ($pend OR $open)"))));
+        $where = $kf === 'open' ? "AND $np AND $open" : ($kf === 'pend' ? "AND $np AND $pend" : ($kf === 'urg' ? "AND ot.is_urgent = 1 AND $np" : ($kf === 'all' ? '' : "AND $np AND ($pend OR $open)")));
+        $total = $kf === 'open' ? $nOpen : ($kf === 'pend' ? $nPend : ($kf === 'urg' ? $nUrg : ($kf === 'all' ? $nAll : $cnt("AND $np AND ($pend OR $open)"))));
         $st = $db->query("SELECT ot.Order_oo, ot.d_id, ot.d_id_ID, ot.Client_name, ot.Specification, ot.Qty, ot.Delivery_date, ot.is_urgent, u.user_cname,
-                     $pend AS pend, $open AS opn
+                     ($np AND $pend) AS pend, ($np AND $open) AS opn
                 FROM order_track ot LEFT JOIN `user` u ON u.id = ot.ate
-                WHERE (ot.pmGet IS NULL) AND (ot.Order_status IS NULL OR ot.Order_status <> 6) AND ot.ate = " . (int)$uid . " $where
+                WHERE $scope $where
                 ORDER BY ot.is_urgent DESC, ot.Delivery_date IS NULL, ot.Delivery_date ASC LIMIT 12");
         $rows = [];
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
