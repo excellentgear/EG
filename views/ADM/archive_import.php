@@ -592,17 +592,14 @@ function filesHtml(type, files, r){
     mains.forEach(function(f){ mid[f.id] = true; });
     var orphan = files.filter(function(f){ return f.role !== 'main' && !mid[f.parent_id]; });
     var h = '';
-    mains.forEach(function(m){
+    mains.forEach(function(m, i){
         h += '<div class="ai-grp"><div class="ai-file">'+tag(m)+' '+link(m)+'</div>';
-        files.filter(function(f){ return f.role !== 'main' && f.parent_id == m.id; }).forEach(function(f){
+        /* 沒指定歸屬的附件，視同這筆資料第一個主檔案的附件，放在一起 */
+        files.filter(function(f){ return f.role !== 'main' && (f.parent_id == m.id || (i === 0 && orphan.indexOf(f) >= 0)); }).forEach(function(f){
             h += '<div class="ai-file ai-sub">└ '+tag(f)+' '+link(f)+'</div>'; });
         h += '</div>';
     });
-    if (orphan.length) {
-        h += '<div class="ai-grp">' + (mains.length ? '<div class="ai-orph">▸ 「'+esc((r && r.title) || '這筆資料')+'」整體的附件</div>' : '');
-        orphan.forEach(function(f){ h += '<div class="ai-file'+(mains.length?' ai-sub':'')+'">'+tag(f)+' '+link(f)+'</div>'; });
-        h += '</div>';
-    }
+    if (!mains.length) orphan.forEach(function(f){ h += '<div class="ai-file">'+tag(f)+' '+link(f)+'</div>'; });
     return h ? '<div style="max-width:420px;">'+h+'</div>' : '<span class="text-muted">—</span>';
 }
 function renderList(rows){
@@ -727,7 +724,7 @@ $(document).on('click', '.ai-role', function(e){
     if ($a.data('role') === 'main') { setRole(fid, 'attach', 0); return; }
     var files = IMPFILES[$a.data('rid')] || [], cur = 0;
     files.forEach(function(f){ if (f.id == fid) cur = f.parent_id || 0; });
-    var o = '<option value="">屬於整筆資料</option>';
+    var o = '<option value="">屬於第一個主檔案（預設）</option>';
     files.forEach(function(f){ if (f.role === 'main') o += '<option value="'+f.id+'"'+(cur==f.id?' selected':'')+'>屬於主檔案：'+esc(String(f.name).slice(0,30))+'</option>'; });
     o += '<option value="__main">改為主檔案</option>';
     var $s = $('<select class="form-control input-sm" style="display:inline-block;width:auto;max-width:300px;" data-eg-skip>'+o+'</select>');
@@ -740,7 +737,7 @@ var AP = {type:'', id:0};
 $(document).on('click', '.imp-add', function(e){
     e.preventDefault(); var $tr = $(this).closest('tr');
     AP = {type:LST.type, id:$tr.data('id')}; $('#appendName').text($tr.data('name')); $('#appendFile').val(''); $('#appendMsg').text('').removeClass('good bad');
-    var o = '<option value="">整筆資料（不屬於特定主檔案）</option>';
+    var o = '<option value="">第一個主檔案（預設）</option>';
     (IMPFILES[AP.id] || []).forEach(function(f){ if (f.role === 'main') o += '<option value="'+f.id+'">'+esc(f.name)+'</option>'; });
     $('#appendParent').html(o); $('input[name=appendRole][value=attach]').prop('checked', true); $('#appendParentWrap').show();
     $('#appendMask').addClass('show');
