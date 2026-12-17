@@ -120,6 +120,46 @@ tr.eg-bv-flow-row > td{background:#FFFDF8 !important;border-top:2px solid #E0B77
     font-size:16px;font-weight:700;line-height:1.3;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.18);}
 #eg-bv-tagbadge:hover{background:rgba(240,162,75,.95);}
 #eg-bv-tagbadge.on{display:block;}
+/* ── 緊湊製程模式＋關卡流向圖抽屜 ── */
+td.eg-cp-td{vertical-align:top;}
+.eg-cp-wrap{line-height:1.25;}
+.eg-cp-pill{display:inline-flex;align-items:center;flex-wrap:wrap;gap:3px;max-width:100%;box-sizing:border-box;padding:2px 7px;border-radius:12px;border:1px solid #E0B77A;
+    background:#FDF6EC;font-size:10.5px;line-height:16px;cursor:pointer;color:#4a3320;}
+.eg-cp-pill:hover{box-shadow:0 0 0 2px rgba(240,162,75,.45);}
+.eg-cp-pill.live{background:#FDF6EC;border-color:#F0A24B;border-width:2px;}
+.eg-cp-pill.wait{background:#FBF3E6;border-color:#C9A063;}
+.eg-cp-pill.done{background:#EAF3EA;border-color:#4A7A4A;}
+.eg-cp-pill.ng{background:#FDECEA;border-color:#DD5138;border-width:2px;}
+.eg-cp-pill.na{background:transparent;border:1px dashed #BDBDBD;color:#999;font-size:10px;padding:0 6px;cursor:default;}
+.eg-cp-nm{font-weight:700;}
+.eg-cp-q{font-weight:600;color:#333;}
+.eg-cp-ch{background:#F7E0BD;color:#7A4A12;border-radius:8px;padding:0 5px;font-size:9px;line-height:14px;}
+.eg-cp-ch.bad{background:#DD5138;color:#fff;font-weight:700;}
+.eg-cp-tg{display:block;font-size:10px;color:#A8814A;margin:1px 0 0 4px;}
+.eg-cp-detail{margin-top:3px;padding-top:3px;border-top:1px dotted #E0B77A;}
+.eg-cp-fold{border:1px solid #4A7A4A;background:#EAF3EA;color:#2f5f2f;border-radius:12px;font-size:11px;font-weight:700;line-height:18px;padding:1px 10px;cursor:pointer;white-space:nowrap;}
+.eg-cp-fold.open{display:block;margin:0 0 3px;font-weight:600;}
+#eg-cp-drawer{position:fixed;top:0;right:0;height:100%;width:760px;max-width:96vw;background:#fff;z-index:10650;box-shadow:-4px 0 18px rgba(0,0,0,.22);
+    transform:translateX(105%);transition:transform .22s ease;display:flex;flex-direction:column;font-size:13px;color:#4a3320;}
+#eg-cp-drawer.open{transform:translateX(0);}
+.eg-cp-dh{padding:10px 14px;border-bottom:1px solid #E0B77A;background:#F7E0BD;display:flex;justify-content:space-between;align-items:center;}
+.eg-cp-dt{padding:8px 14px;border-bottom:1px solid #EEE0CC;background:#FDF3E3;display:flex;flex-wrap:wrap;gap:8px 18px;}
+.eg-cp-seg{display:inline-flex;align-items:center;gap:0;}
+.eg-cp-seg b{margin-right:6px;font-size:12px;color:#7A4A12;}
+.eg-cp-seg button{border:1px solid #E0B77A;background:#fff;color:#7A4A12;font-size:12px;padding:2px 10px;cursor:pointer;line-height:20px;}
+.eg-cp-seg button:first-of-type{border-radius:4px 0 0 4px;}
+.eg-cp-seg button:last-of-type{border-radius:0 4px 4px 0;border-left:none;}
+.eg-cp-seg button.on{background:#F0A24B;color:#fff;border-color:#F0A24B;font-weight:700;}
+.eg-cp-db{flex:1;overflow:auto;padding:12px 14px 30px;}
+.eg-cp-svgw{overflow-x:auto;border:1px solid #EEE0CC;border-radius:6px;background:#FFFDF8;padding:4px 0;}
+.eg-cp-hint{font-size:11px;color:#A8814A;margin:6px 0 10px;}
+.eg-cp-tb{width:100%;border-collapse:collapse;font-size:12px;margin-top:6px;}
+.eg-cp-tb th{background:#FDF3E3;color:#7A4A12;text-align:left;padding:5px 8px;border-bottom:1px solid #E0B77A;}
+.eg-cp-tb td{padding:5px 8px;border-bottom:1px solid #F3E9D8;}
+.eg-cp-ok{display:inline-block;border-radius:10px;padding:0 8px;background:#EAF3EA;color:#2f5f2f;font-size:11px;line-height:18px;}
+.eg-cp-ok.bad{background:#FDECEA;color:#B8431F;}
+.eg-cp-ok.mute{background:#F5F5F5;color:#999;}
+@media print{#eg-cp-drawer{display:none !important;}}
 @media print{.eg-bv-legend,#eg-bv-toggle,#eg-bv-tagwrap,#eg-bv-tagbadge{display:none !important;}}
 </style>
 <script>
@@ -140,7 +180,7 @@ tr.eg-bv-flow-row > td{background:#FFFDF8 !important;border-top:2px solid #E0B77
     }
     function defaultPref() {
         var d = companyDefault();
-        return { lane: (d === 'lane' || d === 'both'), flow: (d === 'flow' || d === 'both'), _from: 'company' };
+        return { lane: (d === 'lane' || d === 'both'), flow: (d === 'flow' || d === 'both'), compact: false, _from: 'company' };
     }
     function readPref() {
         if (_pref) return _pref;
@@ -162,7 +202,7 @@ tr.eg-bv-flow-row > td{background:#FFFDF8 !important;border-top:2px solid #E0B77
         _pref = null;
     }
     function on(k) { return !!readPref()[k]; }
-    function anyOn() { var p = readPref(); return !!(p.lane || p.flow); }
+    function anyOn() { var p = readPref(); return !!(p.lane || p.flow || p.compact); }
 
     function esc(s) {
         if (s === null || s === undefined) return '';
@@ -216,6 +256,7 @@ tr.eg-bv-flow-row > td{background:#FFFDF8 !important;border-top:2px solid #E0B77
             return {
                 bom_sn: p.bom_sn,
                 name: p.ProcessName || '',
+                p: p,         // 緊湊模式／流向圖要讀狀態與數量
                 batches: bs   // null＝這一站沒有拆批
             };
         });
@@ -573,9 +614,266 @@ tr.eg-bv-flow-row > td{background:#FFFDF8 !important;border-top:2px solid #E0B77
         });
     }
 
+    /* ══ 緊湊製程模式＋關卡級流向圖抽屜（2026-12-17 使用者交辦；與泳道／流程圖並存，預設關閉）══
+       原則：只「重新排版」主列表的製程欄，原本每一格的內容（單價標籤、快速移轉按鈕、批次按鈕…）
+       一律原封不動「搬」進膠囊下方的明細區，不重畫、不複製，所以權限判斷與事件都還在。 */
+    var _cpDone = {};     // 展開過的「已完工群組」：bom|起始sn → true（5 秒自動更新重繪後仍維持展開）
+    var _cpDetail = {};   // 展開明細的關卡：bom|sn → true
+    function obOf(p) { return p && p.bom_ing_fid ? (window.obBatchMap || {})[String(p.bom_ing_fid)] : null; }
+    function num(v) { v = parseFloat(v); return isNaN(v) ? 0 : v; }
+    function qtyTxt(v) { v = Math.round(num(v) * 1000) / 1000; return String(v); }
+    // 一關（可能含多批）的整體狀態：done 全已移轉／live 有加工中、QC待驗或NG／wait 其餘已做完待移轉／na 還沒到
+    function stationState(s) {
+        var list = s.batches ? s.batches.map(statusOf) : [statusOf(s.p || {})];
+        var allDone = list.length > 0, anyLive = false, anyWait = false, anyNg = false, anyAct = false;
+        list.forEach(function (x) {
+            if (x.k !== 'done') allDone = false;
+            if (isLive(x)) anyLive = true;
+            if (x.k === 'wait') anyWait = true;
+            if (x.ng) anyNg = true;
+            if (x.k !== 'na') anyAct = true;
+        });
+        var k = allDone ? 'done' : (anyLive ? 'live' : (anyWait ? 'wait' : (anyAct ? 'live' : 'na')));
+        var t = k === 'done' ? '已移轉' : k === 'wait' ? '待移轉' : k === 'na' ? '待發包' : (list.filter(function (x) { return x.k === 'qc'; }).length && !list.filter(function (x) { return x.k === 'ing'; }).length ? 'QC待驗' : '加工中');
+        return { k: k, t: t, ng: anyNg };
+    }
+    // 關卡數量：總量／已回廠／報廢／批數（優先用分批回廠彙總，沒有就用製程列本身的 sqty）
+    function stationQty(s) {
+        var m = obOf(s.p);
+        var sum = 0;
+        if (s.batches) s.batches.forEach(function (b) { sum += num(b.sqty); });
+        var total = m ? (num(m.total) || num(m.send)) : (sum || num(s.p && s.p.sqty));
+        return { hasMap: !!m, total: total, send: m ? num(m.send) : total, ret: m ? num(m.ret) : 0, scrap: m ? num(m.scrap) : 0,
+                 nb: s.batches ? s.batches.length : ((m && m.batches && m.batches.length > 1) ? m.batches.length : 0) };
+    }
+    function pillHtml(s, i, stt, q) {
+        var cls = stt.k === 'na' ? 'na' : (stt.ng ? 'ng' : stt.k);
+        var h = '<div class="eg-cp-pill ' + cls + '" data-cp-i="' + i + '" title="點一下開啟關卡流向圖">'
+              + '<span class="eg-cp-nm">' + esc(s.bom_sn) + ' ' + esc(s.name) + '</span>';
+        if (stt.k !== 'na') {
+            h += '<span class="eg-cp-q">x' + esc(qtyTxt(q.total)) + '</span>';
+            if (q.nb > 1) h += '<span class="eg-cp-ch">' + q.nb + '批</span>';
+            if (q.scrap > 0) h += '<span class="eg-cp-ch bad">廢 ' + esc(qtyTxt(q.scrap)) + '</span>';
+            h += '<span class="eg-bv-badge ' + (stt.k === 'done' ? 'eg-bv-mv' : stt.k === 'wait' ? 'eg-bv-ok' : (stt.t === 'QC待驗' ? 'eg-bv-qc' : 'eg-bv-ing')) + '">' + esc(stt.t) + '</span>'
+               + (stt.ng ? '<span class="eg-bv-badge eg-bv-ng">NG</span>' : '');
+        }
+        return h + '</div>';
+    }
+    function compactRow(tr, row, sts) {
+        var pcs = tr.querySelectorAll('td.process-col');
+        if (!pcs.length || !sts.length) return;
+        tr.setAttribute('data-eg-cp', '1');
+        var n = Math.min(pcs.length, sts.length), st = [], q = [], i;
+        for (i = 0; i < n; i++) { st[i] = stationState(sts[i]); q[i] = stationQty(sts[i]); }
+        // 每一關個別重排：已完工群組（連續的 done）稍後再收成一顆按鈕
+        var runs = [], cur = null;
+        for (i = 0; i < n; i++) {
+            if (st[i].k === 'done') { if (!cur) { cur = { a: i, b: i }; runs.push(cur); } else cur.b = i; } else cur = null;
+        }
+        function pack(i) {
+            var td = pcs[i], s = sts[i], key = String(row.bom).trim() + '|' + s.bom_sn;
+            if (td.getAttribute('data-eg-cp-done')) return;
+            td.setAttribute('data-eg-cp-done', '1');
+            var price = td.querySelector('.price-history-trigger');
+            var pill = document.createElement('div');
+            pill.innerHTML = pillHtml(s, i, st[i], q[i]);
+            var pe = pill.firstChild;
+            var wrap = document.createElement('div');
+            wrap.className = 'eg-cp-wrap';
+            wrap.appendChild(pe);
+            if (st[i].k !== 'na') {
+                if (price) {
+                    price.addEventListener('click', function (e) { e.stopPropagation(); });   // 點單價只開單價歷史，不要連帶開流向圖
+                    wrap.appendChild(price);
+                }
+                // 原本整格的內容（按鈕、備註、日期…）搬進明細區，點「明細」才展開
+                var det = document.createElement('div');
+                det.className = 'eg-cp-detail';
+                while (td.firstChild) det.appendChild(td.firstChild);
+                var open = !!_cpDetail[key];
+                det.style.display = open ? 'block' : 'none';
+                var tg = document.createElement('a');
+                tg.href = 'javascript:void(0)';
+                tg.className = 'eg-cp-tg';
+                tg.textContent = open ? '明細 ▴' : '明細 ▾';
+                tg.title = '展開／收合這一關原本的完整內容（按鈕、備註、日期…）';
+                tg.addEventListener('click', function (e) {
+                    e.preventDefault(); e.stopPropagation();
+                    var o = det.style.display === 'none';
+                    det.style.display = o ? 'block' : 'none';
+                    tg.textContent = o ? '明細 ▴' : '明細 ▾';
+                    if (o) _cpDetail[key] = true; else delete _cpDetail[key];
+                });
+                wrap.appendChild(tg);
+                wrap.appendChild(det);
+            } else {
+                td.innerHTML = '';   // 未到達的關卡沒有內容可保留
+            }
+            td.innerHTML = '';
+            td.appendChild(wrap);
+            td.classList.add('eg-cp-td');
+            td.title = '';
+            pe.addEventListener('click', function (e) { e.stopPropagation(); openFlow(row, i); });
+        }
+        for (i = 0; i < n; i++) {
+            var inRun = null;
+            runs.forEach(function (r) { if (i >= r.a && i <= r.b) inRun = r; });
+            if (!inRun) { pack(i); continue; }
+            var rkey = String(row.bom).trim() + '|' + sts[inRun.a].bom_sn;
+            if (_cpDone[rkey]) { pack(i); continue; }   // 已展開：每一關各自顯示
+            // 收合：第一格放按鈕並橫跨整段，其餘格移除（內容不遺失：展開時整列會重新繪製）
+            if (i === inRun.a) {
+                var cnt = inRun.b - inRun.a + 1, names = [];
+                for (var j = inRun.a; j <= inRun.b; j++) names.push(sts[j].bom_sn + ' ' + sts[j].name);
+                var td0 = pcs[i];
+                td0.innerHTML = '<button type="button" class="eg-cp-fold" title="' + esc(names.join('、')) + '">✓ 已完 ' + cnt + ' 關 ▸</button>';
+                td0.colSpan = cnt;
+                td0.classList.add('eg-cp-td');
+                td0.removeAttribute('title');
+                td0.setAttribute('data-eg-cp-done', '1');
+                td0.querySelector('button').addEventListener('click', (function (k) { return function (e) {
+                    e.stopPropagation(); _cpDone[k] = true;
+                    if (typeof window.processAndRenderData === 'function') window.processAndRenderData();
+                }; })(rkey));
+            } else {
+                pcs[i].parentNode.removeChild(pcs[i]);
+            }
+        }
+        // 已展開的群組：在第一格上方補一顆「收合」按鈕
+        runs.forEach(function (r) {
+            var k = String(row.bom).trim() + '|' + sts[r.a].bom_sn;
+            if (!_cpDone[k]) return;
+            var td = pcs[r.a], wrap = td && td.querySelector('.eg-cp-wrap');
+            if (!wrap) return;
+            var b = document.createElement('button');
+            b.type = 'button'; b.className = 'eg-cp-fold open';
+            b.textContent = '✓ 收合已完 ' + (r.b - r.a + 1) + ' 關 ◂';
+            b.addEventListener('click', function (e) {
+                e.stopPropagation(); delete _cpDone[k];
+                if (typeof window.processAndRenderData === 'function') window.processAndRenderData();
+            });
+            wrap.insertBefore(b, wrap.firstChild);
+        });
+    }
+
+    /* ── 右側滑出：關卡級流向圖抽屜 ───────────────────────────────────────── */
+    var _drawer = null, _cp = { row: null, idx: 0, scope: 'after', gran: 'total' };
+    function ensureDrawer() {
+        if (_drawer) return _drawer;
+        _drawer = document.createElement('div');
+        _drawer.id = 'eg-cp-drawer';
+        _drawer.innerHTML = '<div class="eg-cp-dh"><strong id="eg-cp-title">關卡流向圖</strong>'
+            + '<button type="button" id="eg-cp-x" title="關閉" style="border:none;background:none;font-size:22px;line-height:1;cursor:pointer;color:#999;">×</button></div>'
+            + '<div class="eg-cp-dt"><span class="eg-cp-seg" id="eg-cp-scope"><b>範圍</b>'
+            + '<button type="button" data-v="all">全部製程</button><button type="button" data-v="after">只看此關往後</button></span>'
+            + '<span class="eg-cp-seg" id="eg-cp-gran"><b>粒度</b>'
+            + '<button type="button" data-v="total">關卡總量視圖</button><button type="button" data-v="batch">細部批號追查</button></span></div>'
+            + '<div class="eg-cp-db" id="eg-cp-body"></div>';
+        document.body.appendChild(_drawer);
+        _drawer.querySelector('#eg-cp-x').onclick = closeFlow;
+        [].forEach.call(_drawer.querySelectorAll('#eg-cp-scope button'), function (b) { b.onclick = function () { _cp.scope = b.getAttribute('data-v'); paintFlow(); }; });
+        [].forEach.call(_drawer.querySelectorAll('#eg-cp-gran button'), function (b) { b.onclick = function () { _cp.gran = b.getAttribute('data-v'); paintFlow(); }; });
+        document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && _drawer.classList.contains('open')) closeFlow(); });
+        return _drawer;
+    }
+    function closeFlow() { if (_drawer) _drawer.classList.remove('open'); }
+    function openFlow(row, idx) {
+        ensureDrawer();
+        _cp.row = row; _cp.idx = idx; _cp.scope = 'after';
+        _drawer.classList.add('open');
+        paintFlow();
+    }
+    function paintFlow() {
+        var row = _cp.row; if (!row) return;
+        var sts = stationsOf(row.bom);
+        var info = sts.map(function (s, i) { return { s: s, i: i, st: stationState(s), q: stationQty(s) }; });
+        var list = _cp.scope === 'after' ? info.slice(_cp.idx) : info;
+        _drawer.querySelector('#eg-cp-title').textContent = '關卡流向圖　' + String(row.bom).trim() + (row.d_display || row.d_id ? '　' + (row.d_display || row.d_id) : '');
+        [].forEach.call(_drawer.querySelectorAll('.eg-cp-seg button'), function (b) {
+            var on_ = (b.parentNode.id === 'eg-cp-scope' ? _cp.scope : _cp.gran) === b.getAttribute('data-v');
+            b.className = on_ ? 'on' : '';
+        });
+        var body = _drawer.querySelector('#eg-cp-body');
+        if (!list.length) { body.innerHTML = '<div style="color:#999;padding:16px;">這個 BOM 沒有製程資料</div>'; return; }
+        body.innerHTML = (_cp.gran === 'batch' ? batchDetailHtml(list, row) : totalFlowHtml(list));
+        [].forEach.call(body.querySelectorAll('[data-cp-node]'), function (g) {
+            g.style.cursor = 'pointer';
+            g.addEventListener('click', function () { _cp.idx = parseInt(g.getAttribute('data-cp-node'), 10); _cp.scope = 'after'; paintFlow(); });
+        });
+        if (_cp.gran === 'batch') bindNoteInputs(body);
+    }
+    // 關卡總量視圖：節點＝一關，連線＝上一關回廠的總量流到下一關；報廢走虛線到報廢槽。不需要認定批次
+    function totalFlowHtml(list) {
+        var W = 156, H = 78, GAP = 92, X0 = 18, Y0 = 26, n = list.length;
+        var width = X0 * 2 + n * W + (n - 1) * GAP, height = 220, i, svg = '';
+        var colors = { done: ['#EAF3EA', '#4A7A4A'], live: ['#FDF6EC', '#F0A24B'], wait: ['#FBF3E6', '#C9A063'], na: ['#F7F7F7', '#BDBDBD'] };
+        svg += '<defs><marker id="eg-cp-ar" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" fill="#C0561F"/></marker>'
+             + '<marker id="eg-cp-ar2" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" fill="#DD5138"/></marker></defs>';
+        var tbl = [];
+        for (i = 0; i < n; i++) {
+            var it = list[i], x = X0 + i * (W + GAP), c = colors[it.st.k] || colors.na, bad = it.st.ng;
+            var title = it.s.bom_sn + '.' + it.s.name;
+            if (title.length > 11) title = title.slice(0, 10) + '…';
+            svg += '<g data-cp-node="' + it.i + '"><rect x="' + x + '" y="' + Y0 + '" width="' + W + '" height="' + H + '" rx="9" fill="' + c[0] + '" stroke="' + (bad ? '#DD5138' : c[1]) + '" stroke-width="' + (it.st.k === 'live' || bad ? 2.5 : 1.6) + '"' + (it.st.k === 'na' ? ' stroke-dasharray="5 4"' : '') + '/>'
+                + '<text x="' + (x + 10) + '" y="' + (Y0 + 19) + '" font-size="13" font-weight="700" fill="#4a3320">' + esc(title) + '</text>'
+                + '<text x="' + (x + 10) + '" y="' + (Y0 + 38) + '" font-size="11" fill="#6b5a45">' + (it.st.k === 'na' ? '尚未發包' : '總發單 ' + esc(qtyTxt(it.q.send || it.q.total))) + (it.q.nb > 1 ? '　' + it.q.nb + '批' : '') + '</text>'
+                + '<text x="' + (x + 10) + '" y="' + (Y0 + 54) + '" font-size="11" fill="#6b5a45">' + (it.st.k === 'na' ? '' : '已回廠 ' + esc(qtyTxt(it.q.ret))) + (it.q.scrap > 0 ? '<tspan fill="#B8431F" font-weight="700">　報廢 ' + esc(qtyTxt(it.q.scrap)) + '</tspan>' : '') + '</text>'
+                + '<text x="' + (x + 10) + '" y="' + (Y0 + 70) + '" font-size="11" font-weight="700" fill="' + (bad ? '#DD5138' : c[1]) + '">' + esc(it.st.t) + (bad ? ' ・NG' : '') + '</text></g>';
+            if (i < n - 1) {
+                var nx = list[i + 1], x1 = x + W, x2 = x + W + GAP, y = Y0 + H / 2;
+                var flow = it.q.ret > 0 ? it.q.ret : num(nx.q.send || nx.q.total);
+                var active = it.st.k !== 'na' && nx.st.k !== 'na';
+                svg += '<path d="M' + x1 + ',' + y + ' C' + (x1 + GAP / 2) + ',' + y + ' ' + (x2 - GAP / 2) + ',' + y + ' ' + x2 + ',' + y + '" fill="none" stroke="' + (active ? '#C0561F' : '#CFCFCF') + '" stroke-width="' + (active ? 3 : 2) + '"' + (active ? '' : ' stroke-dasharray="5 4"') + ' marker-end="url(#eg-cp-ar)"/>'
+                    + (active && flow > 0 ? '<text x="' + ((x1 + x2) / 2) + '" y="' + (y - 8) + '" text-anchor="middle" font-size="12" font-weight="700" fill="#C0561F">' + esc(qtyTxt(flow)) + ' pcs</text>' : '');
+                // 守恆核對：下游已發的量不應超過上游已回廠的量
+                var dn = num(nx.q.send), diff = dn - it.q.ret;
+                tbl.push({ a: it, b: nx, flow: flow, over: (it.q.hasMap && nx.q.hasMap && it.q.ret > 0 && nx.q.send > 0 && diff > 1e-9) ? diff : 0, unk: !(it.q.ret > 0) });
+            }
+            if (it.q.scrap > 0) {
+                var cx = x + W / 2, by = Y0 + H, sy = 150;
+                svg += '<path d="M' + cx + ',' + by + ' C' + cx + ',' + (by + 34) + ' ' + (cx + 14) + ',' + (sy - 22) + ' ' + (cx + 14) + ',' + sy + '" fill="none" stroke="#DD5138" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#eg-cp-ar2)"/>'
+                    + '<rect x="' + (cx - 54) + '" y="' + sy + '" width="136" height="38" rx="7" fill="#FDECEA" stroke="#DD5138" stroke-dasharray="5 3"/>'
+                    + '<text x="' + (cx + 14) + '" y="' + (sy + 16) + '" text-anchor="middle" font-size="12" font-weight="700" fill="#B8431F">報廢槽 ' + esc(qtyTxt(it.q.scrap)) + ' pcs</text>'
+                    + '<text x="' + (cx + 14) + '" y="' + (sy + 31) + '" text-anchor="middle" font-size="10" fill="#B8431F">' + esc(it.s.name) + '</text>';
+            }
+        }
+        var h = '<div class="eg-cp-svgw"><svg width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '" xmlns="http://www.w3.org/2000/svg" style="font-family:inherit;">' + svg + '</svg></div>'
+              + '<div class="eg-cp-hint">點任一關的方塊＝改成「只看這一關往後」。數量取自分批回廠登錄，只讀不改。</div>';
+        if (tbl.length) {
+            h += '<table class="eg-cp-tb"><thead><tr><th>上游關卡 → 下游關卡</th><th>流向總量</th><th>上游報廢</th><th>守恆核對</th></tr></thead><tbody>';
+            tbl.forEach(function (t) {
+                var chk = t.unk ? '<span class="eg-cp-ok mute">上游尚無回廠登錄</span>' : t.over ? '<span class="eg-cp-ok bad">⚠ 下游已發超過上游回廠 ' + esc(qtyTxt(t.over)) + '</span>' : '<span class="eg-cp-ok">✓ 數量守恆</span>';
+                h += '<tr><td>' + esc(t.a.s.bom_sn + '.' + t.a.s.name) + ' → ' + esc(t.b.s.bom_sn + '.' + t.b.s.name) + '</td><td><b>' + esc(qtyTxt(t.flow)) + '</b></td><td' + (t.a.q.scrap > 0 ? ' style="color:#B8431F;font-weight:700;"' : '') + '>' + esc(qtyTxt(t.a.q.scrap)) + '</td><td>' + chk + '</td></tr>';
+            });
+            h += '</tbody></table>';
+        }
+        return h;
+    }
+    // 細部批號追查：沿用既有「批次流程」泳道＋逐批明細（發單／回廠／報廢／在外）
+    function batchDetailHtml(list, row) {
+        var h = '', hasLane = false;
+        var sub = list.map(function (x) { return x.s; });
+        if (sub.some(function (s) { return s.batches; })) {
+            var fh = flowHtml(sub, { bom_sn: '' });
+            if (fh) { h += fh; hasLane = true; }
+        }
+        var rows = '';
+        list.forEach(function (x) {
+            var m = obOf(x.s.p);
+            if (!m || !m.batches || !m.batches.length) return;
+            m.batches.forEach(function (b) {
+                rows += '<tr><td>' + esc(x.s.bom_sn + '.' + x.s.name) + '</td><td>' + esc(b.maker || '未登記') + '</td><td>' + esc(b.send_date || '') + '</td><td>' + esc(qtyTxt(b.send)) + '</td><td>' + esc(qtyTxt(b.ret)) + '</td>'
+                    + '<td' + (num(b.scrap) > 0 ? ' style="color:#B8431F;font-weight:700;"' : '') + '>' + esc(qtyTxt(b.scrap)) + '</td><td>' + esc(qtyTxt(b.outside)) + '</td></tr>';
+            });
+        });
+        if (rows) h += '<div class="eg-bv-flow-t" style="margin-top:12px;">逐批流水（發單／回廠／報廢／仍在外）</div><table class="eg-cp-tb"><thead><tr><th>關卡</th><th>廠商</th><th>發單日</th><th>發單</th><th>回廠</th><th>報廢</th><th>在外</th></tr></thead><tbody>' + rows + '</tbody></table>';
+        if (!h) h = '<div style="color:#999;padding:16px;">這個 BOM 在所選範圍內沒有拆批或分批回廠紀錄，請切回「關卡總量視圖」。</div>';
+        return h;
+    }
+
     /* ── 對外唯一入口：正式頁在 tbody.appendChild(tr) 前呼叫 ── */
-    function decorateRow(tr, row, tbody) {
-        if (!anyOn()) return;                       // 沒開＝完全不做事
+    function decorateRowLegacy(tr, row, tbody) {
+        if (!(on('lane') || on('flow'))) return;    // 沒開泳道／流程圖＝完全不做事
         if (!tr || !row || !row.bom) return;
         var sts = stationsOf(row.bom);
         if (!hasSplit(sts)) return;                 // 沒拆批的 BOM 一律不動（使用者指定）
@@ -621,12 +919,22 @@ tr.eg-bv-flow-row > td{background:#FFFDF8 !important;border-top:2px solid #E0B77
         }
     }
 
+    // 對外入口：泳道／流程圖照舊（legacy），緊湊模式另外在最後套用，兩者互不干擾
+    function decorateRow(tr, row, tbody) {
+        if (!anyOn()) return;
+        decorateRowLegacy(tr, row, tbody);
+        if (on('compact') && tr && row && row.bom) {
+            try { compactRow(tr, row, stationsOf(row.bom)); }
+            catch (e) { console.error('[緊湊製程] compactRow 失敗，已略過：', e); }
+        }
+    }
+
     /* ── 開關 UI（自己注入工具列，正式頁不必為了這顆按鈕改任何一行）── */
     function refresh() {
         syncLegend();
         var b = document.getElementById('eg-bv-toggle');
         if (b) {
-            var n = (on('lane') ? 1 : 0) + (on('flow') ? 1 : 0);
+            var n = (on('lane') ? 1 : 0) + (on('flow') ? 1 : 0) + (on('compact') ? 1 : 0);
             b.className = 'btn btn-xs ' + (n ? 'btn-warning' : 'btn-default');
             b.innerHTML = '<i class="fa fa-sitemap"></i> 批次檢視' + (n ? '（開）' : '');
         }
@@ -646,9 +954,10 @@ tr.eg-bv-flow-row > td{background:#FFFDF8 !important;border-top:2px solid #E0B77
         m.innerHTML =
             '<label><input type="checkbox" id="eg-bv-lane"' + (p.lane ? ' checked' : '') + '>泳道表格（發單日摘要＋製程欄批次）</label>' +
             '<label><input type="checkbox" id="eg-bv-flow"' + (p.flow ? ' checked' : '') + '>流程圖（該列下方展開站點連線）</label>' +
-            '<hr><div class="eg-bv-hint">兩種可以分開開、也可以一起開。<br>' +
+            '<label><input type="checkbox" id="eg-bv-compact"' + (p.compact ? ' checked' : '') + '>啟用流向圖與緊湊製程模式</label>' +
+            '<hr><div class="eg-bv-hint">三種可以分開開、也可以一起開。<br>' +
             '設定只存在你自己的瀏覽器，<b>不會影響其他人</b>。<br>' +
-            '只有<b>拆過批</b>的 BOM 會換成新版面。<br>' +
+            '泳道／流程圖只有<b>拆過批</b>的 BOM 會換成新版面；緊湊製程模式則所有 BOM 的製程欄都會改成膠囊（已完工的收成一顆綠鈕，點膠囊開右側流向圖）。<br>' +
             '開啟流程圖時，發單日欄只留「目前這一關」，各批次的狀態按鈕與檢驗燈號改到流程圖裡按。<br>' +
             '目前公司預設：<b>' + esc(dnames[cd] || cd) + '</b>' +
             (usingCompanyDefault() ? '（你正在套用公司預設）' : '') + '</div>' +
@@ -667,6 +976,7 @@ tr.eg-bv-flow-row > td{background:#FFFDF8 !important;border-top:2px solid #E0B77
         m.style.top  = (r.bottom + window.scrollY + 4) + 'px';
         m.querySelector('#eg-bv-lane').onchange = function () { var q = readPref(); q.lane = this.checked; writePref(q); refresh(); };
         m.querySelector('#eg-bv-flow').onchange = function () { var q = readPref(); q.flow = this.checked; writePref(q); refresh(); };
+        m.querySelector('#eg-bv-compact').onchange = function () { var q = readPref(); q.compact = this.checked; writePref(q); if (!this.checked) closeFlow(); refresh(); };
         m.querySelector('#eg-bv-reset').onclick = function () { resetToCompanyDefault(); m.remove(); refresh(); };
         var cdefSel = m.querySelector('#eg-bv-cdef');
         if (cdefSel) {
@@ -806,7 +1116,7 @@ tr.eg-bv-flow-row > td{background:#FFFDF8 !important;border-top:2px solid #E0B77
         if (tbl && tbl.parentNode) tbl.parentNode.insertBefore(lg, tbl);
         syncLegend();
         // 只更新按鈕外觀，不在載入當下觸發重繪（避免多跑一次 processAndRenderData）
-        var n = (on('lane') ? 1 : 0) + (on('flow') ? 1 : 0);
+        var n = (on('lane') ? 1 : 0) + (on('flow') ? 1 : 0) + (on('compact') ? 1 : 0);
         btn.className = 'btn btn-xs ' + (n ? 'btn-warning' : 'btn-default');
         btn.innerHTML = '<i class="fa fa-sitemap"></i> 批次檢視' + (n ? '（開）' : '');
         watchTable();

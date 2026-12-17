@@ -6,7 +6,7 @@
  * EGBomAdminFix.renderWarn(bom)：在「修改 BOM 資料」視窗的發單數下方顯示總數異常的紅字提示。
  */
 (function (w) {
-    var viewMode = 'time', drawer = null, bom = '', bomSn = '', DATA = null, unlocked = false;
+    var viewMode = 'sn', anomOnly = false, drawer = null, bom = '', bomSn = '', DATA = null, unlocked = false;
     var KINDS = [['send', '發單'], ['return', '回廠／報廢／取回'], ['qc', 'QC檢驗'], ['transfer', '移轉憑單'], ['abnormal', '異常單'], ['ing', 'ERP匯入/未採用']];
     var COLORS = { send: '#F0A24B', return: '#2E8B57', qc: '#8A6A45', transfer: '#C0561F', abnormal: '#DD5138', ing: '#8B8B8B' };
     var LABELS = { send: '發單', return: '回廠', qc: 'QC檢驗', transfer: '移轉憑單', abnormal: '異常單', ing: 'ERP匯入/未採用' };
@@ -127,6 +127,18 @@
             + '#egaf-drawer .fl-in{margin:3px 0 3px 16px;color:#2E6B3F;font-size:12px;border-left:4px solid #2E8B57;padding-left:8px;}'
             + '#egaf-drawer .fl-un{margin:6px 8px;border:1px dashed #C0561F;padding:2px 4px;border-radius:4px;}'
             + '#egaf-drawer .tg{display:inline-block;border-radius:3px;padding:0 5px;font-size:10px;color:#fff;margin-left:4px;}'
+            + '#egaf-drawer .sn-card{border:1px solid #E4B98A;border-radius:6px;margin:0 0 10px;background:#fff;}'
+            + '#egaf-drawer .sn-card.anom{border-color:#F0A24B;box-shadow:0 0 0 1px #F0A24B inset;}'
+            + '#egaf-drawer .sn-h{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;padding:6px 10px;background:#FDF3E3;border-radius:6px 6px 0 0;cursor:pointer;user-select:none;}'
+            + '#egaf-drawer .sn-no{display:inline-block;min-width:22px;height:22px;line-height:22px;text-align:center;border-radius:5px;background:#6B4423;color:#fff;font-weight:bold;font-size:12px;}'
+            + '#egaf-drawer .sn-t{font-weight:bold;font-size:14px;color:#4a3320;}'
+            + '#egaf-drawer .sn-st{margin-left:auto;font-size:11px;color:#7a4a10;white-space:nowrap;}'
+            + '#egaf-drawer .sn-st b{color:#4a3320;}'
+            + '#egaf-drawer .sn-tag{display:inline-block;border-radius:3px;padding:0 6px;font-size:11px;line-height:18px;border:1px solid;white-space:nowrap;}'
+            + '#egaf-drawer .sn-b{padding:6px 10px 2px;}'
+            + '#egaf-drawer .sn-card.fold .sn-b{display:none;}'
+            + '#egaf-drawer .sn-b .it{margin-bottom:4px;}'
+            + '#egaf-drawer .sn-b .it>b{display:none;}'
             + '#egaf-drawer .wn{background:#FDECEA;border:1px solid #E9A59C;color:#c0261b;border-radius:4px;padding:6px 10px;margin-bottom:6px;font-size:12px;line-height:1.6;}';
         document.head.appendChild(st);
         drawer = document.createElement('div');
@@ -141,6 +153,17 @@
             + '<div id="egaf-msg" style="min-height:16px;font-size:12px;font-weight:bold;margin-top:3px;"></div></div>'
             + '<div class="b" id="egaf-body"></div>';
         document.body.appendChild(drawer);
+        (function () {
+            var vt = drawer.querySelector('#egaf-v-time'); if (!vt) return;
+            var vs = document.createElement('button'); vs.type = 'button'; vs.className = 'btn btn-default btn-xs'; vs.id = 'egaf-v-sn'; vs.textContent = '製程順序';
+            vt.parentNode.insertBefore(vs, vt);
+            vs.onclick = function () { viewMode = 'sn'; render(); };
+            var lb = document.createElement('label'); lb.style.cssText = 'margin:0 8px 0 4px;font-weight:normal;cursor:pointer;';
+            lb.title = '只顯示有異常標籤（時序倒掛／無回廠紀錄／漏建發單）的關卡';
+            lb.innerHTML = '<input type="checkbox" id="egaf-anom"> 只看異常關卡';
+            vt.parentNode.parentNode.insertBefore(lb, vt.parentNode.nextSibling);
+            lb.querySelector('input').onchange = function () { anomOnly = this.checked; if (viewMode === 'sn') render(); };
+        })();
         drawer.querySelector('#egaf-x').onclick = function () { if (dirtyCount() && !confirm('有 ' + dirtyCount() + ' 筆修改尚未儲存，確定直接關閉？')) return; close(); };
         drawer.querySelector('#egaf-save').onclick = function () { saveAll(false); };
         drawer.querySelector('#egaf-saveend').onclick = function () { saveAll(true); };
@@ -308,10 +331,12 @@
         }).join('');
         DATA._def = calcDeficit();
         autoFill();
+        (function () { var vs = drawer.querySelector('#egaf-v-sn'); if (vs) { vs.style.fontWeight = viewMode === 'sn' ? 'bold' : 'normal'; vs.style.background = viewMode === 'sn' ? '#F6D9CC' : ''; } var ao = drawer.querySelector('#egaf-anom'); if (ao) { ao.checked = anomOnly; ao.parentNode.style.display = viewMode === 'sn' ? '' : 'none'; } })();
         drawer.querySelector('#egaf-v-time').style.fontWeight = viewMode === 'time' ? 'bold' : 'normal'; drawer.querySelector('#egaf-v-time').style.background = viewMode === 'time' ? '#F6D9CC' : '';
         drawer.querySelector('#egaf-v-flow').style.fontWeight = viewMode === 'flow' ? 'bold' : 'normal'; drawer.querySelector('#egaf-v-flow').style.background = viewMode === 'flow' ? '#F6D9CC' : '';
         drawer.classList.toggle('wide', viewMode === 'flow');
         if (viewMode === 'flow') { renderFlow(); return; }
+        if (viewMode === 'sn') { renderSn(); return; }
         var html = '', last = null, shown = 0;
         rows.forEach(function (x) {
             if (!on[x.kind]) return;
@@ -381,6 +406,61 @@
                 post({ action: 'baf_process_set', fid: f, process_no: sel.value }, function (r) { if (r.success) { toast(r.message, true); load(r.message, true); refreshMain(); } else msg(r.message, false); });
             };
         });
+    }
+    // ── 製程順序檢視：依 BOM 製程順序（SN）一關一卡；卡內沿用與時間軸完全相同的列（同一支 rowHtml／bindRow／儲存邏輯，只是排版不同）──
+    function snGroups() {
+        var rows = DATA.rows || [], sts = (DATA.stations || []).slice().sort(function (a, b) { return (a.sn || 0) - (b.sn || 0); }), seen = {}, groups = [], by = {};
+        sts.forEach(function (s) { if (seen[s.sn]) return; seen[s.sn] = 1; var g = { sn: s.sn, label: s.label, fid: s.fid, rows: [] }; groups.push(g); by[s.sn] = g; });
+        var orphan = { sn: -1, label: '未對應關卡的紀錄', rows: [], orphan: true };
+        rows.forEach(function (r) { (by[r.sn] || orphan).rows.push(r); });
+        if (orphan.rows.length) groups.push(orphan);
+        return groups;
+    }
+    function snStats(g) {
+        var o = { send: 0, ret: 0, scrap: 0, tf: 0, qc: 0, nSend: 0, nRet: 0, nQc: 0, nTf: 0, minSend: '', minQc: '' };
+        g.rows.forEach(function (r) {
+            var dOk = r.date && r.date !== '0000-00-00';
+            if (r.kind === 'send') { o.send += parseFloat(r.send_qty) || 0; o.nSend++; if (dOk && (!o.minSend || r.date < o.minSend)) o.minSend = r.date; }
+            else if (r.kind === 'return') { o.ret += parseFloat(r.return_qty) || 0; o.scrap += parseFloat(r.scrap_qty) || 0; o.nRet++; }
+            else if (r.kind === 'qc') { o.qc += (parseFloat(r.ok) || 0) + (parseFloat(r.aod) || 0); o.nQc++; if (dOk && (!o.minQc || r.date < o.minQc)) o.minQc = r.date; }
+            else if (r.kind === 'transfer') { o.tf += parseFloat(r.qty) || 0; o.nTf++; }
+        });
+        return o;
+    }
+    function snTags(g, st, nextActive) {
+        var t = [];
+        if (g.orphan) return t;
+        if (st.minSend && st.minQc && st.minQc < st.minSend) t.push(['時序倒掛 (QC早於發單)', '#B8431F', '#FDECEA']);
+        if (st.nSend && !st.nRet && (st.nQc || st.nTf || nextActive)) t.push(['無回廠紀錄', '#7A4A12', '#FFF1C9']);
+        if (!st.nSend && (st.nRet || st.nQc || st.nTf)) t.push(['漏建發單', '#8A3200', '#FFE0C9']);
+        return t;
+    }
+    function renderSn() {
+        var groups = snGroups(), cardHtml = '', shown = 0, anomN = 0;
+        var act = groups.map(function (g) { return g.rows.some(function (r) { return r.kind !== 'ing' && r.kind !== 'abnormal'; }); });
+        groups.forEach(function (g, i) {
+            if (stationFilter && String(g.fid) !== String(stationFilter)) return;
+            var st = snStats(g), tags = snTags(g, st, act.slice(i + 1).some(Boolean));
+            if (tags.length) anomN++;
+            if (anomOnly && !tags.length) return;
+            var inner = '';
+            g.rows.filter(function (x) { return on[x.kind]; }).forEach(function (x) { shown++; inner += rowHtml(x); });
+            cardHtml += '<div class="sn-card' + (tags.length ? ' anom' : '') + '" data-sn="' + g.sn + '"><div class="sn-h" title="點一下收合／展開這一關">'
+                + (g.orphan ? '' : '<span class="sn-no">' + (i + 1) + '</span>') + '<span class="sn-t">' + esc(g.label) + '</span>'
+                + tags.map(function (t) { return '<span class="sn-tag" style="color:' + t[1] + ';background:' + t[2] + ';border-color:' + t[1] + ';">⚠ ' + t[0] + '</span>'; }).join('')
+                + (g.orphan ? '' : '<span class="sn-st">發單 <b>' + nz(st.send) + '</b>　回廠 <b>' + nz(st.ret) + '</b>　' + (st.scrap > 0 ? '<span style="color:#B8431F;">報廢 <b style="color:#B8431F;">' + nz(st.scrap) + '</b></span>' : '報廢 <b>0</b>') + '　QC <b>' + nz(st.qc) + '</b>　移轉 <b>' + nz(st.tf) + '</b></span>')
+                + '</div><div class="sn-b">' + (inner || '<div style="color:#aaa;font-size:12px;padding:4px 0 8px;">（沒有符合篩選的紀錄）</div>') + '</div></div>';
+        });
+        var body = drawer.querySelector('#egaf-body');
+        body.innerHTML = snBoxHtml() + procBoxHtml()
+            + '<div style="color:#999;font-size:11px;margin-bottom:6px;">依 BOM 製程順序一關一卡，顯示 ' + shown + ' 筆紀錄；有 ' + anomN + ' 關帶異常標籤（依日期／數量推算，僅供參考）。改完按右上角「儲存」。回廠日、檢驗日、移轉日不可晚於今天。</div>'
+            + cardHtml + (cardHtml ? '' : '<div style="color:#999;padding:12px;">' + (anomOnly ? '沒有異常關卡' : '沒有符合的紀錄') + '</div>');
+        body.querySelectorAll('.sn-h').forEach(function (h) { h.onclick = function () { h.parentNode.classList.toggle('fold'); }; });
+        body.querySelectorAll('.it').forEach(function (it) { bindRow(it); });
+        bindSnBox(body);
+        bindProcBox(body);
+        applyLock();
+        updDn();
     }
     // ── 分支檢視：每關 → 發單批次 → 它的回廠與出去的移轉憑單 → 接到下一關哪個發單。流向是系統依日期＋數量推測的，可用下拉或拖放修正 ──
     function renderFlow() {
