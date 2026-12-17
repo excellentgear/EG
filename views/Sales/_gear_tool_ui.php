@@ -476,7 +476,7 @@ window.GEAR_TOOL_DOCK_OFFSET_SEL = <?= json_encode($gear_tool_dock_offset) ?>;
                                 <input type="number" id="g-cust-m-up" class="gear-input" placeholder="例：58.341" step="any">
                             </div>
                             <button class="btn-gear-m3" style="flex-shrink:0;white-space:nowrap;" onclick="calcCustM2X()" title="由客戶跨銷徑/球徑與 M 上下限反推轉位係數 x，自動代入上方轉位係數欄並執行計算"><i class="fa fa-undo"></i> 回推轉位</button>
-                            <button class="btn-gear-clr" style="flex-shrink:0;white-space:nowrap;" onclick="calcCustToInternal()" title="沿用目前（外齒回推出的）轉位係數 x、模數、壓力角、螺旋角，切換為內齒模式計算跨銷徑與跨銷值（齒數 z 請依內齒修改）"><i class="fa fa-exchange"></i> 帶入內齒</button>
+                            <button class="btn-gear-clr" style="flex-shrink:0;white-space:nowrap;" onclick="calcCustToInternal()" title="開啟「內齒計算（跨銷距）」視窗，帶入模數、壓力角、螺旋角與目前的轉位係數 x；齒數 z 請填內齒的"><i class="fa fa-exchange"></i> 帶入內齒</button>
                         </div>
                         <div id="g-cust-x-out" style="display:none;margin-top:6px;font-size:11px;color:#4a148c;font-family:'Consolas','Courier New',monospace;">
                             回推 x：上限 <span id="g-cust-x-up" style="font-weight:700;">—</span>　下限 <span id="g-cust-x-dn" style="font-weight:700;">—</span>　採用 <span id="g-cust-x-mid" style="font-weight:700;color:#1e7e34;">—</span>（依客戶 M 上限回推，已代入轉位係數 x）
@@ -2210,17 +2210,22 @@ window.GEAR_TOOL_DOCK_OFFSET_SEL = <?= json_encode($gear_tool_dock_offset) ?>;
         calcGearM1();  // calcGearM1 內含自動回推轉位、帶入 x、右側顯示我方球徑 M 換算
     };
 
-    // ── 外齒 → 內齒：沿用外齒回推出的 x（及 mn、αn、β），切到內齒模式算跨銷徑/跨銷值 ──
-    //    客戶 M 上下限是外齒的量測值，帶入內齒後必須清掉，否則內齒計算又會用它重新回推 x 而蓋掉外齒的 x。
+    // ── 外齒 → 「內齒計算（跨銷距）」視窗：帶入模數(mm)、壓力角、螺旋角、轉位係數 x ──
+    //    齒數 z 不帶（內齒齒數與外齒不同，由使用者自填）；x 取外齒目前（回推出）的完整精度。
     window.calcCustToInternal = function() {
-        if (_gearInternal) { alert('目前已是內齒模式'); return; }
-        if (gFloat('g-x') === null) { alert('請先以外齒回推出轉位係數 x（或直接填入 x）'); return; }
-        var z = gInt('g-z');
-        ['g-cust-m-up','g-cust-m-dn','g-cust-dp'].forEach(function(id){ var e = document.getElementById(id); if (e) e.value = ''; });
-        setGearMode('int');
-        var zEl = document.getElementById('g-z'); if (zEl) { zEl.focus(); zEl.select(); }
-        if (z) calcGearM1();
-        showWarn('g-m1-warn', '已帶入外齒的 x 轉為內齒模式；齒數 z 目前沿用外齒的 ' + (z || '—') + '，請改成內齒齒數後再按「計算齒輪」。');
+        if (typeof window.openInGearTool !== 'function') { alert('內齒計算工具未載入'); return; }
+        var xv = gFloat('g-x');
+        if (xv === null) { alert('請先以外齒回推出轉位係數 x（或直接填入 x）'); return; }
+        var mn = gearMnToM();
+        if (mn === null) { alert('請先填寫法向模數 mn'); return; }
+        var an_raw = parseFloat(gVal('g-an')), an = (!isNaN(an_raw) && an_raw > 0) ? an_raw : 20;
+        var bt = 0, btMode = document.getElementById('g-bt-mode-dms');
+        if (btMode && btMode.checked) bt = dmsToDecDeg(parseFloat(gVal('g-bt-d')) || 0, parseFloat(gVal('g-bt-m')) || 0, parseFloat(gVal('g-bt-s')) || 0);
+        else bt = parseFloat(gVal('g-bt')) || 0;
+        window.openInGearTool();
+        var put = function(id, v){ var e = document.getElementById(id); if (!e) return; e.value = v; e.dispatchEvent(new Event('input', {bubbles:true})); };
+        put('ig-m', fmtNum(mn, 8)); put('ig-al', fmtNum(an, 8)); put('ig-beta', fmtNum(bt, 8)); put('ig-x', fmtNum(xv, 8));
+        var zEl = document.getElementById('ig-z'); if (zEl) { zEl.value = ''; zEl.dispatchEvent(new Event('input', {bubbles:true})); setTimeout(function(){ zEl.focus(); }, 80); }
     };
 
     // ══ 模組二：跨齒厚 → 跨珠值 ════════════════════════════════════════════
