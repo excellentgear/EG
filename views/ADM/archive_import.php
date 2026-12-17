@@ -109,7 +109,7 @@ if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16)
             <div class="ai-card">
                 <div class="ai-bar">
                     <div><input type="text" id="impKw" class="form-control input-sm" placeholder="搜尋名稱、編號、檔名…" style="width:260px;display:inline-block;" data-eg-skip>
-                         <button class="btn btn-default btn-sm" id="impSearch"><i class="fa fa-search"></i> 查詢</button></div>
+                         <button class="btn btn-default btn-sm" id="impCancel" title="清除關鍵字，顯示全部"><i class="fa fa-times"></i> 取消</button></div>
                     <div class="ai-pager"><span id="impTotal"></span>
                         每頁 <select id="impSize" class="form-control input-sm" style="width:70px;display:inline-block;"><option>10</option><option>20</option><option>50</option></select>
                         <button class="btn btn-default btn-xs" id="impPrev">‹ 上一頁</button><span id="impPg"></span><button class="btn btn-default btn-xs" id="impNext">下一頁 ›</button></div>
@@ -628,8 +628,11 @@ function renderList(rows){
     $('#impBody').html(h || '<tr><td colspan="9" class="text-muted">'+(LST.kw?'沒有符合的資料':'尚無已匯入的資料')+'</td></tr>');
 }
 $(document).on('click', '.ai-tab', function(e){ e.preventDefault(); switchTab($(this).data('k')); });
-$('#impSearch').on('click', function(){ LST.kw = $.trim($('#impKw').val()); LST.page = 1; loadList(); });
-$('#impKw').on('keydown', function(e){ if (e.which===13) { e.preventDefault(); $('#impSearch').click(); } });
+var KW_T = null;
+function applyKw(){ var v = $.trim($('#impKw').val()); if (v === LST.kw) return; LST.kw = v; LST.page = 1; loadList(); }
+$('#impKw').on('input', function(){ clearTimeout(KW_T); KW_T = setTimeout(applyKw, 300); });
+$('#impKw').on('keydown', function(e){ if (e.which===13) { e.preventDefault(); clearTimeout(KW_T); applyKw(); } });
+$('#impCancel').on('click', function(){ clearTimeout(KW_T); $('#impKw').val('').focus(); applyKw(); });
 $('#impSize').on('change', function(){ LST.size = +this.value; LST.page = 1; loadList(); });
 $('#impPrev').on('click', function(){ if (LST.page>1) { LST.page--; loadList(); } });
 $('#impNext').on('click', function(){ LST.page++; loadList(); });
