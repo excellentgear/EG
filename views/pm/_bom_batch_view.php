@@ -169,6 +169,26 @@ td.eg-cp-td{vertical-align:top;}
 .eg-cp-dcard{display:inline-block;vertical-align:top;margin:2px 6px 2px 0;padding:4px 8px;border:1px solid #E0B77A;border-radius:6px;background:#FFFDF8;font-size:11px;max-width:260px;}
 .eg-cp-dh2{font-weight:700;color:#7A4A12;margin-bottom:2px;}
 .eg-cp-fold{white-space:nowrap;}
+.eg-cp-strip{max-width:560px;}
+.eg-cp-dets{max-width:560px;}
+.eg-cp-dcard{display:block;width:360px;max-width:100%;box-sizing:border-box;margin:4px 0;padding:6px 9px;border:1px solid #E0B77A;border-radius:7px;background:#FFFDF8;font-size:11.5px;line-height:1.45;text-align:left;}
+.eg-cp-dh2{display:flex;align-items:center;gap:6px;margin-bottom:4px;}
+.eg-cp-dh2 b{font-size:13px;color:#4a3320;}
+.eg-cp-st{border-radius:9px;padding:0 8px;font-size:10.5px;line-height:17px;background:#F7E0BD;color:#7A4A12;border:1px solid #E0B77A;}
+.eg-cp-st.done{background:#EAF3EA;color:#2f5f2f;border-color:#4A7A4A;}
+.eg-cp-st.live,.eg-cp-st.part{background:#FDF6EC;color:#B35A00;border-color:#F0A24B;font-weight:700;}
+.eg-cp-st.na{background:#F5F5F5;color:#999;border-color:#ccc;}
+.eg-cp-qt{margin-left:auto;border:1px solid #C0561F;background:#fff;color:#C0561F;border-radius:4px;font-size:11px;padding:0 8px;line-height:20px;cursor:pointer;}
+.eg-cp-qt:hover{background:#C0561F;color:#fff;}
+.eg-cp-bar{height:7px;background:#F1E6D2;border-radius:4px;overflow:hidden;}
+.eg-cp-bar i{display:block;height:100%;background:#F0A24B;}
+.eg-cp-sum{margin:3px 0 4px;color:#555;}
+.eg-cp-dt2{width:100%;border-collapse:collapse;font-size:11px;}
+.eg-cp-dt2 th{background:#FDF3E3;color:#7A4A12;text-align:left;padding:2px 5px;font-weight:600;}
+.eg-cp-dt2 td{padding:2px 5px;border-top:1px solid #F3E9D8;}
+.eg-cp-orig{margin-top:5px;font-size:11px;color:#A8814A;}
+.eg-cp-orig summary{cursor:pointer;}
+.eg-cp-orig-b{margin-top:3px;padding:4px 6px;border:1px dotted #E0B77A;border-radius:4px;background:#fff;color:#333;}
 @media print{#eg-cp-drawer{display:none !important;}}
 @media print{.eg-bv-legend,#eg-bv-toggle,#eg-bv-tagwrap,#eg-bv-tagbadge{display:none !important;}}
 </style>
@@ -702,6 +722,34 @@ td.eg-cp-td{vertical-align:top;}
         }
         return h;
     }
+    // 點膠囊上的「▾」展開的明細卡：用資料重新整理成「進度＋逐批表格」，原本整格的雜亂內容收在最底下的「原始內容」
+    function detailHtml(s, stt, q, canQT) {
+        var m = obOf(s.p), rows = [], i;
+        if (m && m.batches && m.batches.length) {
+            m.batches.forEach(function (b) { rows.push({ mk: b.maker || '未登記', d: b.send_date, send: num(b.send), ret: num(b.ret), sc: num(b.scrap), o: num(b.outside) > 0 ? '在外 ' + qtyTxt(b.outside) : '已回齊' }); });
+        } else if (s.batches) {
+            s.batches.forEach(function (b) { rows.push({ mk: (b.batch_label ? b.batch_label + '批 ' : '') + (b.maker_id || '未登記'), d: b.outsource_date, send: num(b.sqty), ret: null, sc: null, o: statusOf(b).t }); });
+        } else if (s.p && (s.p.maker_id || s.p.outsource_date)) {
+            rows.push({ mk: s.p.maker_id || '—', d: s.p.outsource_date, send: q.total, ret: q.hasMap ? q.ret : null, sc: q.hasMap ? q.scrap : null, o: stt.t });
+        }
+        var pct = q.total > 0 ? Math.max(0, Math.min(100, Math.round(q.ret / q.total * 100))) : 0;
+        var sum = '已回廠 <b>' + esc(qtyTxt(q.ret)) + '</b> / 總量 <b>' + esc(qtyTxt(q.total)) + '</b>';
+        if (q.scrap > 0) sum += '　<span style="color:#B8431F;">報廢 <b>' + esc(qtyTxt(q.scrap)) + '</b></span>';
+        if (q.hasMap && q.unsent > 0) sum += '　<span style="color:#B35A00;">還沒發出 <b>' + esc(qtyTxt(q.unsent)) + '</b></span>';
+        var h = '<div class="eg-cp-dh2"><b>' + esc(s.bom_sn + ' ' + s.name) + '</b><span class="eg-cp-st ' + stt.k + '">' + esc(stt.t) + (stt.ng ? '・NG' : '') + '</span>'
+              + (canQT ? '<button type="button" class="eg-cp-qt" title="開啟這一關的快速移轉視窗">快速移轉</button>' : '') + '</div>';
+        if (stt.k !== 'na') h += '<div class="eg-cp-bar"><i style="width:' + pct + '%"></i></div><div class="eg-cp-sum">' + sum + '</div>';
+        if (rows.length) {
+            h += '<table class="eg-cp-dt2"><thead><tr><th>廠商</th><th>發單日</th><th>發</th><th>回</th><th>廢</th><th>狀況</th></tr></thead><tbody>';
+            rows.forEach(function (r) {
+                h += '<tr><td>' + esc(r.mk) + '</td><td>' + esc(fmtDate(r.d) || '—') + '</td><td>' + esc(qtyTxt(r.send)) + '</td><td>' + (r.ret == null ? '—' : esc(qtyTxt(r.ret))) + '</td>'
+                   + '<td' + (r.sc > 0 ? ' style="color:#B8431F;font-weight:700;"' : '') + '>' + (r.sc == null ? '—' : esc(qtyTxt(r.sc))) + '</td><td>' + esc(r.o) + '</td></tr>';
+            });
+            h += '</tbody></table>';
+        }
+        h += '<details class="eg-cp-orig"><summary>原始內容（按鈕、備註、日期）</summary><div class="eg-cp-orig-b"></div></details>';
+        return h;
+    }
     function compactRow(tr, row, sts) {
         var pcs = tr.querySelectorAll('td.process-col');
         if (!pcs.length || !sts.length) return;
@@ -731,10 +779,14 @@ td.eg-cp-td{vertical-align:top;}
                     pill.appendChild(price);
                 }
                 // 原本整格的內容（按鈕、備註、日期…）搬進明細卡，點膠囊上的「▾」才展開
+                var canQT = (td.style.cursor === 'pointer');   // 原本那一格有掛「快速移轉」才給按鈕（權限判斷沿用原本的）
                 var card = document.createElement('div');
                 card.className = 'eg-cp-dcard';
-                card.innerHTML = '<div class="eg-cp-dh2">' + esc(s.bom_sn + ' ' + s.name) + '</div>';
-                while (td.firstChild) card.appendChild(td.firstChild);
+                card.innerHTML = detailHtml(s, st[k], q[k], canQT);
+                var origBox = card.querySelector('.eg-cp-orig-b');
+                while (td.firstChild) origBox.appendChild(td.firstChild);
+                var qtb = card.querySelector('.eg-cp-qt');
+                if (qtb) qtb.addEventListener('click', function (e) { e.stopPropagation(); td.dispatchEvent(new MouseEvent('click', { bubbles: false, cancelable: true })); });
                 var open = !!_cpDetail[key];
                 card.style.display = open ? 'block' : 'none';
                 var tg = document.createElement('span');
@@ -780,17 +832,17 @@ td.eg-cp-td{vertical-align:top;}
             i++;
         }
         // 整排膠囊放進第一格並橫跨所有製程欄，其餘製程格移除（內容已搬進明細卡，不遺失）
-        var td0 = pcs[0];
+        // 第一格原本掛著「快速移轉」的點擊事件：整列膠囊放在同一格裡，點空白處不該開出第 1 關的移轉視窗，
+        // 所以換一個全新的格子（舊格子留在記憶體，供各關明細卡的「快速移轉」按鈕使用）
+        var td0 = pcs[0], nt = document.createElement('td');
         for (i = 1; i < pcs.length; i++) pcs[i].parentNode.removeChild(pcs[i]);
-        while (td0.firstChild) td0.removeChild(td0.firstChild);
-        td0.colSpan = pcs.length;
-        td0.style.minWidth = '520px';
-        td0.style.textAlign = 'left';
-        td0.classList.add('eg-cp-td');
-        td0.removeAttribute('title');
-        td0.style.cursor = 'default';
-        td0.appendChild(strip);
-        td0.appendChild(dets);
+        nt.className = 'process-col eg-cp-td';
+        nt.colSpan = pcs.length;
+        nt.style.textAlign = 'left';
+        nt.style.minWidth = '300px';
+        td0.parentNode.replaceChild(nt, td0);
+        nt.appendChild(strip);
+        nt.appendChild(dets);
     }
 
     /* ── 右側滑出：關卡級流向圖抽屜 ───────────────────────────────────────── */
