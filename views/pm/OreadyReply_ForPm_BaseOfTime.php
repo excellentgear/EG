@@ -448,6 +448,33 @@ $bomOnlySql = '';
 if (isset($_GET['bom_only']) && preg_match('/^[A-Za-z0-9\-]{3,40}$/', (string)$_GET['bom_only'])) {
     $bomOnlySql = " AND b.bom = '" . $_GET['bom_only'] . "' ";
 }
+// ── 首次載入只查「第一頁」（2026-12-17 使用者交辦：首次開頁很慢，其他等篩選或換頁時再載入）──
+// 條件：網址完全沒有參數（有參數＝帶了篩選條件進來，照舊載入全部）。第一頁 ＝ 依伺服器排序的前 7 筆
+// ＋ 「BOM檢核」異常中的 BOM（前端會把它們置頂）。其餘資料由前端在使用者第一次篩選／換頁／搜尋時才載入。
+// 網址加 ?full=1 可強制照舊載入全部（出問題時的退路）。
+$egPartial = false; $egScopeTotal = 0;
+$inScopeBomSql = "(SELECT bom FROM bom WHERE d_id <> '' AND processing_state IS NULL)";
+if ($bomOnlySql === '' && empty($_GET)) {
+    try {
+        $__pp = $conn->getPDO();
+        $egScopeTotal = (int)$__pp->query("SELECT COUNT(*) FROM bom b WHERE b.d_id <> '' AND b.processing_state IS NULL")->fetchColumn();
+        $__fl = [];
+        try { $__fl = $__pp->query("SELECT DISTINCT bom FROM bom_check WHERE status = 'open'")->fetchAll(PDO::FETCH_COLUMN); } catch (Throwable $__e) { $__fl = []; }
+        // 訂單追蹤設為急件的訂單所綁的 BOM，前端也會置頂（filterData 的急件置頂），一併帶入
+        $__urg = [];
+        try { $__urg = $__pp->query("SELECT x.bom FROM (SELECT b.bom, " . ot_bom_order_urgent_sql('b') . " FROM bom b WHERE b.d_id <> '' AND b.processing_state IS NULL) x WHERE x.bom_order_urgent = 1")->fetchAll(PDO::FETCH_COLUMN); } catch (Throwable $__e) { $__urg = []; }
+        $__pin = array_unique(array_merge($__fl, $__urg));
+        $__first = $__pp->query("SELECT b.bom FROM bom b WHERE b.d_id <> '' AND b.processing_state IS NULL ORDER BY CAST(SUBSTRING_INDEX(b.bom, '-', -1) AS UNSIGNED) ASC LIMIT " . (7 + count($__pin)))->fetchAll(PDO::FETCH_COLUMN);
+        $__keep = [];
+        foreach (array_merge($__pin, $__first) as $__b) { if (preg_match('/^[A-Za-z0-9\-]{3,40}$/', (string)$__b)) $__keep[(string)$__b] = true; }
+        if ($__keep && $egScopeTotal > count($__keep)) {
+            $__in = "'" . implode("','", array_keys($__keep)) . "'";
+            $bomOnlySql = " AND b.bom IN ($__in) ";
+            $inScopeBomSql = "($__in)";
+            $egPartial = true;
+        }
+    } catch (Throwable $__e) { $egPartial = false; $bomOnlySql = ''; $inScopeBomSql = "(SELECT bom FROM bom WHERE d_id <> '' AND processing_state IS NULL)"; }
+}
 // 1. 獲取基礎 BOM 資料 (移除 ol 的 JOIN，因為 OrderList 會單獨處理)
 $OreadyReply_list_base = $conn->getAll("SELECT 
     bi.bom_ing_id,
@@ -570,11 +597,11 @@ LEFT JOIN (
     INNER JOIN ( -- Subquery to find the latest effective date for each BOM
         -- 以移轉日(outsource_date)為準：未發單(null)的製程不列入比較，只顯示移轉日最新的製程
         SELECT bom, MAX(DATE(outsource_date)) AS max_effective_date
-        FROM bom_ing WHERE processing_state IN ('Q', 'P', 'ing', 'E') AND outsource_date IS NOT NULL AND is_schedule_split = 0 AND bom IN (SELECT bom FROM bom WHERE d_id <> '' AND processing_state IS NULL) GROUP BY bom
+        FROM bom_ing WHERE processing_state IN ('Q', 'P', 'ing', 'E') AND outsource_date IS NOT NULL AND is_schedule_split = 0 AND bom IN " . $inScopeBomSql . " GROUP BY bom
     ) bi_latest ON bi_grouped.bom = bi_latest.bom AND bi_grouped.outsource_date IS NOT NULL AND DATE(bi_grouped.outsource_date) = bi_latest.max_effective_date
     LEFT JOIN maker_list ml ON ml.maker_id_no = bi_grouped.maker_id_no -- ✅ 新增 JOIN 以取得廠商中文名
     LEFT JOIN process_no pn ON pn.ProcessNo = bi_grouped.process_no -- 修正：在子查詢內 JOIN process_no
-    WHERE bi_grouped.processing_state IN ('Q', 'P', 'ing', 'E') AND bi_grouped.is_schedule_split = 0 AND bi_grouped.bom IN (SELECT bom FROM bom WHERE d_id <> '' AND processing_state IS NULL) -- 只彙總本頁會列出的 BOM（效能）
+    WHERE bi_grouped.processing_state IN ('Q', 'P', 'ing', 'E') AND bi_grouped.is_schedule_split = 0 AND bi_grouped.bom IN " . $inScopeBomSql . " -- 只彙總本頁會列出的 BOM（效能）
     GROUP BY bi_grouped.bom -- 修正：僅依 bom 分組以合併所有最新製程
 ) bi ON bi.bom = b.bom
 
@@ -1642,6 +1669,7 @@ foreach ($OreadyReply_list_final ?: [] as $row) {
     $OreadyReply_list_slim[] = $row;
 }
 echo "<script>\n";
+echo "    window.__egPartial = " . json_encode((bool)$egPartial) . "; window.__egTotal = " . (int)$egScopeTotal . "; // 首次只載第一頁（見上方說明）\n";
 echo "    window.initialFullDataset = " . json_encode($OreadyReply_list_slim) . ";\n";
 // 類似料號（2026-10-16）：本批製令料號中有 A/B 級類似料號者；失敗就當沒有，頁面照常顯示
 $__simMap = [];
@@ -5389,6 +5417,72 @@ echo "</script>\n";
         return `${formattedOrderOoPart}${formattedDeliveryDatePart}${formattedQtyPart}`;
     }
 
+    // ══ 首次只載第一頁：第一次「篩選／換頁／搜尋／排序」才載入全部資料（2026-12-17）══
+    // 表頭的製程編號欄（1 2 3…）是 PHP 依「載入當下那批資料」產生的；完整資料可能有更多製程，補齊缺的表頭
+    function egSyncProcHeaders(n) {
+        try {
+            var hrow = document.querySelector('#table-DOWN thead tr'); if (!hrow) return;
+            var ths = [].filter.call(hrow.children, function (th) { return /^\d+$/.test(String(th.getAttribute('data-eg-cp-o') != null ? th.getAttribute('data-eg-cp-o') : th.textContent).trim()); });
+            for (var i = ths.length + 1; i <= (Number(n) || 0); i++) {
+                var th = document.createElement('th'); th.style.width = '5px'; th.textContent = ' ' + i;
+                var anchor = ths.length ? ths[ths.length - 1] : null;
+                if (anchor && anchor.nextSibling) hrow.insertBefore(th, anchor.nextSibling); else hrow.appendChild(th);
+                ths.push(th);
+            }
+        } catch (e) {}
+    }
+    function egLoadingToast(on) {
+        var el = document.getElementById('eg-full-loading');
+        if (on) {
+            if (!el) {
+                el = document.createElement('div'); el.id = 'eg-full-loading';
+                el.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:20000;background:rgba(240,162,75,.95);color:#5B3A12;border:1px solid #DD5138;border-radius:20px;padding:8px 16px;font-size:14px;font-weight:700;box-shadow:0 2px 8px rgba(0,0,0,.2);';
+                el.textContent = '正在載入全部資料…（第一次篩選／換頁需要數秒）';
+                document.body.appendChild(el);
+            }
+        } else if (el) el.remove();
+    }
+    function egEnsureFull(cb) {
+        if (!window.__egPartial) { if (cb) cb(); return; }
+        (window.__egFullQ = window.__egFullQ || []).push(cb);
+        window.__egNeedFull = true;
+        if (window.__egFullLoading) return;
+        window.__egFullLoading = true;
+        egLoadingToast(true);
+        var done = function () {
+            clearTimeout(window.__egFullWatch);
+            window.__egFullLoading = false; egLoadingToast(false);
+            var q = window.__egFullQ || []; window.__egFullQ = [];
+            if (window.__egPartial) return;   // 沒載成功：保留第一頁畫面，下次互動再試
+            q.forEach(function (f) { try { if (f) f(); } catch (e) { console.error(e); } });
+        };
+        window.__egFullWatch = setTimeout(function () { window.__egFullLoading = false; egLoadingToast(false); window.__egFullQ = []; window.__egNeedFull = false; }, 90000);
+        // 載入時不被「輸入中／下拉選單聚焦」的保護略過（那是給自動更新用的）
+        try { isTextareaFocused = false; isSelectFocused = false; } catch (e) {}
+        try { fetchDataAndFilter(function () { done(); }); } catch (e) { console.error(e); done(); }
+    }
+    // 偵測使用者要動「篩選／分頁／排序／搜尋」→ 立刻開始載入全部資料（表格資料列、跳窗、側欄、導覽列的操作不算）
+    (function () {
+        function isFilterTarget(t) {
+            if (!t || !t.closest) return false;
+            if (t.closest('#table-DOWN tbody, .modal, .left_col, .top_nav, #eg-bv-menu, #eg-cp-drawer, #egaf-drawer, #eg-full-loading, .page-help-btn')) return false;
+            return !!t.closest('select, input, textarea, button, th, a.btn, label');
+        }
+        function gate(e) {
+            if (!window.__egPartial || !isFilterTarget(e.target)) return;
+            window.__egNeedFull = true;
+            if (!window.__egFullLoading) egEnsureFull(null);
+            // 下拉選單：選項只含第一頁的資料，先別讓它開（會是不完整的清單），載入完成後請使用者再按一次
+            if (e.type === 'mousedown' && e.target.tagName === 'SELECT' && e.target.id !== 'records-per-page') {
+                e.preventDefault();
+                if (typeof showTemporaryMessage === 'function') showTemporaryMessage('正在載入全部資料，完成後請再按一次下拉選單', true);
+            }
+        }
+        document.addEventListener('mousedown', gate, true);
+        document.addEventListener('focusin', gate, true);
+        document.addEventListener('keydown', function (e) { if (e.key && e.key.length === 1 || e.key === 'Enter' || e.key === 'Backspace') gate(e); }, true);
+    })();
+
     // 2. 替換 fetchDataAndFilter 函數 (加入 isSelectFocused 檢查)
     function fetchDataAndFilter(callback, opts) { // Added callback parameter；opts.subset＝只更新目前頁面那幾張 BOM（30 秒自動更新用）
         // *** 在最前面檢查所有標誌 ***
@@ -5442,7 +5536,7 @@ echo "</script>\n";
                         }
                         if (_subsetBoms) {
                             // 有人新增／結案／刪除 BOM（總筆數對不上）→ 立刻改走完整更新，新 BOM 才會出現
-                            if (response.scope_count != null && Number(response.scope_count) !== fullDataset.length) {
+                            if (response.scope_count != null && Number(response.scope_count) !== (window.__egPartial ? Number(window.__egTotal) : fullDataset.length)) {
                                 fetchDataAndFilter(callback);
                                 return;
                             }
@@ -5518,11 +5612,13 @@ echo "</script>\n";
                         });
                         // --- End of client-side patch ---
                         fullDataset = newFetchedData;
+                        if (!_subsetBoms) { window.__egPartial = false; window.__egNeedFull = false; }   // 完整資料已載入
                         bomPSList = newBomPSList;
                         window.bomPSList = newBomPSList;
                         fullDataset = applyWorkdayCalculationsToDataset(fullDataset); // Calculate workdays for AJAX refreshed data
                         maxCount = newMaxCount;
                         window.maxCount = newMaxCount;
+                        egSyncProcHeaders(newMaxCount);   // 完整資料可能比第一頁多出製程欄，表頭補齊
                         // 只有真的回了資料才覆蓋，回空的就沿用初載那份（不然製程代號驗證會失效）
                         if (response.all_process_types && response.all_process_types.length) {
                             window.allProcessTypes = response.all_process_types; // Store all process types globally
@@ -11111,6 +11207,8 @@ echo "</script>\n";
     }
     // 6. 新增核心處理函數 processAndRenderData
     function processAndRenderData() {
+        // 首次只載了第一頁：使用者一旦開始篩選／換頁／搜尋（__egNeedFull），先把全部資料載進來再渲染
+        if (window.__egPartial && (window.__egNeedFull || currentPage > 1 || recordsPerPage !== 7)) { egEnsureFull(function () { processAndRenderData(); }); return; }
         var filters = getFilters(); // 先取得篩選條件
         // console.log("執行 processAndRenderData..."); // Debug
         if (!fullDataset || fullDataset.length === 0) {
@@ -11125,7 +11223,7 @@ echo "</script>\n";
         let filteredDataset = filterData(fullDataset); // 1. 過濾完整數據
         if (window.EGBomCheck) filteredDataset = EGBomCheck.pin(filteredDataset); // BOM檢核：被標示異常的 BOM 置頂
         // console.log("processAndRenderData - filteredDataset 長度:", filteredDataset.length); // <-- 新增 Log
-        const totalRecords = filteredDataset.length;
+        const totalRecords = window.__egPartial ? Math.max(filteredDataset.length, Number(window.__egTotal) || 0) : filteredDataset.length;   // 只載第一頁時，總筆數用伺服器給的
         const totalPages = Math.max(1, Math.ceil(totalRecords / recordsPerPage));
 
         // 確保 currentPage 在有效範圍內 (篩選後可能改變總頁數)
@@ -11171,6 +11269,7 @@ echo "</script>\n";
 
     // --- Function to Export Filtered Data to CSV (Simple Version) ---
     function exportToCSV() {
+        if (window.__egPartial) { egEnsureFull(exportToCSV); return; }   // 只載了第一頁時，先載入全部再匯出
         console.log("Exporting CSV...");
         try {
             const filteredData = filterData(fullDataset); // Get currently filtered data
@@ -11702,6 +11801,7 @@ echo "</script>\n";
     }
 
     function exportVendorNotifyImage() {
+        if (window.__egPartial) { egEnsureFull(exportVendorNotifyImage); return; }
         var btn = document.getElementById('btn-vendor-notify-img');
         if (btn) btn.disabled = true;
         try {
