@@ -9880,6 +9880,48 @@ $(document).on('click', '#client-suggestions .suggestion-item', function () {
     updatePartSearchPlaceholders();
     loadClientContacts($(this).data('id'));
     updateClientBoundCheck();
+    recheckBoundPartsClient();
+});
+
+// 改客戶後重新確認已綁定料號：料號主檔的客戶與新客戶不同者視同未綁定（保留料號文字，可就地快速建立此客戶的料號）
+function clearPartRebindHint($tr) { $tr.find('.part-rebind-hint').remove(); $tr.find('.part-search').css('border-color', ''); }
+function recheckBoundPartsClient() {
+    const cid = String($('#client_id').val() || '').trim();
+    if (!cid) return;
+    const $rows = $('#quoteItemsTable > tbody > tr.item-row').filter(function () {
+        return String($(this).find('.d_setting_d_id_hidden').val() || '').trim() !== '';
+    });
+    if (!$rows.length) return;
+    const ids = [];
+    $rows.each(function () { ids.push(parseInt($(this).find('.d_setting_d_id_hidden').val()) || 0); });
+    $.get(API_URL, { action: 'part_customer_map', d_ids: ids.join(',') }, res => {
+        if (!res || !res.success || String($('#client_id').val() || '').trim() !== cid) return;
+        const unbound = [];
+        $rows.each(function () {
+            const $tr = $(this), dId = String($tr.find('.d_setting_d_id_hidden').val() || '').trim();
+            if (!dId || !(dId in res.map) || String(res.map[dId]) === cid) return;   // 查不到的不動，避免誤清
+            const term = $tr.find('.part-search').val();
+            $tr.find('.d_setting_d_id_hidden').val('');
+            $tr.find('.part-cog-btn').data('d-id', '');
+            $tr.find('.part-bound-check').hide();
+            clearPartRebindHint($tr);
+            $tr.find('.part-search').css('border-color', '#DD5138').closest('td').append(
+                `<div class="part-rebind-hint" style="font-size:11px;color:#DD5138;line-height:16px;">料號客戶與報價單客戶不同，已解除綁定
+                 <a href="#" class="part-rebind-create" data-term="${escapeHtml(term)}">建立此客戶的料號</a></div>`);
+            unbound.push(term);
+        });
+        if (unbound.length) {
+            refreshPartAttachBadges();
+            Swal.fire('已解除部分料號綁定',
+                `客戶已變更，以下料號屬於其他客戶，已視為未綁定：\n${unbound.join('、')}\n\n請重新從清單選擇此客戶的料號，或按該列的「建立此客戶的料號」。`, 'warning');
+        }
+    });
+}
+$(document).on('click', '.part-rebind-create', function (e) {
+    e.preventDefault();
+    const $tr = $(this).closest('tr.item-row');
+    _pendingBindRow = $tr;
+    openPartEmbed(String($(this).data('term') || ''), $tr);
 });
 // ── 快速建立客戶並綁定回表頭 ──────────────────────
 let _pendingClientBind = false;   // 從「建立新客戶」進入時記錄，儲存後自動綁定表頭
@@ -9972,6 +10014,7 @@ $(document).on('input', '.part-search', function () {
     $td.find('.d_setting_d_id_hidden').val('');
     $td.find('.part-cog-btn').data('d-id', '');
     $td.find('.part-bound-check').hide();
+    clearPartRebindHint($td.closest('tr.item-row'));
     refreshPartAttachBadges();
     if (term.length < 1) { $sug.hide().empty(); return; }
 
@@ -10112,6 +10155,7 @@ $(document).on('hidden.bs.modal', '#partModal', function () { _pendingBindRow = 
 // 建立成功後綁定料號到項目列（等同從建議清單點選）
 function bindPartToRow($tr, partId, dId) {
     if (!$tr || !$tr.length) return;
+    clearPartRebindHint($tr);
     $tr.find('.part-search').val(partId).attr('title', partId);
     $tr.find('.product_id_hidden').val(partId);
     $tr.find('.d_setting_d_id_hidden').val(dId);
@@ -10150,6 +10194,7 @@ $(document).on('click', '.part-suggestions .suggestion-item', function () {
     const $item  = $(this);
     const partId = $item.data('part-id');
     const $tr    = $item.closest('tr.item-row');
+    clearPartRebindHint($tr);
     $tr.find('.part-search').val(partId).attr('title', partId);
     $tr.find('.product_id_hidden').val(partId);
     const dId = $item.data('d-id') || '';
@@ -10261,6 +10306,7 @@ function saveCustomer() {
                 updatePartSearchPlaceholders();
                 updateEditorClientTag();
                 updateClientBoundCheck();
+                recheckBoundPartsClient();
                 loadClientContacts(res.customer_id);
                 resetCustomerForm();
                 $('#customerModal').modal('hide');

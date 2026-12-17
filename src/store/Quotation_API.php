@@ -2221,6 +2221,20 @@ try {
             $response = $row ? ['success' => true, 'customer' => $row] : ['success' => false];
             break;
 
+        case 'part_customer_map':
+            // 唯讀：回傳料號主檔 d_id → 該料號目前綁定的客戶代號（改客戶後重新確認已綁料號用）
+            $ids = array_values(array_unique(array_filter(array_map('intval', explode(',', (string)($_REQUEST['d_ids'] ?? ''))))));
+            $map = [];
+            if ($ids) {
+                $ids = array_slice($ids, 0, 300);
+                $ph  = implode(',', array_fill(0, count($ids), '?'));
+                $st  = $pdo->prepare("SELECT d_id, Customer_Id FROM d_setting WHERE d_id IN ($ph)");
+                $st->execute($ids);
+                foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $map[$r['d_id']] = (string)$r['Customer_Id'];
+            }
+            $response = ['success' => true, 'map' => $map];
+            break;
+
         case 'search_data':
             $type = $_GET['type'] ?? '';
             $term = $_GET['term'] ?? '';
