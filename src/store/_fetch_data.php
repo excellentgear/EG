@@ -54,6 +54,23 @@ if (isset($_GET['sort_by_qc_date']) && $_GET['sort_by_qc_date'] == '1') {
     $orderByClause = "ORDER BY bi.QC_check_date DESC, CAST(SUBSTRING_INDEX(b.bom, '-', -1) AS UNSIGNED) ASC";
 }
 
+// 2026-12-17：局部更新——只回傳指定的幾張 BOM（前端自動更新只更新「使用者目前看到的那一頁」）。
+// 逗號分隔、每個都必須通過與 bom_only 相同的格式檢查，最多 60 張；格式不符者直接忽略（不會變成全部資料）。
+$bomListSql = ''; $bomListIng = ''; $bomListIngBi = '';
+if (isset($_GET['bom_list']) && is_string($_GET['bom_list']) && $_GET['bom_list'] !== '') {
+    $__bl = [];
+    foreach (array_slice(explode(',', $_GET['bom_list']), 0, 60) as $__b) {
+        $__b = trim($__b);
+        if (preg_match('/^[A-Za-z0-9\-]{3,40}$/', $__b)) $__bl[] = "'" . $__b . "'";
+    }
+    // 清單全部不合法時查無資料（寧可空，也不要退回成全部 BOM）
+    $__blIn = ($__bl ? implode(',', array_unique($__bl)) : "'__none__'");
+    $bomListSql = ' AND b.bom IN (' . $__blIn . ') ';
+    // 內層彙總子查詢也限定同一批 BOM，否則每次都要整張 bom_ing 掃一遍（局部更新才會真的變快）
+    $bomListIng = ' AND bom IN (' . $__blIn . ') ';
+    $bomListIngBi = ' AND bi_grouped.bom IN (' . $__blIn . ') ';
+}
+
 // 2. 組合基礎 SQL 查詢 (FROM...JOIN...WHERE)
 $baseSql = "
     FROM bom b
@@ -105,13 +122,14 @@ $baseSql = "
             WHERE processing_state IN ('Q', 'P', 'ing', 'E')
               AND outsource_date IS NOT NULL
               AND is_schedule_split = 0
+              " . $bomListIng . "
             GROUP BY bom
         ) bi_latest ON bi_grouped.bom = bi_latest.bom
                    AND bi_grouped.outsource_date IS NOT NULL
                    AND DATE(bi_grouped.outsource_date) = bi_latest.max_effective_date
         LEFT JOIN process_no pn2 ON pn2.ProcessNo = bi_grouped.process_no
         LEFT JOIN maker_list ml2 ON ml2.maker_id_no = bi_grouped.maker_id_no
-        WHERE bi_grouped.processing_state IN ('Q', 'P', 'ing', 'E') AND bi_grouped.is_schedule_split = 0
+        WHERE bi_grouped.processing_state IN ('Q', 'P', 'ing', 'E') AND bi_grouped.is_schedule_split = 0 " . $bomListIngBi . "
         GROUP BY bi_grouped.bom
     ) bi ON bi.bom = b.bom
     -- bom_ing_fid 現在可能是「多個製程的清單」，故比照首次載入改用 FIND_IN_SET
@@ -125,7 +143,7 @@ $baseSql = "
     ) unshipped_orders ON unshipped_orders.d_id = b.d_id
     WHERE b.d_id <> ''
       AND b.processing_state IS NULL
-" . (isset($_GET['bom_only']) && preg_match('/^[A-Za-z0-9\-]{3,40}$/', (string)$_GET['bom_only']) ? " AND b.bom = '" . $_GET['bom_only'] . "' " : "") . "
+" . (isset($_GET['bom_only']) && preg_match('/^[A-Za-z0-9\-]{3,40}$/', (string)$_GET['bom_only']) ? " AND b.bom = '" . $_GET['bom_only'] . "' " : "") . $bomListSql . "
 ";
 
 try { // ✅ 建議：使用 try-catch 捕捉所有資料庫操作的錯誤
@@ -650,7 +668,15 @@ if (is_array($OreadyReply_list_base)) {
             // ✅ 關鍵修正：將 shipment_history 加入回傳，讓 10 秒刷新後客戶欄位仍能顯示最近出貨
             // 只列同料號、同客戶的出貨（唯一實作 bom_ship_match_lib.php，與按需撈取同一套規則）
             require_once __DIR__ . '/../common/bom_ship_match_lib.php';
-            $item['shipment_history']  = eg_bom_ship_filter($db, $shipment_history_map[$item['d_id']] ?? [], $item['d_setting_id'] ?? null, (string)($item['d_id'] ?? ''), (string)($item['Client_Name_Full'] ?? ($item['Client_Name'] ?? '')));
+            // 2026-12-17 瘦身：自動更新原本每張 BOM 都帶「整個料號的全部出貨紀錄」（535 張合計 7.5 萬筆、約 14MB），
+            // 改成與首次載入／點開查詢（get_row_details）同一規則：只留同料號同客戶最近 20 筆、只帶畫面用得到的欄位。
+            // 「已綁定出貨單」另由 bound_ships 提供、不受影響。
+            $__shAll = eg_bom_ship_filter($db, $shipment_history_map[$item['d_id']] ?? [], $item['d_setting_id'] ?? null, (string)($item['d_id'] ?? ''), (string)($item['Client_Name_Full'] ?? ($item['Client_Name'] ?? '')));
+            $item['shipment_history'] = [];
+            foreach (array_slice($__shAll, 0, 20) as $__s) {
+                $item['shipment_history'][] = ['Product_id' => $__s['Product_id'] ?? null, 'Qty' => $__s['Qty'] ?? null, 'Specification' => $__s['Specification'] ?? null, 'formatted_date' => $__s['formatted_date'] ?? null, 'shipment_iso_date' => $__s['shipment_iso_date'] ?? null, 'Order_date' => $__s['Order_date'] ?? null, 'd_setting_id' => $__s['d_setting_id'] ?? null, 'Client_name' => $__s['Client_name'] ?? null];
+            }
+            unset($__shAll);
             $item['OrderList']         = $order_list_map[mb_strtolower(trim((string)$item['d_id']))] ?? [];
             $item['BoundOrderIds']     = $bom_bound_orders_map[$item['bom']] ?? []; // 這張BOM真正綁定的訂單ID
 
@@ -1045,8 +1071,14 @@ try {
 // 輸出前才啟用壓縮：前面的 ob_end_clean() 會把 php.ini 的 zlib 壓縮拆掉，導致 fetchAll 的 23MB JSON 原樣傳輸。
 // ob_gzhandler 只在瀏覽器聲明支援 gzip 時才壓，不支援時原樣輸出，傳輸量約降為 1/10。
 if (function_exists('ob_gzhandler') && !headers_sent()) { @ini_set('zlib.output_compression', '0'); ob_start('ob_gzhandler'); }
+// 局部更新用：目前「總覽」範圍內的 BOM 總數（輕量查詢）。前端與自己手上的筆數比對，有人新增／結案／刪除 BOM 就改走完整更新。
+$scopeCount = null;
+if (!empty($_GET['scope_count'])) {
+    try { $scopeCount = (int)$db->query("SELECT COUNT(*) FROM bom b WHERE b.d_id <> '' AND b.processing_state IS NULL")->fetchColumn(); } catch (Throwable $e) { $scopeCount = null; }
+}
 echo json_encode([
     'success' => true,
+    'scope_count' => $scopeCount,
     'data' => $data_to_return,
     'weight_map' => $weight_map ?: (object)[],
     'sim_map' => $sim_map ?: (object)[],

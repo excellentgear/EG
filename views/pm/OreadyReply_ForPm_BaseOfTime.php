@@ -5247,7 +5247,7 @@ echo "</script>\n";
                     fetchDataAndFilter(function(ok){
                         _failCount = ok ? 0 : Math.min(_failCount+1,4);
                         _schedule(ok ? _BASE : Math.min(_BASE*Math.pow(2,_failCount),_MAX));
-                    });
+                    }, { subset: true });
                 }, delay);
             }
             _schedule(_BASE);
@@ -5390,7 +5390,7 @@ echo "</script>\n";
     }
 
     // 2. 替換 fetchDataAndFilter 函數 (加入 isSelectFocused 檢查)
-    function fetchDataAndFilter(callback) { // Added callback parameter
+    function fetchDataAndFilter(callback, opts) { // Added callback parameter；opts.subset＝只更新目前頁面那幾張 BOM（30 秒自動更新用）
         // *** 在最前面檢查所有標誌 ***
         // console.log('fetchDataAndFilter - Check 1 - isTextareaFocused:', isTextareaFocused, 'isUpdatingOrderId:', isUpdatingOrderId, 'isSelectFocused:', isSelectFocused, 'isPriorityUpdating:', isPriorityUpdating, 'Time:', new Date().toLocaleTimeString());
         if (isTextareaFocused || isUpdatingOrderId || isSelectFocused || isPriorityUpdating) { // <--- 加入 isPriorityUpdating 檢查
@@ -5407,6 +5407,15 @@ echo "</script>\n";
         // ⭐ 核心修正：在自動更新時，總是請求所有資料
         fetchUrl.searchParams.set('fetchAll', '1');
         { var _bo = new URLSearchParams(window.location.search).get('bom_only'); if (_bo) fetchUrl.searchParams.set('bom_only', _bo); }
+        // 2026-12-17 局部更新：30 秒自動更新只抓「使用者目前這一頁」的 BOM（原本每次抓全部 535 張、伺服器 4～6 秒、原始 28MB）。
+        // 其他動作（新增／刪除 BOM、儲存…）仍呼叫不帶 opts 的版本＝完整更新，行為不變。
+        var _subsetBoms = null;
+        if (opts && opts.subset && !_bo && Array.isArray(window.__egShownBoms) && window.__egShownBoms.length && Array.isArray(fullDataset) && fullDataset.length) {
+            _subsetBoms = window.__egShownBoms.slice(0, 60);
+            fetchUrl.searchParams.set('bom_list', _subsetBoms.join(','));
+            fetchUrl.searchParams.set('scope_count', '1');
+            window.__egLastSubsetSig = _subsetBoms.join(',');
+        }
 
         if (isQcReportSortActive) {
             // 如果 isQcReportSortActive 為 true，在 URL 中加入排序參數
@@ -5430,6 +5439,43 @@ echo "</script>\n";
                         if (isTextareaFocused) {
                             // console.log("AJAX 完成但 Textarea 已獲取焦點，取消渲染");
                             return;
+                        }
+                        if (_subsetBoms) {
+                            // 有人新增／結案／刪除 BOM（總筆數對不上）→ 立刻改走完整更新，新 BOM 才會出現
+                            if (response.scope_count != null && Number(response.scope_count) !== fullDataset.length) {
+                                fetchDataAndFilter(callback);
+                                return;
+                            }
+                            // 把「這一頁的新資料」合併回手上的完整資料，之後的處理與完整更新完全相同
+                            var _sb = {}; _subsetBoms.forEach(function (b) { _sb[b] = 1; });
+                            var _byBom = {}; response.data.forEach(function (r) { if (r && r.bom) _byBom[r.bom] = r; });
+                            var _oldFids = {};
+                            (Array.isArray(window.bomPSList) ? window.bomPSList : []).forEach(function (p0) { if (p0 && _sb[String(p0.bom || '').trim()]) _oldFids[String(p0.bom_ing_fid)] = 1; });
+                            var _mergeMap = function (oldM, newM, keyIsBom) {
+                                var out = Object.assign({}, oldM || {});
+                                Object.keys(out).forEach(function (k) { if (keyIsBom ? _sb[k] : _oldFids[k]) delete out[k]; });
+                                Object.keys(newM || {}).forEach(function (k) { out[k] = newM[k]; });
+                                return out;
+                            };
+                            var _merged = [];
+                            fullDataset.forEach(function (old) {
+                                if (!old || !old.bom || !_sb[old.bom]) { _merged.push(old); return; }
+                                if (_byBom[old.bom]) _merged.push(_byBom[old.bom]);   // 沒回來＝已不在總覽範圍，移除
+                            });
+                            response.bom_ps_list = (Array.isArray(window.bomPSList) ? window.bomPSList : []).filter(function (p0) { return !(p0 && _sb[String(p0.bom || '').trim()]); }).concat(response.bom_ps_list);
+                            response.bom_ps_list_max = Math.max(Number(window.maxCount) || 0, Number(response.bom_ps_list_max) || 0);
+                            response.data = _merged;
+                            response.ing_active_map = _mergeMap(window.ingActiveMap, response.ing_active_map, true);
+                            response.transfer_price_map = _mergeMap(window.transferPriceMap, response.transfer_price_map, true);
+                            response.ob_batch_map = _mergeMap(window.obBatchMap, response.ob_batch_map, false);
+                            response.pack_map = _mergeMap(window.packMap, response.pack_map, false);
+                            response.inhouse_report_map = _mergeMap(window.inhouseReportMap, response.inhouse_report_map, false);
+                            response.weight_map = Object.assign({}, window.weightMap || {}, response.weight_map || {});
+                            response.sim_map = Object.assign({}, window.simMap || {}, response.sim_map || {});
+                            response.gear_map = Object.assign({}, window.gearMap || {}, response.gear_map || {});
+                            var _gmU = Object.assign({}, window.gearMissing || {});
+                            (response.gear_missing || []).forEach(function (x) { _gmU[String(x)] = 1; });
+                            response.gear_missing = Object.keys(_gmU);
                         }
                         let newFetchedData = response.data;
                         let newBomPSList = response.bom_ps_list;
@@ -11089,6 +11135,17 @@ echo "</script>\n";
         const start = (currentPage - 1) * recordsPerPage;
         const end = start + recordsPerPage;
         const pageData = filteredDataset.slice(start, end); // 2. 切割出當前頁數據
+        // 記下目前顯示的 BOM（30 秒自動更新只更新這幾張）；換頁／篩選換了一批 BOM 時，立刻補更新新那一頁，資料才不會是舊的
+        try {
+            var _shownNow = pageData.map(function (r) { return r && r.bom; }).filter(Boolean);
+            window.__egShownBoms = _shownNow;
+            var _sigNow = _shownNow.join(',');
+            if (window.__egLastSubsetSig === undefined) window.__egLastSubsetSig = _sigNow;
+            else if (_sigNow !== window.__egLastSubsetSig) {
+                clearTimeout(window.__egShownRefreshT);
+                window.__egShownRefreshT = setTimeout(function () { try { fetchDataAndFilter(null, { subset: true }); } catch (e) {} }, 600);
+            }
+        } catch (e) { /* 追蹤失敗不影響畫面 */ }
 
         // console.log(`渲染第 ${currentPage} 頁，資料範圍 ${start} 到 ${end}，共 ${pageData.length} 筆`); // Debug
 
