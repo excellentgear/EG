@@ -23,7 +23,7 @@ require_once __DIR__ . '/attach_lib.php';
 
 if (!defined('AI_MAX_SIZE')) define('AI_MAX_SIZE', 50 * 1024 * 1024);
 
-function ai_allowed_ext(): array { return ['pdf', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp']; }
+function ai_allowed_ext(): array { return ['pdf', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'doc', 'docx', 'xls', 'xlsx']; }
 
 function ai_ensure(PDO $db): void {
     static $done = false;
@@ -158,7 +158,7 @@ function ai_pick_files(array $F, array $idxList): array {
         $size = (int)$F['size'][$i];
         if ($size <= 0 || $size > AI_MAX_SIZE) throw new RuntimeException("「{$name}」檔案大小不合（上限 50MB）");
         $ext = strtolower(pathinfo($name, PATHINFO_EXTENSION));
-        if (!in_array($ext, $allow, true)) throw new RuntimeException("「{$name}」格式不支援（僅 PDF 與 jpg/png/gif/webp/bmp 圖片）");
+        if (!in_array($ext, $allow, true)) throw new RuntimeException("「{$name}」格式不支援（僅 PDF、Word、Excel 與 jpg/png/gif/webp/bmp 圖片）");
         $out[] = ['tmp' => $F['tmp_name'][$i], 'name' => $name, 'size' => $size, 'ext' => $ext];
     }
     if (!$out) throw new RuntimeException('沒有檔案');

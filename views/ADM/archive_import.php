@@ -116,8 +116,8 @@ if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16)
         </div>
         <div id="paneImport">
         <div class="ai-card">
-            <h5>① 選擇檔案（PDF、jpg、png 等圖片，可一次多選）</h5>
-            <input type="file" id="fileInput" multiple accept=".pdf,.jpg,.jpeg,.png,.gif,.webp,.bmp" style="display:inline-block;">
+            <h5>① 選擇檔案（PDF、Word、Excel、jpg、png 等圖片，可一次多選）</h5>
+            <input type="file" id="fileInput" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.gif,.webp,.bmp" style="display:inline-block;">
             <button class="btn btn-warning btn-sm" id="btnAdd"><i class="fa fa-plus"></i> 加入清單</button>
             <span class="text-muted" style="font-size:12px;">檔名（不含副檔名）會直接當作名稱；檔名<b>前面或後面</b>有日期（20240315、2024-03-15、113.03.15、1130315，可包在括號裡）會自動帶入日期，並<b>從名稱中拿掉</b>。</span>
         </div>
@@ -179,8 +179,8 @@ if (empty($_SESSION['ai_csrf'])) $_SESSION['ai_csrf'] = bin2hex(random_bytes(16)
     <div class="m-head"><span>追加檔案到已匯入的資料</span><span class="x" onclick="$('#appendMask').removeClass('show')"><i class="fa fa-times"></i></span></div>
     <div class="m-body">
         <div style="margin-bottom:8px;">加入到：<b id="appendName"></b></div>
-        <input type="file" id="appendFile" multiple accept=".pdf,.jpg,.jpeg,.png,.gif,.webp,.bmp">
-        <div class="text-muted" style="font-size:12px;margin-top:6px;">可一次選多個檔案（PDF 或圖片，單檔 50MB）。檔名與已匯入過的完全相同者會被擋下。</div>
+        <input type="file" id="appendFile" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.gif,.webp,.bmp">
+        <div class="text-muted" style="font-size:12px;margin-top:6px;">可一次選多個檔案（PDF、Word、Excel 或圖片，單檔 50MB）。檔名與已匯入過的完全相同者會被擋下。</div>
         <div id="appendMsg" class="ai-msg" style="margin-top:8px;"></div>
     </div>
     <div class="m-foot"><button class="btn btn-default btn-sm" onclick="$('#appendMask').removeClass('show')">關閉</button>
@@ -482,7 +482,7 @@ function guessType(fn){
 function addFiles(){
     var fl = $('#fileInput')[0].files;       // 直接讀 input.files，不依賴 change 事件
     if (!fl || !fl.length) { alert('請先選擇檔案'); return; }
-    var ok = /\.(pdf|jpe?g|png|gif|webp|bmp)$/i, skipped = [], dupIn = [], cand = [], have = {};
+    var ok = /\.(pdf|docx?|xlsx?|jpe?g|png|gif|webp|bmp)$/i, skipped = [], dupIn = [], cand = [], have = {};
     collect();
     ROWS.forEach(function(r){ have[r.file.name] = true; });
     Array.prototype.forEach.call(fl, function(f){
@@ -656,6 +656,10 @@ $(document).on('click', '.f-prev', function(e){
     var r = ROWS[+$(this).closest('tr').data('i')]; if (!r) return;
     closePrev(); PREV_URL = URL.createObjectURL(r.file);
     $('#prevTitle').text(r.file.name);
+    if (/\.(docx?|xlsx?)$/i.test(r.file.name)) {
+        $('#prevBody').html('<div style="padding:30px;text-align:center;color:#555;">Word／Excel 檔無法在瀏覽器內預覽，匯入後可下載開啟。<br><br><a class="btn btn-default btn-sm" href="'+PREV_URL+'" download="'+r.file.name.replace(/"/g,'')+'">下載這個檔案</a></div>');
+        $('#prevMask').addClass('show'); return;
+    }
     $('#prevBody').html(/\.pdf$/i.test(r.file.name)
         ? '<iframe src="'+PREV_URL+'" style="width:100%;height:100%;border:0;background:#fff;"></iframe>'
         : '<img src="'+PREV_URL+'" style="max-width:100%;max-height:100%;object-fit:contain;">');

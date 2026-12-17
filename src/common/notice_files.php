@@ -21,7 +21,7 @@ if (!function_exists('eg_notice_allowed_ext')) {
         $ext = strtolower($ext);
         $map = [
             'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'gif' => 'image/gif',
-            'webp' => 'image/webp', 'bmp' => 'image/bmp', 'pdf' => 'application/pdf', 'txt' => 'text/plain', 'csv' => 'text/csv',
+            'webp' => 'image/webp', 'bmp' => 'image/bmp', 'pdf' => 'application/pdf', 'doc' => 'application/msword', 'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'xls' => 'application/vnd.ms-excel', 'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'txt' => 'text/plain', 'csv' => 'text/csv',
         ];
         return $map[$ext] ?? 'application/octet-stream';
     }
