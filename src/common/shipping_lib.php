@@ -1846,15 +1846,56 @@ function sq_order_bom_bind_batch(PDO $db, array $items, array $user): array
 function sq_order_bom_bind(PDO $db, int $orderId, array $pairs, array $user): array
 {
     require_once __DIR__ . '/trace_chain_lib.php';
-    $ok = 0; $errs = [];
+    $ok = 0; $errs = []; $auto = [];
     foreach ($pairs as $p) {
         $bom = trim((string)($p['bom'] ?? '')); $qty = (int)($p['qty'] ?? 0);
         if ($bom === '' || $qty <= 0) { $errs[] = ($bom ?: '（空）') . '：數量必須大於 0'; continue; }
         $r = tc_link($db, 'order_bom', $orderId, $bom, $qty, $user);
-        if (!empty($r['success'])) $ok++; else $errs[] = $bom . '：' . ($r['message'] ?? '綁定失敗');
+        if (!empty($r['success'])) { $ok++; $auto = array_merge($auto, sq_order_bom_autofill_siblings($db, $orderId, $bom, $user)); }
+        else $errs[] = $bom . '：' . ($r['message'] ?? '綁定失敗');
     }
-    return ['success' => $ok > 0, 'applied' => $ok, 'errors' => $errs,
-            'message' => ($ok ? "已綁定 {$ok} 張製令" : '沒有綁定任何製令') . ($errs ? '；' . implode('；', $errs) : '')];
+    $am = '';
+    if ($auto) $am = '；同訂單號其他交期已自動分配：' . implode('、', array_map(function ($a) { return $a['dd'] . ' ' . $a['qty'] . ' 支'; }, $auto));
+    return ['success' => $ok > 0, 'applied' => $ok, 'errors' => $errs, 'auto' => $auto,
+            'message' => ($ok ? "已綁定 {$ok} 張製令" : '沒有綁定任何製令') . $am . ($errs ? '；' . implode('；', $errs) : '')];
+}
+
+/**
+ * 同一訂單號（Order_oo）、同料號、同客戶底下常有好幾筆不同交期的訂單列，卻共用同一張製令。
+ * 綁定其中一筆後，把這張製令「還沒分出去的量」依交期由早到晚自動分給其他還沒分配完的同單號列（每列最多分到它自己的未分配量）。
+ * 寫入一律走 tc_link（客戶、數量規則都在那裡驗），驗不過的略過不影響本次綁定。
+ */
+function sq_order_bom_autofill_siblings(PDO $db, int $orderId, string $bom, array $user): array
+{
+    $out = [];
+    try {
+        $st = $db->prepare("SELECT Order_oo, d_id, d_id_ID, Client_name, Client_name_ID FROM order_track WHERE Order_id = ?");
+        $st->execute([$orderId]);
+        $o = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$o || trim((string)$o['Order_oo']) === '') return [];
+        $bq = $db->prepare("SELECT sqty - COALESCE((SELECT SUM(allocated_qty) FROM bom_order_process_map WHERE bom = ?),0) FROM bom WHERE bom = ?");
+        $bq->execute([$bom, $bom]);
+        $left = (int)$bq->fetchColumn();
+        if ($left <= 0) return [];
+        $w = 'ot.Order_oo = ? AND ot.Order_id <> ? AND COALESCE(ot.Order_status,0) NOT IN (6,9)';
+        $par = [$o['Order_oo'], $orderId];
+        if ((int)$o['d_id_ID'] > 0) { $w .= ' AND ot.d_id_ID = ?'; $par[] = (int)$o['d_id_ID']; }
+        else { $w .= ' AND TRIM(ot.d_id) = ?'; $par[] = trim((string)$o['d_id']); }
+        $sq = $db->prepare("SELECT ot.Order_id, ot.Qty, DATE_FORMAT(ot.Delivery_date,'%Y.%m.%d') dd,
+                                   COALESCE((SELECT SUM(m.allocated_qty) FROM bom_order_process_map m WHERE m.order_id = ot.Order_id),0) al
+                            FROM order_track ot WHERE $w ORDER BY ot.Delivery_date, ot.Order_id");
+        $sq->execute($par);
+        require_once __DIR__ . '/trace_chain_lib.php';
+        foreach ($sq->fetchAll(PDO::FETCH_ASSOC) as $s) {
+            if ($left <= 0) break;
+            $free = (int)$s['Qty'] - (int)$s['al'];
+            if ($free <= 0) continue;
+            $take = min($free, $left);
+            $r = tc_link($db, 'order_bom', (int)$s['Order_id'], $bom, $take, $user);
+            if (!empty($r['success'])) { $left -= $take; $out[] = ['order_id' => (int)$s['Order_id'], 'dd' => (string)$s['dd'], 'qty' => $take]; }
+        }
+    } catch (Throwable $e) { error_log('sq_order_bom_autofill_siblings: ' . $e->getMessage()); }
+    return $out;
 }
 
 /** 把舊出貨明細綁到這張製令（is_bom_map）；尚未綁訂單者一併補上製令綁定的訂單（同客戶＋同料號才補）。 */
