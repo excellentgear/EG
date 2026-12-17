@@ -169,8 +169,11 @@ td.eg-cp-td{vertical-align:top;}
 .eg-cp-dcard{display:inline-block;vertical-align:top;margin:2px 6px 2px 0;padding:4px 8px;border:1px solid #E0B77A;border-radius:6px;background:#FFFDF8;font-size:11px;max-width:260px;}
 .eg-cp-dh2{font-weight:700;color:#7A4A12;margin-bottom:2px;}
 .eg-cp-fold{white-space:nowrap;}
-.eg-cp-strip{max-width:560px;}
+.eg-cp-strip{gap:4px 3px;}
+.eg-cp-ar{color:#C9A063;font-weight:700;font-size:16px;line-height:18px;}
 .eg-cp-dets{max-width:560px;}
+body.eg-cp-on .x_title .title{flex-wrap:wrap;row-gap:4px;}
+body.eg-cp-on .x_title h2{max-width:100%;}
 .eg-cp-dcard{display:block;width:360px;max-width:100%;box-sizing:border-box;margin:4px 0;padding:6px 9px;border:1px solid #E0B77A;border-radius:7px;background:#FFFDF8;font-size:11.5px;line-height:1.45;text-align:left;}
 .eg-cp-dh2{display:flex;align-items:center;gap:6px;margin-bottom:4px;}
 .eg-cp-dh2 b{font-size:13px;color:#4a3320;}
@@ -486,6 +489,7 @@ td.eg-cp-td{vertical-align:top;}
 
     /* ── 緊湊製程模式：上方「1 2 3 … N」的製程編號表頭合併成一格（每列的膠囊整排橫跨所有製程欄，編號已無意義）── */
     function syncCpHeader() {
+        if (document.body) document.body.classList.toggle('eg-cp-on', on('compact'));   // 緊湊模式時頁首工具列允許換行，避免整頁出現左右拉桿
         var tbl = document.getElementById('table-DOWN');
         var hrow = tbl && tbl.querySelector('thead tr');
         if (!hrow) return;
@@ -839,8 +843,12 @@ td.eg-cp-td{vertical-align:top;}
         nt.className = 'process-col eg-cp-td';
         nt.colSpan = pcs.length;
         nt.style.textAlign = 'left';
-        nt.style.minWidth = '300px';
+        nt.style.minWidth = '560px';
         td0.parentNode.replaceChild(nt, td0);
+        // 關卡之間加箭頭，讀起來像一路往右流動的流程
+        [].slice.call(strip.children).forEach(function (el, idx, all) {
+            if (idx < all.length - 1) { var ar = document.createElement('span'); ar.className = 'eg-cp-ar'; ar.textContent = '›'; strip.insertBefore(ar, el.nextSibling); }
+        });
         nt.appendChild(strip);
         nt.appendChild(dets);
     }
