@@ -4501,6 +4501,9 @@ LBLSQL;
                 printed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 INDEX idx_txn (txn_id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+            // 待領庫（尚未出庫）的標籤以需求單品項 id 記錄；舊表補欄位（先查再加，MySQL 無 ADD COLUMN IF NOT EXISTS）
+            if (!$pdo->query("SHOW COLUMNS FROM stock_out_label_log LIKE 'req_item_id'")->fetchColumn())
+                $pdo->exec("ALTER TABLE stock_out_label_log ADD COLUMN req_item_id INT NOT NULL DEFAULT 0, ADD INDEX idx_req_item (req_item_id)");
             $act = $_POST['action'];
             if ($act === 'get_out_label_list') {
                 $cKw = trim((string)($_POST['client'] ?? '')); $pKw = trim((string)($_POST['part'] ?? ''));
@@ -4526,6 +4529,62 @@ LBLSQL;
                         ORDER BY st.txn_date DESC, st.txn_id DESC LIMIT 300";
                 $q = $pdo->prepare($sql); $q->execute($par);
                 $rowsL = $q->fetchAll(PDO::FETCH_ASSOC);
+                foreach ($rowsL as &$rw0) { $rw0['kind'] = 'out'; $rw0['req_item_id'] = 0; $rw0['req_no'] = ''; }
+                unset($rw0);
+                // 已提出領庫需求單、但尚未領完的項目（標示「待領庫」，排在清單最前面）
+                $pwhere = ["sr.is_active=1", "ri.qty_issued < ri.qty_requested"]; $ppar = [];
+                foreach (preg_split('/\s+/u', $cKw, -1, PREG_SPLIT_NO_EMPTY) as $w) {
+                    $pwhere[] = "(clp.customer LIKE ? OR clp.customer_full LIKE ? OR clp.customer_id LIKE ? OR ri.client_name LIKE ?)";
+                    array_push($ppar, "%$w%", "%$w%", "%$w%", "%$w%");
+                }
+                foreach (preg_split('/\s+/u', $pKw, -1, PREG_SPLIT_NO_EMPTY) as $w) {
+                    $pwhere[] = "(dsp.D_Setting_Id LIKE ? OR ri.d_id LIKE ?)";
+                    array_push($ppar, "%$w%", "%$w%");
+                }
+                $psql = "SELECT ri.req_item_id, sr.req_no, DATE(sr.Created_At) AS txn_date, (ri.qty_requested-ri.qty_issued) AS qty,
+                                COALESCE(dsp.D_Setting_Id, ri.d_id) AS part_no, ri.stock_item_id, si.group_id, si.pcs_per_set,
+                                COALESCE(clp.customer_id,'') AS client_id, COALESCE(clp.customer, ri.client_name) AS client_name,
+                                COALESCE(lg.cnt,0) AS print_cnt, ll.printed_at AS last_at, ll.printed_by_name AS last_by
+                         FROM stock_requisition_items ri
+                         JOIN stock_requisitions sr ON sr.req_id=ri.req_id
+                         LEFT JOIN stock_items si ON si.stock_item_id=ri.stock_item_id
+                         LEFT JOIN d_setting dsp ON dsp.d_id=si.d_setting_id
+                         LEFT JOIN customer_list clp ON clp.customer_id=dsp.Customer_Id
+                         LEFT JOIN (SELECT req_item_id, COUNT(*) AS cnt, MAX(log_id) AS last_id FROM stock_out_label_log WHERE req_item_id>0 GROUP BY req_item_id) lg ON lg.req_item_id=ri.req_item_id
+                         LEFT JOIN stock_out_label_log ll ON ll.log_id=lg.last_id
+                         WHERE ".implode(' AND ', $pwhere)." ORDER BY sr.Created_At DESC, ri.req_item_id DESC LIMIT 300";
+                $pq = $pdo->prepare($psql); $pq->execute($ppar);
+                $pendL = $pq->fetchAll(PDO::FETCH_ASSOC);
+                foreach ($pendL as &$pw) { $pw['kind'] = 'pending'; $pw['txn_id'] = 0; }
+                unset($pw);
+                // 出庫列補組合件資訊（出庫紀錄 → 庫存品項 → group_id）
+                if ($rowsL) {
+                    $tids = array_map('intval', array_column($rowsL, 'txn_id'));
+                    $gq = $pdo->query("SELECT st.txn_id, si.group_id, si.pcs_per_set FROM stock_transactions st JOIN stock_items si ON si.stock_item_id=st.stock_item_id WHERE st.txn_id IN (".implode(',', $tids).")");
+                    $gmap = [];
+                    foreach ($gq->fetchAll(PDO::FETCH_ASSOC) as $g) $gmap[$g['txn_id']] = $g;
+                    foreach ($rowsL as &$rw1) {
+                        $g = $gmap[$rw1['txn_id']] ?? null;
+                        $rw1['group_id'] = $g ? intval($g['group_id']) : 0; $rw1['pcs_per_set'] = $g ? $g['pcs_per_set'] : null;
+                    }
+                    unset($rw1);
+                }
+                $rowsL = array_merge($pendL, $rowsL);
+                // 組合件：組合件名稱＋子件清單
+                $gids = array_values(array_unique(array_filter(array_map('intval', array_column($rowsL, 'group_id')))));
+                $groups = [];
+                if ($gids) {
+                    $gin = implode(',', $gids);
+                    foreach ($pdo->query("SELECT sig.group_id, COALESCE(gds.D_Setting_Id, sig.group_name) AS gname FROM stock_item_groups sig LEFT JOIN d_setting gds ON gds.d_id=sig.group_name WHERE sig.group_id IN ($gin)")->fetchAll(PDO::FETCH_ASSOC) as $g)
+                        $groups[$g['group_id']] = ['name' => (string)$g['gname'], 'members' => []];
+                    foreach ($pdo->query("SELECT si.group_id, si.d_id, si.pcs_per_set FROM stock_items si WHERE si.group_id IN ($gin) AND si.is_active=1 ORDER BY si.group_id, si.stock_item_id")->fetchAll(PDO::FETCH_ASSOC) as $m)
+                        if (isset($groups[$m['group_id']])) $groups[$m['group_id']]['members'][] = ['d_id' => $m['d_id'], 'pcs' => $m['pcs_per_set']];
+                }
+                foreach ($rowsL as &$rg) {
+                    $gi = intval($rg['group_id'] ?? 0);
+                    $rg['group'] = ($gi && isset($groups[$gi])) ? $groups[$gi] : null;
+                }
+                unset($rg);
                 // AS 編號依「出庫日期」回推當時版次（ai-rules/16 三之四）
                 $lblDocId = eg_asdoc_id($pdo, STOCK_OUTLABEL_ASDOC_MODULE); $noCache = [];
                 foreach ($rowsL as &$rw) {
@@ -4536,20 +4595,28 @@ LBLSQL;
                 unset($rw);
                 echo json_encode(['success'=>true,'rows'=>$rowsL,'company'=>stock_req_company_name($pdo)]);
             } elseif ($act === 'get_out_label_logs') {
-                $q = $pdo->prepare("SELECT printed_at, printed_by_name, total_qty, per_box, label_cnt FROM stock_out_label_log WHERE txn_id=? ORDER BY log_id DESC");
-                $q->execute([intval($_POST['txn_id'] ?? 0)]);
+                $riId = intval($_POST['req_item_id'] ?? 0);
+                $q = $pdo->prepare("SELECT printed_at, printed_by_name, total_qty, per_box, label_cnt FROM stock_out_label_log WHERE ".($riId>0 ? "req_item_id=?" : "txn_id=?")." ORDER BY log_id DESC");
+                $q->execute([$riId>0 ? $riId : intval($_POST['txn_id'] ?? 0)]);
                 echo json_encode(['success'=>true,'rows'=>$q->fetchAll(PDO::FETCH_ASSOC)]);
             } else {
                 $txn = intval($_POST['txn_id'] ?? 0);
                 $total = (float)($_POST['total_qty'] ?? 0);
                 $per = ($_POST['per_box'] ?? '') === '' ? null : (float)$_POST['per_box'];
                 $cnt = max(1, intval($_POST['label_cnt'] ?? 1));
-                if ($txn <= 0 || $total <= 0) throw new Exception('資料不完整');
-                $ck = $pdo->prepare("SELECT 1 FROM stock_transactions WHERE txn_id=? AND txn_type='out'"); $ck->execute([$txn]);
-                if (!$ck->fetchColumn()) throw new Exception('查無此出庫紀錄');
+                $riId = intval($_POST['req_item_id'] ?? 0);
+                if (($txn <= 0 && $riId <= 0) || $total <= 0) throw new Exception('資料不完整');
+                if ($riId > 0) {
+                    $ck = $pdo->prepare("SELECT 1 FROM stock_requisition_items WHERE req_item_id=?"); $ck->execute([$riId]);
+                    if (!$ck->fetchColumn()) throw new Exception('查無此需求單品項');
+                    $txn = 0;
+                } else {
+                    $ck = $pdo->prepare("SELECT 1 FROM stock_transactions WHERE txn_id=? AND txn_type='out'"); $ck->execute([$txn]);
+                    if (!$ck->fetchColumn()) throw new Exception('查無此出庫紀錄');
+                }
                 $nm = $pdo->prepare("SELECT user_cname FROM user WHERE id=?"); $nm->execute([$userId]);
-                $pdo->prepare("INSERT INTO stock_out_label_log (txn_id,total_qty,per_box,label_cnt,printed_by,printed_by_name) VALUES (?,?,?,?,?,?)")
-                    ->execute([$txn,$total,$per,$cnt,$userId,(string)$nm->fetchColumn()]);
+                $pdo->prepare("INSERT INTO stock_out_label_log (txn_id,req_item_id,total_qty,per_box,label_cnt,printed_by,printed_by_name) VALUES (?,?,?,?,?,?,?)")
+                    ->execute([$txn,$riId,$total,$per,$cnt,$userId,(string)$nm->fetchColumn()]);
                 echo json_encode(['success'=>true]);
             }
         } catch(Exception $e){ echo json_encode(['success'=>false,'message'=>$e->getMessage()]); }
@@ -5106,8 +5173,9 @@ label{font-size:13px;font-weight:600;color:var(--primary);margin-bottom:3px}
 <!-- ══ 領庫印標籤分頁 ══ -->
 <div id="tab-olb" style="display:none;">
   <div style="display:flex;gap:10px;align-items:center;margin-bottom:12px;flex-wrap:wrap;">
-    <h4 style="margin:0;font-weight:700;color:var(--primary);"><i class="fa fa-tag"></i> <span>領庫印標籤</span> <small class="text-muted">（近 30 天出庫紀錄）</small></h4>
+    <h4 style="margin:0;font-weight:700;color:var(--primary);"><i class="fa fa-tag"></i> <span>領庫印標籤</span> <small class="text-muted">（近 30 天出庫紀錄＋已提出未領庫的需求單）</small></h4>
     <div style="margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+      <span id="olb-pager"></span>
       <input type="text" id="olb-client" class="form-control input-sm" style="width:190px;" placeholder="客戶ID或名稱（可模糊）" data-eg-skip>
       <input type="text" id="olb-part" class="form-control input-sm" style="width:190px;" placeholder="料號（可模糊）" data-eg-skip>
 <?php if (stk_can('stock_req_print_setting')): ?>      <button class="btn btn-sm btn-default" onclick="openReqPrintSetting()" title="綁定領庫標籤的 AS 文件編號"><i class="fa fa-cog"></i> 列印設定</button>
@@ -5116,8 +5184,8 @@ label{font-size:13px;font-weight:600;color:var(--primary);margin-bottom:3px}
   </div>
   <div style="overflow-x:auto;">
     <table class="table table-hover tbl-sm" style="margin:0;">
-      <thead><tr><th width="34"><input type="checkbox" id="olb-all"></th><th>出庫日期</th><th>客戶</th><th>料號</th><th>出庫數量</th><th>列印紀錄</th></tr></thead>
-      <tbody id="olb-tbody"><tr><td colspan="6" class="text-center text-muted">載入中...</td></tr></tbody>
+      <thead><tr><th width="34"><input type="checkbox" id="olb-all" title="全選本頁"></th><th>日期</th><th>狀態</th><th>客戶</th><th>料號</th><th>出庫數量</th><th>列印紀錄</th></tr></thead>
+      <tbody id="olb-tbody"><tr><td colspan="7" class="text-center text-muted">載入中...</td></tr></tbody>
     </table>
   </div>
 </div>
@@ -8697,42 +8765,101 @@ function switchTab(tab, btn){
 }
 
 // ── 領庫印標籤 ─────────────────────────────────
-var OLB = { rows: [], company: '', timer: null };
+var OLB = { rows: [], company: '', timer: null, page: 1, per: 10, sel: {}, mode: {} };
 var OLB_VI = (window.EG_UI_LANG === 'vi');
 $(document).on('input', '#olb-client,#olb-part', function(){ clearTimeout(OLB.timer); OLB.timer = setTimeout(olbLoad, 350); });
-$(document).on('change', '#olb-all', function(){ $('.olb-chk').prop('checked', this.checked); olbSelCount(); });
-$(document).on('change', '.olb-chk', olbSelCount);
-function olbSelCount(){ var n=$('.olb-chk:checked').length; $('#olb-sel-cnt').text(n); $('#olb-print-btn').prop('disabled', !n); }
+$(document).on('change', '#olb-all', function(){
+    var on=this.checked;
+    $('.olb-chk').each(function(){ OLB.sel[$(this).data('i')] = on; }).prop('checked', on);
+    olbSelCount();
+});
+$(document).on('change', '.olb-chk', function(){ OLB.sel[$(this).data('i')] = this.checked; olbSelCount(); });
+function olbSelCount(){
+    var n=0; for(var k in OLB.sel){ if(OLB.sel[k]) n++; }
+    $('#olb-sel-cnt').text(n); $('#olb-print-btn').prop('disabled', !n);
+    var pageAll = $('.olb-chk').length>0 && $('.olb-chk:not(:checked)').length===0;
+    $('#olb-all').prop('checked', pageAll);
+}
 function olbLoad(){
     ajx({action:'get_out_label_list', client:$('#olb-client').val(), part:$('#olb-part').val()}, function(r){
-        if(!r.success){ $('#olb-tbody').html('<tr><td colspan="6" class="text-center text-danger">'+esc(r.message||(OLB_VI?'Tải thất bại':'載入失敗'))+'</td></tr>'); return; }
-        OLB.rows = r.rows||[]; OLB.company = r.company||'';
-        var h='';
-        OLB.rows.forEach(function(x,i){
-            var lg = parseInt(x.print_cnt)>0
-                ? '<a href="#" onclick="olbShowLog('+x.txn_id+');return false;">'+(OLB_VI?'Đã in '+x.print_cnt+' lần':'已印 '+x.print_cnt+' 次')+'</a><span class="text-muted" style="font-size:12px;"> '+(OLB_VI?'Gần nhất':'最近')+' '+esc(String(x.last_at||'').substr(0,16).replace(/-/g,'.'))+' '+esc(x.last_by||'')+'</span>'
-                : '<span class="text-muted">'+(OLB_VI?'Chưa in':'未印')+'</span>';
-            h+='<tr><td><input type="checkbox" class="olb-chk" data-i="'+i+'"></td><td>'+esc(String(x.txn_date||'').substr(0,10).replace(/-/g,'.'))+'</td><td>'+esc(x.client_name||'')+'</td><td>'+esc(x.part_no||'')+'</td><td>'+esc(fmt(x.qty))+'</td><td>'+lg+'</td></tr>';
-        });
-        $('#olb-tbody').html(h||'<tr><td colspan="6" class="text-center text-muted">'+(OLB_VI?'Không có phiếu xuất kho phù hợp trong 30 ngày qua':'近 30 天沒有符合的出庫紀錄')+'</td></tr>');
-        $('#olb-all').prop('checked',false); olbSelCount();
+        if(!r.success){ $('#olb-tbody').html('<tr><td colspan="7" class="text-center text-danger">'+esc(r.message||(OLB_VI?'Tải thất bại':'載入失敗'))+'</td></tr>'); $('#olb-pager').empty(); return; }
+        OLB.rows = r.rows||[]; OLB.company = r.company||''; OLB.page = 1; OLB.sel = {}; OLB.mode = {};
+        olbRender();
     });
 }
-function olbShowLog(id){
-    ajx({action:'get_out_label_logs', txn_id:id}, function(r){
+function olbRender(){
+    var total = OLB.rows.length, pages = Math.max(1, Math.ceil(total/OLB.per));
+    if(OLB.page>pages) OLB.page = pages;
+    var from = (OLB.page-1)*OLB.per, h='';
+    OLB.rows.slice(from, from+OLB.per).forEach(function(x,j){
+        var i = from+j, pend = x.kind==='pending';
+        var ref = pend ? 'ri:'+x.req_item_id : 'tx:'+x.txn_id;
+        var lg = parseInt(x.print_cnt)>0
+            ? '<a href="#" onclick="olbShowLog(\''+ref+'\');return false;">'+(OLB_VI?'Đã in '+x.print_cnt+' lần':'已印 '+x.print_cnt+' 次')+'</a><span class="text-muted" style="font-size:12px;"> '+(OLB_VI?'Gần nhất':'最近')+' '+esc(String(x.last_at||'').substr(0,16).replace(/-/g,'.'))+' '+esc(x.last_by||'')+'</span>'
+            : '<span class="text-muted">'+(OLB_VI?'Chưa in':'未印')+'</span>';
+        var st = pend
+            ? '<span class="label label-warning" style="font-size:11px;line-height:1.4;">'+(OLB_VI?'Chờ xuất kho':'待領庫')+'</span><div class="text-muted" style="font-size:11px;">'+esc(x.req_no||'')+'</div>'
+            : '<span class="label label-success" style="font-size:11px;line-height:1.4;">'+(OLB_VI?'Đã xuất kho':'已領庫')+'</span>';
+        var gtag = x.group ? ' <span class="label label-info" style="font-size:10px;line-height:1.4;" title="'+esc(x.group.name)+'">'+(OLB_VI?'Bộ':'組合件')+'</span>' : '';
+        h+='<tr><td><input type="checkbox" class="olb-chk" data-i="'+i+'"'+(OLB.sel[i]?' checked':'')+'></td><td>'+esc(String(x.txn_date||'').substr(0,10).replace(/-/g,'.'))+'</td><td>'+st+'</td><td>'+esc(x.client_name||'')+'</td><td>'+esc(x.part_no||'')+gtag+'</td><td>'+esc(fmt(x.qty))+'</td><td>'+lg+'</td></tr>';
+    });
+    $('#olb-tbody').html(h||'<tr><td colspan="7" class="text-center text-muted">'+(OLB_VI?'Không có phiếu xuất kho phù hợp trong 30 ngày qua':'近 30 天沒有符合的出庫紀錄，也沒有待領庫的需求單')+'</td></tr>');
+    var pg='<span class="text-muted" style="font-size:12px;margin-right:6px;">共 '+total+' 筆，每頁 '+OLB.per+' 筆</span>';
+    pg+='<button class="btn btn-xs btn-default" '+(OLB.page<=1?'disabled':'')+' onclick="olbGo('+(OLB.page-1)+')">‹ 上一頁</button> ';
+    pg+='<span style="margin:0 6px;font-size:12px;">第 '+OLB.page+' / '+pages+' 頁</span>';
+    pg+='<button class="btn btn-xs btn-default" '+(OLB.page>=pages?'disabled':'')+' onclick="olbGo('+(OLB.page+1)+')">下一頁 ›</button>';
+    $('#olb-pager').html(pg);
+    olbSelCount();
+}
+function olbGo(p){ OLB.page = p; olbRender(); }
+function olbShowLog(ref){
+    var p = {action:'get_out_label_logs'}; var v = ref.split(':');
+    if(v[0]==='ri') p.req_item_id = v[1]; else p.txn_id = v[1];
+    ajx(p, function(r){
         var h='<table class="table table-condensed"><thead><tr><th>'+(OLB_VI?'Thời gian':'時間')+'</th><th>'+(OLB_VI?'Người in':'列印人')+'</th><th>'+(OLB_VI?'Tổng số':'總數')+'</th><th>'+(OLB_VI?'Mỗi thùng':'每箱')+'</th><th>'+(OLB_VI?'Số tem':'張數')+'</th></tr></thead><tbody>';
         (r.rows||[]).forEach(function(l){ h+='<tr><td>'+esc(String(l.printed_at).substr(0,16).replace(/-/g,'.'))+'</td><td>'+esc(l.printed_by_name||'')+'</td><td>'+fmt(l.total_qty)+'</td><td>'+(l.per_box?fmt(l.per_box):'—')+'</td><td>'+l.label_cnt+'</td></tr>'; });
         $('#olb-log-body').html(h+'</tbody></table>'); $('#olbLogModal').modal('show');
     });
 }
-function olbOpenPrint(){
-    var h='';
-    $('.olb-chk:checked').each(function(){
-        var i=$(this).data('i'), x=OLB.rows[i];
-        h+='<tr data-i="'+i+'"><td>'+esc(x.client_name||'')+'</td><td>'+esc(x.part_no||'')+'</td><td><input type="number" class="form-control input-sm olb-total" min="1" value="'+parseFloat(x.qty)+'" data-eg-skip></td><td><input type="number" class="form-control input-sm olb-per" min="1" data-eg-skip></td><td class="olb-cnt">1</td></tr>';
-    });
-    $('#olb-modal-body').html(h); $('#olb-err').text(''); $('#olbModal').modal('show');
+// 列印對話框：每個選取列一個區塊；組合件可選「本料號／組合件名稱／子件分開」，子件各自填總數與每箱數
+function olbSelectedIdx(){ var a=[]; for(var k in OLB.sel){ if(OLB.sel[k]) a.push(parseInt(k)); } return a.sort(function(x,y){return x-y;}); }
+function olbLines(i){
+    var x=OLB.rows[i], mode=OLB.mode[i]||'self', q=parseFloat(x.qty)||0;
+    if(mode==='group' && x.group) return [{part:x.group.name, total:q}];
+    if(mode==='subs' && x.group && x.group.members.length){
+        var own = null;
+        x.group.members.forEach(function(m){ if(String(m.d_id)===String(x.part_no)) own = m; });
+        return x.group.members.map(function(m){
+            var t = q;
+            if(own && own.pcs>0 && m.pcs>0 && String(m.d_id)!==String(x.part_no)) t = Math.round(q*m.pcs/own.pcs*100)/100;
+            return {part:m.d_id, total:t};
+        });
+    }
+    return [{part:x.part_no, total:q}];
 }
+function olbOpenPrint(){
+    var idx = olbSelectedIdx(); if(!idx.length) return;
+    idx.forEach(function(i){ if(!OLB.mode[i]) OLB.mode[i]='self'; });
+    olbRenderModal(idx); $('#olb-err').text(''); $('#olbModal').modal('show');
+}
+function olbRenderModal(idx){
+    var h='';
+    idx.forEach(function(i){
+        var x=OLB.rows[i], pend=x.kind==='pending', mode=OLB.mode[i]||'self';
+        if(x.group){
+            h+='<tr class="olb-head" style="background:#fdf6e8;"><td colspan="5"><b>'+esc(x.client_name||'')+'</b>　'+esc(x.part_no||'')+(pend?' <span class="label label-warning" style="line-height:1.4;">待領庫</span>':'')+'　<span class="text-muted">組合件「'+esc(x.group.name)+'」</span>　'+
+                '<select class="olb-mode input-sm" data-i="'+i+'" data-eg-skip style="margin-left:6px;"><option value="self"'+(mode==='self'?' selected':'')+'>印本料號</option><option value="group"'+(mode==='group'?' selected':'')+'>印組合件名稱</option><option value="subs"'+(mode==='subs'?' selected':'')+'>子件分開印（'+x.group.members.length+' 件）</option></select></td></tr>';
+        }
+        olbLines(i).forEach(function(L){
+            h+='<tr class="olb-line" data-i="'+i+'" data-part="'+esc(L.part)+'"><td>'+(x.group?'':esc(x.client_name||'')+(pend?' <span class="label label-warning" style="line-height:1.4;">待領庫</span>':''))+'</td><td>'+esc(L.part)+'</td><td><input type="number" class="form-control input-sm olb-total" min="1" value="'+L.total+'" data-eg-skip></td><td><input type="number" class="form-control input-sm olb-per" min="1" data-eg-skip></td><td class="olb-cnt">1</td></tr>';
+        });
+    });
+    $('#olb-modal-body').html(h);
+}
+$(document).on('change', '.olb-mode', function(){
+    OLB.mode[$(this).data('i')] = $(this).val();
+    olbRenderModal(olbSelectedIdx());
+});
 function olbPlan(tr){
     var t=parseFloat(tr.find('.olb-total').val())||0, p=parseFloat(tr.find('.olb-per').val())||0;
     if(t<=0) return null;
@@ -8745,27 +8872,29 @@ function olbPlan(tr){
 $(document).on('input', '.olb-total,.olb-per', function(){ var tr=$(this).closest('tr'), pl=olbPlan(tr); tr.find('.olb-cnt').text(pl?pl.parts.length:'—'); });
 function olbDoPrint(){
     var jobs=[], bad='';
-    $('#olb-modal-body tr').each(function(){
+    $('#olb-modal-body tr.olb-line').each(function(){
         var tr=$(this), pl=olbPlan(tr), x=OLB.rows[tr.data('i')];
         if(!pl){ bad=OLB_VI?'Vui lòng nhập tổng số lượng':'請填寫總數量'; return false; }
         if(pl.parts.length>200){ bad=OLB_VI?'Vượt quá 200 tem, vui lòng kiểm tra số lượng mỗi thùng':'標籤超過 200 張，請確認每箱數量'; return false; }
-        jobs.push({x:x,pl:pl});
+        jobs.push({x:x,pl:pl,part:String(tr.attr('data-part'))});
     });
     if(bad){ $('#olb-err').text(bad); return; }
     var w=window.open('','_blank'); if(!w){ alert('請允許彈出視窗以列印'); return; }
     var pages='';
     jobs.forEach(function(j){
-        var d=String(j.x.txn_date||'').substr(0,10).replace(/-/g,'.');
+        var d=String(j.x.txn_date||'').substr(0,10).replace(/-/g,'.'), pend=j.x.kind==='pending';
         j.pl.parts.forEach(function(q){
-            pages+='<div class="lb"><div class="ln">料號：'+esc(j.x.part_no)+'</div><div class="ln">客戶：'+esc(j.x.client_name||'')+'</div><div class="ln">本箱數量：'+q+'</div><div class="ln">出庫日期：'+d+'</div><div class="ft"><span class="co">'+esc(OLB.company)+'</span><span class="no">'+esc(j.x.doc_no_print||'')+'</span></div></div>';
+            pages+='<div class="lb"><div class="ln">料號：'+esc(j.part)+'</div><div class="ln">客戶：'+esc(j.x.client_name||'')+'</div><div class="ln">本箱數量：'+q+'</div>'+
+                (pend ? '<div class="ln pd">★ 待領庫（尚未領庫）</div>' : '<div class="ln">出庫日期：'+d+'</div>')+
+                '<div class="ft"><span class="co">'+esc(OLB.company)+'</span><span class="no">'+esc(j.x.doc_no_print||'')+'</span></div></div>';
         });
     });
-    var css='@page{size:70mm 50mm;margin:0}*{box-sizing:border-box}html,body{margin:0;padding:0;font-family:"Microsoft JhengHei","PingFang TC",sans-serif;color:#000}.lb{width:70mm;height:50mm;padding:1.5mm 3mm 0;page-break-after:always;overflow:hidden;position:relative}.lb:last-child{page-break-after:auto}.ln{font-size:13pt;line-height:7.5mm;height:7.5mm;white-space:nowrap;overflow:hidden}.ft{position:absolute;left:3mm;right:3mm;bottom:1.5mm;border-top:0.8mm solid #000;padding-top:1mm;display:flex;justify-content:space-between;align-items:baseline;gap:2mm}.co{font-size:8.5pt;font-weight:bold;letter-spacing:.5mm;white-space:nowrap;overflow:hidden}.no{font-size:8pt;white-space:nowrap}';
+    var css='@page{size:70mm 50mm;margin:0}*{box-sizing:border-box}html,body{margin:0;padding:0;font-family:"Microsoft JhengHei","PingFang TC",sans-serif;color:#000}.lb{width:70mm;height:50mm;padding:1.5mm 3mm 0;page-break-after:always;overflow:hidden;position:relative}.lb:last-child{page-break-after:auto}.ln{font-size:13pt;line-height:7.5mm;height:7.5mm;white-space:nowrap;overflow:hidden}.ln.pd{font-weight:bold;border:0.4mm solid #000;padding:0 1mm;line-height:6.7mm;height:7mm}.ft{position:absolute;left:3mm;right:3mm;bottom:1.5mm;border-top:0.8mm solid #000;padding-top:1mm;display:flex;justify-content:space-between;align-items:baseline;gap:2mm}.co{font-size:8.5pt;font-weight:bold;letter-spacing:.5mm;white-space:nowrap;overflow:hidden}.no{font-size:8pt;white-space:nowrap}';
     w.document.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title>領庫標籤</title><style>'+css+'</style></head><body>'+pages+'<scr'+'ipt>window.onload=function(){setTimeout(function(){window.print();},250);};</scr'+'ipt></body></html>');
     w.document.close(); w.focus();
     jobs.forEach(function(j){
-        ajx({action:'out_label_print_log', txn_id:j.x.txn_id, total_qty:j.pl.t, per_box:j.pl.p===null?'':j.pl.p, label_cnt:j.pl.parts.length});
-        try{ if(window.EGPrintLog) EGPrintLog.record({source:'stock_doc', doc_name:'領庫標籤 '+j.x.part_no+'（'+j.pl.parts.length+'張）', doc_kind:'form', part_no:j.x.part_no}); }catch(e){}
+        ajx({action:'out_label_print_log', txn_id:j.x.txn_id||0, req_item_id:j.x.req_item_id||0, total_qty:j.pl.t, per_box:j.pl.p===null?'':j.pl.p, label_cnt:j.pl.parts.length});
+        try{ if(window.EGPrintLog) EGPrintLog.record({source:'stock_doc', doc_name:'領庫標籤 '+j.part+(j.x.kind==='pending'?'（待領庫）':'')+'（'+j.pl.parts.length+'張）', doc_kind:'form', part_no:j.part}); }catch(e){}
     });
     $('#olbModal').modal('hide');
     setTimeout(olbLoad, 800);
