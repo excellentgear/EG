@@ -1710,7 +1710,7 @@ function sq_bom_bind_candidates(PDO $db, string $bom): array
     });
     // 製令綁定的訂單資訊（顯示在跳窗最上方供比對；品名規格與待出貨清單同一套 sq_desc_text）
     $oi = [];
-    $oRows = $db->query("SELECT ot.Order_id, ot.Order_oo, COALESCE(NULLIF(TRIM(ot.Client_name),''), cl2.customer, '') AS Client_name, ot.d_id, ot.d_id_ID, ot.Specification, ot.Qty, ot.unit_price,
+    $oRows = $db->query("SELECT ot.Order_id, ot.Order_oo, COALESCE(NULLIF(TRIM(ot.Client_name),''), cl2.customer, '') AS Client_name, ot.d_id, ot.d_id_ID, ot.Specification, (ot.Qty - COALESCE((SELECT SUM(c.Qty) FROM order_track c WHERE c.parent_order_id = ot.Order_id),0)) AS Qty, ot.unit_price,
                                 COALESCE(ot.Processing_items,'') AS proc, COALESCE(ds.Spec_No,'') AS part_spec,
                                 DATE_FORMAT(ot.Order_date,'%Y-%m-%d') od, DATE_FORMAT(ot.Delivery_date,'%Y-%m-%d') dd,
                                 COALESCE((SELECT SUM(x.q) FROM (" . sq_shipped_rows_sql() . ") x WHERE x.Order_id = ot.Order_id),0) used
@@ -1725,6 +1725,8 @@ function sq_bom_bind_candidates(PDO $db, string $bom): array
         foreach ($aq2->fetchAll(PDO::FETCH_ASSOC) as $ar) $bomAlloc[(int)$ar['order_id']] = (int)$ar['allocated_qty'];
     } catch (Throwable $e) {}
     foreach ($oRows as $o) {
+        // 母單已全數拆成子批次（有效數量 0）且沒有分配量＝實際交期都在子批次上，不重複列出
+        if ((int)$o['Qty'] <= 0 && empty($bomAlloc[(int)$o['Order_id']])) continue;
         $gear = $o['d_id_ID'] !== null ? ($gm[(int)$o['d_id_ID']] ?? '') : '';
         $oi[] = ['oo' => (string)$o['Order_oo'], 'client' => (string)$o['Client_name'], 'part' => (string)$o['d_id'],
                  'spec' => sq_desc_text($o['part_spec'], $gear, $o['proc'], $o['Specification']),
@@ -1741,7 +1743,7 @@ function sq_bom_bind_candidates(PDO $db, string $bom): array
 function sq_order_bom_candidates(PDO $db, int $orderId): array
 {
     require_once __DIR__ . '/acc_lib.php';
-    $st = $db->prepare("SELECT ot.Order_id, ot.Order_oo, ot.Qty, ot.d_id, ot.d_id_ID, ot.Client_name, ot.Client_name_ID,
+    $st = $db->prepare("SELECT ot.Order_id, ot.Order_oo, (ot.Qty - COALESCE((SELECT SUM(c.Qty) FROM order_track c WHERE c.parent_order_id = ot.Order_id),0)) AS Qty, ot.d_id, ot.d_id_ID, ot.Client_name, ot.Client_name_ID,
                                DATE_FORMAT(ot.Order_date,'%Y-%m-%d') od
                         FROM order_track ot WHERE ot.Order_id = ?");
     $st->execute([$orderId]);
@@ -1881,7 +1883,7 @@ function sq_order_bom_autofill_siblings(PDO $db, int $orderId, string $bom, arra
         $par = [$o['Order_oo'], $orderId];
         if ((int)$o['d_id_ID'] > 0) { $w .= ' AND ot.d_id_ID = ?'; $par[] = (int)$o['d_id_ID']; }
         else { $w .= ' AND TRIM(ot.d_id) = ?'; $par[] = trim((string)$o['d_id']); }
-        $sq = $db->prepare("SELECT ot.Order_id, ot.Qty, DATE_FORMAT(ot.Delivery_date,'%Y.%m.%d') dd,
+        $sq = $db->prepare("SELECT ot.Order_id, (ot.Qty - COALESCE((SELECT SUM(c.Qty) FROM order_track c WHERE c.parent_order_id = ot.Order_id),0)) AS Qty, DATE_FORMAT(ot.Delivery_date,'%Y.%m.%d') dd,
                                    COALESCE((SELECT SUM(m.allocated_qty) FROM bom_order_process_map m WHERE m.order_id = ot.Order_id),0) al
                             FROM order_track ot WHERE $w ORDER BY ot.Delivery_date, ot.Order_id");
         $sq->execute($par);
