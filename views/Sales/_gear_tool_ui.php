@@ -2222,6 +2222,7 @@ window.GEAR_TOOL_DOCK_OFFSET_SEL = <?= json_encode($gear_tool_dock_offset) ?>;
         var bt = 0, btMode = document.getElementById('g-bt-mode-dms');
         if (btMode && btMode.checked) bt = dmsToDecDeg(parseFloat(gVal('g-bt-d')) || 0, parseFloat(gVal('g-bt-m')) || 0, parseFloat(gVal('g-bt-s')) || 0);
         else bt = parseFloat(gVal('g-bt')) || 0;
+        if (typeof window.closeGearTool === 'function') window.closeGearTool();   // 關閉外齒（齒輪計算）視窗，改開內齒視窗
         window.openInGearTool();
         var put = function(id, v){ var e = document.getElementById(id); if (!e) return; e.value = v; e.dispatchEvent(new Event('input', {bubbles:true})); };
         put('ig-m', fmtNum(mn, 8)); put('ig-al', fmtNum(an, 8)); put('ig-beta', fmtNum(bt, 8)); put('ig-x', fmtNum(xv, 8));
