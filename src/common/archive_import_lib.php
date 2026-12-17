@@ -76,7 +76,35 @@ function ai_ensure(PDO $db): void {
     $hh = $db->query("SHOW COLUMNS FROM as_doc_history_file")->fetchAll(PDO::FETCH_COLUMN);
     if (!in_array('purpose', $hh, true))
         $db->exec("ALTER TABLE as_doc_history_file ADD COLUMN purpose VARCHAR(20) NULL COMMENT '用途：obsolete/record/old_proc'");
+    $db->exec("CREATE TABLE IF NOT EXISTS archive_file_role (
+        kind VARCHAR(4) NOT NULL COMMENT 'ev 公告聯絡單檔／mt 會議附件／as AS歷史檔',
+        file_id INT NOT NULL,
+        role VARCHAR(8) NOT NULL COMMENT 'main 主檔案／attach 附件',
+        PRIMARY KEY (kind, file_id)
+    ) DEFAULT CHARSET=utf8mb4 COMMENT='歷史檔案匯入：每個檔案是主檔案還是附件（可多個主檔案）'");
     $done = true;
+}
+
+function ai_role_kind(string $type): string { return ($type === 'meeting') ? 'mt' : (($type === 'announce' || $type === 'contact') ? 'ev' : 'as'); }
+
+/** 替一筆資料的檔案清單標上 role；沒明確標過的：第一個＝主檔案、其餘＝附件 */
+function ai_files_with_role(PDO $db, string $type, array $files): array {
+    if (!$files) return $files;
+    $k = ai_role_kind($type);
+    $in = implode(',', array_map('intval', array_column($files, 'id')));
+    $m = [];
+    foreach ($db->query("SELECT file_id, role FROM archive_file_role WHERE kind='$k' AND file_id IN ($in)")->fetchAll(PDO::FETCH_ASSOC) as $r) $m[(int)$r['file_id']] = $r['role'];
+    foreach ($files as $i => &$f) $f['role'] = $m[(int)$f['id']] ?? ($i === 0 ? 'main' : 'attach');
+    return $files;
+}
+
+function ai_set_role(PDO $db, string $type, int $fileId, string $role): void {
+    if (!in_array($role, ['main', 'attach'], true)) throw new RuntimeException('角色不正確');
+    $k = ai_role_kind($type);
+    $tb = ['ev' => ['live_event_file', 'id'], 'mt' => ['meeting_attach', 'attach_id'], 'as' => ['as_doc_history_file', 'id']][$k];
+    $c = $db->prepare("SELECT COUNT(*) FROM {$tb[0]} WHERE {$tb[1]}=?"); $c->execute([$fileId]);
+    if (!(int)$c->fetchColumn()) throw new RuntimeException('找不到這個檔案');
+    $db->prepare("REPLACE INTO archive_file_role (kind, file_id, role) VALUES (?,?,?)")->execute([$k, $fileId, $role]);
 }
 
 /** AS 文件歷史掃描檔的用途（不一定是舊版；使用者定義的三種） */
@@ -443,7 +471,7 @@ function ai_imp_list(PDO $db, string $type, string $kw, int $page, int $size): a
             }
             $r['scope'] = implode('、', $names);
             $f = $db->prepare("SELECT id, COALESCE(original_filename, file_name) AS name FROM live_event_file WHERE live_event_id=? ORDER BY id");
-            $f->execute([$r['id']]); $r['files'] = $f->fetchAll(PDO::FETCH_ASSOC);
+            $f->execute([$r['id']]); $r['files'] = ai_files_with_role($db, $type, $f->fetchAll(PDO::FETCH_ASSOC));
         }
         unset($r);
     } elseif ($type === 'meeting') {
@@ -461,7 +489,7 @@ function ai_imp_list(PDO $db, string $type, string $kw, int $page, int $size): a
             $tk = array_filter(array_map('trim', explode(',', (string)$r['archive_depts'])), 'strlen'); sort($tk);
             $r['scope_name'] = $presets[implode(',', $tk)] ?? '';   // 與某個已存名單完全相同時，只顯示名單名稱
             $f = $db->prepare("SELECT attach_id AS id, COALESCE(original_name, file_name) AS name FROM meeting_attach WHERE meeting_id=? AND status='active' ORDER BY attach_id");
-            $f->execute([$r['id']]); $r['files'] = $f->fetchAll(PDO::FETCH_ASSOC);
+            $f->execute([$r['id']]); $r['files'] = ai_files_with_role($db, $type, $f->fetchAll(PDO::FETCH_ASSOC));
         }
         unset($r);
     } else {
@@ -475,7 +503,7 @@ function ai_imp_list(PDO $db, string $type, string $kw, int $page, int $size): a
         $has ? $st->execute([':k' => $like]) : $st->execute(); $rows = $st->fetchAll(PDO::FETCH_ASSOC);
         foreach ($rows as &$r) {
             $f = $db->prepare("SELECT id, original_name AS name FROM as_doc_history_file WHERE doc_id=? AND COALESCE(group_key, CONCAT('s', id))=? ORDER BY sort_no, id");
-            $f->execute([$r['doc_id'], $r['gk']]); $r['files'] = $f->fetchAll(PDO::FETCH_ASSOC);
+            $f->execute([$r['doc_id'], $r['gk']]); $r['files'] = ai_files_with_role($db, $type, $f->fetchAll(PDO::FETCH_ASSOC));
         }
         unset($r);
     }
@@ -636,9 +664,10 @@ function ai_ia_hist_list(PDO $db, string $kw, int $year, int $page, int $size): 
  * 只能加到「本功能匯入」的資料；檔名重複一律擋下；留稽核紀錄。
  * @return array ['count'=>追加幾個檔案, 'name'=>該筆名稱]
  */
-function ai_imp_append(PDO $db, string $type, int $id, int $uid, string $uname, array $files): array {
+function ai_imp_append(PDO $db, string $type, int $id, int $uid, string $uname, array $files, string $role = 'attach'): array {
     ai_assert_no_dups($db, $files);
-    $saved = []; $dir = ''; $name = '';
+    if (!in_array($role, ['main', 'attach'], true)) $role = 'attach';
+    $saved = []; $newIds = []; $dir = ''; $name = '';
     try {
         if ($type === 'announce' || $type === 'contact') {
             $st = $db->prepare("SELECT id, event_no, title FROM live_event WHERE id=? AND source='歷史檔案' AND kind=?"); $st->execute([$id, ai_ev_kind($type)]);
@@ -653,7 +682,7 @@ function ai_imp_append(PDO $db, string $type, int $id, int $uid, string $uname, 
             }
             $db->beginTransaction();
             $ins = $db->prepare("INSERT INTO live_event_file (live_event_id, file_name, file_path, original_filename, file_size, uploaded_by, uploaded_at) VALUES (?,?,?,?,?,?,NOW())");
-            foreach ($saved as $x) $ins->execute([$id, $x['name'], $x['path'], $x['name'], $x['size'], $uid]);
+            foreach ($saved as $x) { $ins->execute([$id, $x['name'], $x['path'], $x['name'], $x['size'], $uid]); $newIds[] = (int)$db->lastInsertId(); }
             $db->commit();
         } elseif ($type === 'meeting') {
             require_once __DIR__ . '/meeting_lib.php';
@@ -663,7 +692,7 @@ function ai_imp_append(PDO $db, string $type, int $id, int $uid, string $uname, 
             foreach ($files as $f) $saved[] = ['path' => rtrim($dir, '\\/') . DIRECTORY_SEPARATOR . ai_move($f, $dir, 'm'), 'src' => $f];
             $db->beginTransaction();
             $ins = $db->prepare("INSERT INTO meeting_attach (meeting_id, file_name, original_name, attach_type, file_size, status, created_by, created_by_name) VALUES (?,?,?,?,?,'active',?,?)");
-            foreach ($saved as $x) $ins->execute([$id, basename($x['path']), $x['src']['name'], '歷史掃描檔', $x['src']['size'], $uid, '歷史檔案']);
+            foreach ($saved as $x) { $ins->execute([$id, basename($x['path']), $x['src']['name'], '歷史掃描檔', $x['src']['size'], $uid, '歷史檔案']); $newIds[] = (int)$db->lastInsertId(); }
             $db->commit();
         } else {
             $st = $db->prepare("SELECT * FROM as_doc_history_file WHERE id=?"); $st->execute([$id]);
@@ -676,7 +705,7 @@ function ai_imp_append(PDO $db, string $type, int $id, int $uid, string $uname, 
             $mx = $db->prepare("SELECT COALESCE(MAX(sort_no), 0) FROM as_doc_history_file WHERE doc_id=? AND group_key=?"); $mx->execute([$h['doc_id'], $gk]);
             $no = (int)$mx->fetchColumn();
             $ins = $db->prepare("INSERT INTO as_doc_history_file (doc_id, version_label, file_date, title, group_key, sort_no, file_name, original_name, file_size, created_by, purpose, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,NOW())");
-            foreach ($saved as $x) $ins->execute([$h['doc_id'], $h['version_label'], $h['file_date'], $h['title'], $gk, ++$no, basename($x['path']), $x['src']['name'], $x['src']['size'], $uid, $h['purpose']]);
+            foreach ($saved as $x) { $ins->execute([$h['doc_id'], $h['version_label'], $h['file_date'], $h['title'], $gk, ++$no, basename($x['path']), $x['src']['name'], $x['src']['size'], $uid, $h['purpose']]); $newIds[] = (int)$db->lastInsertId(); }
             $db->commit();
         }
     } catch (Throwable $e) {
@@ -684,9 +713,10 @@ function ai_imp_append(PDO $db, string $type, int $id, int $uid, string $uname, 
         foreach ($saved as $x) @unlink($x['path']);
         throw $e;
     }
+    try { foreach ($newIds as $nid) ai_set_role($db, $type, $nid, $role); } catch (Throwable $e) { error_log('[archive_import] role ' . $e->getMessage()); }
     try {
         $db->prepare("INSERT INTO audit_log (action_type,target_type,target_id,target_name,changes,user_id,operator) VALUES (?,?,?,?,?,?,?)")
-           ->execute(['update', 'archive_' . $type, $id, mb_substr($name, 0, 190), '追加歷史檔案 ' . count($files) . ' 個', $uid, $uname]);
+           ->execute(['update', 'archive_' . $type, $id, mb_substr($name, 0, 190), '追加歷史檔案（' . ($role === 'main' ? '主檔案' : '附件') . '）' . count($files) . ' 個', $uid, $uname]);
     } catch (Throwable $e) { error_log('[archive_import] audit failed: ' . $e->getMessage()); }
     return ['count' => count($files), 'name' => $name];
 }
