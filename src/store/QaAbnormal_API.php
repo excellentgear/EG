@@ -41,7 +41,8 @@ $action = $_POST['action'] ?? $_GET['action'] ?? '';
 $ORDER_SCOPED = ['get', 'save_head', 'save_cause', 'round_add', 'round_reply', 'round_cancel',
                  'save_disposition', 'save_gm', 'deduct_preview', 'deduct_autofill', 'deduct_save',
                  'deduct_sign', 'deduct_approve', 'owner_sign', 'close', 'reopen', 'sign_set',
-                 'bom_bind', 'bom_processes', 'bom_candidates', 'sign_candidates', 'remake_respond', 'remake_update', 'decision_withdraw'];
+                 'bom_bind', 'bom_processes', 'bom_candidates', 'sign_candidates', 'remake_respond', 'remake_update', 'decision_withdraw',
+                 'att_list', 'att_upload', 'att_delete', 'att_desc_save'];
 if (!$perms['canView']) {
     $oidGuard = (int)($_POST['id'] ?? $_GET['id'] ?? 0);
     $ok = in_array($action, $ORDER_SCOPED, true) && $oidGuard > 0 && qab_can_view_order($db, $perms, $oidGuard);
@@ -55,6 +56,16 @@ if ($isWrite) {
     }
 }
 
+$qaAttKinds = ['deduct', 'remake'];
+$qaAttDescEnsure = function () use ($db) {
+    static $done = false;
+    if ($done) return;
+    $done = true;
+    try {
+        $c = $db->query("SHOW COLUMNS FROM qa_abnormal_attachments LIKE 'description'")->fetch();
+        if (!$c) $db->exec("ALTER TABLE qa_abnormal_attachments ADD COLUMN `description` VARCHAR(255) NULL COMMENT '附件說明(非必填)'");
+    } catch (Throwable $e) {}
+};
 /* ── 小工具 ───────────────────────────────────────────── */
 $intOrNull = function ($v) { $v = trim((string)$v); return $v === '' ? null : (int)$v; };
 $numOrNull = function ($v) { $v = trim((string)$v); return ($v === '' || !is_numeric($v)) ? null : (float)$v; };
@@ -1602,26 +1613,36 @@ case 'qc_notify_save': {
 
 /* ═══════════ 異常單附件（貼圖／拖曳／選檔都走這裡；2026-10-29） ═══════════
    誰能傳：看得到這張單的人（含被徵詢單位、第一／二層）；結案後不可再傳。實體檔存統一附件根目錄，DB 只存相對路徑。 */
+/* 扣款確認／報廢補做不補各有自己的附件區（field_type='deduct'／'remake'，2026-12-17）；
+   沒帶 kind＝原本的異常單附件區，只是改成不含這兩種，其餘行為不變。 */
 case 'att_list': {
     $oid = (int)($_GET['id'] ?? $_POST['id'] ?? 0);
     if ($oid <= 0 || !qab_can_view_order($db, $perms, $oid)) jerr('沒有檢視附件的權限');
-    $st = $db->prepare("SELECT a.id, a.file_name, a.original_filename, a.file_size, a.created_by, a.created_at, u.user_cname
+    $kind = (string)($_GET['kind'] ?? $_POST['kind'] ?? '');
+    if ($kind !== '' && !in_array($kind, $qaAttKinds, true)) jerr('附件種類不正確');
+    $qaAttDescEnsure();
+    $kindSql = $kind !== '' ? "AND a.field_type=" . $db->quote($kind) : "AND a.field_type NOT IN ('deduct','remake')";
+    $st = $db->prepare("SELECT a.id, a.file_name, a.original_filename, a.file_size, a.created_by, a.created_at, a.description, u.user_cname
                           FROM qa_abnormal_attachments a LEFT JOIN `user` u ON u.id=a.created_by
-                         WHERE a.abnormal_order_id=? ORDER BY a.id");
+                         WHERE a.abnormal_order_id=? $kindSql ORDER BY a.id");
     $st->execute([$oid]);
     $rows = [];
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
         $nm = (string)($r['original_filename'] ?: $r['file_name']);
         $ext = strtolower(pathinfo($nm, PATHINFO_EXTENSION));
         $rows[] = ['id' => (int)$r['id'], 'name' => $nm, 'ext' => $ext, 'is_image' => in_array($ext, ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'], true) ? 1 : 0,
-                   'size' => (int)$r['file_size'], 'by' => (string)$r['user_cname'], 'at' => (string)$r['created_at'],
+                   'size' => (int)$r['file_size'], 'desc' => (string)($r['description'] ?? ''), 'by' => (string)$r['user_cname'], 'at' => (string)$r['created_at'],
                    'can_del' => ((int)$r['created_by'] === $uid || $perms['canAdmin']) ? 1 : 0];
     }
     jout(true, ['rows' => $rows]);
 }
 case 'att_upload': {
-    $o = $mustOrder((int)($_POST['id'] ?? 0));
+    $kind = (string)($_POST['kind'] ?? '');
+    if ($kind !== '' && !in_array($kind, $qaAttKinds, true)) jerr('附件種類不正確');
+    $o = $mustOrder((int)($_POST['id'] ?? 0), $kind === '');   // 扣款／補做這兩區結案後還要填，所以不擋已結案
     if (!qab_can_view_order($db, $perms, (int)$o['id'])) jerr('沒有上傳附件的權限');
+    $qaAttDescEnsure();
+    $desc = mb_substr(trim((string)($_POST['description'] ?? '')), 0, 255);
     require_once __DIR__ . '/../common/attachment_lib.php';
     $f = $_FILES['file'] ?? [];
     $v = eg_att_validate_upload($f);
@@ -1636,24 +1657,39 @@ case 'att_upload': {
     $dest = rtrim($dir, '\\/') . DIRECTORY_SEPARATOR . $newName;
     if (!move_uploaded_file($f['tmp_name'], $dest)) jerr('檔案儲存失敗');
     $rel = $orderNo . '/' . $newName;
-    $db->prepare("INSERT INTO qa_abnormal_attachments (abnormal_order_id, field_type, file_name, file_path, original_filename, file_size, created_by)
-                  VALUES (?,?,?,?,?,?,?)")->execute([(int)$o['id'], 'phenomenon', $newName, $rel, $orig, (int)$f['size'], $uid]);
+    $db->prepare("INSERT INTO qa_abnormal_attachments (abnormal_order_id, field_type, file_name, file_path, original_filename, file_size, created_by, description)
+                  VALUES (?,?,?,?,?,?,?,?)")->execute([(int)$o['id'], $kind !== '' ? $kind : 'phenomenon', $newName, $rel, $orig, (int)$f['size'], $uid, $desc !== '' ? $desc : null]);
     $aid = (int)$db->lastInsertId();
     $log((int)$o['id'], 'attach', '', '上傳附件：' . $orig);
     jout(true, ['id' => $aid]);
 }
 case 'att_delete': {
     $aid = (int)($_POST['att_id'] ?? 0);
-    $st = $db->prepare("SELECT abnormal_order_id, file_path, created_by, original_filename FROM qa_abnormal_attachments WHERE id=?");
+    $st = $db->prepare("SELECT abnormal_order_id, file_path, created_by, original_filename, field_type FROM qa_abnormal_attachments WHERE id=?");
     $st->execute([$aid]);
     $a = $st->fetch(PDO::FETCH_ASSOC);
     if (!$a) jerr('找不到這個附件');
-    $o = $mustOrder((int)$a['abnormal_order_id']);
+    $o = $mustOrder((int)$a['abnormal_order_id'], !in_array((string)$a['field_type'], $qaAttKinds, true));
     if ((int)$a['created_by'] !== $uid && !$perms['canAdmin']) jerr('只有上傳者或管理員可以刪除附件');
     $abs = qab_att_abs($db, (string)$a['file_path']);
     $db->prepare("DELETE FROM qa_abnormal_attachments WHERE id=?")->execute([$aid]);
     if (is_file($abs)) @unlink($abs);
     $log((int)$o['id'], 'attach', '刪除附件：' . (string)$a['original_filename'], '');
+    jout(true, []);
+}
+case 'att_desc_save': {
+    $aid = (int)($_POST['att_id'] ?? 0);
+    $st = $db->prepare("SELECT abnormal_order_id, created_by, field_type FROM qa_abnormal_attachments WHERE id=?");
+    $st->execute([$aid]);
+    $a = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$a) jerr('找不到這個附件');
+    $isK = in_array((string)$a['field_type'], $qaAttKinds, true);
+    $o = $mustOrder((int)$a['abnormal_order_id'], !$isK);
+    if (!qab_can_view_order($db, $perms, (int)$o['id'])) jerr('沒有修改附件說明的權限');
+    if ((int)$a['created_by'] !== $uid && !$perms['canAdmin']) jerr('只有上傳者或管理員可以修改附件說明');
+    $qaAttDescEnsure();
+    $desc = mb_substr(trim((string)($_POST['description'] ?? '')), 0, 255);
+    $db->prepare("UPDATE qa_abnormal_attachments SET description=? WHERE id=?")->execute([$desc !== '' ? $desc : null, $aid]);
     jout(true, []);
 }
 
