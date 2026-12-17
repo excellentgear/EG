@@ -207,13 +207,10 @@ body.eg-cp-on .x_title h2{max-width:100%;}
     var _pref = null;
     // 公司預設（管理員設定）：none / lane / flow / both。
     // 個人「沒自己動過開關」時套用它；動過的人以自己的選擇為準（使用者拍板）。
-    function companyDefault() {
-        var v = String(window.EG_BV_DEFAULT || 'none');
-        return (v === 'lane' || v === 'both') ? 'lane' : 'none';   // 舊的 flow／both 已無流程圖，both 視為泳道
-    }
+    function companyDefault() { return 'none'; }   // 泳道／流程圖已移除，公司預設一律視為「都不開啟」
     function defaultPref() {
         var d = companyDefault();
-        return { lane: (d === 'lane' || d === 'both'), flow: (d === 'flow' || d === 'both'), compact: false, _from: 'company' };
+        return { compact: false, _from: 'company' };
     }
     function readPref() {
         if (_pref) return _pref;
@@ -234,8 +231,8 @@ body.eg-cp-on .x_title h2{max-width:100%;}
         try { localStorage.removeItem(LS_KEY); } catch (e) {}
         _pref = null;
     }
-    function on(k) { if (k === 'flow') return false; return !!readPref()[k]; }   // 「流程圖」功能已取消（2026-12-17 使用者指示），舊設定一律視為關閉
-    function anyOn() { var p = readPref(); return !!(p.lane || p.compact); }
+    function on(k) { if (k !== 'compact') return false; return !!readPref()[k]; }   // 「流程圖」功能已取消（2026-12-17 使用者指示），舊設定一律視為關閉
+    function anyOn() { return !!readPref().compact; }
 
     function esc(s) {
         if (s === null || s === undefined) return '';
@@ -305,188 +302,6 @@ body.eg-cp-on .x_title h2{max-width:100%;}
         return m ? (parseInt(m[2], 10) + '/' + parseInt(m[3], 10)) : String(d);
     }
 
-    /* ── (a) 泳道表格 ─────────────────────────────────────────── */
-
-    // 發單日欄頂端的「同時進行中」摘要
-    function summaryHtml(sts) {
-        var live = [];
-        sts.forEach(function (s) {
-            if (!s.batches) return;
-            s.batches.forEach(function (b) {
-                var st = statusOf(b);
-                if (!isLive(st)) return;
-                live.push('<span class="eg-bv-sum-i">' + esc(s.bom_sn) + esc(s.name)
-                        + ' <b>' + esc(b.batch_label || '─') + '</b> '
-                        + badgeHtml(st) + '</span>');
-            });
-        });
-        if (!live.length) return '';
-        return '<div class="eg-bv-sum"><span class="eg-bv-sum-t">同時進行中：</span>' + live.join('') + '</div>';
-    }
-
-    // 單一製程欄的批次列表
-    function stationCellHtml(s) {
-        var h = '<div class="eg-bv-cell-h">' + esc(s.name)
-              + '<span class="eg-bv-chip">拆' + s.batches.length + '批</span></div>';
-        s.batches.forEach(function (b) {
-            var st = statusOf(b);
-            var sub = [fmtDate(b.outsource_date), b.maker_id || ''].filter(Boolean).join(' ');
-            h += '<div class="eg-bv-row' + (st.dim ? ' eg-bv-done' : '') + '">'
-              +    '<span class="eg-bv-lbl">' + esc(b.batch_label || '─') + '</span>'
-              +    '<span class="eg-bv-qty">' + esc(b.sqty != null ? b.sqty : '') + '</span>'
-              +    badgeHtml(st)
-              +    (sub ? '<span class="eg-bv-sub">' + esc(sub) + '</span>' : '')
-              +    rdateHtml(b, st)   // 已回廠日期，規則與流程圖節點／發單日欄一致
-              +  '</div>';
-        });
-        return h;
-    }
-
-    /* ── (b) 流程圖 ───────────────────────────────────────────── */
-    // 這一批是不是「目前關卡」＝發單日欄目前顯示的那幾關（row.bom_sn 可能是 "80,90,100"）
-    function curSnSet(row) {
-        var m = {};
-        String(row && row.bom_sn != null ? row.bom_sn : '').split(',').forEach(function (s) {
-            s = String(s).trim(); if (s) m[s] = true;
-        });
-        return m;
-    }
-    // 節點的走勢分類（使用者指定）：
-    //   passed  已經過此關（待移轉／已移轉）→ 淺暖底＋框線變色
-    //   current 目前關卡（bom_sn 在發單日欄那組裡）→ 另一個淺暖底
-    //   其餘    未走到 → 維持原本樣式
-    function nodePhase(st, s, curSet) {
-        if (st.k === 'wait' || st.k === 'done') return 'passed';
-        if (curSet[String(s.bom_sn).trim()]) return 'current';
-        return '';
-    }
-    // 備註能不能在流程圖裡直接改（使用者指定）：
-    //   已移轉(E) → 不得編輯；目前關卡 → 在上方「BOM/製程備註」欄編輯，這裡唯讀；
-    //   其餘（未來關卡）→ 這裡可以直接編輯。
-    function noteEditable(st, phase) {
-        if (st.k === 'done') return false;   // 已移轉
-        if (phase === 'current') return false;
-        return canEditNote();
-    }
-    function canEditNote() { return (window.userStatus == 1); }
-    // 節點裡「廠商下方」要顯示的已回廠日期（＝按下「已回廠」那天，bom_ing.return_date）
-    //   狀態判定與發單日欄完全一致：QC待驗(qc/Q)／待移轉(wait/P)／已移轉(done/E) 才顯示。
-    //   加工中(ing)／待發包(na/N) 還沒回廠，本來就沒有日期可印。
-    function rdateHtml(b, st) {
-        if (st.k !== 'qc' && st.k !== 'wait' && st.k !== 'done') return '';
-        var d = fmtDate(b.return_date);
-        if (!d) return '';
-        return '<div class="eg-bv-node-r" title="已回廠日期：' + esc(b.return_date) + '">' + esc(d) + ' 回</div>';
-    }
-    // 節點裡「廠商下方」要顯示的備註：單關備註（可編輯的那個）＋ ERP 原始備註
-    function noteHtml(b, st, phase) {
-        var sp  = (b.single_bet_ps === null || b.single_bet_ps === undefined) ? '' : String(b.single_bet_ps);
-        var raw = (b.ps === null || b.ps === undefined) ? '' : String(b.ps);
-        var h = '';
-        if (noteEditable(st, phase) && b.bom_ing_fid) {
-            h += '<input class="eg-bv-note-in" type="text" value="' + esc(sp) + '"'
-               + ' data-fid="' + esc(b.bom_ing_fid) + '" data-orig="' + esc(sp) + '"'
-               + ' placeholder="單關備註（Enter 存檔）" title="單關備註（Enter 存檔）">';
-        } else if (sp !== '') {
-            h += '<div class="eg-bv-note-ro" title="' + esc(sp) + '">' + esc(sp) + '</div>';
-        }
-        if (raw !== '') h += '<div class="eg-bv-note-raw" title="' + esc(raw) + '">' + esc(raw) + '</div>';
-        return h;
-    }
-
-    function flowHtml(sts, row) {
-        var curSet = curSnSet(row);
-        // 只取有拆批的站，並收集所有出現過的批號
-        var cols = sts.filter(function (s) { return s.batches; });
-        if (!cols.length) return '';
-        var labels = [], seen = {};
-        cols.forEach(function (s) {
-            s.batches.forEach(function (b) {
-                var l = b.batch_label || '─';
-                if (!seen[l]) { seen[l] = true; labels.push(l); }
-            });
-        });
-        labels.sort();
-
-        var h = '<div class="eg-bv-flow-t">批次流程（依批號相連）</div><div class="eg-bv-flow-wrap">';
-        labels.forEach(function (l) {
-            h += '<div class="eg-bv-lane"><div class="eg-bv-lane-lbl">' + esc(l) + '</div>';
-            var firstSeen = -1;
-            cols.forEach(function (s, ci) {
-                var b = null;
-                for (var i = 0; i < s.batches.length; i++) {
-                    if ((s.batches[i].batch_label || '─') === l) { b = s.batches[i]; break; }
-                }
-                if (b && firstSeen < 0) firstSeen = ci;
-                h += '<div class="eg-bv-station">';
-                if (b) {
-                    var st = statusOf(b);
-                    var phase = nodePhase(st, s, curSet);
-                    var sub = [fmtDate(b.outsource_date), b.maker_id || ''].filter(Boolean).join(' ');
-                    // data-bv-* 是給 decorateRow 把「狀態按鈕／檢驗燈號」原封不動搬進來用的
-                    h += '<div class="eg-bv-node' + (st.dim ? ' eg-bv-done' : '')
-                      +      (phase ? ' eg-bv-' + phase : '') + '"'
-                      +      ' data-bv-sn="' + esc(s.bom_sn) + '" data-bv-label="' + esc(b.batch_label || '') + '">'
-                      +    '<div class="eg-bv-node-t">' + esc(s.name)
-                      +      ' <span class="eg-bv-qty">x' + esc(b.sqty != null ? b.sqty : '') + '</span>'
-                      +      ' ' + badgeHtml(st) + '</div>'
-                      +    (sub ? '<div class="eg-bv-node-s">' + esc(sub) + '</div>' : '')
-                      +    rdateHtml(b, st)
-                      +    noteHtml(b, st, phase)
-                      +    '<div class="eg-bv-node-act"></div>'
-                      +    (firstSeen === ci && ci > 0 ? '<div class="eg-bv-branch">∟ 此站才出現（由其他批分出）</div>' : '')
-                      +  '</div>';
-                } else {
-                    h += '<div class="eg-bv-node na"><div class="eg-bv-node-s">—</div></div>';
-                }
-                h += '</div>';
-                // 連線（最後一站不畫）
-                if (ci < cols.length - 1) {
-                    var nextHas = cols[ci + 1].batches.some(function (x) { return (x.batch_label || '─') === l; });
-                    h += '<div class="eg-bv-link' + (b && nextHas ? '' : ' off') + '"></div>';
-                }
-            });
-            h += '</div>';
-        });
-        h += '</div><div class="eg-bv-note">※ Phase 1：目前資料庫還沒有「這批從哪一批分出來」的父子欄位，'
-           + '所以上面是用<b>同一個批號跨站相連</b>畫的；真正的分流／合併連線要等 Phase 2 建立父子關聯後才畫得出來。</div>';
-        return h;
-    }
-
-    /* ── 欄標題圓點：該製程欄目前有進行中的批次 ── */
-    function markHeaders() {
-        var tbl = document.getElementById('table-DOWN');
-        if (!tbl) return;
-        var hrow = tbl.querySelector('thead tr');
-        if (!hrow) return;
-        // 先清掉舊的（關掉泳道時也要清乾淨）
-        var olds = hrow.querySelectorAll('.eg-bv-hdot');
-        for (var k = 0; k < olds.length; k++) olds[k].parentNode.removeChild(olds[k]);
-        if (!on('lane')) return;
-        var body = tbl.querySelector('tbody');
-        if (!body) return;
-        var ths = hrow.children, liveCols = {};
-        var rows = body.querySelectorAll('tr');
-        for (var r = 0; r < rows.length; r++) {
-            var tds = rows[r].children;
-            for (var i = 0; i < tds.length; i++) {
-                if (String(tds[i].className || '').indexOf('process-col') >= 0
-                    && tds[i].querySelector('.eg-bv-ing, .eg-bv-qc, .eg-bv-ng')) {
-                    liveCols[i] = true;
-                }
-            }
-        }
-        Object.keys(liveCols).forEach(function (i) {
-            var th = ths[i];
-            if (th && !th.querySelector('.eg-bv-hdot')) {
-                var d = document.createElement('span');
-                d.className = 'eg-bv-hdot';
-                d.title = '此製程目前有進行中的批次';
-                th.appendChild(d);
-            }
-        });
-    }
-
     /* ── 緊湊製程模式：上方「1 2 3 … N」的製程編號表頭合併成一格（每列的膠囊整排橫跨所有製程欄，編號已無意義）── */
     function syncCpHeader() {
         if (document.body) document.body.classList.toggle('eg-cp-on', on('compact'));   // 緊湊模式時頁首工具列允許換行，避免整頁出現左右拉桿
@@ -513,12 +328,6 @@ body.eg-cp-on .x_title h2{max-width:100%;}
         }
     }
 
-    /* 圖例顯不顯示 */
-    function syncLegend() {
-        var lg = document.getElementById('eg-bv-legend');
-        if (lg) lg.className = 'eg-bv-legend' + (on('lane') ? ' on' : '');
-    }
-
     /* ── 表格每次重繪後都要同步圖例與欄標題圓點 ──
        清單有很多條重繪路徑（篩選、換頁、排序、5 秒自動更新），
        只在按開關時更新會出現「換頁後圓點不見了」。用 MutationObserver
@@ -528,7 +337,7 @@ body.eg-cp-on .x_title h2{max-width:100%;}
         if (_syncTimer) clearTimeout(_syncTimer);
         _syncTimer = setTimeout(function () {
             _syncTimer = null;
-            try { syncLegend(); markHeaders(); syncCpHeader(); } catch (e) {}
+            try { syncCpHeader(); } catch (e) {}
         }, 80);
     }
     function watchTable() {
@@ -540,137 +349,6 @@ body.eg-cp-on .x_title h2{max-width:100%;}
             new MutationObserver(scheduleSync).observe(body, { childList: true });
         } catch (e) { /* 舊瀏覽器沒有 MutationObserver 就算了，不影響其他功能 */ }
         scheduleSync();
-    }
-
-    /* ── 把發單日欄的「狀態按鈕／檢驗燈號」搬進對應的流程圖節點 ──────────────
-       刻意用搬移（appendChild 同一個節點）而不是重畫：那些按鈕的 onclick 裡
-       包著移轉權限、featTransfer、isCRU、userStatus 等一整套判斷，重刻一份
-       必定走鐘（鐵律4），而且將來正式頁改了規則這裡不會跟著改。            */
-    function relocateActions(tr, ftd) {
-        var tdOut = tr.querySelector('td[name="outsource_date"]');
-        if (!tdOut) return;
-        var blocks = tdOut.querySelectorAll('.bv-proc-block');
-        for (var i = 0; i < blocks.length; i++) {
-            var blk = blocks[i];
-            var sn  = blk.getAttribute('data-bv-sn') || '';
-            var lbl = blk.getAttribute('data-bv-label') || '';
-            var node = ftd.querySelector('.eg-bv-node[data-bv-sn="' + cssEsc(sn) + '"][data-bv-label="' + cssEsc(lbl) + '"]');
-            if (!node) continue;   // 找不到對應節點就原地保留，絕不把按鈕弄不見
-            var slot = node.querySelector('.eg-bv-node-act');
-            if (!slot) continue;
-            var rows = blk.querySelectorAll('.bv-btnrow');
-            for (var j = 0; j < rows.length; j++) {
-                // 發單日欄的按鈕列裡也帶著一顆「M/D 回」，但流程圖節點已經在廠商下方
-                // 印過同一個日期了（rdateHtml），搬進來會變成同一格出現兩次 → 移掉。
-                var dup = rows[j].querySelectorAll('.bv-rdate');
-                for (var d = 0; d < dup.length; d++) dup[d].parentNode.removeChild(dup[d]);
-                slot.appendChild(rows[j]);
-            }
-        }
-    }
-    // 屬性選擇器用的簡易跳脫（批號只會是 A/B/C 這種，但還是保守處理）
-    function cssEsc(v) { return String(v).replace(/["\\]/g, '\\$&'); }
-
-    /* ── 流程圖開啟時，發單日欄只留「總數量＋目前這一關的製程/日期/廠商」──────
-       各批次明細改到流程圖看（使用者指定）。按鈕已由 relocateActions 搬走，
-       這裡只是把剩下的批次區塊收成一行摘要；工作天數那一行原樣保留。      */
-    function slimOutsourceCell(tr, sts, row) {
-        var tdOut = tr.querySelector('td[name="outsource_date"]');
-        if (!tdOut) return;
-        var blocks = tdOut.querySelectorAll('.bv-proc-block');
-        if (!blocks.length) return;
-        var curSet = curSnSet(row);
-        // 取「目前這一關」：以發單日欄本來就在顯示的那些 sn 為準，取最後（最新）一個
-        var pick = null;
-        for (var i = 0; i < sts.length; i++) {
-            if (curSet[String(sts[i].bom_sn).trim()]) pick = sts[i];
-        }
-        var line = document.createElement('div');
-        line.className = 'eg-bv-cur-line';
-        if (pick) {
-            // 日期／廠商取這一關最新的那一批（多批時以最新發單日為準）
-            var best = null;
-            (pick.batches || []).forEach(function (b) {
-                if (!best || String(b.outsource_date || '') > String(best.outsource_date || '')) best = b;
-            });
-            var od = best ? fmtDate(best.outsource_date) : '';
-            var mk = best ? (best.maker_id || '') : '';
-            line.innerHTML = '<div class="eg-bv-cur-t">' + esc(pick.bom_sn) + esc(pick.name) + '</div>'
-                           + ((od || mk) ? '<div class="eg-bv-cur-s"></div>' : '')
-                           + '<div class="eg-bv-cur-h">各批次明細與操作請見下方流程圖</div>';
-            // 廠商名稱的電話／傳真／地址浮動視窗不可以因為改版就不見了：
-            // 沿用正式頁的 applyMakerPopover（同一份實作），本列此時還沒被 append，
-            // updateTable 結尾那次 popover 初始化會一併涵蓋到。
-            var sEl = line.querySelector('.eg-bv-cur-s');
-            if (sEl) {
-                if (od) sEl.appendChild(document.createTextNode(od + (mk ? ' ' : '')));
-                if (mk) {
-                    var mkSpan = document.createElement('span');
-                    mkSpan.className = 'maker-info-pop';
-                    mkSpan.textContent = mk;
-                    if (typeof window.applyMakerPopover === 'function') {
-                        try { window.applyMakerPopover(mkSpan, best && best.maker_id_no, mk); } catch (e) {}
-                    }
-                    sEl.appendChild(mkSpan);
-                }
-            }
-        } else {
-            line.innerHTML = '<div class="eg-bv-cur-h">各批次明細與操作請見下方流程圖</div>';
-        }
-        blocks[0].parentNode.insertBefore(line, blocks[0]);
-        for (var k = 0; k < blocks.length; k++) blocks[k].parentNode.removeChild(blocks[k]);
-    }
-
-    /* ── 流程圖裡的單關備註輸入框：Enter 存檔 ───────────────────────────────
-       走正式頁既有的端點與規則（一個 bom_ing_fid 一筆），不另外開 API。   */
-    function bindNoteInputs(ftd) {
-        var ins = ftd.querySelectorAll('.eg-bv-note-in');
-        for (var i = 0; i < ins.length; i++) {
-            (function (el) {
-                el.addEventListener('keydown', function (e) {
-                    if (e.key !== 'Enter' && e.keyCode !== 13) return;
-                    e.preventDefault();
-                    var fid = el.getAttribute('data-fid') || '';
-                    var val = el.value;
-                    if (!/^\d+$/.test(fid)) return;
-                    if (val === (el.getAttribute('data-orig') || '')) return;
-                    el.disabled = true; el.style.borderColor = '#F0A24B';
-                    var xhr = new XMLHttpRequest();
-                    xhr.open('POST', '_update_single_bet_ps.php', true);
-                    xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
-                    xhr.onreadystatechange = function () {
-                        if (xhr.readyState !== 4) return;
-                        el.disabled = false; el.style.borderColor = '';
-                        var ok = false, msg = '';
-                        try { var r = JSON.parse(xhr.responseText); ok = !!(r && r.success); msg = (r && r.message) || ''; }
-                        catch (ex) { msg = '回應格式錯誤'; }
-                        if (ok) {
-                            el.setAttribute('data-orig', val);
-                            el.style.backgroundColor = '#EAF3EA';
-                            setTimeout(function () { el.style.backgroundColor = ''; }, 900);
-                            // 同步本機資料，下一次重繪才不會把剛打的字換回舊值
-                            syncNoteToLocal(fid, val);
-                        } else {
-                            el.style.borderColor = '#DD5138';
-                            alert('單關備註存檔失敗：' + (msg || '未知錯誤'));
-                        }
-                    };
-                    xhr.send('bom_ing_fid=' + encodeURIComponent(fid) + '&single_bet_ps=' + encodeURIComponent(val));
-                });
-                // 在輸入框裡打字不要觸發表格的其他按鍵處理
-                el.addEventListener('keyup', function (e) { e.stopPropagation(); });
-            })(ins[i]);
-        }
-    }
-    function syncNoteToLocal(fid, val) {
-        (window.bomPSList || []).forEach(function (p) {
-            if (!p) return;
-            if (String(p.bom_ing_fid) === String(fid)) p.single_bet_ps = val;
-            ['split_batches', 'all_split_batches'].forEach(function (key) {
-                if (!Array.isArray(p[key])) return;
-                p[key].forEach(function (b) { if (b && String(b.bom_ing_fid) === String(fid)) b.single_bet_ps = val; });
-            });
-        });
     }
 
     /* ══ 緊湊製程模式＋關卡級流向圖抽屜（2026-12-17 使用者交辦；與泳道／流程圖並存，預設關閉）══
@@ -897,7 +575,6 @@ body.eg-cp-on .x_title h2{max-width:100%;}
             g.style.cursor = 'pointer';
             g.addEventListener('click', function () { _cp.idx = parseInt(g.getAttribute('data-cp-node'), 10); _cp.scope = 'after'; paintFlow(); });
         });
-        if (_cp.gran === 'batch') bindNoteInputs(body);
     }
     // 每一關要畫幾個方塊：有分批回廠資料就一批一個；其次用拆批資料；都沒有就整關一個
     function boxesOf(it) {
@@ -995,12 +672,7 @@ body.eg-cp-on .x_title h2{max-width:100%;}
     }
     // 細部批號追查：沿用既有「批次流程」泳道＋逐批明細（發單／回廠／報廢／在外）
     function batchDetailHtml(list, row) {
-        var h = '', hasLane = false;
-        var sub = list.map(function (x) { return x.s; });
-        if (sub.some(function (s) { return s.batches; })) {
-            var fh = flowHtml(sub, { bom_sn: '' });
-            if (fh) { h += fh; hasLane = true; }
-        }
+        var h = '';
         var rows = '';
         list.forEach(function (x) {
             var m = obOf(x.s.p);
@@ -1010,63 +682,14 @@ body.eg-cp-on .x_title h2{max-width:100%;}
                     + '<td' + (num(b.scrap) > 0 ? ' style="color:#B8431F;font-weight:700;"' : '') + '>' + esc(qtyTxt(b.scrap)) + '</td><td>' + esc(qtyTxt(b.outside)) + '</td></tr>';
             });
         });
-        if (rows) h += '<div class="eg-bv-flow-t" style="margin-top:12px;">逐批流水（發單／回廠／報廢／仍在外）</div><table class="eg-cp-tb"><thead><tr><th>關卡</th><th>廠商</th><th>發單日</th><th>發單</th><th>回廠</th><th>報廢</th><th>在外</th></tr></thead><tbody>' + rows + '</tbody></table>';
+        if (rows) h += '<div class="eg-bv-flow-t" style="margin-top:4px;">逐批流水（發單／回廠／報廢／仍在外）</div><table class="eg-cp-tb"><thead><tr><th>關卡</th><th>廠商</th><th>發單日</th><th>發單</th><th>回廠</th><th>報廢</th><th>在外</th></tr></thead><tbody>' + rows + '</tbody></table>';
         if (!h) h = '<div style="color:#999;padding:16px;">這個 BOM 在所選範圍內沒有拆批或分批回廠紀錄，請切回「關卡總量視圖」。</div>';
         return h;
     }
 
-    /* ── 對外唯一入口：正式頁在 tbody.appendChild(tr) 前呼叫 ── */
-    function decorateRowLegacy(tr, row, tbody) {
-        if (!(on('lane') || on('flow'))) return;    // 沒開泳道／流程圖＝完全不做事
-        if (!tr || !row || !row.bom) return;
-        var sts = stationsOf(row.bom);
-        if (!hasSplit(sts)) return;                 // 沒拆批的 BOM 一律不動（使用者指定）
-        tr.setAttribute('data-eg-bv', '1');
-
-        if (on('lane')) {
-            // 發單日欄：最前面插「同時進行中」摘要
-            var tdOut = tr.querySelector('td[name="outsource_date"]');
-            if (tdOut) {
-                var sh = summaryHtml(sts);
-                if (sh) tdOut.insertAdjacentHTML('afterbegin', sh);
-            }
-            // 製程欄：有拆批的站改用新版樣式重畫
-            var pcs = tr.querySelectorAll('td.process-col');
-            for (var i = 0; i < pcs.length && i < sts.length; i++) {
-                if (sts[i] && sts[i].batches) pcs[i].innerHTML = stationCellHtml(sts[i]);
-            }
-        }
-
-        if (on('flow')) {
-            var fh = flowHtml(sts, row);
-            if (fh) {
-                var ftr = document.createElement('tr');
-                ftr.className = 'eg-bv-flow-row';
-                var ftd = document.createElement('td');
-                ftd.colSpan = Math.max(1, tr.children.length);
-                ftd.innerHTML = fh;
-                ftr.appendChild(ftd);
-                // 狀態按鈕／檢驗燈號一律「搬」而不是重畫：同一個 DOM 節點連同它的
-                // onclick 與權限判斷整組移進流程圖，才不會在這裡重刻一份權限規則（鐵律4/8）。
-                relocateActions(tr, ftd);
-                // 發單日欄改成只留「總數量＋目前這一關」（使用者指定）
-                slimOutsourceCell(tr, sts, row);
-                bindNoteInputs(ftd);
-                // ⚠ 這裡絕對不可以自己 tbody.appendChild(tr)——呼叫端在我 return 之後
-                //   還會再 append 一次，同一個節點 append 兩次是「搬移」，
-                //   結果會變成本列跑到流程列後面。改用微任務：等呼叫端把 tr 放進
-                //   DOM 之後（同步區塊結束時）再把流程列插在它正後方。
-                Promise.resolve().then(function () {
-                    if (tr.parentNode && !ftr.parentNode) tr.parentNode.insertBefore(ftr, tr.nextSibling);
-                });
-            }
-        }
-    }
-
-    // 對外入口：泳道／流程圖照舊（legacy），緊湊模式另外在最後套用，兩者互不干擾
+    /* ── 對外唯一入口：正式頁在 tbody.appendChild(tr) 前呼叫（泳道表格／流程圖已於 2026-12-17 移除，只剩緊湊製程模式）── */
     function decorateRow(tr, row, tbody) {
         if (!anyOn()) return;
-        decorateRowLegacy(tr, row, tbody);
         if (on('compact') && tr && row && row.bom) {
             try { compactRow(tr, row, stationsOf(row.bom)); }
             catch (e) { console.error('[緊湊製程] compactRow 失敗，已略過：', e); }
@@ -1075,10 +698,9 @@ body.eg-cp-on .x_title h2{max-width:100%;}
 
     /* ── 開關 UI（自己注入工具列，正式頁不必為了這顆按鈕改任何一行）── */
     function refresh() {
-        syncLegend();
         var b = document.getElementById('eg-bv-toggle');
         if (b) {
-            var n = (on('lane') ? 1 : 0) + (on('flow') ? 1 : 0) + (on('compact') ? 1 : 0);
+            var n = on('compact') ? 1 : 0;
             b.className = 'btn btn-xs ' + (n ? 'btn-warning' : 'btn-default');
             b.innerHTML = '<i class="fa fa-sitemap"></i> 批次檢視' + (n ? '（開）' : '');
         }
@@ -1093,61 +715,15 @@ body.eg-cp-on .x_title h2{max-width:100%;}
         var m = document.createElement('div');
         m.id = 'eg-bv-menu';
         m.className = 'eg-bv-menu';
-        var dnames = { none: '都不開啟', lane: '泳道表格' };
-        var cd = companyDefault();
         m.innerHTML =
-            '<label><input type="checkbox" id="eg-bv-lane"' + (p.lane ? ' checked' : '') + '>泳道表格（發單日摘要＋製程欄批次）</label>' +
             '<label><input type="checkbox" id="eg-bv-compact"' + (p.compact ? ' checked' : '') + '>啟用流向圖與緊湊製程模式</label>' +
-            '<hr><div class="eg-bv-hint">三種可以分開開、也可以一起開。<br>' +
-            '設定只存在你自己的瀏覽器，<b>不會影響其他人</b>。<br>' +
-            '泳道表格只有<b>拆過批</b>的 BOM 會換成新版面；緊湊製程模式則所有 BOM 的製程欄都會改成膠囊（已完工的收成一顆綠鈕，點膠囊開右側流向圖）。<br>' +
-            '目前公司預設：<b>' + esc(dnames[cd] || cd) + '</b>' +
-            (usingCompanyDefault() ? '（你正在套用公司預設）' : '') + '</div>' +
-            '<div style="margin-top:6px;"><button type="button" id="eg-bv-reset" class="btn btn-xs btn-default">還原成公司預設</button></div>' +
-            (window.EG_BV_CAN_SET_DEFAULT ?
-              '<hr><div class="eg-bv-hint"><b>管理員：設定公司預設</b><br>只影響「沒有自己動過開關」的人。</div>' +
-              '<select id="eg-bv-cdef" class="form-control input-sm" style="margin-top:4px;">' +
-                ['none','lane'].map(function (k) {
-                    return '<option value="' + k + '"' + (k === cd ? ' selected' : '') + '>' + esc(dnames[k]) + '</option>';
-                }).join('') +
-              '</select><div id="eg-bv-cdef-msg" style="font-size:10.5px;margin-top:3px;min-height:14px;"></div>'
-              : '');
+            '<hr><div class="eg-bv-hint">所有 BOM 的製程欄改成一排膠囊（已完工的收成一顆綠鈕），點膠囊從右側滑出該 BOM 的關卡流向圖。<br>' +
+            '設定只存在你自己的瀏覽器，<b>不會影響其他人</b>。</div>';
         document.body.appendChild(m);
         var r = btn.getBoundingClientRect();
         m.style.left = Math.max(6, Math.min(r.left, window.innerWidth - m.offsetWidth - 10)) + 'px';
         m.style.top  = (r.bottom + window.scrollY + 4) + 'px';
-        m.querySelector('#eg-bv-lane').onchange = function () { var q = readPref(); q.lane = this.checked; writePref(q); refresh(); };
         m.querySelector('#eg-bv-compact').onchange = function () { var q = readPref(); q.compact = this.checked; writePref(q); if (!this.checked) closeFlow(); refresh(); };
-        m.querySelector('#eg-bv-reset').onclick = function () { resetToCompanyDefault(); m.remove(); refresh(); };
-        var cdefSel = m.querySelector('#eg-bv-cdef');
-        if (cdefSel) {
-            cdefSel.onchange = function () {
-                var val = this.value, msg = m.querySelector('#eg-bv-cdef-msg'), sel = this;
-                sel.disabled = true;
-                if (msg) { msg.style.color = '#A8814A'; msg.textContent = '儲存中…'; }
-                var xhr = new XMLHttpRequest();
-                // 端點就是本頁自己（action 走 OreadyReply_ForPm_BaseOfTime_ajax.php），
-                // 後端會再驗一次是不是系統管理員（鐵律8）。
-                xhr.open('POST', window.location.pathname, true);
-                xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
-                xhr.onreadystatechange = function () {
-                    if (xhr.readyState !== 4) return;
-                    sel.disabled = false;
-                    var ok = false, em = '';
-                    try { var r = JSON.parse(xhr.responseText.replace(/^﻿/, '')); ok = !!(r && r.success); em = (r && r.message) || ''; }
-                    catch (ex) { em = '回應格式錯誤'; }
-                    if (ok) {
-                        window.EG_BV_DEFAULT = val;
-                        if (msg) { msg.style.color = '#4A7A4A'; msg.textContent = '✔ 已儲存，未自訂開關的人下次開頁面就會套用'; }
-                        if (usingCompanyDefault()) { _pref = null; refresh(); }
-                    } else {
-                        if (msg) { msg.style.color = '#DD5138'; msg.textContent = '✘ ' + (em || '儲存失敗'); }
-                        sel.value = companyDefault();
-                    }
-                };
-                xhr.send('action=bv_save_default&value=' + encodeURIComponent(val));
-            };
-        }
         setTimeout(function () {
             document.addEventListener('mousedown', function h(e) {
                 var mm = document.getElementById('eg-bv-menu');
@@ -1222,7 +798,7 @@ body.eg-cp-on .x_title h2{max-width:100%;}
         var btn = document.createElement('button');
         btn.type = 'button';
         btn.id = 'eg-bv-toggle';
-        btn.title = '拆批的 BOM 用新版面顯示（泳道表格／緊湊製程），設定只存在你自己的瀏覽器';
+        btn.title = '製程欄改成膠囊、點膠囊看關卡流向圖，設定只存在你自己的瀏覽器';
         btn.onclick = function (e) { e.stopPropagation(); buildMenu(btn); };
         anchor.insertAdjacentElement('afterend', btn);
         // 「未設定齒輪規格」篩選鈕（批次檢視右側）：只看工件種類G且沒有齒輪規格的料號
@@ -1240,24 +816,8 @@ body.eg-cp-on .x_title h2{max-width:100%;}
         } catch (e) { console.error('[未設定齒輪規格] 建立按鈕失敗，已略過：', e); }
         try { injectTag(btn); } catch (e) { console.error('[BOM篩選標示] 建立下拉失敗，已略過：', e); }
 
-        // 圖例（只有開泳道時才顯示）
-        var lg = document.createElement('div');
-        lg.id = 'eg-bv-legend';
-        lg.className = 'eg-bv-legend';
-        // 狀態名稱與「發單日」欄完全相同，兩邊不可以各講各的
-        lg.innerHTML = '<b>圖例</b>'
-            + '<span><span class="eg-bv-dot" style="background:#999;"></span>待發包</span>'
-            + '<span><span class="eg-bv-dot" style="background:#2E6DA4;"></span>加工中</span>'
-            + '<span><span class="eg-bv-dot" style="background:#F0A24B;"></span>QC待驗</span>'
-            + '<span><span class="eg-bv-dot" style="background:#4A7A4A;"></span>待移轉（本站已驗完，淡化）</span>'
-            + '<span><span class="eg-bv-dot" style="background:#C9A063;"></span>已移轉（已走到下一站，淡化）</span>'
-            + '<span><span class="eg-bv-dot" style="background:#DD5138;"></span>判定NG（附加在狀態右側）</span>'
-            + '<span><span class="eg-bv-hdot" style="margin-left:0;"></span>欄位標題旁圓點＝該欄目前有進行中批次</span>';
-        var tbl = document.getElementById('table-DOWN');
-        if (tbl && tbl.parentNode) tbl.parentNode.insertBefore(lg, tbl);
-        syncLegend();
         // 只更新按鈕外觀，不在載入當下觸發重繪（避免多跑一次 processAndRenderData）
-        var n = (on('lane') ? 1 : 0) + (on('flow') ? 1 : 0) + (on('compact') ? 1 : 0);
+        var n = on('compact') ? 1 : 0;
         btn.className = 'btn btn-xs ' + (n ? 'btn-warning' : 'btn-default');
         btn.innerHTML = '<i class="fa fa-sitemap"></i> 批次檢視' + (n ? '（開）' : '');
         watchTable();
@@ -1265,16 +825,15 @@ body.eg-cp-on .x_title h2{max-width:100%;}
 
     window.EGBatchView = {
         decorateRow: decorateRow,
-        markHeaders: markHeaders,
         syncHeader: syncCpHeader,
         isOn: anyOn,
         setTagOptions: setTagOptions,
         // 設定被本頁以外的地方改掉時（其他分頁、或手動改 localStorage）用來讓快取失效
-        reload: function () { _pref = null; syncLegend(); scheduleSync(); }
+        reload: function () { _pref = null; scheduleSync(); }
     };
     // 另一個分頁改了設定 → 這一頁的快取要失效，不然兩邊會不一致
     window.addEventListener('storage', function (e) {
-        if (e && e.key === LS_KEY) { _pref = null; syncLegend(); scheduleSync(); }
+        if (e && e.key === LS_KEY) { _pref = null; scheduleSync(); }
     });
 
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { setTimeout(inject, 300); });

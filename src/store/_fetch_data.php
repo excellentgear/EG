@@ -48,10 +48,10 @@ if (!$fetchAll) {
 
 
 // ✅ 根據 GET 參數決定排序方式
-$orderByClause = "ORDER BY vw.Created_At_end DESC, CAST(SUBSTRING_INDEX(b.bom, '-', -1) AS UNSIGNED) ASC";
+$orderByClause = "ORDER BY CAST(SUBSTRING_INDEX(b.bom, '-', -1) AS UNSIGNED) ASC";
 if (isset($_GET['sort_by_qc_date']) && $_GET['sort_by_qc_date'] == '1') {
     // 用 bi.QC_check_date（已經有在 SELECT 裡），DESC 排序，NULL 在後面
-    $orderByClause = "ORDER BY bi.QC_check_date DESC, vw.Created_At_end DESC, CAST(SUBSTRING_INDEX(b.bom, '-', -1) AS UNSIGNED) ASC";
+    $orderByClause = "ORDER BY bi.QC_check_date DESC, CAST(SUBSTRING_INDEX(b.bom, '-', -1) AS UNSIGNED) ASC";
 }
 
 // 2. 組合基礎 SQL 查詢 (FROM...JOIN...WHERE)
@@ -115,7 +115,7 @@ $baseSql = "
         GROUP BY bi_grouped.bom
     ) bi ON bi.bom = b.bom
     -- bom_ing_fid 現在可能是「多個製程的清單」，故比照首次載入改用 FIND_IN_SET
-    LEFT JOIN vw_vw_oreadyreply_forpm vw ON FIND_IN_SET(vw.bom_ing_id, bi.bom_ing_fid)
+    -- （舊「報工連結」vw_vw_oreadyreply_forpm 已無資料，2026-12-17 移除關聯；下列欄位維持回傳 null 以保持 JSON 欄位不變）
     LEFT JOIN maker_list ml ON bi.maker_id_no = ml.maker_id_no
     LEFT JOIN (
         SELECT d_id, SUM(Open_Qty) AS total_open_qty
@@ -196,15 +196,15 @@ try { // ✅ 建議：使用 try-catch 捕捉所有資料庫操作的錯誤
          LEFT JOIN order_track ot_all ON bopm_all.order_id = ot_all.Order_id
          WHERE bopm_all.bom = b.bom
         ) AS bound_orders_info,
-        vw.OreadyReply_id,
-        vw.oready_sqty_total,
-        vw.ng_sqty_total,
-        vw.Created_At_end,
+        NULL AS OreadyReply_id,
+        NULL AS oready_sqty_total,
+        NULL AS ng_sqty_total,
+        NULL AS Created_At_end,
         bi.QC_check,
         bi.QC_ps,
         " . ot_bom_filter_tag_sql('b') . ",
         " . ot_bom_order_urgent_sql('b') . ",
-        CONCAT(DATE_FORMAT(vw.Created_At_end, '%y'), 'y/', DATE_FORMAT(vw.Created_At_end, '%c/%e')) AS Created_At_s,
+        NULL AS Created_At_s,
         CONCAT(DATE_FORMAT(bi.Created_At, '%y'), 'y/', DATE_FORMAT(bi.Created_At, '%c/%e')) AS Created_At_bi,
         DATE_FORMAT(bi.outsource_date, '%Y/%m/%d')  AS outsource_date,
         DATE_FORMAT(bi.return_date, '%Y/%m/%d')     AS return_date,

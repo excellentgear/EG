@@ -486,17 +486,17 @@ $OreadyReply_list_base = $conn->getAll("SELECT
      LEFT JOIN order_track ot_all ON bopm_all.order_id = ot_all.Order_id
      WHERE bopm_all.bom = b.bom
     ) AS bound_orders_info,
-    vw.OreadyReply_id,
-    vw.oready_sqty_total,
-    vw.ng_sqty_total,
-    vw.Created_At_end,
+    NULL AS OreadyReply_id,
+    NULL AS oready_sqty_total,
+    NULL AS ng_sqty_total,
+    NULL AS Created_At_end,
     bi.QC_check,
     bi.QC_ps,
     bi.bom_bom_ps,
     " . ot_bom_filter_tag_sql('b') . ",
     " . ot_bom_order_urgent_sql('b') . ",
 
-    CONCAT(DATE_FORMAT(vw.Created_At_end, '%y'), 'y/', DATE_FORMAT(vw.Created_At_end, '%c/%e')) AS Created_At_s,
+    NULL AS Created_At_s,
     CONCAT(DATE_FORMAT(bi.Created_At, '%y'), 'y/', DATE_FORMAT(bi.Created_At, '%c/%e')) AS Created_At_bi,
     DATE_FORMAT(bi.outsource_date, '%Y/%m/%d')     AS outsource_date,
     DATE_FORMAT(bi.return_date, '%Y/%m/%d')        AS return_date,
@@ -578,8 +578,7 @@ LEFT JOIN (
     GROUP BY bi_grouped.bom -- 修正：僅依 bom 分組以合併所有最新製程
 ) bi ON bi.bom = b.bom
 
-LEFT JOIN vw_vw_oreadyreply_forpm vw
-  ON FIND_IN_SET(vw.bom_ing_id, bi.bom_ing_id) -- ✅ 修正：使用 FIND_IN_SET 進行關聯
+-- （舊「報工連結」vw_vw_oreadyreply_forpm 已無資料，2026-12-17 移除關聯；上方欄位維持回傳 null）
 
 -- QC_check 彙總（以 BOM 為單位，避免 FIND_IN_SET 在多製程有QC紀錄時產生重複列）
 LEFT JOIN (
@@ -639,7 +638,6 @@ WHERE
 " . $bomOnlySql . "
 
 ORDER BY
-    vw.Created_At_end DESC,
     CAST(SUBSTRING_INDEX(b.bom, '-', -1) AS UNSIGNED) ASC;");
 
 // 取得最大製程數 & 判斷bom製程數 (Optimized by PHP)
