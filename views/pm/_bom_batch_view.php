@@ -159,6 +159,16 @@ td.eg-cp-td{vertical-align:top;}
 .eg-cp-ok{display:inline-block;border-radius:10px;padding:0 8px;background:#EAF3EA;color:#2f5f2f;font-size:11px;line-height:18px;}
 .eg-cp-ok.bad{background:#FDECEA;color:#B8431F;}
 .eg-cp-ok.mute{background:#F5F5F5;color:#999;}
+.eg-cp-strip{display:flex;flex-wrap:wrap;gap:4px 5px;align-items:center;}
+.eg-cp-pill{display:inline-flex;flex-wrap:nowrap;align-items:center;gap:4px;white-space:nowrap;padding:1px 8px;line-height:18px;}
+.eg-cp-pill .price-history-trigger{margin:0 !important;line-height:18px !important;}
+.eg-cp-s{font-size:10px;color:#7A4A12;}
+.eg-cp-pill.live .eg-cp-s{color:#B35A00;font-weight:700;}
+.eg-cp-tg{display:inline;margin:0 0 0 2px;font-size:11px;color:#A8814A;padding:0 2px;}
+.eg-cp-dets{margin-top:4px;}
+.eg-cp-dcard{display:inline-block;vertical-align:top;margin:2px 6px 2px 0;padding:4px 8px;border:1px solid #E0B77A;border-radius:6px;background:#FFFDF8;font-size:11px;max-width:260px;}
+.eg-cp-dh2{font-weight:700;color:#7A4A12;margin-bottom:2px;}
+.eg-cp-fold{white-space:nowrap;}
 @media print{#eg-cp-drawer{display:none !important;}}
 @media print{.eg-bv-legend,#eg-bv-toggle,#eg-bv-tagwrap,#eg-bv-tagbadge{display:none !important;}}
 </style>
@@ -622,7 +632,15 @@ td.eg-cp-td{vertical-align:top;}
     function obOf(p) { return p && p.bom_ing_fid ? (window.obBatchMap || {})[String(p.bom_ing_fid)] : null; }
     function num(v) { v = parseFloat(v); return isNaN(v) ? 0 : v; }
     function qtyTxt(v) { v = Math.round(num(v) * 1000) / 1000; return String(v); }
-    // 一關（可能含多批）的整體狀態：done 全已移轉／live 有加工中、QC待驗或NG／wait 其餘已做完待移轉／na 還沒到
+    // 一關的「數量是否真的做完」：狀態是已移轉還不夠，還要這一關的量都發出去了、也都回來了
+    //（使用者回報：熱處理還有 299 件沒發，卻被收進「已完 4 關」）
+    function qtyComplete(s) {
+        var m = obOf(s.p);
+        if (!m) return true;                                    // 沒有分批回廠資料時，只能信狀態
+        if (num(m.unsent) > 1e-9) return false;                 // 還有沒發出去的
+        if (num(m.outside) > 1e-9) return false;                // 還有在廠商那邊沒回來的
+        return true;
+    }
     function stationState(s) {
         var list = s.batches ? s.batches.map(statusOf) : [statusOf(s.p || {})];
         var allDone = list.length > 0, anyLive = false, anyWait = false, anyNg = false, anyAct = false;
@@ -635,6 +653,7 @@ td.eg-cp-td{vertical-align:top;}
         });
         var k = allDone ? 'done' : (anyLive ? 'live' : (anyWait ? 'wait' : (anyAct ? 'live' : 'na')));
         var t = k === 'done' ? '已移轉' : k === 'wait' ? '待移轉' : k === 'na' ? '待發包' : (list.filter(function (x) { return x.k === 'qc'; }).length && !list.filter(function (x) { return x.k === 'ing'; }).length ? 'QC待驗' : '加工中');
+        if (k === 'done' && !qtyComplete(s)) { k = 'part'; t = '部分完成'; }
         return { k: k, t: t, ng: anyNg };
     }
     // 關卡數量：總量／已回廠／報廢／批數（優先用分批回廠彙總，沒有就用製程列本身的 sqty）
@@ -644,116 +663,107 @@ td.eg-cp-td{vertical-align:top;}
         if (s.batches) s.batches.forEach(function (b) { sum += num(b.sqty); });
         var total = m ? (num(m.total) || num(m.send)) : (sum || num(s.p && s.p.sqty));
         return { hasMap: !!m, total: total, send: m ? num(m.send) : total, ret: m ? num(m.ret) : 0, scrap: m ? num(m.scrap) : 0,
+                 unsent: m ? num(m.unsent) : 0,
                  nb: s.batches ? s.batches.length : ((m && m.batches && m.batches.length > 1) ? m.batches.length : 0) };
     }
-    function pillHtml(s, i, stt, q) {
-        var cls = stt.k === 'na' ? 'na' : (stt.ng ? 'ng' : stt.k);
-        var h = '<div class="eg-cp-pill ' + cls + '" data-cp-i="' + i + '" title="點一下開啟關卡流向圖">'
-              + '<span class="eg-cp-nm">' + esc(s.bom_sn) + ' ' + esc(s.name) + '</span>';
+    // 膠囊：一行顯示「製程 已回/總量 批數 報廢 狀態」
+    function pillInner(s, stt, q) {
+        var h = '<span class="eg-cp-nm">' + esc(s.bom_sn) + ' ' + esc(s.name) + '</span>';
         if (stt.k !== 'na') {
-            h += '<span class="eg-cp-q">x' + esc(qtyTxt(q.total)) + '</span>';
+            h += '<span class="eg-cp-q">' + (q.hasMap && q.ret > 0 ? esc(qtyTxt(q.ret)) + '/' : '') + esc(qtyTxt(q.total)) + '</span>';
             if (q.nb > 1) h += '<span class="eg-cp-ch">' + q.nb + '批</span>';
-            if (q.scrap > 0) h += '<span class="eg-cp-ch bad">廢 ' + esc(qtyTxt(q.scrap)) + '</span>';
-            h += '<span class="eg-bv-badge ' + (stt.k === 'done' ? 'eg-bv-mv' : stt.k === 'wait' ? 'eg-bv-ok' : (stt.t === 'QC待驗' ? 'eg-bv-qc' : 'eg-bv-ing')) + '">' + esc(stt.t) + '</span>'
-               + (stt.ng ? '<span class="eg-bv-badge eg-bv-ng">NG</span>' : '');
+            if (q.scrap > 0) h += '<span class="eg-cp-ch bad">廢' + esc(qtyTxt(q.scrap)) + '</span>';
+            if (stt.k !== 'done') h += '<span class="eg-cp-s">' + esc(stt.t) + (stt.ng ? '・NG' : '') + '</span>';
         }
-        return h + '</div>';
+        return h;
     }
     function compactRow(tr, row, sts) {
         var pcs = tr.querySelectorAll('td.process-col');
         if (!pcs.length || !sts.length) return;
-        tr.setAttribute('data-eg-cp', '1');
-        var n = Math.min(pcs.length, sts.length), st = [], q = [], i;
+        var n = Math.min(pcs.length, sts.length), st = [], q = [], i, bomKey = String(row.bom).trim();
         for (i = 0; i < n; i++) { st[i] = stationState(sts[i]); q[i] = stationQty(sts[i]); }
-        // 每一關個別重排：已完工群組（連續的 done）稍後再收成一顆按鈕
+        tr.setAttribute('data-eg-cp', '1');
+        // 連續「真正做完」的關卡收成一顆綠鈕
         var runs = [], cur = null;
         for (i = 0; i < n; i++) {
             if (st[i].k === 'done') { if (!cur) { cur = { a: i, b: i }; runs.push(cur); } else cur.b = i; } else cur = null;
         }
-        function pack(i) {
-            var td = pcs[i], s = sts[i], key = String(row.bom).trim() + '|' + s.bom_sn;
-            if (td.getAttribute('data-eg-cp-done')) return;
-            td.setAttribute('data-eg-cp-done', '1');
-            var price = td.querySelector('.price-history-trigger');
+        var strip = document.createElement('div'); strip.className = 'eg-cp-strip';
+        var dets = document.createElement('div'); dets.className = 'eg-cp-dets';
+        function refresh_() { if (typeof window.processAndRenderData === 'function') window.processAndRenderData(); }
+        function addPill(k) {
+            var td = pcs[k], s = sts[k], key = bomKey + '|' + s.bom_sn;
+            var cls = st[k].k === 'na' ? 'na' : (st[k].ng ? 'ng' : (st[k].k === 'part' ? 'live' : st[k].k));
             var pill = document.createElement('div');
-            pill.innerHTML = pillHtml(s, i, st[i], q[i]);
-            var pe = pill.firstChild;
-            var wrap = document.createElement('div');
-            wrap.className = 'eg-cp-wrap';
-            wrap.appendChild(pe);
-            if (st[i].k !== 'na') {
+            pill.className = 'eg-cp-pill ' + cls;
+            pill.title = s.bom_sn + ' ' + s.name + '：' + st[k].t + (st[k].k !== 'na' ? '（點一下看流向圖）' : '');
+            pill.innerHTML = pillInner(s, st[k], q[k]);
+            if (st[k].k !== 'na') {
+                var price = td.querySelector('.price-history-trigger');
                 if (price) {
-                    price.addEventListener('click', function (e) { e.stopPropagation(); });   // 點單價只開單價歷史，不要連帶開流向圖
-                    wrap.appendChild(price);
+                    price.style.display = 'inline-block';
+                    price.addEventListener('click', function (e) { e.stopPropagation(); });   // 點單價只開單價歷史，不連帶開流向圖
+                    pill.appendChild(price);
                 }
-                // 原本整格的內容（按鈕、備註、日期…）搬進明細區，點「明細」才展開
-                var det = document.createElement('div');
-                det.className = 'eg-cp-detail';
-                while (td.firstChild) det.appendChild(td.firstChild);
+                // 原本整格的內容（按鈕、備註、日期…）搬進明細卡，點膠囊上的「▾」才展開
+                var card = document.createElement('div');
+                card.className = 'eg-cp-dcard';
+                card.innerHTML = '<div class="eg-cp-dh2">' + esc(s.bom_sn + ' ' + s.name) + '</div>';
+                while (td.firstChild) card.appendChild(td.firstChild);
                 var open = !!_cpDetail[key];
-                det.style.display = open ? 'block' : 'none';
-                var tg = document.createElement('a');
-                tg.href = 'javascript:void(0)';
+                card.style.display = open ? 'block' : 'none';
+                var tg = document.createElement('span');
                 tg.className = 'eg-cp-tg';
-                tg.textContent = open ? '明細 ▴' : '明細 ▾';
+                tg.textContent = open ? '▴' : '▾';
                 tg.title = '展開／收合這一關原本的完整內容（按鈕、備註、日期…）';
                 tg.addEventListener('click', function (e) {
-                    e.preventDefault(); e.stopPropagation();
-                    var o = det.style.display === 'none';
-                    det.style.display = o ? 'block' : 'none';
-                    tg.textContent = o ? '明細 ▴' : '明細 ▾';
+                    e.stopPropagation();
+                    var o = card.style.display === 'none';
+                    card.style.display = o ? 'block' : 'none';
+                    tg.textContent = o ? '▴' : '▾';
                     if (o) _cpDetail[key] = true; else delete _cpDetail[key];
                 });
-                wrap.appendChild(tg);
-                wrap.appendChild(det);
-            } else {
-                td.innerHTML = '';   // 未到達的關卡沒有內容可保留
+                pill.appendChild(tg);
+                dets.appendChild(card);
+                pill.addEventListener('click', function (e) { e.stopPropagation(); openFlow(row, k); });
             }
-            td.innerHTML = '';
-            td.appendChild(wrap);
-            td.classList.add('eg-cp-td');
-            td.title = '';
-            pe.addEventListener('click', function (e) { e.stopPropagation(); openFlow(row, i); });
+            strip.appendChild(pill);
         }
-        for (i = 0; i < n; i++) {
-            var inRun = null;
-            runs.forEach(function (r) { if (i >= r.a && i <= r.b) inRun = r; });
-            if (!inRun) { pack(i); continue; }
-            var rkey = String(row.bom).trim() + '|' + sts[inRun.a].bom_sn;
-            if (_cpDone[rkey]) { pack(i); continue; }   // 已展開：每一關各自顯示
-            // 收合：第一格放按鈕並橫跨整段，其餘格移除（內容不遺失：展開時整列會重新繪製）
-            if (i === inRun.a) {
-                var cnt = inRun.b - inRun.a + 1, names = [];
-                for (var j = inRun.a; j <= inRun.b; j++) names.push(sts[j].bom_sn + ' ' + sts[j].name);
-                var td0 = pcs[i];
-                td0.innerHTML = '<button type="button" class="eg-cp-fold" title="' + esc(names.join('、')) + '">✓ 已完 ' + cnt + ' 關 ▸</button>';
-                td0.colSpan = cnt;
-                td0.classList.add('eg-cp-td');
-                td0.removeAttribute('title');
-                td0.setAttribute('data-eg-cp-done', '1');
-                td0.querySelector('button').addEventListener('click', (function (k) { return function (e) {
-                    e.stopPropagation(); _cpDone[k] = true;
-                    if (typeof window.processAndRenderData === 'function') window.processAndRenderData();
-                }; })(rkey));
-            } else {
-                pcs[i].parentNode.removeChild(pcs[i]);
+        i = 0;
+        while (i < n) {
+            var run = null;
+            runs.forEach(function (r) { if (r.a === i) run = r; });
+            if (run) {
+                var rk = bomKey + '|' + sts[run.a].bom_sn, cnt = run.b - run.a + 1, names = [];
+                for (var j = run.a; j <= run.b; j++) names.push(sts[j].bom_sn + ' ' + sts[j].name);
+                var fb = document.createElement('button');
+                fb.type = 'button'; fb.className = 'eg-cp-fold';
+                fb.title = names.join('、');
+                if (_cpDone[rk]) {
+                    fb.textContent = '✓ 收合已完 ' + cnt + ' 關 ◂';
+                    fb.addEventListener('click', function (e) { e.stopPropagation(); delete _cpDone[rk]; refresh_(); });
+                    strip.appendChild(fb);
+                } else {
+                    fb.textContent = '✓ 已完 ' + cnt + ' 關 ▸';
+                    fb.addEventListener('click', function (e) { e.stopPropagation(); _cpDone[rk] = true; refresh_(); });
+                    strip.appendChild(fb);
+                    i = run.b + 1;
+                    continue;
+                }
             }
+            addPill(i);
+            i++;
         }
-        // 已展開的群組：在第一格上方補一顆「收合」按鈕
-        runs.forEach(function (r) {
-            var k = String(row.bom).trim() + '|' + sts[r.a].bom_sn;
-            if (!_cpDone[k]) return;
-            var td = pcs[r.a], wrap = td && td.querySelector('.eg-cp-wrap');
-            if (!wrap) return;
-            var b = document.createElement('button');
-            b.type = 'button'; b.className = 'eg-cp-fold open';
-            b.textContent = '✓ 收合已完 ' + (r.b - r.a + 1) + ' 關 ◂';
-            b.addEventListener('click', function (e) {
-                e.stopPropagation(); delete _cpDone[k];
-                if (typeof window.processAndRenderData === 'function') window.processAndRenderData();
-            });
-            wrap.insertBefore(b, wrap.firstChild);
-        });
+        // 整排膠囊放進第一格並橫跨所有製程欄，其餘製程格移除（內容已搬進明細卡，不遺失）
+        var td0 = pcs[0];
+        for (i = 1; i < n; i++) pcs[i].parentNode.removeChild(pcs[i]);
+        while (td0.firstChild) td0.removeChild(td0.firstChild);
+        td0.colSpan = n;
+        td0.classList.add('eg-cp-td');
+        td0.removeAttribute('title');
+        td0.style.cursor = 'default';
+        td0.appendChild(strip);
+        td0.appendChild(dets);
     }
 
     /* ── 右側滑出：關卡級流向圖抽屜 ───────────────────────────────────────── */
@@ -802,48 +812,95 @@ td.eg-cp-td{vertical-align:top;}
         });
         if (_cp.gran === 'batch') bindNoteInputs(body);
     }
-    // 關卡總量視圖：節點＝一關，連線＝上一關回廠的總量流到下一關；報廢走虛線到報廢槽。不需要認定批次
+    // 每一關要畫幾個方塊：有分批回廠資料就一批一個；其次用拆批資料；都沒有就整關一個
+    function boxesOf(it) {
+        var s = it.s, m = obOf(s.p), eps = 1e-9, out = [];
+        if (m && m.batches && m.batches.length > 1) {
+            m.batches.forEach(function (b) {
+                var send = num(b.send), ret = num(b.ret), sc = num(b.scrap), outn = num(b.outside);
+                out.push({ maker: b.maker || '未登記', send: send, ret: ret, scrap: sc, out: outn, k: (outn <= eps && ret + sc >= send - eps && send > 0) ? 'done' : (send > 0 ? 'live' : 'na') });
+            });
+        } else if (s.batches) {
+            s.batches.forEach(function (b) {
+                var x = statusOf(b);
+                out.push({ maker: b.maker_id || '未登記', lbl: b.batch_label || '', send: num(b.sqty), ret: null, scrap: 0, out: null, k: x.k === 'done' ? 'done' : (x.k === 'na' ? 'na' : 'live') });
+            });
+        } else {
+            out.push({ maker: (s.p && s.p.maker_id) || '', send: it.q.send || it.q.total, ret: it.q.hasMap ? it.q.ret : null, scrap: it.q.scrap, out: null, whole: true,
+                       k: it.st.k === 'part' ? 'live' : it.st.k });
+        }
+        return out;
+    }
+    // 關卡總量視圖：一欄＝一個製程、一個方塊＝一批；欄與欄之間用匯流點連接（多批→合流→再分流），線越粗數量越多
     function totalFlowHtml(list) {
-        var W = 156, H = 78, GAP = 92, X0 = 18, Y0 = 26, n = list.length;
-        var width = X0 * 2 + n * W + (n - 1) * GAP, height = 220, i, svg = '';
-        var colors = { done: ['#EAF3EA', '#4A7A4A'], live: ['#FDF6EC', '#F0A24B'], wait: ['#FBF3E6', '#C9A063'], na: ['#F7F7F7', '#BDBDBD'] };
-        svg += '<defs><marker id="eg-cp-ar" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" fill="#C0561F"/></marker>'
-             + '<marker id="eg-cp-ar2" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" fill="#DD5138"/></marker></defs>';
+        var W = 158, H = 52, VG = 10, GAP = 110, X0 = 16, TOP = 44, n = list.length, i, k;
+        var cols = list.map(function (it) { return { it: it, boxes: boxesOf(it) }; });
+        var maxK = 1, maxQ = 1;
+        cols.forEach(function (c) { maxK = Math.max(maxK, c.boxes.length); c.boxes.forEach(function (b) { maxQ = Math.max(maxQ, b.ret != null && b.ret > 0 ? b.ret : b.send); }); });
+        var colH = maxK * (H + VG) - VG, width = X0 * 2 + n * W + (n - 1) * GAP, height = TOP + colH + 74;
+        var clr = { done: ['#EAF3EA', '#4A7A4A'], live: ['#FDF6EC', '#F0A24B'], wait: ['#FBF3E6', '#C9A063'], na: ['#F7F7F7', '#BDBDBD'] };
+        var svg = '<defs><marker id="eg-cp-ar2" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" fill="#DD5138"/></marker></defs>';
+        function colX(c) { return X0 + c * (W + GAP); }
+        function boxY(cIdx, b) { var kk = cols[cIdx].boxes.length, top = TOP + (colH - (kk * (H + VG) - VG)) / 2; return top + b * (H + VG); }
         var tbl = [];
         for (i = 0; i < n; i++) {
-            var it = list[i], x = X0 + i * (W + GAP), c = colors[it.st.k] || colors.na, bad = it.st.ng;
-            var title = it.s.bom_sn + '.' + it.s.name;
-            if (title.length > 11) title = title.slice(0, 10) + '…';
-            svg += '<g data-cp-node="' + it.i + '"><rect x="' + x + '" y="' + Y0 + '" width="' + W + '" height="' + H + '" rx="9" fill="' + c[0] + '" stroke="' + (bad ? '#DD5138' : c[1]) + '" stroke-width="' + (it.st.k === 'live' || bad ? 2.5 : 1.6) + '"' + (it.st.k === 'na' ? ' stroke-dasharray="5 4"' : '') + '/>'
-                + '<text x="' + (x + 10) + '" y="' + (Y0 + 19) + '" font-size="13" font-weight="700" fill="#4a3320">' + esc(title) + '</text>'
-                + '<text x="' + (x + 10) + '" y="' + (Y0 + 38) + '" font-size="11" fill="#6b5a45">' + (it.st.k === 'na' ? '尚未發包' : '總發單 ' + esc(qtyTxt(it.q.send || it.q.total))) + (it.q.nb > 1 ? '　' + it.q.nb + '批' : '') + '</text>'
-                + '<text x="' + (x + 10) + '" y="' + (Y0 + 54) + '" font-size="11" fill="#6b5a45">' + (it.st.k === 'na' ? '' : '已回廠 ' + esc(qtyTxt(it.q.ret))) + (it.q.scrap > 0 ? '<tspan fill="#B8431F" font-weight="700">　報廢 ' + esc(qtyTxt(it.q.scrap)) + '</tspan>' : '') + '</text>'
-                + '<text x="' + (x + 10) + '" y="' + (Y0 + 70) + '" font-size="11" font-weight="700" fill="' + (bad ? '#DD5138' : c[1]) + '">' + esc(it.st.t) + (bad ? ' ・NG' : '') + '</text></g>';
+            var c = cols[i], it = c.it, x = colX(i), hc = (clr[it.st.k === 'part' ? 'live' : it.st.k] || clr.na)[1];
+            var title = it.s.bom_sn + '.' + it.s.name; if (title.length > 12) title = title.slice(0, 11) + '…';
+            svg += '<g data-cp-node="' + it.i + '"><text x="' + x + '" y="16" font-size="13" font-weight="700" fill="#4a3320">' + esc(title) + '</text>'
+                + '<text x="' + x + '" y="32" font-size="11" font-weight="700" fill="' + (it.st.ng ? '#DD5138' : hc) + '">' + esc(it.st.t) + (it.st.ng ? '・NG' : '') + (c.boxes.length > 1 ? '　共 ' + c.boxes.length + ' 批' : '') + '</text></g>';
+            // 連線（畫在方塊底下，所以先畫）
             if (i < n - 1) {
-                var nx = list[i + 1], x1 = x + W, x2 = x + W + GAP, y = Y0 + H / 2;
-                var flow = it.q.ret > 0 ? it.q.ret : num(nx.q.send || nx.q.total);
-                var active = it.st.k !== 'na' && nx.st.k !== 'na';
-                svg += '<path d="M' + x1 + ',' + y + ' C' + (x1 + GAP / 2) + ',' + y + ' ' + (x2 - GAP / 2) + ',' + y + ' ' + x2 + ',' + y + '" fill="none" stroke="' + (active ? '#C0561F' : '#CFCFCF') + '" stroke-width="' + (active ? 3 : 2) + '"' + (active ? '' : ' stroke-dasharray="5 4"') + ' marker-end="url(#eg-cp-ar)"/>'
-                    + (active && flow > 0 ? '<text x="' + ((x1 + x2) / 2) + '" y="' + (y - 8) + '" text-anchor="middle" font-size="12" font-weight="700" fill="#C0561F">' + esc(qtyTxt(flow)) + ' pcs</text>' : '');
-                // 守恆核對：下游已發的量不應超過上游已回廠的量
-                var dn = num(nx.q.send), diff = dn - it.q.ret;
-                tbl.push({ a: it, b: nx, flow: flow, over: (it.q.hasMap && nx.q.hasMap && it.q.ret > 0 && nx.q.send > 0 && diff > 1e-9) ? diff : 0, unk: !(it.q.ret > 0) });
+                var nx = cols[i + 1], jx = x + W + GAP / 2, ys = [], j;
+                c.boxes.forEach(function (b, bi) { ys.push(boxY(i, bi) + H / 2); });
+                nx.boxes.forEach(function (b, bi) { ys.push(boxY(i + 1, bi) + H / 2); });
+                var jy = (Math.min.apply(null, ys) + Math.max.apply(null, ys)) / 2;
+                var active = it.st.k !== 'na' && nx.it.st.k !== 'na';
+                var col = active ? '#C0561F' : '#CFCFCF';
+                c.boxes.forEach(function (b, bi) {
+                    var q1 = b.ret != null && b.ret > 0 ? b.ret : b.send, w = Math.max(2.5, Math.min(16, q1 / maxQ * 16)), y = boxY(i, bi) + H / 2, xr = x + W;
+                    svg += '<path d="M' + xr + ',' + y + ' C' + (xr + GAP / 4) + ',' + y + ' ' + (jx - GAP / 4) + ',' + jy + ' ' + jx + ',' + jy + '" fill="none" stroke="' + col + '" stroke-opacity="0.75" stroke-width="' + w.toFixed(1) + '"' + (active ? '' : ' stroke-dasharray="5 4"') + '/>';
+                });
+                nx.boxes.forEach(function (b, bi) {
+                    var w = Math.max(2.5, Math.min(16, b.send / maxQ * 16)), y = boxY(i + 1, bi) + H / 2, xl = colX(i + 1);
+                    svg += '<path d="M' + jx + ',' + jy + ' C' + (jx + GAP / 4) + ',' + jy + ' ' + (xl - GAP / 4) + ',' + y + ' ' + xl + ',' + y + '" fill="none" stroke="' + col + '" stroke-opacity="0.75" stroke-width="' + w.toFixed(1) + '"' + (active ? '' : ' stroke-dasharray="5 4"') + '/>';
+                });
+                var flow = it.q.ret > 0 ? it.q.ret : num(nx.it.q.send || nx.it.q.total);
+                var kind = c.boxes.length > 1 && nx.boxes.length > 1 ? '合流再分流' : c.boxes.length > 1 ? '合流' : nx.boxes.length > 1 ? '分流' : '';
+                svg += '<circle cx="' + jx + '" cy="' + jy + '" r="4" fill="' + col + '"/>';
+                if (active && flow > 0) svg += '<text x="' + jx + '" y="' + (jy - 10) + '" text-anchor="middle" font-size="12" font-weight="700" fill="#C0561F" style="paint-order:stroke;stroke:#fff;stroke-width:3px;">' + esc(qtyTxt(flow)) + ' 件</text>';
+                if (kind) svg += '<text x="' + jx + '" y="' + (jy + 20) + '" text-anchor="middle" font-size="10" fill="#A8814A" style="paint-order:stroke;stroke:#fff;stroke-width:3px;">' + kind + '</text>';
+                var dn = num(nx.it.q.send), diff = dn - it.q.ret;
+                tbl.push({ a: it, b: nx.it, flow: flow, over: (it.q.hasMap && nx.it.q.hasMap && it.q.ret > 0 && nx.it.q.send > 0 && diff > 1e-9) ? diff : 0, upRet: it.q.ret, dn: dn, unk: !(it.q.ret > 0) });
             }
-            if (it.q.scrap > 0) {
-                var cx = x + W / 2, by = Y0 + H, sy = 150;
-                svg += '<path d="M' + cx + ',' + by + ' C' + cx + ',' + (by + 34) + ' ' + (cx + 14) + ',' + (sy - 22) + ' ' + (cx + 14) + ',' + sy + '" fill="none" stroke="#DD5138" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#eg-cp-ar2)"/>'
-                    + '<rect x="' + (cx - 54) + '" y="' + sy + '" width="136" height="38" rx="7" fill="#FDECEA" stroke="#DD5138" stroke-dasharray="5 3"/>'
-                    + '<text x="' + (cx + 14) + '" y="' + (sy + 16) + '" text-anchor="middle" font-size="12" font-weight="700" fill="#B8431F">報廢槽 ' + esc(qtyTxt(it.q.scrap)) + ' pcs</text>'
-                    + '<text x="' + (cx + 14) + '" y="' + (sy + 31) + '" text-anchor="middle" font-size="10" fill="#B8431F">' + esc(it.s.name) + '</text>';
+        }
+        for (i = 0; i < n; i++) {
+            var cc = cols[i], x2 = colX(i);
+            cc.boxes.forEach(function (b, bi) {
+                var y = boxY(i, bi), cl = clr[b.k] || clr.na, lab = (b.lbl ? b.lbl + '批 ' : '') + (b.maker || ''); if (lab.length > 9) lab = lab.slice(0, 8) + '…';
+                svg += '<g data-cp-node="' + cc.it.i + '"><rect x="' + x2 + '" y="' + y + '" width="' + W + '" height="' + H + '" rx="8" fill="' + cl[0] + '" stroke="' + cl[1] + '" stroke-width="' + (b.k === 'live' ? 2.2 : 1.4) + '"' + (b.k === 'na' ? ' stroke-dasharray="5 4"' : '') + '/>'
+                    + '<text x="' + (x2 + 8) + '" y="' + (y + 18) + '" font-size="12" font-weight="700" fill="#4a3320">' + esc(lab || '—') + '</text>'
+                    + '<text x="' + (x2 + 8) + '" y="' + (y + 34) + '" font-size="11" fill="#6b5a45">' + (b.k === 'na' && !b.send ? '尚未發包' : '發 ' + esc(qtyTxt(b.send)) + (b.ret != null ? '　回 ' + esc(qtyTxt(b.ret)) : '')) + '</text>'
+                    + '<text x="' + (x2 + 8) + '" y="' + (y + 47) + '" font-size="10.5" fill="#6b5a45">' + (b.out != null && b.out > 0 ? '仍在外 ' + esc(qtyTxt(b.out)) : (b.k === 'done' ? '已做完' : '')) + (b.scrap > 0 ? '<tspan fill="#B8431F" font-weight="700">　報廢 ' + esc(qtyTxt(b.scrap)) + '</tspan>' : '') + '</text></g>';
+            });
+            var sc = cc.it.q.scrap;
+            if (sc > 0) {
+                var by = TOP + colH + 8, cx = x2 + W / 2;
+                svg += '<path d="M' + cx + ',' + (TOP + colH) + ' L' + cx + ',' + (by + 16)+ '" stroke="#DD5138" stroke-width="2" stroke-dasharray="5 3" fill="none" marker-end="url(#eg-cp-ar2)"/>'
+                    + '<rect x="' + (x2 + 12) + '" y="' + (by + 18) + '" width="' + (W - 24) + '" height="30" rx="7" fill="#FDECEA" stroke="#DD5138" stroke-dasharray="5 3"/>'
+                    + '<text x="' + cx + '" y="' + (by + 37) + '" text-anchor="middle" font-size="12" font-weight="700" fill="#B8431F">報廢 ' + esc(qtyTxt(sc)) + ' 件</text>';
             }
         }
         var h = '<div class="eg-cp-svgw"><svg width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '" xmlns="http://www.w3.org/2000/svg" style="font-family:inherit;">' + svg + '</svg></div>'
-              + '<div class="eg-cp-hint">點任一關的方塊＝改成「只看這一關往後」。數量取自分批回廠登錄，只讀不改。</div>';
+              + '<div class="eg-cp-hint">怎麼看：每一欄是一個製程，欄裡每個方塊是一批（沒分批就只有一個方塊）；線越粗代表數量越多。'
+              + '同一欄有好幾批時，線會先匯到中間的圓點（合流），再分出去到下一欄的各批（分流）。'
+              + '※ 系統沒有記錄「哪一批接到哪一批」，所以用中間圓點表示。點任一方塊＝改成只看這一關往後。數量取自分批回廠登錄，這裡只讀不改。</div>';
         if (tbl.length) {
-            h += '<table class="eg-cp-tb"><thead><tr><th>上游關卡 → 下游關卡</th><th>流向總量</th><th>上游報廢</th><th>守恆核對</th></tr></thead><tbody>';
+            h += '<table class="eg-cp-tb"><thead><tr><th>上一關 → 下一關</th><th>上一關已收回</th><th>下一關已發出</th><th>上一關報廢</th><th>數量有沒有對得上</th></tr></thead><tbody>';
             tbl.forEach(function (t) {
-                var chk = t.unk ? '<span class="eg-cp-ok mute">上游尚無回廠登錄</span>' : t.over ? '<span class="eg-cp-ok bad">⚠ 下游已發超過上游回廠 ' + esc(qtyTxt(t.over)) + '</span>' : '<span class="eg-cp-ok">✓ 數量守恆</span>';
-                h += '<tr><td>' + esc(t.a.s.bom_sn + '.' + t.a.s.name) + ' → ' + esc(t.b.s.bom_sn + '.' + t.b.s.name) + '</td><td><b>' + esc(qtyTxt(t.flow)) + '</b></td><td' + (t.a.q.scrap > 0 ? ' style="color:#B8431F;font-weight:700;"' : '') + '>' + esc(qtyTxt(t.a.q.scrap)) + '</td><td>' + chk + '</td></tr>';
+                var chk = t.unk ? '<span class="eg-cp-ok mute">上一關還沒登錄回廠，無法核對</span>'
+                    : t.over ? '<span class="eg-cp-ok bad">⚠ 下一關發出的比上一關收回的多 ' + esc(qtyTxt(t.over)) + ' 件，請檢查回廠或發單數量</span>'
+                    : '<span class="eg-cp-ok">✓ 沒問題（下一關發出的沒有超過上一關收回的）</span>';
+                h += '<tr><td>' + esc(t.a.s.bom_sn + '.' + t.a.s.name) + ' → ' + esc(t.b.s.bom_sn + '.' + t.b.s.name) + '</td><td><b>' + (t.unk ? '—' : esc(qtyTxt(t.upRet))) + '</b></td><td>' + (t.dn > 0 ? esc(qtyTxt(t.dn)) : '—') + '</td><td' + (t.a.q.scrap > 0 ? ' style="color:#B8431F;font-weight:700;"' : '') + '>' + esc(qtyTxt(t.a.q.scrap)) + '</td><td>' + chk + '</td></tr>';
             });
             h += '</tbody></table>';
         }
