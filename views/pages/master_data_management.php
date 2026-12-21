@@ -10572,8 +10572,8 @@ html, body { background:transparent !important; }
     </div>
     <div class="col-md-6">
         <div class="form-group">
-            <label>規格 (Spec No.) <button type="button" onclick="openSpecBtnSettings()" title="快速按鈕設定" style="background:none;border:none;padding:0 4px;cursor:pointer;color:#aaa;font-size:12px;vertical-align:middle;" onmouseover="this.style.color='#e67e22'" onmouseout="this.style.color='#aaa'"><i class="fa fa-cog"></i></button></label>
-            <input type="text" class="form-control" id="pf-Spec_No" name="Spec_No" placeholder="規格編號" maxlength="30">
+            <label style="display:block;">規格 (Spec No.) <span id="pf-Spec_No_cnt" style="float:right;font-size:11px;color:#999;font-weight:normal;">0/50</span> <button type="button" onclick="openSpecBtnSettings()" title="快速按鈕設定" style="background:none;border:none;padding:0 4px;cursor:pointer;color:#aaa;font-size:12px;vertical-align:middle;" onmouseover="this.style.color='#e67e22'" onmouseout="this.style.color='#aaa'"><i class="fa fa-cog"></i></button></label>
+            <input type="text" class="form-control" id="pf-Spec_No" name="Spec_No" placeholder="規格編號" maxlength="50" oninput="updateSpecCount()">
         </div>
     </div>
 </div>
@@ -19170,7 +19170,7 @@ function openPartModal(d_id) {
             document.getElementById('partModal-title').textContent = '編輯料號';
             document.getElementById('pf-d_id').value           = d.d_id;
             document.getElementById('pf-D_Setting_Id').value   = d.D_Setting_Id;
-            document.getElementById('pf-Spec_No').value        = d.Spec_No||'';
+            document.getElementById('pf-Spec_No').value        = d.Spec_No||''; updateSpecCount();
             document.getElementById('pf-Revision').value       = d.Revision||'';
             setIssueDateFields(d.Issue_Date||'');
             _curPartIsAssembly = (d.Is_Assembly=='1');
@@ -19234,7 +19234,7 @@ function openPartModal(d_id) {
     } else {
         if (!CAN_PART_ADD) { showToast('無新增權限','error'); return; }
         document.getElementById('partModal-title').textContent = '新增料號';
-        document.getElementById('partForm').reset();
+        document.getElementById('partForm').reset(); if (typeof updateSpecCount==='function') updateSpecCount();
         _setWeightUnit('g');
         document.getElementById('pf-d_id').value = '0';
         pfWlRefresh();
@@ -19727,12 +19727,12 @@ function copyPartModal(d_id) {
         gearRows = []; bomRows = [];
         if (window.EGPartShape) EGPartShape.form.set(_copyLabelsAndGears ? (d.shape || null) : null);
         // 先 reset 避免殘留值或瀏覽器自動填充
-        document.getElementById('partForm').reset();
+        document.getElementById('partForm').reset(); if (typeof updateSpecCount==='function') updateSpecCount();
         document.getElementById('partModal-title').textContent = '複製料號（來源：' + d.D_Setting_Id + '）';
         document.getElementById('pf-d_id').value = '0';  // 新增，非更新
         document.getElementById('pf-D_Setting_Id').value = d.D_Setting_Id||''; // 複製來源料號，供使用者修改
         document.getElementById('pf-D_Setting_Id').placeholder = '請修改料號（不可與來源重複）';
-        document.getElementById('pf-Spec_No').value     = d.Spec_No||'';
+        document.getElementById('pf-Spec_No').value     = d.Spec_No||''; updateSpecCount();
         document.getElementById('pf-Revision').value    = d.Revision||'';
         setIssueDateFields(d.Issue_Date||'');
         _curPartIsAssembly = (d.Is_Assembly=='1');
@@ -31825,7 +31825,7 @@ function loadSpecSuggest() {
             btn.addEventListener('click', function(){
                 var el = document.getElementById('pf-Spec_No');
                 if (!el) return;
-                el.value = it.Spec_No;      // 帶入＝取代，使用者仍可直接在欄位裡改
+                el.value = it.Spec_No; updateSpecCount();      // 帶入＝取代，使用者仍可直接在欄位裡改
                 el.focus();
                 try { el.select(); } catch(err) {}
             });
@@ -31840,10 +31840,18 @@ function scheduleSpecSuggest() {
     _specSuggestTimer = setTimeout(loadSpecSuggest, 250);
 }
 
+function updateSpecCount() {
+    var el = document.getElementById('pf-Spec_No'), c = document.getElementById('pf-Spec_No_cnt');
+    if (!el || !c) return;
+    var n = el.value.length, m = el.maxLength > 0 ? el.maxLength : 50;
+    c.textContent = n + '/' + m;
+    c.style.color = n >= m ? '#DD5138' : '#999';
+}
+
 function appendSpecQuickBtn(text) {
     var el = document.getElementById('pf-Spec_No');
     if (!el) return;
-    el.value = el.value + text;
+    el.value = el.value + text; updateSpecCount();
     el.focus();
 }
 
