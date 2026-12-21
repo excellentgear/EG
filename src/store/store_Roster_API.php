@@ -1011,8 +1011,9 @@ case 'shift_type_save': {
         $st->execute([$name, $code, $start, $end, $overnight, $brk, $breakJson, $ot, $color, $sort, $active, $showRoster, $notifyOn, $notifyGrp, $id]);
     }
     roster_shift_auto_ensure($pdo);
-    $pdo->prepare("UPDATE roster_shift_type SET allow_holiday_work=? WHERE id=?")
-        ->execute([isset($p['allow_holiday_work']) ? (!empty($p['allow_holiday_work']) ? 1 : 0) : 1, $id]);
+    $pdo->prepare("UPDATE roster_shift_type SET allow_holiday_work=?, replace_overlap=? WHERE id=?")
+        ->execute([isset($p['allow_holiday_work']) ? (!empty($p['allow_holiday_work']) ? 1 : 0) : 1,
+                   isset($p['replace_overlap']) ? (!empty($p['replace_overlap']) ? 1 : 0) : 1, $id]);
     jout(['id' => $id]);
 }
 case 'shift_type_delete': {
@@ -1181,24 +1182,28 @@ case 'add_shift_assign': {
     if ($df > $dt) jfail('起訖顛倒');
     $chk = $pdo->prepare("SELECT 1 FROM roster_shift_type WHERE id=?"); $chk->execute([$sid]);
     if (!$chk->fetchColumn()) jerr('班別不存在', 404);
-    $ctx = $skipHoliday ? roster_workday_context($pdo, $df, $dt) : null;
+    $dates = roster_shift_date_list($pdo, $df, $dt, $weekdays, $skipHoliday);
+    roster_shift_auto_ensure($pdo);
+    $rep = (int)$pdo->query("SELECT replace_overlap FROM roster_shift_type WHERE id=" . $sid)->fetchColumn() === 1;
 
     $pdo->beginTransaction();
     try {
+        // 日期重疊：同人同日的其他班別改成這個班別（後排的為準）
+        $replaced = 0;
+        if ($rep) {
+            $plan = roster_shift_overlap_plan($pdo, $sid, $users, $dates);
+            if ($plan) {
+                $in = implode(',', array_fill(0, count($plan), '?'));
+                $pdo->prepare("DELETE FROM roster_shift_assign WHERE id IN ($in)")->execute(array_map(fn($r) => (int)$r['id'], $plan));
+                $replaced = count($plan);
+            }
+        }
         $ins = $pdo->prepare("INSERT IGNORE INTO roster_shift_assign (shift_type_id,user_id,work_date,created_by) VALUES (?,?,?,?)");
         $n = 0;
-        $d = new DateTime($df); $e = new DateTime($dt);
-        while ($d <= $e) {
-            $ds = $d->format('Y-m-d');
-            $ok = true;
-            if (!empty($weekdays) && !in_array((int)$d->format('N'), $weekdays, true)) $ok = false;
-            if ($ok && $skipHoliday && !roster_is_workday($ds, $ctx)) $ok = false;
-            if ($ok) foreach ($users as $u) { $ins->execute([$sid, $u, $ds, $MYID]); $n += $ins->rowCount(); }
-            $d->modify('+1 day');
-        }
+        foreach ($dates as $ds) foreach ($users as $u) { $ins->execute([$sid, $u, $ds, $MYID]); $n += $ins->rowCount(); }
         $pdo->commit();
     } catch (Exception $e) { $pdo->rollBack(); jfail('排班失敗：' . $e->getMessage()); }
-    jout(['inserted' => $n, 'long_term' => $longTerm ? 1 : 0, 'date_to' => $dt]);
+    jout(['inserted' => $n, 'replaced' => $replaced, 'long_term' => $longTerm ? 1 : 0, 'date_to' => $dt]);
 }
 
 /* ── 固定班別排班：編輯一筆（改班別/日期/人員）── */
@@ -1308,7 +1313,6 @@ case 'update_shift_block': {
 
     $today = date('Y-m-d');
     $includePast = !empty($p['include_past']) && $IS_ADMIN;   // 管理員測試用：允許動到過去日期
-    $ctx = $skipHoliday ? roster_workday_context($pdo, $df, $dt) : null;
     $pdo->beginTransaction();
     try {
         // 刪除舊段（預設只刪今天以後，過去凍結保留歷史；管理員可選含過去）
@@ -1324,21 +1328,24 @@ case 'update_shift_block': {
             }
             $delN = $del->rowCount();
         }
-        // 依新設定重建
+        // 依新設定重建（同人同日其他班別：此班別設為「取代」時一併改成它）
+        $dates = roster_shift_date_list($pdo, $df, $dt, $weekdays, $skipHoliday, $includePast ? null : $today);
+        roster_shift_auto_ensure($pdo);
+        $replaced = 0;
+        if ((int)$pdo->query("SELECT replace_overlap FROM roster_shift_type WHERE id=" . $sid)->fetchColumn() === 1) {
+            $plan = roster_shift_overlap_plan($pdo, $sid, $users, $dates);
+            if ($plan) {
+                $in2 = implode(',', array_fill(0, count($plan), '?'));
+                $pdo->prepare("DELETE FROM roster_shift_assign WHERE id IN ($in2)")->execute(array_map(fn($r) => (int)$r['id'], $plan));
+                $replaced = count($plan);
+            }
+        }
         $ins = $pdo->prepare("INSERT IGNORE INTO roster_shift_assign (shift_type_id,user_id,work_date,created_by) VALUES (?,?,?,?)");
         $n = 0;
-        $d = new DateTime($df); $e = new DateTime($dt);
-        while ($d <= $e) {
-            $ds = $d->format('Y-m-d');
-            $ok = ($includePast || $ds >= $today);
-            if ($ok && !empty($weekdays) && !in_array((int)$d->format('N'), $weekdays, true)) $ok = false;
-            if ($ok && $skipHoliday && !roster_is_workday($ds, $ctx)) $ok = false;
-            if ($ok) foreach ($users as $u) { $ins->execute([$sid, $u, $ds, $MYID]); $n += $ins->rowCount(); }
-            $d->modify('+1 day');
-        }
+        foreach ($dates as $ds) foreach ($users as $u) { $ins->execute([$sid, $u, $ds, $MYID]); $n += $ins->rowCount(); }
         $pdo->commit();
     } catch (Exception $e) { $pdo->rollBack(); jfail('更新失敗：' . $e->getMessage()); }
-    jout(['deleted' => $delN, 'inserted' => $n, 'include_past' => $includePast ? 1 : 0]);
+    jout(['deleted' => $delN, 'inserted' => $n, 'replaced' => $replaced, 'include_past' => $includePast ? 1 : 0]);
 }
 
 /* ── 固定班別排班：刪除整張排班單（不動過去）── */
@@ -1435,6 +1442,83 @@ case 'apply_shift_batch': {
         jout(['affected' => $done, 'skipped' => $skip, 'op' => 'user']);
     }
     jfail('未知的批次動作');
+}
+
+/* ── 固定班別排班：排入前預覽「會取代哪些既有排班」（與實際套用同一份計畫）── */
+case 'preview_shift_assign': {
+    $p = json_decode($_POST['payload'] ?? '', true);
+    if (!is_array($p)) jfail('資料格式錯誤');
+    $sid = (int)($p['shift_type_id'] ?? 0);
+    $users = array_values(array_unique(array_filter(array_map('intval', $p['user_ids'] ?? []))));
+    $df = $p['date_from'] ?? ''; $dt = trim($p['date_to'] ?? '');
+    $weekdays = array_filter(array_map('intval', $p['weekdays'] ?? []), fn($x) => $x >= 1 && $x <= 7);
+    if ($sid <= 0 || !$users || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $df)) jfail('資料不足');
+    if ($dt === '') $dt = (new DateTime($df))->modify('+12 month')->format('Y-m-d');
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $dt) || $df > $dt) jfail('日期不正確');
+    $isEdit = !empty($p['old_ids']);
+    $includePast = !empty($p['include_past']) && $IS_ADMIN;
+    $dates = roster_shift_date_list($pdo, $df, $dt, $weekdays, !empty($p['skip_holiday']), ($isEdit && !$includePast) ? date('Y-m-d') : null);
+    roster_shift_auto_ensure($pdo);
+    $st = $pdo->prepare("SELECT name,replace_overlap FROM roster_shift_type WHERE id=?"); $st->execute([$sid]); $t = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$t) jerr('班別不存在', 404);
+    $plan = roster_shift_overlap_plan($pdo, $sid, $users, $dates, array_map('intval', $p['old_ids'] ?? []));
+    $to = []; foreach ($plan as $r) $to[(int)$r['id']] = $sid;
+    jout(['replace_on' => (int)$t['replace_overlap'] === 1, 'to_name' => $t['name'], 'total' => count($plan),
+          'groups' => roster_shift_replace_summary($pdo, $plan, $to)]);
+}
+
+/* ── 固定班別排班：整理舊資料的日期重疊（同人同日多個班別→以最後排入者為準）。dry=1 只預覽 ── */
+case 'fix_shift_overlap': {
+    if (!$CAN_CREATE && !$IS_ADMIN) jerr('無權限', 403);
+    $F = roster_shift_fix_overlap_plan($pdo);
+    $groups = roster_shift_replace_summary($pdo, $F['rows'], $F['to']);
+    $done = 0;
+    if (empty($_POST['dry']) && $F['rows']) {
+        $pdo->beginTransaction();
+        try {
+            foreach (array_chunk(array_map(fn($r) => (int)$r['id'], $F['rows']), 500) as $c) {
+                $pdo->prepare("DELETE FROM roster_shift_assign WHERE id IN (" . implode(',', array_fill(0, count($c), '?')) . ")")->execute($c);
+                $done += count($c);
+            }
+            $pdo->commit();
+        } catch (Exception $e) { $pdo->rollBack(); jfail('整理失敗：' . $e->getMessage()); }
+    }
+    jout(['total' => count($F['rows']), 'done' => $done, 'groups' => $groups]);
+}
+
+/* ── 固定班別排班：全部人員的班別總表（人 × 日，單月）── */
+case 'get_shift_matrix': {
+    roster_shift_auto_ensure($pdo);
+    $ym = $_POST['ym'] ?? date('Y-m'); if (!preg_match('/^\d{4}-\d{2}$/', $ym)) $ym = date('Y-m');
+    $from = $ym . '-01'; $to = (new DateTime($from))->modify('last day of this month')->format('Y-m-d');
+    $filterDept = (int)($_POST['filter_dept'] ?? 0);
+    $shifts = $pdo->query("SELECT id,name,color,start_time,end_time,is_active FROM roster_shift_type ORDER BY sort_order,id")->fetchAll(PDO::FETCH_ASSOC);
+    $q = $pdo->prepare("SELECT user_id,work_date,shift_type_id,is_agent,sign_status FROM roster_shift_assign WHERE work_date BETWEEN ? AND ?");
+    $q->execute([$from, $to]);
+    $cells = []; $uids = [];
+    foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        $u = (int)$r['user_id']; $uids[$u] = 1;
+        $cells[$u][(int)substr($r['work_date'], 8, 2)][] = ['s' => (int)$r['shift_type_id'], 'ag' => (int)$r['is_agent']];
+    }
+    require_once __DIR__ . '/../common/people_lib.php';
+    $info = [];
+    foreach (eg_people_list($pdo, ['all_posts' => true]) as $pp) {
+        $u = (int)$pp['id'];
+        if (!isset($info[$u]) || (int)$pp['is_main']) $info[$u] = ['dept_id' => (int)$pp['dept_id'], 'dept' => $pp['dept_name'], 'pos' => $pp['position_name'], 'sort' => [(int)$pp['dept_sort'], (int)$pp['position_sort']]];
+        $info[$u]['depts'][(int)$pp['dept_id']] = 1;
+    }
+    $nm = roster_user_name_map($pdo, array_keys($uids));
+    $people = [];
+    foreach (array_keys($uids) as $u) {
+        $i = $info[$u] ?? ['dept_id' => 0, 'dept' => '', 'pos' => '', 'sort' => [9999, 9999], 'depts' => []];
+        if ($filterDept && empty($i['depts'][$filterDept])) continue;
+        $people[] = ['id' => $u, 'name' => $nm[$u]['name'] ?? ('#' . $u), 'dept' => $i['dept'], 'pos' => $i['pos'], 'sort' => $i['sort'], 'cells' => (object)($cells[$u] ?? [])];
+    }
+    usort($people, fn($a, $b) => [$a['sort'][0], $a['sort'][1], $a['name']] <=> [$b['sort'][0], $b['sort'][1], $b['name']]);
+    foreach ($people as &$pp) unset($pp['sort']); unset($pp);
+    $ctx = roster_workday_context($pdo, $from, $to);
+    jout(['ym' => $ym, 'days' => (int)date('t', strtotime($from)), 'people' => $people, 'shifts' => $shifts,
+          'holidays' => array_keys($ctx['holidays']), 'makeup' => array_keys($ctx['makeup']), 'today' => date('Y-m-d')]);
 }
 
 /* ── 固定班別排班：移除一筆 ── */

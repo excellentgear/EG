@@ -1042,6 +1042,103 @@ if (!function_exists('roster_shift_auto_ensure')) {
             $pdo->exec("ALTER TABLE roster_shift_assign ADD COLUMN auto_src TINYINT NOT NULL DEFAULT 0");
         if (!$pdo->query("SHOW COLUMNS FROM roster_shift_type LIKE 'allow_holiday_work'")->fetch())
             $pdo->exec("ALTER TABLE roster_shift_type ADD COLUMN allow_holiday_work TINYINT NOT NULL DEFAULT 1");
+        // 日期重疊時是否取代：1＝這個班別排入時，會把同人同日的其他班別改成它（預設取代）
+        if (!$pdo->query("SHOW COLUMNS FROM roster_shift_type LIKE 'replace_overlap'")->fetch())
+            $pdo->exec("ALTER TABLE roster_shift_type ADD COLUMN replace_overlap TINYINT NOT NULL DEFAULT 1");
+    }
+}
+
+/* ───────── 固定班別：日期重疊取代 ─────────
+ * 規則：新排入的班別若 replace_overlap=1，同一人同一天已有的「其他班別」一律被取代（後排的為準）。
+ * 受保護、不取代：代理補班(is_agent)、已簽到、換班申請中。
+ * 預覽與實際套用共用同一份計畫（roster_shift_overlap_plan），畫面看到的就是實際會做的。 */
+if (!function_exists('roster_shift_date_list')) {
+    /** 區間內符合「星期／略過假日」條件的日期清單（$minDate：早於此日的不排）。 */
+    function roster_shift_date_list(PDO $pdo, string $df, string $dt, array $weekdays, bool $skipHoliday, ?string $minDate = null): array {
+        $ctx = $skipHoliday ? roster_workday_context($pdo, $df, $dt) : null;
+        $out = [];
+        for ($d = new DateTime($df), $e = new DateTime($dt); $d <= $e; $d->modify('+1 day')) {
+            $ds = $d->format('Y-m-d');
+            if ($minDate !== null && $ds < $minDate) continue;
+            if ($weekdays && !in_array((int)$d->format('N'), $weekdays, true)) continue;
+            if ($skipHoliday && !roster_is_workday($ds, $ctx)) continue;
+            $out[] = $ds;
+        }
+        return $out;
+    }
+}
+if (!function_exists('roster_shift_overlap_plan')) {
+    /** 會被取代的既有排班列（同人同日、班別不同、非受保護）。$excludeIds＝整張單編輯時即將刪除的舊列，不算重疊。 */
+    function roster_shift_overlap_plan(PDO $pdo, int $sid, array $users, array $dates, array $excludeIds = []): array {
+        if (!$users || !$dates) return [];
+        $rows = [];
+        foreach (array_chunk($dates, 200) as $chunk) {
+            $sql = "SELECT id,user_id,work_date,shift_type_id FROM roster_shift_assign
+                    WHERE shift_type_id<>? AND user_id IN (" . implode(',', array_fill(0, count($users), '?')) . ")
+                      AND work_date IN (" . implode(',', array_fill(0, count($chunk), '?')) . ")
+                      AND is_agent=0 AND sign_status=0 AND pending_swap_id IS NULL";
+            $q = $pdo->prepare($sql); $q->execute(array_merge([$sid], $users, $chunk));
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $rows[] = $r;
+        }
+        if ($excludeIds) { $ex = array_flip(array_map('intval', $excludeIds)); $rows = array_values(array_filter($rows, fn($r) => !isset($ex[(int)$r['id']]))); }
+        return $rows;
+    }
+}
+if (!function_exists('roster_shift_replace_summary')) {
+    /** 把被取代的列整理成「誰、哪段期間、原班別→新班別」（同人同原班別、日期連續（含週末空檔）合併成一段）。 */
+    function roster_shift_replace_summary(PDO $pdo, array $rows, array $toByRow): array {
+        // $toByRow：id => 新班別 id
+        $sn = []; foreach ($pdo->query("SELECT id,name FROM roster_shift_type")->fetchAll(PDO::FETCH_ASSOC) as $s) $sn[(int)$s['id']] = $s['name'];
+        $nm = roster_user_name_map($pdo, array_map(fn($r) => (int)$r['user_id'], $rows));
+        $g = [];
+        foreach ($rows as $r) {
+            $to = (int)($toByRow[(int)$r['id']] ?? 0);
+            $g[$r['user_id'] . '|' . $r['shift_type_id'] . '|' . $to][] = $r['work_date'];
+        }
+        $out = [];
+        foreach ($g as $k => $dates) {
+            [$u, $f, $t] = array_map('intval', explode('|', $k));
+            sort($dates);
+            $s = $dates[0]; $p = $dates[0]; $n = 1;
+            $flush = function () use (&$out, &$s, &$p, &$n, $u, $f, $t, $sn, $nm) {
+                $out[] = ['user_id' => $u, 'name' => $nm[$u]['name'] ?? ('#' . $u), 'from_id' => $f, 'from_name' => $sn[$f] ?? ('#' . $f),
+                          'to_id' => $t, 'to_name' => $sn[$t] ?? ('#' . $t), 'date_from' => $s, 'date_to' => $p, 'days' => $n];
+            };
+            for ($i = 1; $i < count($dates); $i++) {
+                $gap = (int)((strtotime($dates[$i]) - strtotime($p)) / 86400);
+                if ($gap > 4) { $flush(); $s = $dates[$i]; $n = 0; }   // 超過連假長度的空檔＝另一段
+                $p = $dates[$i]; $n++;
+            }
+            $flush();
+        }
+        usort($out, fn($a, $b) => strcmp($a['name'], $b['name']) ?: strcmp($a['date_from'], $b['date_from']));
+        return $out;
+    }
+}
+if (!function_exists('roster_shift_fix_overlap_plan')) {
+    /** 舊資料整理：同人同日有多個班別時，以「最後排入」的為準（replace_overlap=1 才取代），回傳要刪的列與保留的班別。 */
+    function roster_shift_fix_overlap_plan(PDO $pdo): array {
+        roster_shift_auto_ensure($pdo);
+        $rep = []; foreach ($pdo->query("SELECT id,replace_overlap FROM roster_shift_type")->fetchAll(PDO::FETCH_ASSOC) as $s) $rep[(int)$s['id']] = (int)$s['replace_overlap'];
+        $rows = $pdo->query("SELECT a.id,a.user_id,a.work_date,a.shift_type_id,a.is_agent,a.sign_status,a.pending_swap_id
+                FROM roster_shift_assign a
+                JOIN (SELECT user_id,work_date FROM roster_shift_assign GROUP BY user_id,work_date HAVING COUNT(*)>1) o
+                  ON o.user_id=a.user_id AND o.work_date=a.work_date
+                ORDER BY a.user_id,a.work_date,a.created_at,a.id")->fetchAll(PDO::FETCH_ASSOC);
+        $grp = [];
+        foreach ($rows as $r) $grp[$r['user_id'] . '|' . $r['work_date']][] = $r;
+        $del = []; $toBy = [];
+        foreach ($grp as $list) {
+            $win = end($list);
+            if (empty($rep[(int)$win['shift_type_id']])) continue;     // 最後排入的班別設為「不取代」→ 維持並存
+            if ((int)$win['is_agent'] === 1) continue;                 // 代理補班不當作取代者
+            foreach ($list as $r) {
+                if ((int)$r['id'] === (int)$win['id'] || (int)$r['shift_type_id'] === (int)$win['shift_type_id']) continue;
+                if ((int)$r['is_agent'] === 1 || (int)$r['sign_status'] === 1 || $r['pending_swap_id']) continue;
+                $del[] = $r; $toBy[(int)$r['id']] = (int)$win['shift_type_id'];
+            }
+        }
+        return ['rows' => $del, 'to' => $toBy];
     }
 }
 

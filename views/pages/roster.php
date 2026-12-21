@@ -253,6 +253,7 @@ $lanePalette = ['#C0392B', '#E0592B', '#F0872B', '#E0A400', '#9C6B30', '#C77D4A'
                         <div class="rst-panel">
                             <div class="rst-panel-h">班別
                                 <button class="btn btn-xs btn-warning" style="margin:0" onclick="R.openShiftEdit(0)"><i class="fa fa-plus"></i> 新增</button>
+                                <button class="btn btn-xs btn-default" style="margin:0 4px 0 0" onclick="R.openMatrix()" title="一次看到所有人每天的班別"><i class="fa fa-table"></i> 全員總表</button>
                             </div>
                             <div style="padding:5px 12px;font-size:12px;color:#a08c72;border-bottom:1px solid #f0e9dc;">
                                 點班別可看它的排班；<label style="font-weight:400;margin:0;"><input type="checkbox" id="shiftShowAll" onchange="R.loadShiftTypes()"> 顯示未列排班表的班別</label>
@@ -280,6 +281,7 @@ $lanePalette = ['#C0392B', '#E0592B', '#F0872B', '#E0A400', '#9C6B30', '#C77D4A'
                                     <button class="btn btn-sm btn-default" onclick="R.exportShiftPdf()" title="匯出目前兩個月完整班表"><i class="fa fa-file-pdf-o"></i> PDF</button>
                                     <span id="shiftEditTools" style="display:none">
                                         <button class="btn btn-sm btn-default" onclick="R.openShiftDefault()" title="依部門／個人自動套用固定班別"><i class="fa fa-magic"></i> 自動套用設定</button>
+                                        <button class="btn btn-sm btn-default" onclick="R.fixOverlap()" title="找出同一人同一天有多個班別的舊資料，依排入先後（後排為準）整理"><i class="fa fa-compress"></i> 整理重疊</button>
                                         <button class="btn btn-sm btn-default" onclick="R.openShiftBatch()" title="批次修改/移除已建立的排班"><i class="fa fa-pencil-square-o"></i> 批次編輯</button>
                                         <button class="btn btn-sm btn-warning" onclick="R.openShiftAssign()"><i class="fa fa-user-plus"></i> 排班</button>
                                     </span>
@@ -541,6 +543,33 @@ $lanePalette = ['#C0392B', '#E0592B', '#F0872B', '#E0A400', '#9C6B30', '#C77D4A'
     <div class="modal-footer"><button class="btn btn-default" data-dismiss="modal">取消</button><button class="btn btn-warning" onclick="R.btApply()"><i class="fa fa-check"></i> 套用</button></div>
 </div></div></div>
 
+<!-- 取代確認 modal（排班預覽／舊資料整理共用） -->
+<div class="modal fade" id="replaceModal" tabindex="-1" style="z-index:1075"><div class="modal-dialog modal-lg"><div class="modal-content">
+    <div class="modal-header"><button type="button" class="close" data-dismiss="modal">&times;</button><h4 class="modal-title" id="rpTitle">確認取代</h4></div>
+    <div class="modal-body"><div id="rpNote" style="margin-bottom:8px;color:#8a5a2b;font-size:13px;"></div><div id="rpBody" style="max-height:380px;overflow:auto;"></div></div>
+    <div class="modal-footer"><button class="btn btn-default" data-dismiss="modal">取消</button><button class="btn btn-warning" id="rpOk"><i class="fa fa-check"></i> 確定</button></div>
+</div></div></div>
+
+<!-- 全員班別總表 modal -->
+<div class="modal fade" id="matrixModal" tabindex="-1"><div class="modal-dialog" style="width:1180px;max-width:98%"><div class="modal-content">
+    <div class="modal-header"><button type="button" class="close" data-dismiss="modal">&times;</button><h4 class="modal-title">全員班別總表</h4></div>
+    <div class="modal-body">
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
+            <button class="btn btn-default btn-sm" onclick="R.matrixMove(-1)"><i class="fa fa-chevron-left"></i></button>
+            <b id="mxYm" style="min-width:90px;text-align:center"></b>
+            <button class="btn btn-default btn-sm" onclick="R.matrixMove(1)"><i class="fa fa-chevron-right"></i></button>
+            <button class="btn btn-default btn-sm" onclick="R.matrixMove(0)">本月</button>
+            <select id="mxDept" class="form-control input-sm" style="width:130px" onchange="R.loadMatrix()"><option value="0">全部部門</option>
+                <?php foreach ($pickers['departments'] as $d): ?><option value="<?= (int)$d['id'] ?>"><?= htmlspecialchars($d['name']) ?></option><?php endforeach; ?>
+            </select>
+            <span id="mxLegend" style="font-size:12px"></span>
+        </div>
+        <div id="mxBody" style="overflow:auto;max-height:560px;border:1px solid var(--warm-line);border-radius:5px;"></div>
+        <div style="color:#a08c72;font-size:12px;margin-top:6px;">一格一天；同一天排到兩個以上班別會以橘紅框標示。「代」＝代理補班。只列當月有排班的人。</div>
+    </div>
+    <div class="modal-footer"><button class="btn btn-default" data-dismiss="modal">關閉</button></div>
+</div></div></div>
+
 <!-- 班別當日 modal -->
 <div class="modal fade" id="shiftDayModal" tabindex="-1"><div class="modal-dialog"><div class="modal-content">
     <div class="modal-header"><button type="button" class="close" data-dismiss="modal">&times;</button><h4 class="modal-title" id="shiftDayTitle"></h4></div>
@@ -577,6 +606,8 @@ $lanePalette = ['#C0392B', '#E0592B', '#F0872B', '#E0A400', '#9C6B30', '#C77D4A'
         <div class="form-group"><label>顏色</label><div id="sh_colorbox"></div></div>
         <div class="checkbox"><label><input type="checkbox" id="sh_active" checked> 啟用</label></div>
         <div class="checkbox"><label><input type="checkbox" id="sh_allow_holiday" checked> 可假日加班（取消勾選＝假日不排此班；月曆上假日也不顯示，長假不會整排標請假）</label></div>
+        <div class="checkbox"><label><input type="checkbox" id="sh_replace" checked> 日期重疊時取代（排入此班別時，同一人同一天已有的其他班別改成此班別；預設取代）</label>
+            <div style="color:#a08c72;font-size:12px;margin-left:20px">取消勾選＝允許與其他班別並存（例如值班加排）。代理補班、已簽到、換班申請中的排班一律不被取代。排入前會先列出「哪段期間、哪個班別改成哪個班別」讓你確認。</div></div>
         <div class="checkbox"><label><input type="checkbox" id="sh_show_roster" checked> 顯示在排班表（月曆／排班單）　<span class="text-muted">取消勾選＝隱藏的日常班（如辦公室人員），不佔排班表版面</span></label>
             <div style="color:#a08c72;font-size:12px;margin-left:20px">不勾＝此班別只用於「定義正常上班時間」，不出現在排班表。適合辦公室固定日班等沒有換班需求者。</div></div>
         <hr style="margin:10px 0">
@@ -1596,7 +1627,8 @@ var R = (function(){
               +'<div class="bname"><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:'+col+';margin-right:5px"></span>'+esc(s.name)
               +(s.code?' <span style="color:#a08c72;font-weight:normal">('+esc(s.code)+')</span>':'')
               +(+s.is_active===0?' <span class="label label-default">停用</span>':'')
-              +(+s.show_in_roster===0?' <span class="label" style="background:#b5651d">不列表</span>':'')+'</div>'
+              +(+s.show_in_roster===0?' <span class="label" style="background:#b5651d">不列表</span>':'')
+              +(+s.replace_overlap===0?' <span class="label label-default">可並存</span>':'')+'</div>'
               +'<div class="bmeta">'+String(s.start_time).substring(0,5)+'~'+String(s.end_time).substring(0,5)+(+s.is_overnight?'（跨夜）':'')
               +'　工時 '+durText(shiftDur(s))+'</div>'
               +'<div class="bmeta">休息 '+s.break_minutes+' 分'+(brk?'（'+esc(brk)+'）':'')+(+s.overtime_minutes?'　加班 +'+s.overtime_minutes+' 分':'')
@@ -1649,18 +1681,18 @@ var R = (function(){
         $('#sh_id').val(id||''); $('#shTitle').text(id?'編輯班別':'新增班別');
         $('#sh_breaks').empty();
         if(s){ $('#sh_name').val(s.name);$('#sh_code').val(s.code);$('#sh_start').val(String(s.start_time).substring(0,5));$('#sh_end').val(String(s.end_time).substring(0,5));$('#sh_overnight').prop('checked',+s.is_overnight===1);$('#sh_break').val(s.break_minutes);$('#sh_ot').val(s.overtime_minutes);$('#sh_sort').val(s.sort_order);$('#sh_active').prop('checked',+s.is_active===1);
-               $('#sh_show_roster').prop('checked',+s.show_in_roster!==0); $('#sh_allow_holiday').prop('checked',+s.allow_holiday_work!==0);
+               $('#sh_show_roster').prop('checked',+s.show_in_roster!==0); $('#sh_allow_holiday').prop('checked',+s.allow_holiday_work!==0); $('#sh_replace').prop('checked',+s.replace_overlap!==0);
                $('#sh_notify').prop('checked',+s.notify_enabled!==0);$('#sh_notify_group').prop('checked',+s.notify_group===1); shiftColorBox(s.color);
                try{ (JSON.parse(s.break_json||'[]')||[]).forEach(function(b){ addBreak(b.s,b.e); }); }catch(e){} }
         else { $('#sh_name,#sh_code').val('');$('#sh_start').val('08:00');$('#sh_end').val('17:00');$('#sh_overnight').prop('checked',false);$('#sh_break').val(60);$('#sh_ot').val(0);$('#sh_sort').val(0);$('#sh_active').prop('checked',true);
-               $('#sh_show_roster').prop('checked',true); $('#sh_allow_holiday').prop('checked',true);
+               $('#sh_show_roster').prop('checked',true); $('#sh_allow_holiday').prop('checked',true); $('#sh_replace').prop('checked',true);
                $('#sh_notify').prop('checked',true);$('#sh_notify_group').prop('checked',false); shiftColorBox(''); }
         updShiftHint(); $('#shiftModal').modal('show');
     }
     function saveShift(){
         var p={id:+($('#sh_id').val()||0),name:$('#sh_name').val(),code:$('#sh_code').val(),start_time:$('#sh_start').val(),end_time:$('#sh_end').val(),is_overnight:$('#sh_overnight').is(':checked')?1:0,break_minutes:+$('#sh_break').val()||0,overtime_minutes:+$('#sh_ot').val()||0,color:shiftColor,sort_order:+$('#sh_sort').val()||0,is_active:$('#sh_active').is(':checked')?1:0,
             notify_enabled:$('#sh_notify').is(':checked')?1:0,notify_group:$('#sh_notify_group').is(':checked')?1:0,
-            show_in_roster:$('#sh_show_roster').is(':checked')?1:0, allow_holiday_work:$('#sh_allow_holiday').is(':checked')?1:0, breaks:breakList()};
+            show_in_roster:$('#sh_show_roster').is(':checked')?1:0, allow_holiday_work:$('#sh_allow_holiday').is(':checked')?1:0, replace_overlap:$('#sh_replace').is(':checked')?1:0, breaks:breakList()};
         if(!p.name.trim()){alert('請輸入班別名稱');return;} if(!p.start_time||!p.end_time){alert('請輸入上下班時間');return;}
         post('shift_type_save',{payload:JSON.stringify(p)}).done(function(r){
             if(!r.success){alert(r.message);return;}
@@ -1817,16 +1849,94 @@ var R = (function(){
         if(oldIds){   // 編輯模式：重建這張排班單
             p.old_ids=JSON.parse(oldIds);
             p.include_past=$('#sa_include_past').is(':checked')?1:0;
-            post('update_shift_block',{payload:JSON.stringify(p)}).done(function(r){
-                if(!r.success){alert(r.message);return;}
-                $('#shiftAssignModal').modal('hide');
-                alert('已更新：移除 '+r.deleted+' 筆、重建 '+r.inserted+' 筆（過去日期未變動）');
-                loadShiftCal(); loadBlocks();
+            previewThen(p,function(){
+                post('update_shift_block',{payload:JSON.stringify(p)}).done(function(r){
+                    if(!r.success){alert(r.message);return;}
+                    $('#shiftAssignModal').modal('hide');
+                    alert('已更新：移除 '+r.deleted+' 筆、重建 '+r.inserted+' 筆'+(r.replaced?('，取代原有其他班別 '+r.replaced+' 筆'):'')+(p.include_past?'':'（過去日期未變動）'));
+                    loadShiftCal(); loadBlocks();
+                });
             });
             return;
         }
-        post('add_shift_assign',{payload:JSON.stringify(p)}).done(function(r){ if(!r.success){alert(r.message);return;} $('#shiftAssignModal').modal('hide');
-            alert('已排入 '+r.inserted+' 筆'+(r.long_term?('（長期單，已先排到 '+r.date_to+'）'):'')); loadShiftCal(); loadBlocks(); });
+        previewThen(p,function(){
+            post('add_shift_assign',{payload:JSON.stringify(p)}).done(function(r){ if(!r.success){alert(r.message);return;} $('#shiftAssignModal').modal('hide');
+                alert('已排入 '+r.inserted+' 筆'+(r.replaced?('，取代原有其他班別 '+r.replaced+' 筆'):'')+(r.long_term?('（長期單，已先排到 '+r.date_to+'）'):'')); loadShiftCal(); loadBlocks(); });
+        });
+    }
+    /* 排入前先預覽「會取代哪些既有排班」；沒有重疊就直接執行 */
+    function rpTable(groups){
+        var h='<table class="rst-list"><tr><th>人員</th><th>期間</th><th>天數</th><th>原班別</th><th></th><th>改成</th></tr>';
+        groups.forEach(function(g){
+            h+='<tr><td>'+esc(g.name)+'</td><td>'+egFmtDate(g.date_from)+(g.date_to!==g.date_from?' ~ '+egFmtDate(g.date_to):'')+'</td><td>'+g.days+' 天</td>'
+              +'<td>'+esc(g.from_name)+'</td><td style="text-align:center;color:#b5651d">→</td><td><b>'+esc(g.to_name)+'</b></td></tr>';
+        });
+        return h+'</table>';
+    }
+    function previewThen(p,go){
+        var q=$.extend({},p); if(p.old_ids) q.include_past=p.include_past||0;
+        post('preview_shift_assign',{payload:JSON.stringify(q)}).done(function(r){
+            if(!r.success){ alert(r.message); return; }
+            if(!r.total){ go(); return; }
+            $('#rpTitle').text('日期重疊：將取代原有班別');
+            $('#rpNote').html(r.replace_on
+                ? '「'+esc(r.to_name)+'」設為<b>日期重疊時取代</b>，以下共 <b style="color:#c0392b">'+r.total+'</b> 筆原有排班會被改成「'+esc(r.to_name)+'」：'
+                : '「'+esc(r.to_name)+'」設為<b>可並存</b>，以下 '+r.total+' 筆與既有班別重疊，將<b>同時存在</b>（不取代）：');
+            $('#rpBody').html(rpTable(r.groups));
+            $('#rpOk').off('click').on('click',function(){ $('#replaceModal').modal('hide'); go(); });
+            $('#replaceModal').modal('show');
+        });
+    }
+    /* 整理舊資料：同一人同一天多個班別 → 以最後排入者為準 */
+    function fixOverlap(){
+        post('fix_shift_overlap',{dry:1}).done(function(r){
+            if(!r.success){ alert(r.message); return; }
+            if(!r.total){ alert('沒有發現日期重疊的排班。'); return; }
+            $('#rpTitle').text('整理日期重疊的舊排班');
+            $('#rpNote').html('發現 <b style="color:#c0392b">'+r.total+'</b> 筆重疊排班（同一人同一天有多個班別）。依排入先後，<b>後排入的班別為準</b>，較早排入的改掉（班別設為「可並存」、代理補班、已簽到、換班中者不動）：');
+            $('#rpBody').html(rpTable(r.groups));
+            $('#rpOk').off('click').on('click',function(){
+                post('fix_shift_overlap',{}).done(function(x){ if(!x.success){alert(x.message);return;}
+                    $('#replaceModal').modal('hide'); alert('已整理 '+x.done+' 筆'); loadShiftCal(); loadBlocks(); });
+            });
+            $('#replaceModal').modal('show');
+        });
+    }
+    /* 全員班別總表（人 × 日） */
+    $(document).on('hidden.bs.modal','#replaceModal',function(){ if($('.modal.in').length) $('body').addClass('modal-open'); });
+    var mxYm=null;
+    function openMatrix(){ mxYm=mxYm||ym(new Date()); $('#matrixModal').modal('show'); loadMatrix(); }
+    function matrixMove(n){ if(n===0){ mxYm=ym(new Date()); } else { var d=new Date(mxYm+'-01'); d.setMonth(d.getMonth()+n); mxYm=ym(d); } loadMatrix(); }
+    function loadMatrix(){
+        post('get_shift_matrix',{ym:mxYm, filter_dept:$('#mxDept').val()||0}).done(function(r){
+            if(!r.success) return;
+            $('#mxYm').text(r.ym.replace('-',' 年 ')+' 月');
+            var sm={}; r.shifts.forEach(function(s){ sm[s.id]=s; });
+            var hol={},mk={}; (r.holidays||[]).forEach(function(d){hol[d]=1;}); (r.makeup||[]).forEach(function(d){mk[d]=1;});
+            var used={}; r.people.forEach(function(p){ Object.keys(p.cells).forEach(function(d){ p.cells[d].forEach(function(c){ used[c.s]=1; }); }); });
+            $('#mxLegend').html(r.shifts.filter(function(s){return used[s.id];}).map(function(s){
+                return '<span style="display:inline-block;padding:1px 7px;border-radius:3px;background:'+(s.color||'#C0762C')+';color:#fff;margin-right:4px">'+esc(s.name)+'</span>'; }).join(''));
+            var wd=['日','一','二','三','四','五','六'], y=+r.ym.slice(0,4), m=+r.ym.slice(5,7);
+            var h='<table class="rst-list" style="width:auto;border-collapse:separate;border-spacing:0"><thead><tr><th style="position:sticky;left:0;top:0;z-index:3;min-width:120px">人員</th>';
+            for(var d=1;d<=r.days;d++){ var ds=r.ym+'-'+String(d).padStart(2,'0'), dw=new Date(y,m-1,d).getDay(), off=hol[ds]||((dw===0||dw===6)&&!mk[ds]);
+                h+='<th style="position:sticky;top:0;z-index:2;min-width:34px;text-align:center;padding:3px 2px;'+(off?'background:#efe6d8;':'')+(ds===r.today?'box-shadow:inset 0 -3px #8c5320;':'')+'">'+d+'<br><span style="font-weight:normal;font-size:11px">'+wd[dw]+'</span></th>'; }
+            h+='</tr></thead><tbody>';
+            if(!r.people.length) h+='<tr><td colspan="'+(r.days+1)+'" style="padding:14px;color:#a08c72">這個月沒有排班資料</td></tr>';
+            var lastDept=null;
+            r.people.forEach(function(p){
+                if(p.dept!==lastDept){ lastDept=p.dept; h+='<tr><td colspan="'+(r.days+1)+'" style="background:var(--warm-bg);color:var(--warm-head);font-weight:bold;position:sticky;left:0">'+esc(p.dept||'（未分部門）')+'</td></tr>'; }
+                h+='<tr><td style="position:sticky;left:0;background:#fff;z-index:1;white-space:nowrap"><b>'+esc(p.name)+'</b> <span style="color:#a08c72;font-size:11px">'+esc(p.pos||'')+'</span></td>';
+                for(var d=1;d<=r.days;d++){
+                    var ds=r.ym+'-'+String(d).padStart(2,'0'), dw=new Date(y,m-1,d).getDay(), off=hol[ds]||((dw===0||dw===6)&&!mk[ds]);
+                    var cs=p.cells[d]||[], inner='';
+                    cs.forEach(function(c){ var s=sm[c.s]||{name:'?',color:'#999'};
+                        inner+='<div title="'+esc(s.name+(c.ag?'（代理）':''))+'" style="background:'+(s.color||'#C0762C')+';color:#fff;border-radius:3px;font-size:11px;line-height:15px;margin:1px 0;white-space:nowrap;overflow:hidden">'+esc(String(s.name).replace(/[（(].*$/,'').substr(0,3))+(c.ag?'代':'')+'</div>'; });
+                    h+='<td style="padding:1px 2px;text-align:center;'+(off?'background:#f6f0e6;':'')+(cs.length>1?'outline:2px solid #DD5138;outline-offset:-2px;':'')+'">'+inner+'</td>';
+                }
+                h+='</tr>';
+            });
+            $('#mxBody').html(h+'</tbody></table>');
+        });
     }
 
     /* ── 排班單清單（連續排班合併成一張單，可點編輯）── */
@@ -2051,7 +2161,7 @@ var R = (function(){
         openWeekPrint:openWeekPrint, submitWeekPrint:submitWeekPrint,
         saSync:saSync, saClearAll:saClearAll, saToggle:saToggle, editShiftAssign:editShiftAssign,
         openShiftDefault:openShiftDefault, sdSave:sdSave,
-        openShiftBatch:openShiftBatch, btFilter:btFilter, btAll:btAll, btSync:btSync, btOpChange:btOpChange, btPreview:btPreview, btApply:btApply,
+        openShiftBatch:openShiftBatch, fixOverlap:fixOverlap, openMatrix:openMatrix, matrixMove:matrixMove, loadMatrix:loadMatrix, btFilter:btFilter, btAll:btAll, btSync:btSync, btOpChange:btOpChange, btPreview:btPreview, btApply:btApply,
         loadBlocks:loadBlocks, editBlock:editBlock, delBlock:delBlock,
         initShiftTab:initShiftTab, openShiftEdit:openShiftEdit, pickShiftColor:pickShiftColor, saveShift:saveShift, delShift:delShift, updShiftHint:updShiftHint, addBreak:addBreak,
         loadShiftCal:loadShiftCal, loadShiftTypes:loadShiftTypes, selectShift:selectShift, toggleShiftLane:toggleShiftLane, shiftMoveMonth:shiftMoveMonth, shiftGoToday:shiftGoToday,
