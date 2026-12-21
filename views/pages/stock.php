@@ -8882,10 +8882,12 @@ function olbDoPrint(){
     var w=window.open('','_blank'); if(!w){ alert('請允許彈出視窗以列印'); return; }
     var pages='';
     jobs.forEach(function(j){
-        var d=String(j.x.txn_date||'').substr(0,10).replace(/-/g,'.'), pend=j.x.kind==='pending';
+        var pend=j.x.kind==='pending', td=new Date(), d=String(j.x.txn_date||'').substr(0,10).replace(/-/g,'.');
+        // 待領庫提早印：標籤與領庫後相同，出庫日期以列印當天為準
+        if(pend) d=td.getFullYear()+'.'+('0'+(td.getMonth()+1)).slice(-2)+'.'+('0'+td.getDate()).slice(-2);
         j.pl.parts.forEach(function(q){
             pages+='<div class="lb"><div class="ln">料號：'+esc(j.part)+'</div><div class="ln">客戶：'+esc(j.x.client_name||'')+'</div><div class="ln">本箱數量：'+q+'</div>'+
-                (pend ? '<div class="ln pd">★ 待領庫（尚未領庫）</div>' : '<div class="ln">出庫日期：'+d+'</div>')+
+                '<div class="ln">出庫日期：'+d+'</div>'+
                 '<div class="ft"><span class="co">'+esc(OLB.company)+'</span><span class="no">'+esc(j.x.doc_no_print||'')+'</span></div></div>';
         });
     });
