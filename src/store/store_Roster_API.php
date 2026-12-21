@@ -1501,23 +1501,56 @@ case 'get_shift_matrix': {
         $cells[$u][(int)substr($r['work_date'], 8, 2)][] = ['s' => (int)$r['shift_type_id'], 'ag' => (int)$r['is_agent']];
     }
     require_once __DIR__ . '/../common/people_lib.php';
-    $info = [];
-    foreach (eg_people_list($pdo, ['all_posts' => true]) as $pp) {
-        $u = (int)$pp['id'];
-        if (!isset($info[$u]) || (int)$pp['is_main']) $info[$u] = ['dept_id' => (int)$pp['dept_id'], 'dept' => $pp['dept_name'], 'pos' => $pp['position_name'], 'sort' => [(int)$pp['dept_sort'], (int)$pp['position_sort']]];
-        $info[$u]['depts'][(int)$pp['dept_id']] = 1;
+    require_once __DIR__ . '/../common/position_history_lib.php';
+    $uidList = array_keys($uids);
+    $nm = roster_user_name_map($pdo, $uidList);
+    // 當月職務有異動的日期＝分段點（依職務異動紀錄，離職者／中途調部門者都以「當時」的部門歸屬）
+    $bd = [$from];
+    if ($uidList) {
+        $qq = $pdo->prepare("SELECT DISTINCT effective_date FROM user_position_history WHERE user_id IN (" . implode(',', array_fill(0, count($uidList), '?')) . ") AND effective_date>? AND effective_date<=?");
+        $qq->execute(array_merge($uidList, [$from, $to]));
+        foreach ($qq->fetchAll(PDO::FETCH_COLUMN) as $d) $bd[] = $d;
     }
-    $nm = roster_user_name_map($pdo, array_keys($uids));
+    $bd = array_values(array_unique($bd)); sort($bd);
+    $snap = [];
+    foreach ($bd as $D) foreach (eg_people_posts_asof($pdo, ['user_ids' => $uidList], $D) as $pp) $snap[$D][(int)$pp['id']][] = $pp;
     $people = [];
-    foreach (array_keys($uids) as $u) {
-        $i = $info[$u] ?? ['dept_id' => 0, 'dept' => '', 'pos' => '', 'sort' => [9999, 9999], 'depts' => []];
-        if ($filterDept && empty($i['depts'][$filterDept])) continue;
-        $people[] = ['id' => $u, 'name' => $nm[$u]['name'] ?? ('#' . $u), 'dept' => $i['dept'], 'pos' => $i['pos'], 'sort' => $i['sort'], 'cells' => (object)($cells[$u] ?? [])];
+    foreach ($uidList as $u) {
+        $segs = []; $prev = null;
+        foreach ($bd as $i => $D) {
+            $posts = $snap[$D][$u] ?? null;
+            if ($posts === null) $posts = $prev;
+            if ($posts === null) {   // 離職者且離職日未登錄：用當月最後的職務快照
+                $posts = [];
+                foreach (eg_position_snapshot_at($pdo, $u, $to) as $sp)
+                    $posts[] = ['dept_id' => (int)($sp['department_id'] ?? 0), 'dept_name' => (string)($sp['department_name'] ?? ''), 'position_name' => (string)($sp['position_name'] ?? ''),
+                                'is_main' => (int)($sp['is_main'] ?? 0), 'dept_sort' => 999, 'position_sort' => 999];
+            }
+            $prev = $posts;
+            $d1 = (int)substr($D, 8, 2);
+            $d2 = isset($bd[$i + 1]) ? (int)substr($bd[$i + 1], 8, 2) - 1 : (int)date('t', strtotime($from));
+            $sig = json_encode(array_map(fn($x) => [$x['dept_id'], $x['position_name'], $x['is_main']], $posts));
+            if ($segs && end($segs)['sig'] === $sig) { $segs[count($segs) - 1]['d2'] = $d2; continue; }
+            $segs[] = ['d1' => $d1, 'd2' => $d2, 'posts' => $posts, 'sig' => $sig];
+        }
+        foreach ($segs as $sg) {
+            $main = null; foreach ($sg['posts'] as $x) { if ((int)$x['is_main']) { $main = $x; break; } }
+            if (!$main) $main = $sg['posts'][0] ?? ['dept_id' => 0, 'dept_name' => '', 'position_name' => '', 'dept_sort' => 9999, 'position_sort' => 9999];
+            $extra = [];
+            foreach ($sg['posts'] as $x) if ($x !== $main && !((int)$x['is_main'])) $extra[] = trim(($x['dept_name'] ?? '') . ' ' . ($x['position_name'] ?? ''));
+            $inFilter = !$filterDept; foreach ($sg['posts'] as $x) if ((int)$x['dept_id'] === $filterDept) $inFilter = true;
+            if (!$inFilter) continue;
+            $people[] = ['id' => $u, 'name' => $nm[$u]['name'] ?? ('#' . $u), 'dept' => $main['dept_name'] ?: '（職務未登錄）', 'pos' => $main['position_name'] ?? '', 'extra' => $extra,
+                         'd1' => $sg['d1'], 'd2' => $sg['d2'], 'cells' => (object)($cells[$u] ?? []),
+                         'sort' => [(int)($main['dept_sort'] ?? 999), (int)($main['position_sort'] ?? 999)]];
+        }
     }
-    usort($people, fn($a, $b) => [$a['sort'][0], $a['sort'][1], $a['name']] <=> [$b['sort'][0], $b['sort'][1], $b['name']]);
+    usort($people, fn($a, $b) => [$a['sort'][0], $a['dept'], $a['sort'][1], $a['name'], $a['d1']] <=> [$b['sort'][0], $b['dept'], $b['sort'][1], $b['name'], $b['d1']]);
     foreach ($people as &$pp) unset($pp['sort']); unset($pp);
+    $comp = '';
+    try { $comp = (string)$pdo->query("SELECT customer_full FROM customer_list WHERE is_own_company=1 LIMIT 1")->fetchColumn(); } catch (Throwable $e) {}
     $ctx = roster_workday_context($pdo, $from, $to);
-    jout(['ym' => $ym, 'days' => (int)date('t', strtotime($from)), 'people' => $people, 'shifts' => $shifts,
+    jout(['ym' => $ym, 'company' => $comp, 'days' => (int)date('t', strtotime($from)), 'people' => $people, 'shifts' => $shifts,
           'holidays' => array_keys($ctx['holidays']), 'makeup' => array_keys($ctx['makeup']), 'today' => date('Y-m-d')]);
 }
 

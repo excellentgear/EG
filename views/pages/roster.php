@@ -562,10 +562,11 @@ $lanePalette = ['#C0392B', '#E0592B', '#F0872B', '#E0A400', '#9C6B30', '#C77D4A'
             <select id="mxDept" class="form-control input-sm" style="width:130px" onchange="R.loadMatrix()"><option value="0">全部部門</option>
                 <?php foreach ($pickers['departments'] as $d): ?><option value="<?= (int)$d['id'] ?>"><?= htmlspecialchars($d['name']) ?></option><?php endforeach; ?>
             </select>
+            <button class="btn btn-default btn-sm" onclick="R.printMatrix()"><i class="fa fa-print"></i> 列印</button>
             <span id="mxLegend" style="font-size:12px"></span>
         </div>
         <div id="mxBody" style="overflow:auto;max-height:560px;border:1px solid var(--warm-line);border-radius:5px;"></div>
-        <div style="color:#a08c72;font-size:12px;margin-top:6px;">一格一天；同一天排到兩個以上班別會以橘紅框標示。「代」＝代理補班。只列當月有排班的人。</div>
+        <div style="color:#a08c72;font-size:12px;margin-top:6px;">一格一天；同一天排到兩個以上班別會以紅框標示。「代」＝代理補班。只列當月有排班的人；離職者依當時的部門顯示，中途調部門者會在兩個部門各列一行並標出在該部門的日期，兼任職位寫在姓名下方。</div>
     </div>
     <div class="modal-footer"><button class="btn btn-default" data-dismiss="modal">關閉</button></div>
 </div></div></div>
@@ -1925,18 +1926,67 @@ var R = (function(){
             var lastDept=null;
             r.people.forEach(function(p){
                 if(p.dept!==lastDept){ lastDept=p.dept; h+='<tr><td colspan="'+(r.days+1)+'" style="background:var(--warm-bg);color:var(--warm-head);font-weight:bold;position:sticky;left:0">'+esc(p.dept||'（未分部門）')+'</td></tr>'; }
-                h+='<tr><td style="position:sticky;left:0;background:#fff;z-index:1;white-space:nowrap"><b>'+esc(p.name)+'</b> <span style="color:#a08c72;font-size:11px">'+esc(p.pos||'')+'</span></td>';
+                var part=(p.d1>1||p.d2<r.days)?('<div style="color:#c0562c;font-size:11px">'+(+r.ym.slice(5,7))+'/'+p.d1+'~'+(+r.ym.slice(5,7))+'/'+p.d2+' 在此部門</div>'):'';
+                var ex=(p.extra&&p.extra.length)?('<div style="color:#8a5a2b;font-size:11px">兼任：'+p.extra.map(esc).join('、')+'</div>'):'';
+                h+='<tr><td style="position:sticky;left:0;background:#fff;z-index:1;white-space:nowrap"><b>'+esc(p.name)+'</b> <span style="color:#a08c72;font-size:11px">'+esc(p.pos||'')+'</span>'+ex+part+'</td>';
                 for(var d=1;d<=r.days;d++){
                     var ds=r.ym+'-'+String(d).padStart(2,'0'), dw=new Date(y,m-1,d).getDay(), off=hol[ds]||((dw===0||dw===6)&&!mk[ds]);
-                    var cs=p.cells[d]||[], inner='';
+                    var inSeg=(d>=p.d1&&d<=p.d2), cs=inSeg?(p.cells[d]||[]):[], inner='';
                     cs.forEach(function(c){ var s=sm[c.s]||{name:'?',color:'#999'};
                         inner+='<div title="'+esc(s.name+(c.ag?'（代理）':''))+'" style="background:'+(s.color||'#C0762C')+';color:#fff;border-radius:3px;font-size:11px;line-height:15px;margin:1px 0;white-space:nowrap;overflow:hidden">'+esc(String(s.name).replace(/[（(].*$/,'').substr(0,3))+(c.ag?'代':'')+'</div>'; });
-                    h+='<td style="padding:1px 2px;text-align:center;'+(off?'background:#f6f0e6;':'')+(cs.length>1?'outline:2px solid #DD5138;outline-offset:-2px;':'')+'">'+inner+'</td>';
+                    h+='<td style="padding:1px 2px;text-align:center;'+(!inSeg?'background:repeating-linear-gradient(45deg,#f3f3f3,#f3f3f3 4px,#e6e6e6 4px,#e6e6e6 8px);':(off?'background:#f6f0e6;':''))+(cs.length>1?'outline:2px solid #DD5138;outline-offset:-2px;':'')+'">'+inner+'</td>';
                 }
                 h+='</tr>';
             });
             $('#mxBody').html(h+'</tbody></table>');
+            mxData=r;
         });
+    }
+    var mxData=null;
+    /* 列印（A4 橫式、表頭每頁重複、頁碼左下）；內容與畫面同一份資料 */
+    function printMatrix(){
+        var r=mxData; if(!r){ alert('尚無資料'); return; }
+        var w=window.open('','_blank'); if(!w){ alert('瀏覽器封鎖了彈出視窗，請允許後再試'); return; }
+        var sm={}; r.shifts.forEach(function(s){ sm[s.id]=s; });
+        var hol={},mk={}; (r.holidays||[]).forEach(function(d){hol[d]=1;}); (r.makeup||[]).forEach(function(d){mk[d]=1;});
+        var y=+r.ym.slice(0,4), m=+r.ym.slice(5,7), wd=['日','一','二','三','四','五','六'], used={};
+        r.people.forEach(function(p){ Object.keys(p.cells).forEach(function(d){ if(d>=p.d1&&d<=p.d2) p.cells[d].forEach(function(c){ used[c.s]=1; }); }); });
+        var key=r.shifts.filter(function(s){return used[s.id];}).map(function(s){ return '<span><i style="background:'+(s.color||'#C0762C')+'"></i>'+esc(s.name)+'　'+String(s.start_time).substring(0,5)+'~'+String(s.end_time).substring(0,5)+'</span>'; }).join('');
+        var h='<table><thead><tr><th class="nm">人員</th>';
+        for(var d=1;d<=r.days;d++){ var ds=r.ym+'-'+String(d).padStart(2,'0'), dw=new Date(y,m-1,d).getDay(), off=hol[ds]||((dw===0||dw===6)&&!mk[ds]);
+            h+='<th'+(off?' class="off"':'')+'>'+d+'<br>'+wd[dw]+'</th>'; }
+        h+='</tr></thead><tbody>'; var last=null;
+        r.people.forEach(function(p){
+            if(p.dept!==last){ last=p.dept; h+='<tr><td colspan="'+(r.days+1)+'" class="grp">'+esc(p.dept)+'</td></tr>'; }
+            var part=(p.d1>1||p.d2<r.days)?('<br><small>'+m+'/'+p.d1+'~'+m+'/'+p.d2+' 在此部門</small>'):'';
+            var ex=(p.extra&&p.extra.length)?('<br><small>兼任：'+p.extra.map(esc).join('、')+'</small>'):'';
+            h+='<tr><td class="nm"><b>'+esc(p.name)+'</b> '+esc(p.pos||'')+ex+part+'</td>';
+            for(var d=1;d<=r.days;d++){
+                var ds=r.ym+'-'+String(d).padStart(2,'0'), dw=new Date(y,m-1,d).getDay(), off=hol[ds]||((dw===0||dw===6)&&!mk[ds]), inSeg=(d>=p.d1&&d<=p.d2);
+                var cs=inSeg?(p.cells[d]||[]):[];
+                h+='<td class="'+(!inSeg?'na':(off?'off':''))+(cs.length>1?' dup':'')+'">'+cs.map(function(c){ var s=sm[c.s]||{name:'?',color:'#999'};
+                    return '<div class="c" style="background:'+(s.color||'#C0762C')+'">'+esc(String(s.name).replace(/[（(].*$/,'').substr(0,3))+(c.ag?'代':'')+'</div>'; }).join('')+'</td>';
+            }
+            h+='</tr>';
+        });
+        h+='</tbody></table>';
+        var title=(r.company?esc(r.company)+'　':'')+'全員班別總表';
+        w.document.write('<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><title>全員班別總表 '+r.ym+'</title><style>'
+          +'@page{size:A4 landscape;margin:10mm 8mm 14mm 8mm;@bottom-left{content:"第 "counter(page)" 頁／共 "counter(pages)" 頁";font-size:10px}}'
+          +'body{font-family:"Microsoft JhengHei","PingFang TC",sans-serif;color:#3a2e20;margin:0}'
+          +'h2{font-size:16px;margin:0 0 3px;text-align:center}.sub{font-size:11px;color:#7a6a52;margin-bottom:6px;text-align:center}'
+          +'.key{font-size:10px;margin-bottom:6px}.key span{display:inline-block;margin-right:10px}.key i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:3px;vertical-align:middle}'
+          +'table{width:100%;border-collapse:collapse;table-layout:fixed}thead{display:table-header-group}tr{page-break-inside:avoid}'
+          +'th,td{border:1px solid #c9b99f;font-size:8px;padding:1px;text-align:center;overflow:hidden}th{background:#f6ead8}'
+          +'.nm{width:30mm;text-align:left;font-size:8.5px;padding:1px 3px}small{font-size:7px;color:#7a6a52}'
+          +'.grp{background:#f6ead8;text-align:left;font-weight:bold;font-size:9px;padding:2px 4px}'
+          +'.off{background:#efe6d8}.na{background:#e9e9e9}.dup{outline:1.5px solid #DD5138;outline-offset:-1.5px}'
+          +'.c{color:#fff;border-radius:2px;margin:1px 0;white-space:nowrap;overflow:hidden;-webkit-print-color-adjust:exact;print-color-adjust:exact}'
+          +'th,td,.grp{-webkit-print-color-adjust:exact;print-color-adjust:exact}'
+          +'</style></head><body><h2>'+title+'</h2><div class="sub">'+r.ym.replace('-',' 年 ')+' 月　'+($('#mxDept option:selected').text())+'　列印日期：'+new Date().toLocaleDateString('zh-TW')+'</div>'
+          +'<div class="key">'+key+'</div>'+h+'</body></html>');
+        w.document.close();
+        setTimeout(function(){ try{ w.focus(); w.print(); }catch(e){} },500);
     }
 
     /* ── 排班單清單（連續排班合併成一張單，可點編輯）── */
@@ -2161,7 +2211,7 @@ var R = (function(){
         openWeekPrint:openWeekPrint, submitWeekPrint:submitWeekPrint,
         saSync:saSync, saClearAll:saClearAll, saToggle:saToggle, editShiftAssign:editShiftAssign,
         openShiftDefault:openShiftDefault, sdSave:sdSave,
-        openShiftBatch:openShiftBatch, fixOverlap:fixOverlap, openMatrix:openMatrix, matrixMove:matrixMove, loadMatrix:loadMatrix, btFilter:btFilter, btAll:btAll, btSync:btSync, btOpChange:btOpChange, btPreview:btPreview, btApply:btApply,
+        openShiftBatch:openShiftBatch, fixOverlap:fixOverlap, openMatrix:openMatrix, printMatrix:printMatrix, matrixMove:matrixMove, loadMatrix:loadMatrix, btFilter:btFilter, btAll:btAll, btSync:btSync, btOpChange:btOpChange, btPreview:btPreview, btApply:btApply,
         loadBlocks:loadBlocks, editBlock:editBlock, delBlock:delBlock,
         initShiftTab:initShiftTab, openShiftEdit:openShiftEdit, pickShiftColor:pickShiftColor, saveShift:saveShift, delShift:delShift, updShiftHint:updShiftHint, addBreak:addBreak,
         loadShiftCal:loadShiftCal, loadShiftTypes:loadShiftTypes, selectShift:selectShift, toggleShiftLane:toggleShiftLane, shiftMoveMonth:shiftMoveMonth, shiftGoToday:shiftGoToday,
