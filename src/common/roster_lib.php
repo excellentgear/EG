@@ -1045,6 +1045,9 @@ if (!function_exists('roster_shift_auto_ensure')) {
         // 日期重疊時是否取代：1＝這個班別排入時，會把同人同日的其他班別改成它（預設取代）
         if (!$pdo->query("SHOW COLUMNS FROM roster_shift_type LIKE 'replace_overlap'")->fetch())
             $pdo->exec("ALTER TABLE roster_shift_type ADD COLUMN replace_overlap TINYINT NOT NULL DEFAULT 1");
+        // 班別生效起日：此日之前不可排這個班別（NULL＝不限）
+        if (!$pdo->query("SHOW COLUMNS FROM roster_shift_type LIKE 'effective_from'")->fetch())
+            $pdo->exec("ALTER TABLE roster_shift_type ADD COLUMN effective_from DATE NULL");
     }
 }
 
@@ -1052,6 +1055,14 @@ if (!function_exists('roster_shift_auto_ensure')) {
  * 規則：新排入的班別若 replace_overlap=1，同一人同一天已有的「其他班別」一律被取代（後排的為準）。
  * 受保護、不取代：代理補班(is_agent)、已簽到、換班申請中。
  * 預覽與實際套用共用同一份計畫（roster_shift_overlap_plan），畫面看到的就是實際會做的。 */
+if (!function_exists('roster_shift_eff_from')) {
+    /** 班別生效起日（Y-m-d 或 null＝不限）。 */
+    function roster_shift_eff_from(PDO $pdo, int $sid): ?string {
+        roster_shift_auto_ensure($pdo);
+        $v = $pdo->query("SELECT effective_from FROM roster_shift_type WHERE id=" . (int)$sid)->fetchColumn();
+        return $v ? (string)$v : null;
+    }
+}
 if (!function_exists('roster_shift_date_list')) {
     /** 區間內符合「星期／略過假日」條件的日期清單（$minDate：早於此日的不排）。 */
     function roster_shift_date_list(PDO $pdo, string $df, string $dt, array $weekdays, bool $skipHoliday, ?string $minDate = null): array {
@@ -1197,8 +1208,11 @@ if (!function_exists('roster_shift_auto_sync')) {
                 $ds = $d->format('Y-m-d'); if (roster_is_workday($ds, $ctx)) $days[] = $ds;
             }
             $st = $pdo->prepare("INSERT INTO roster_shift_assign (shift_type_id,user_id,work_date,created_by,auto_src) VALUES (?,?,?,?,1)");
+            $effMap = [];
+            foreach ($pdo->query("SELECT id,effective_from FROM roster_shift_type WHERE effective_from IS NOT NULL")->fetchAll(PDO::FETCH_ASSOC) as $er) $effMap[(int)$er['id']] = $er['effective_from'];
             foreach ($plan as $uid => $sid) foreach ($days as $ds) {
                 if (isset($have[$uid . '|' . $ds])) continue;
+                if (isset($effMap[(int)$sid]) && $ds < $effMap[(int)$sid]) continue;   // 班別尚未生效
                 $st->execute([$sid, $uid, $ds, $actor]); $ins++;
             }
             $pdo->commit();

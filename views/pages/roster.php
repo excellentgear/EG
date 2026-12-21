@@ -607,6 +607,9 @@ $lanePalette = ['#C0392B', '#E0592B', '#F0872B', '#E0A400', '#9C6B30', '#C77D4A'
         <div class="form-group"><label>顏色</label><div id="sh_colorbox"></div></div>
         <div class="checkbox"><label><input type="checkbox" id="sh_active" checked> 啟用</label></div>
         <div class="checkbox"><label><input type="checkbox" id="sh_allow_holiday" checked> 可假日加班（取消勾選＝假日不排此班；月曆上假日也不顯示，長假不會整排標請假）</label></div>
+        <div class="form-group"><label>生效起日</label>
+            <input type="date" id="sh_effective" class="form-control" style="max-width:200px">
+            <div style="color:#a08c72;font-size:12px">留空＝不限。設定後，這個班別只能排在該日（含）之後；批次改成此班別、自動套用也會略過生效日之前的日期。</div></div>
         <div class="checkbox"><label><input type="checkbox" id="sh_replace" checked> 日期重疊時取代（排入此班別時，同一人同一天已有的其他班別改成此班別；預設取代）</label>
             <div style="color:#a08c72;font-size:12px;margin-left:20px">取消勾選＝允許與其他班別並存（例如值班加排）。代理補班、已簽到、換班申請中的排班一律不被取代。排入前會先列出「哪段期間、哪個班別改成哪個班別」讓你確認。</div></div>
         <div class="checkbox"><label><input type="checkbox" id="sh_show_roster" checked> 顯示在排班表（月曆／排班單）　<span class="text-muted">取消勾選＝隱藏的日常班（如辦公室人員），不佔排班表版面</span></label>
@@ -1629,7 +1632,8 @@ var R = (function(){
               +(s.code?' <span style="color:#a08c72;font-weight:normal">('+esc(s.code)+')</span>':'')
               +(+s.is_active===0?' <span class="label label-default">停用</span>':'')
               +(+s.show_in_roster===0?' <span class="label" style="background:#b5651d">不列表</span>':'')
-              +(+s.replace_overlap===0?' <span class="label label-default">可並存</span>':'')+'</div>'
+              +(+s.replace_overlap===0?' <span class="label label-default">可並存</span>':'')
+              +(s.effective_from?' <span class="label" style="background:#8c5a3c">'+egFmtDate(s.effective_from)+' 起</span>':'')+'</div>'
               +'<div class="bmeta">'+String(s.start_time).substring(0,5)+'~'+String(s.end_time).substring(0,5)+(+s.is_overnight?'（跨夜）':'')
               +'　工時 '+durText(shiftDur(s))+'</div>'
               +'<div class="bmeta">休息 '+s.break_minutes+' 分'+(brk?'（'+esc(brk)+'）':'')+(+s.overtime_minutes?'　加班 +'+s.overtime_minutes+' 分':'')
@@ -1682,18 +1686,18 @@ var R = (function(){
         $('#sh_id').val(id||''); $('#shTitle').text(id?'編輯班別':'新增班別');
         $('#sh_breaks').empty();
         if(s){ $('#sh_name').val(s.name);$('#sh_code').val(s.code);$('#sh_start').val(String(s.start_time).substring(0,5));$('#sh_end').val(String(s.end_time).substring(0,5));$('#sh_overnight').prop('checked',+s.is_overnight===1);$('#sh_break').val(s.break_minutes);$('#sh_ot').val(s.overtime_minutes);$('#sh_sort').val(s.sort_order);$('#sh_active').prop('checked',+s.is_active===1);
-               $('#sh_show_roster').prop('checked',+s.show_in_roster!==0); $('#sh_allow_holiday').prop('checked',+s.allow_holiday_work!==0); $('#sh_replace').prop('checked',+s.replace_overlap!==0);
+               $('#sh_show_roster').prop('checked',+s.show_in_roster!==0); $('#sh_allow_holiday').prop('checked',+s.allow_holiday_work!==0); $('#sh_replace').prop('checked',+s.replace_overlap!==0); $('#sh_effective').val(s.effective_from||'');
                $('#sh_notify').prop('checked',+s.notify_enabled!==0);$('#sh_notify_group').prop('checked',+s.notify_group===1); shiftColorBox(s.color);
                try{ (JSON.parse(s.break_json||'[]')||[]).forEach(function(b){ addBreak(b.s,b.e); }); }catch(e){} }
         else { $('#sh_name,#sh_code').val('');$('#sh_start').val('08:00');$('#sh_end').val('17:00');$('#sh_overnight').prop('checked',false);$('#sh_break').val(60);$('#sh_ot').val(0);$('#sh_sort').val(0);$('#sh_active').prop('checked',true);
-               $('#sh_show_roster').prop('checked',true); $('#sh_allow_holiday').prop('checked',true); $('#sh_replace').prop('checked',true);
+               $('#sh_show_roster').prop('checked',true); $('#sh_allow_holiday').prop('checked',true); $('#sh_replace').prop('checked',true); $('#sh_effective').val('');
                $('#sh_notify').prop('checked',true);$('#sh_notify_group').prop('checked',false); shiftColorBox(''); }
         updShiftHint(); $('#shiftModal').modal('show');
     }
     function saveShift(){
         var p={id:+($('#sh_id').val()||0),name:$('#sh_name').val(),code:$('#sh_code').val(),start_time:$('#sh_start').val(),end_time:$('#sh_end').val(),is_overnight:$('#sh_overnight').is(':checked')?1:0,break_minutes:+$('#sh_break').val()||0,overtime_minutes:+$('#sh_ot').val()||0,color:shiftColor,sort_order:+$('#sh_sort').val()||0,is_active:$('#sh_active').is(':checked')?1:0,
             notify_enabled:$('#sh_notify').is(':checked')?1:0,notify_group:$('#sh_notify_group').is(':checked')?1:0,
-            show_in_roster:$('#sh_show_roster').is(':checked')?1:0, allow_holiday_work:$('#sh_allow_holiday').is(':checked')?1:0, replace_overlap:$('#sh_replace').is(':checked')?1:0, breaks:breakList()};
+            show_in_roster:$('#sh_show_roster').is(':checked')?1:0, allow_holiday_work:$('#sh_allow_holiday').is(':checked')?1:0, replace_overlap:$('#sh_replace').is(':checked')?1:0, effective_from:$('#sh_effective').val()||'', breaks:breakList()};
         if(!p.name.trim()){alert('請輸入班別名稱');return;} if(!p.start_time||!p.end_time){alert('請輸入上下班時間');return;}
         post('shift_type_save',{payload:JSON.stringify(p)}).done(function(r){
             if(!r.success){alert(r.message);return;}
@@ -1845,6 +1849,8 @@ var R = (function(){
         var p={shift_type_id:+$('#sa_shift').val(), user_ids:users, date_from:$('#sa_from').val(), date_to:$('#sa_to').val(),
                weekdays:$('.sa-wd:checked').map(function(){return +this.value;}).get(), skip_holiday:$('#sa_skipholiday').is(':checked')?1:0};
         if(!p.date_from){ alert('請選起始日'); return; }
+        var sh=(window.__shifts||[]).find(function(x){return +x.id===+p.shift_type_id;});
+        if(sh && sh.effective_from && p.date_from<sh.effective_from && !confirm('「'+sh.name+'」自 '+egFmtDate(sh.effective_from)+' 起才生效，'+egFmtDate(p.date_from)+' 到生效日之前的日期不會排入。要繼續嗎？')) return;
         if(!p.date_to && !confirm('「迄」未設定＝長期單，將先排 12 個月（之後自動延伸）。要繼續嗎？')) return;
         var oldIds=$('#sa_oldids').val();
         if(oldIds){   // 編輯模式：重建這張排班單

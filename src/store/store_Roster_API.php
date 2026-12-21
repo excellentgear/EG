@@ -1011,9 +1011,11 @@ case 'shift_type_save': {
         $st->execute([$name, $code, $start, $end, $overnight, $brk, $breakJson, $ot, $color, $sort, $active, $showRoster, $notifyOn, $notifyGrp, $id]);
     }
     roster_shift_auto_ensure($pdo);
-    $pdo->prepare("UPDATE roster_shift_type SET allow_holiday_work=?, replace_overlap=? WHERE id=?")
+    $eff = trim($p['effective_from'] ?? '');
+    if ($eff !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $eff)) jfail('生效起日格式錯誤');
+    $pdo->prepare("UPDATE roster_shift_type SET allow_holiday_work=?, replace_overlap=?, effective_from=? WHERE id=?")
         ->execute([isset($p['allow_holiday_work']) ? (!empty($p['allow_holiday_work']) ? 1 : 0) : 1,
-                   isset($p['replace_overlap']) ? (!empty($p['replace_overlap']) ? 1 : 0) : 1, $id]);
+                   isset($p['replace_overlap']) ? (!empty($p['replace_overlap']) ? 1 : 0) : 1, $eff !== '' ? $eff : null, $id]);
     jout(['id' => $id]);
 }
 case 'shift_type_delete': {
@@ -1182,8 +1184,9 @@ case 'add_shift_assign': {
     if ($df > $dt) jfail('起訖顛倒');
     $chk = $pdo->prepare("SELECT 1 FROM roster_shift_type WHERE id=?"); $chk->execute([$sid]);
     if (!$chk->fetchColumn()) jerr('班別不存在', 404);
-    $dates = roster_shift_date_list($pdo, $df, $dt, $weekdays, $skipHoliday);
-    roster_shift_auto_ensure($pdo);
+    $eff = roster_shift_eff_from($pdo, $sid);
+    $dates = roster_shift_date_list($pdo, $df, $dt, $weekdays, $skipHoliday, $eff);
+    if (!$dates) jfail($eff && $dt < $eff ? '此班別自 ' . $eff . ' 起才生效，所選日期都在生效日之前' : '所選條件沒有可排的日期');
     $rep = (int)$pdo->query("SELECT replace_overlap FROM roster_shift_type WHERE id=" . $sid)->fetchColumn() === 1;
 
     $pdo->beginTransaction();
@@ -1220,6 +1223,8 @@ case 'update_shift_assign': {
     if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $wd)) $wd = $a['work_date'];
     $chk = $pdo->prepare("SELECT 1 FROM roster_shift_type WHERE id=?"); $chk->execute([$sid]);
     if (!$chk->fetchColumn()) jerr('班別不存在', 404);
+    $effU = roster_shift_eff_from($pdo, $sid);
+    if ($effU && $wd < $effU) jfail('此班別自 ' . $effU . ' 起才生效，不可排在這之前');
     $dup = $pdo->prepare("SELECT 1 FROM roster_shift_assign WHERE shift_type_id=? AND user_id=? AND work_date=? AND id<>?");
     $dup->execute([$sid, $uid, $wd, $aid]);
     if ($dup->fetchColumn()) jfail('該員當天已在此班別，不可重複');
@@ -1329,8 +1334,9 @@ case 'update_shift_block': {
             $delN = $del->rowCount();
         }
         // 依新設定重建（同人同日其他班別：此班別設為「取代」時一併改成它）
-        $dates = roster_shift_date_list($pdo, $df, $dt, $weekdays, $skipHoliday, $includePast ? null : $today);
-        roster_shift_auto_ensure($pdo);
+        $minD = $includePast ? null : $today; $eff = roster_shift_eff_from($pdo, $sid);
+        if ($eff && ($minD === null || $eff > $minD)) $minD = $eff;
+        $dates = roster_shift_date_list($pdo, $df, $dt, $weekdays, $skipHoliday, $minD);
         $replaced = 0;
         if ((int)$pdo->query("SELECT replace_overlap FROM roster_shift_type WHERE id=" . $sid)->fetchColumn() === 1) {
             $plan = roster_shift_overlap_plan($pdo, $sid, $users, $dates);
@@ -1403,7 +1409,7 @@ case 'apply_shift_batch': {
         if ($newSid <= 0) jfail('請選新班別');
         $chk = $pdo->prepare("SELECT 1 FROM roster_shift_type WHERE id=?"); $chk->execute([$newSid]);
         if (!$chk->fetchColumn()) jerr('班別不存在', 404);
-        $done = 0; $skip = 0;
+        $done = 0; $skip = 0; $effB = roster_shift_eff_from($pdo, $newSid);
         $pdo->beginTransaction();
         try {
             $sel = $pdo->prepare("SELECT id,user_id,work_date FROM roster_shift_assign WHERE id IN ($in)");
@@ -1411,6 +1417,7 @@ case 'apply_shift_batch': {
             $dup = $pdo->prepare("SELECT 1 FROM roster_shift_assign WHERE shift_type_id=? AND user_id=? AND work_date=? AND id<>?");
             $up = $pdo->prepare("UPDATE roster_shift_assign SET shift_type_id=?, sign_status=0, signed_at=NULL, signed_by=NULL WHERE id=?");
             foreach ($sel->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                if ($effB && $r['work_date'] < $effB) { $skip++; continue; }   // 新班別尚未生效 → 跳過
                 $dup->execute([$newSid, $r['user_id'], $r['work_date'], $r['id']]);
                 if ($dup->fetchColumn()) { $skip++; continue; }   // 已在新班別 → 跳過
                 $up->execute([$newSid, $r['id']]); $done++;
@@ -1457,8 +1464,9 @@ case 'preview_shift_assign': {
     if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $dt) || $df > $dt) jfail('日期不正確');
     $isEdit = !empty($p['old_ids']);
     $includePast = !empty($p['include_past']) && $IS_ADMIN;
-    $dates = roster_shift_date_list($pdo, $df, $dt, $weekdays, !empty($p['skip_holiday']), ($isEdit && !$includePast) ? date('Y-m-d') : null);
-    roster_shift_auto_ensure($pdo);
+    $minD = ($isEdit && !$includePast) ? date('Y-m-d') : null; $eff = roster_shift_eff_from($pdo, $sid);
+    if ($eff && ($minD === null || $eff > $minD)) $minD = $eff;
+    $dates = roster_shift_date_list($pdo, $df, $dt, $weekdays, !empty($p['skip_holiday']), $minD);
     $st = $pdo->prepare("SELECT name,replace_overlap FROM roster_shift_type WHERE id=?"); $st->execute([$sid]); $t = $st->fetch(PDO::FETCH_ASSOC);
     if (!$t) jerr('班別不存在', 404);
     $plan = roster_shift_overlap_plan($pdo, $sid, $users, $dates, array_map('intval', $p['old_ids'] ?? []));
