@@ -33,16 +33,20 @@ if (!$canView) ofErr('您沒有檢視權限，請洽管理員於訂單追蹤的�
 
 $action = $_GET['action'] ?? $_POST['action'] ?? '';
 $months = max(1, min(36, (int)($_GET['months'] ?? $_POST['months'] ?? 12)));
-$opt = [
-    'since'  => date('Y-m-d', strtotime("-{$months} months")),
-    'client' => trim((string)($_GET['client'] ?? $_POST['client'] ?? '')),
-    'kw'     => trim((string)($_GET['kw'] ?? $_POST['kw'] ?? '')),
+$opt = ['since' => date('Y-m-d', strtotime("-{$months} months"))];
+// 輸出層篩選（不在載入時篩，否則會改變同料號的先來先扣結果）
+$tagsRaw = (string)($_GET['tags'] ?? '');
+$flt = [
+    'client' => trim((string)($_GET['client'] ?? '')),
+    'kw'     => trim((string)($_GET['kw'] ?? '')),
+    'vendor' => trim((string)($_GET['vendor'] ?? '')),
+    'tags'   => $tagsRaw === '' ? [] : array_slice(array_map('trim', explode(',', $tagsRaw)), 0, 40),
 ];
 
 // 回前端的欄位（不外送內部暫存結構）
 function ofSlim(array $g, bool $cost): array {
     $o = [
-        'key' => $g['key'], 'oo' => $g['oo'], 'part' => $g['part'], 'part_id' => $g['part_id'], 'client' => $g['client'], 'c_order' => $g['c_order'],
+        'key' => $g['key'], 'oo' => $g['oo'], 'part' => $g['part'], 'part_id' => $g['part_id'], 'tags' => array_map(function ($k, $l) { return ['key' => $k, 'label' => $l]; }, array_keys($g['tags']), array_values($g['tags'])), 'client' => $g['client'], 'c_order' => $g['c_order'],
         'order_date' => $g['order_date'], 'dd' => $g['dd'], 'qty' => $g['qty'], 'process' => $g['process'],
         'status' => $g['status'], 'status_text' => $g['status_text'], 'shipped' => $g['shipped'], 'left' => $g['left'],
         'late_days' => $g['late_days'], 'soon' => $g['soon'], 'note' => $g['note'], 'split' => $g['split'],
@@ -50,7 +54,7 @@ function ofSlim(array $g, bool $cost): array {
     ];
     if ($cost) {
         $o += ['rev' => $g['rev'], 'no_price' => $g['no_price'], 'mat' => $g['mat'], 'out' => $g['out'], 'cost' => $g['cost'],
-               'has_cost' => $g['has_cost'], 'profit' => $g['profit'], 'rate' => $g['rate'], 'final' => $g['final'], 'boms' => $g['boms'], 'steps' => $g['steps'], 'missing' => $g['missing']];
+               'has_cost' => $g['has_cost'], 'profit' => $g['profit'], 'rate' => $g['rate'], 'final' => $g['final'], 'boms' => $g['boms'], 'steps' => $g['steps'], 'missing' => $g['missing'], 'steps_total' => $g['steps_total']];
     }
     return $o;
 }
@@ -102,23 +106,36 @@ function ofSlice(array $rows, int $page, int $per): array {
 switch ($action) {
     case 'track': {
         $r = of_track($db, $opt);
-        $rows = ofFilterTrack($r['rows'], (string)($_GET['status'] ?? 'open'));
+        $base = of_filter_rows($r['rows'], array_diff_key($flt, ['tags' => 1]));      // 標籤選項不受標籤篩選影響
+        $tagOpts = of_tag_opts($base);
+        $rows = of_filter_rows($base, ['tags' => $flt['tags']]);
+        $rows = ofFilterTrack($rows, (string)($_GET['status'] ?? 'open'));
+        $sum = of_track_sum($rows) + ['unmatched_ship' => $r['sum']['unmatched_ship']];
         $sl = ofSlice($rows, $page, $per);
         $pad = ['mat'=>0,'out'=>0,'cost'=>0,'has_cost'=>false,'profit'=>null,'rate'=>null,'final'=>false,'boms'=>[]];
         ofOut(['rows' => array_map(function ($g) use ($pad) { return ofSlim($g + $pad, false); }, $sl['rows']),
-               'total' => $sl['total'], 'page' => $sl['page'], 'pages' => $sl['pages'], 'sum' => $r['sum']]);
+               'total' => $sl['total'], 'page' => $sl['page'], 'pages' => $sl['pages'], 'sum' => $sum, 'tag_opts' => $tagOpts]);
     }
     case 'cost': {
         if (!$canCost) ofErr('成本與毛利屬敏感資料，請洽管理員開通「訂單毛利分析」角色', 403);
         $r = of_cost($db, $opt);
-        $rows = ofFilterCost($r['rows'], (string)($_GET['costst'] ?? 'final'));
+        $base = of_filter_rows($r['rows'], array_diff_key($flt, ['tags' => 1]));
+        $tagOpts = of_tag_opts($base);
+        $rows = of_filter_rows($base, ['tags' => $flt['tags']]);
+        $rows = ofFilterCost($rows, (string)($_GET['costst'] ?? 'final'));
+        $sum = of_cost_sum($rows) + ['unattr' => $r['sum']['unattr'], 'unattr_amt' => $r['sum']['unattr_amt']];
         if (($_GET['view'] ?? 'group') === 'part') {
             $sl = ofSlice(ofAggPart($rows), $page, $per);
-            ofOut(['rows' => $sl['rows'], 'total' => $sl['total'], 'page' => $sl['page'], 'pages' => $sl['pages'], 'sum' => $r['sum']]);
+            ofOut(['rows' => $sl['rows'], 'total' => $sl['total'], 'page' => $sl['page'], 'pages' => $sl['pages'], 'sum' => $sum, 'tag_opts' => $tagOpts]);
         }
         $sl = ofSlice($rows, $page, $per);
         ofOut(['rows' => array_map(function ($g) { return ofSlim($g, true); }, $sl['rows']),
-               'total' => $sl['total'], 'page' => $sl['page'], 'pages' => $sl['pages'], 'sum' => $r['sum']]);
+               'total' => $sl['total'], 'page' => $sl['page'], 'pages' => $sl['pages'], 'sum' => $sum, 'tag_opts' => $tagOpts]);
+    }
+    case 'ships': {
+        $key = (string)($_GET['key'] ?? '');
+        $r = of_track($db, $opt + ['detail_key' => $key]);
+        ofOut(['detail' => $r['detail'] ?? ['matched' => [], 'others' => []]]);
     }
     default: ofErr('無效的操作');
 }

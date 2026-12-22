@@ -68,6 +68,13 @@ table.ft td { padding:7px 8px; border-top:1px solid #F0E2C8; vertical-align:top;
 table.ft td.n, table.ft th.n { text-align:right; font-variant-numeric:tabular-nums; }
 a.miss { color:var(--coral); font-weight:700; cursor:pointer; white-space:nowrap; display:inline-block; }
 a.bomv { color:var(--amber-d); cursor:pointer; font-size:12.5px; white-space:nowrap; display:inline-block; }
+.tagbar { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:10px; }
+.tagbar .lbl { font-size:12.5px; color:var(--muted); }
+.tchip { border:1px solid var(--line); background:#fff; color:var(--ink); border-radius:14px; padding:2px 10px; font-size:12.5px; cursor:pointer; }
+.tchip.on { background:var(--amber-d); border-color:var(--amber-d); color:#fff; font-weight:700; }
+.otag { display:inline-block; margin:2px 4px 0 0; padding:0 6px; border-radius:3px; background:#F3EDE7; border:1px solid #D8C7B8; color:#6B513C; font-size:11.5px; line-height:17px; cursor:pointer; }
+.otag.on { background:var(--amber-d); border-color:var(--amber-d); color:#fff; }
+a.shipv { color:var(--amber-d); cursor:pointer; font-size:12.5px; white-space:nowrap; }
 .bomline { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:3px 0; font-size:12.5px; }
 .chip { display:inline-block; padding:2px 8px; border-radius:4px; background:#EADBC0; color:#4A3524; white-space:nowrap; }
 .chip i { font-style:normal; font-weight:700; }
@@ -122,7 +129,8 @@ table.ft tr.sub td { background:#FBF6EC; color:var(--brown); font-size:13px; }
       <option value="6">近 6 個月訂單</option><option value="12" selected>近 12 個月訂單</option>
       <option value="24">近 24 個月訂單</option><option value="36">近 36 個月訂單</option>
     </select>
-    <input id="fClient" class="form-control" placeholder="客戶（部分名稱）" style="width:150px">
+    <input id="fClient" class="form-control" placeholder="客戶名稱或代號" style="width:150px">
+    <input id="fVendor" class="form-control" placeholder="廠商名稱或代號" style="width:150px;display:none">
     <input id="fKw" class="form-control" placeholder="料號／訂單號／客戶單號" style="width:190px">
     <select id="fStatus" class="form-control">
       <option value="open">只看未出齊</option><option value="">全部</option><option value="late">只看逾期</option>
@@ -134,11 +142,11 @@ table.ft tr.sub td { background:#FBF6EC; color:var(--brown); font-size:13px; }
     <select id="fCostSt" class="form-control" style="display:none">
       <option value="final">只看已出齊（毛利才算數）</option><option value="">全部（含進行中暫估）</option><option value="nocost">只看查無成本</option>
     </select>
-    <button id="btnGo" class="btn btn-sm btn-warm"><i class="fa fa-refresh"></i> 查詢</button>
     <button id="btnCsv" class="btn btn-sm btn-warm-o"><i class="fa fa-download"></i> 匯出 CSV</button>
     <span id="loadMsg" class="muted"></span>
   </div>
 
+  <div id="tagBar" class="tagbar no-print"></div>
   <div id="kpis" class="kpis"></div>
   <div class="tbl-wrap"><table class="ft" id="tbl"><thead></thead><tbody></tbody></table></div>
   <div class="pager no-print"><span id="pgInfo" class="muted"></span>
@@ -185,7 +193,7 @@ table.ft tr.sub td { background:#FBF6EC; color:var(--brown); font-size:13px; }
 $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); });
 var API = '../../src/store/OrderFulfill_API.php';
 var CAN_COST = <?= $canCost ? 'true' : 'false' ?>;
-var tab = 'track', SUM = null, page = 1, CUR = null, CACHE = {}, GEN = 0;
+var tab = 'track', SUM = null, page = 1, CUR = null, CACHE = {}, GEN = 0, TAGS = {}, TAGOPTS = [];
 function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
 function d(s){ return s ? (window.egFmtDate ? egFmtDate(s) : s) : ''; }
 function money(n){ if(n==null) return '—'; var t=Math.round(n).toLocaleString('en-US'); return n<0 ? '<span class="neg">'+t+'</span>' : t; }
@@ -194,18 +202,19 @@ $('#btnPageHelp').on('click', function(){ $('#helpUseMask').show(); });
 
 $('.tab').on('click', function(){
   tab = $(this).data('tab'); $('.tab').removeClass('on'); $(this).addClass('on');
-  $('#fStatus').toggle(tab==='track'); $('#fView,#fCostSt').toggle(tab==='cost');
-  reload();
+  $('#fStatus').toggle(tab==='track'); $('#fView,#fCostSt,#fVendor').toggle(tab==='cost');
+  TAGS = {}; reload();
 });
-$('#btnGo').on('click', function(){ reload(); });
 $('#fStatus,#fView,#fCostSt,#pgSize,#fMonths').on('change', function(){ reload(); });
-$('#fClient,#fKw').on('keydown', function(e){ if(e.which===13) reload(); });
+var _deb = null;
+$('#fClient,#fKw,#fVendor').on('input', function(){ clearTimeout(_deb); _deb = setTimeout(reload, 350); });   // 輸入即時查詢
 $('#pgPrev').on('click', function(){ if(page>1) goPage(page-1); });
 $('#pgNext').on('click', function(){ if(CUR && page<CUR.pages) goPage(page+1); });
 
 /* 分頁：後端篩選＋切頁。先載入目前頁，畫完再背景預載前後頁；篩選／切分頁時清空快取重載 */
 function params(p, per){
   return { action: tab, months: $('#fMonths').val(), client: $('#fClient').val(), kw: $('#fKw').val(),
+           vendor: (tab==='cost' ? $('#fVendor').val() : ''), tags: Object.keys(TAGS).join(','),
            status: $('#fStatus').val(), costst: $('#fCostSt').val(), view: $('#fView').val(),
            per: (per==null ? (parseInt($('#pgSize').val(),10)||10) : per), page: p };
 }
@@ -235,14 +244,29 @@ function goPage(p){
 function load(){ reload(); }
 
 function pn(g){
-  if(g.part_id>0) return '<a href="#" class="pn" data-pid="'+g.part_id+'" title="開啟圖面">'+esc(g.part)+'</a>';
-  return esc(g.part)+' <span class="muted" title="沒有綁定料號主檔，無法開圖面">（未綁主檔）</span>';
+  if(g.part_id>0) return '<a href="#" class="pn pnx" data-part="'+esc(g.part)+'" data-pid="'+g.part_id+'" title="單擊開啟圖面；快速點兩下＝以此料號篩選">'+esc(g.part)+'</a>';
+  return '<span class="pnx" data-part="'+esc(g.part)+'" title="快速點兩下＝以此料號篩選">'+esc(g.part)+'</span> <span class="muted" title="沒有綁定料號主檔，無法開圖面">（未綁主檔）</span>';
 }
-$(document).on('click','a.pn',function(e){ e.preventDefault(); e.stopPropagation(); var pid=$(this).data('pid');
-  window.open('../pm/bom_viewer.php?pk='+encodeURIComponent(pid),'drawing_'+pid,'width=1400,height=900,resizable=yes,scrollbars=yes'); });
-function outLink(g){
+function tagsHtml(g){
   var h = '';
-  if(g.missing>0) h += '<br><a class="miss" data-key="'+esc(g.key)+'">缺 '+g.missing+' 製程金額</a>';
+  (g.tags||[]).forEach(function(t){ h += '<span class="otag'+(TAGS[t.key]?' on':'')+'" data-k="'+esc(t.key)+'" data-l="'+esc(t.label)+'" title="點選＝篩選此標籤">'+esc(t.label)+'</span>'; });
+  return h ? '<br>'+h : '';
+}
+/* 單擊開圖面要稍微等一下，才分得出是不是「快速點兩下」（雙擊＝帶入料號篩選，不開圖面） */
+var _pt = null;
+$(document).on('click','a.pn',function(e){
+  e.preventDefault(); e.stopPropagation();
+  var pid = $(this).data('pid'); clearTimeout(_pt);
+  _pt = setTimeout(function(){ window.open('../pm/bom_viewer.php?pk='+encodeURIComponent(pid),'drawing_'+pid,'width=1400,height=900,resizable=yes,scrollbars=yes'); }, 260);
+});
+$(document).on('dblclick','.pnx',function(e){
+  e.preventDefault(); e.stopPropagation(); clearTimeout(_pt);
+  $('#fKw').val($(this).data('part')); reload();
+});
+function outCell(g){
+  var t = g.steps_total||0, m = g.missing||0, h = '';
+  if(m>0 && !(g.out)) h += '<a class="miss" data-key="'+esc(g.key)+'" title="這些製程沒有移轉憑單金額（含未指定廠商），不能當 0 元">無金額 '+m+'/'+t+'</a>';
+  else { h += money(g.out); if(m>0) h += '<br><a class="miss" data-key="'+esc(g.key)+'" title="這些製程沒有移轉憑單金額（含未指定廠商）">無金額 '+m+'/'+t+'</a>'; }
   if(g.boms && g.boms.length) h += '<br><a class="bomv" data-key="'+esc(g.key)+'">'+g.boms.length+' 張 BOM 製程</a>';
   else h += '<br><span class="muted">無綁定 BOM</span>';
   return h;
@@ -264,16 +288,43 @@ $(document).on('click','a.miss,a.bomv',function(e){
   order.forEach(function(b){
     h += '<div class="bomline"><b>'+esc(b)+'</b>';
     by[b].forEach(function(s){
-      var need = (s.kind==='out'||s.kind==='mat');
-      var tail = need ? (s.ok ? money(s.amt) : '缺金額') : (KIND[s.kind]||s.kind);
-      h += '<span class="chip'+(need&&!s.ok?' lack':'')+(s.kind==='inhouse'||s.kind==='free'||s.kind==='nomaker'?' dim':'')+'">'+s.sn+' '+esc(s.process)+(s.maker?'・'+esc(s.maker):'')+
+      var need = (s.kind==='out'||s.kind==='mat'||s.kind==='nomaker');
+      var tail = need ? (s.ok ? money(s.amt) : '無金額') : (KIND[s.kind]||s.kind);
+      h += '<span class="chip'+(need&&!s.ok?' lack':'')+(s.kind==='inhouse'||s.kind==='free'?' dim':'')+'">'+s.sn+' '+esc(s.process)+(s.maker?'・'+esc(s.maker):'')+
            ' <i>'+(need?(KIND[s.kind]+' '):'')+tail+'</i></span>';
     });
     h += '</div>';
   });
   var cols = $main.children('td').length;
   $main.after('<tr class="bomrow" data-for="'+esc(key)+'"><td colspan="'+cols+'" style="background:#FFF8EA">'+h+
-    '<div class="muted" style="margin-top:4px">外發與材料需有移轉憑單金額，紅色＝缺金額；灰色＝廠內／客供料／未指定廠商，不需金額。</div></td></tr>');
+    '<div class="muted" style="margin-top:4px">外發、材料與未指定廠商的製程都需有移轉憑單金額，紅色＝無金額（不能當 0 元）；灰色＝廠內／客供料，不需金額。</div></td></tr>');
+});
+/* 看出貨：在該訂單下方就地展開「本單比對到的出貨」與「此料號其他出貨」 */
+$(document).on('click','a.shipv',function(e){
+  e.preventDefault(); e.stopPropagation();
+  var key = $(this).data('key');
+  var $main = $('#tbl tbody tr.main').filter(function(){ return $(this).data('key')===key; }).first();
+  var $ex = $('#tbl tbody tr.shiprow').filter(function(){ return $(this).data('for')===key; });
+  if($ex.length){ $ex.remove(); return; }
+  var cols = $main.children('td').length;
+  var $row = $('<tr class="shiprow" data-for="'+esc(key)+'"><td colspan="'+cols+'" style="background:#FFF8EA"><span class="muted">載入出貨資料…</span></td></tr>');
+  $main.after($row);
+  $.getJSON(API, { action:'ships', key:key, months:$('#fMonths').val() }).done(function(r){
+    if(!r.ok){ $row.find('td').text(r.error||'載入失敗'); return; }
+    var D = r.detail||{matched:[],others:[]};
+    function tbl(rows, kind){
+      if(!rows.length) return '<div class="muted">（沒有）</div>';
+      var h = '<table class="ft"><thead><tr><th>出貨單號</th><th>出貨日</th><th class="n">出貨量</th>'+(kind==='m'?'<th class="n">配到本單</th><th>依據</th>':'<th>歸屬</th><th>依據</th>')+'</tr></thead><tbody>';
+      rows.forEach(function(x){
+        h += '<tr><td>'+esc(x.is)+'</td><td>'+d(x.date)+'</td><td class="n">'+x.qty+'</td>'+
+             (kind==='m' ? '<td class="n"><b>'+(x.alloc||x.qty)+'</b></td><td>'+esc(x.basis)+'</td>' : '<td>'+esc(x.to||'')+'</td><td>'+esc(x.basis)+'</td>')+'</tr>';
+      });
+      return h+'</tbody></table>';
+    }
+    $row.find('td').html('<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:14px">'+
+      '<div><b>本單比對到的出貨</b>'+tbl(D.matched,'m')+'</div>'+
+      '<div><b>此料號其他出貨</b> <span class="muted">（歸屬其他訂單或尚未配對）</span>'+tbl(D.others,'o')+'</div></div>');
+  }).fail(function(){ $row.find('td').text('載入失敗'); });
 });
 function kpi(t,v,cls,extra){ return '<div class="kpi '+(extra||'')+'" '+(cls||'')+'><div class="t">'+t+'</div><div class="v">'+v+'</div></div>'; }
 
@@ -281,8 +332,26 @@ function render(){
   if(!CUR) return;
   $('#pgInfo').text('共 '+CUR.total+' 筆，第 '+CUR.page+' / '+CUR.pages+' 頁');
   $('#pgPrev').prop('disabled', CUR.page<=1); $('#pgNext').prop('disabled', CUR.page>=CUR.pages);
+  TAGOPTS = CUR.tag_opts || [];
+  renderTagBar();
   if(tab==='track') renderTrack(CUR.rows); else renderCost(CUR.rows);
 }
+function renderTagBar(){
+  var h = '';
+  if(TAGOPTS.length || Object.keys(TAGS).length){
+    h = '<span class="lbl">訂單標籤（可複選）：</span>';
+    var seen = {};
+    TAGOPTS.forEach(function(t){ seen[t.key]=1; h += '<span class="tchip'+(TAGS[t.key]?' on':'')+'" data-k="'+esc(t.key)+'">'+esc(t.label)+' ('+t.n+')</span>'; });
+    Object.keys(TAGS).forEach(function(k){ if(!seen[k]) h += '<span class="tchip on" data-k="'+esc(k)+'">'+esc(TAGS[k])+' (0)</span>'; });
+    if(Object.keys(TAGS).length) h += '<a href="#" id="tagClear" class="muted">清除標籤</a>';
+  }
+  $('#tagBar').html(h);
+}
+function toggleTag(k, label){ if(TAGS[k]) delete TAGS[k]; else TAGS[k] = label; reload(); }
+$(document).on('click','.tchip',function(){ var k=$(this).data('k'); toggleTag(k, $(this).text().replace(/ \(\d+\)$/,'')); });
+$(document).on('click','.otag',function(e){ e.stopPropagation(); toggleTag($(this).data('k'), $(this).data('l')); });
+$(document).on('click','#tagClear',function(e){ e.preventDefault(); TAGS = {}; reload(); });
+
 
 function stHtml(g){
   var c = g.status==='done'?'done':(g.status==='confirm'?'confirm':(g.status==='part'?'part':'none'));
@@ -306,8 +375,8 @@ function renderTrack(slice){
   var h = '';
   slice.forEach(function(g){
     h += '<tr class="main" data-key="'+esc(g.key)+'"><td><b>'+esc(g.oo)+'</b><br><span class="muted">'+esc(g.client)+((g.c_order && g.c_order.toUpperCase()!=='NA')?'　'+esc(g.c_order):'')+'</span></td>'+
-      '<td>'+pn(g)+'</td><td>'+esc(g.process)+'</td><td class="n">'+g.qty+'</td><td class="n">'+g.shipped+'</td><td class="n"><b>'+g.left+'</b></td>'+
-      '<td>'+d(g.dd)+'</td><td>'+stHtml(g)+'</td><td class="muted">'+esc(g.note)+'</td></tr>' + linesHtml(g, 9);
+      '<td>'+pn(g)+tagsHtml(g)+'</td><td>'+esc(g.process)+'</td><td class="n">'+g.qty+'</td><td class="n">'+g.shipped+'</td><td class="n"><b>'+g.left+'</b></td>'+
+      '<td>'+d(g.dd)+'</td><td>'+stHtml(g)+'</td><td class="muted">'+esc(g.note)+'<br><a class="shipv" data-key="'+esc(g.key)+'">看出貨（本單比對／同料號其他）</a></td></tr>' + linesHtml(g, 9);
   });
   $('#tbl tbody').html(h || '<tr><td colspan="9" class="muted" style="text-align:center;padding:20px">沒有符合的資料</td></tr>');
   $('#tbl tr.main').off('click').on('click', toggleSub);
@@ -325,7 +394,7 @@ function renderCost(slice){
     $('#tbl thead').html('<tr><th>料號</th><th>製程</th><th>客戶</th><th class="n">訂單數</th><th class="n">數量</th><th class="n">營收</th><th class="n">材料(實)</th><th class="n">外發加工(實)</th><th class="n">外發毛利</th><th class="n">毛利率</th></tr>');
     var h='';
     slice.forEach(function(a){
-      h += '<tr><td>'+esc(a.part)+'</td><td>'+esc(a.process)+'</td><td>'+esc(a.client)+'</td><td class="n">'+a.n+'</td><td class="n">'+a.qty+'</td><td class="n">'+money(a.rev)+
+      h += '<tr><td><span class="pnx" data-part="'+esc(a.part)+'" title="快速點兩下＝以此料號篩選">'+esc(a.part)+'</span></td><td>'+esc(a.process)+'</td><td>'+esc(a.client)+'</td><td class="n">'+a.n+'</td><td class="n">'+a.qty+'</td><td class="n">'+money(a.rev)+
         '</td><td class="n">'+money(a.mat)+'</td><td class="n">'+money(a.out)+'</td><td class="n"><b>'+money(a.profit)+'</b></td><td class="n"><b>'+pct(a.rate)+'</b></td></tr>';
     });
     $('#tbl tbody').html(h || '<tr><td colspan="10" class="muted" style="text-align:center;padding:20px">沒有符合的資料</td></tr>');
@@ -336,18 +405,19 @@ function renderCost(slice){
       var pr = g.has_cost ? money(g.profit) : '<span class="muted">查無成本</span>';
       var rt = g.has_cost ? pct(g.rate) : '—';
       if(g.no_price){ pr = '<span class="muted">未開價</span>'; rt='—'; }
-      var dim = g.final ? '' : ' style="color:var(--muted)"';
+      var dim = (g.final && !(g.missing>0)) ? '' : ' style="color:var(--muted)"';
+      if(g.has_cost && g.missing>0) rt += '<br><span class="muted" style="font-weight:400">成本不完整</span>';
       h2 += '<tr class="main" data-key="'+esc(g.key)+'"><td><b>'+esc(g.oo)+'</b><br><span class="muted">'+esc(g.client)+'</span></td>'+
-        '<td>'+pn(g)+'<br><span class="muted">'+esc(g.process)+'</span></td><td class="n">'+g.qty+'</td><td class="n">'+money(g.rev)+
-        '</td><td class="n">'+money(g.mat)+'</td><td class="n">'+money(g.out)+outLink(g)+'</td><td class="n">'+money(g.cost)+
-        '</td><td class="n"'+dim+'><b>'+pr+'</b></td><td class="n"'+dim+'><b>'+rt+'</b></td><td>'+stHtml(g)+(g.final?'':'<br><span class="muted">進行中，成本未齊</span>')+'</td></tr>'+linesHtml(g,10);
+        '<td>'+pn(g)+'<br><span class="muted">'+esc(g.process)+'</span>'+tagsHtml(g)+'</td><td class="n">'+g.qty+'</td><td class="n">'+money(g.rev)+
+        '</td><td class="n">'+money(g.mat)+'</td><td class="n">'+outCell(g)+'</td><td class="n">'+money(g.cost)+
+        '</td><td class="n"'+dim+'><b>'+pr+'</b></td><td class="n"'+dim+'><b>'+rt+'</b></td><td>'+stHtml(g)+(g.final?'':'<br><span class="muted">進行中，成本未齊</span>')+'<br><a class="shipv" data-key="'+esc(g.key)+'">看出貨</a></td></tr>'+linesHtml(g,10);
     });
     $('#tbl tbody').html(h2 || '<tr><td colspan="10" class="muted" style="text-align:center;padding:20px">沒有符合的資料</td></tr>');
     $('#tbl tr.main').off('click').on('click', toggleSub);
   }
   var s = SUM||{};
   $('#kpis').html(kpi('已出齊訂單營收', money(s.rev)) + kpi('外部成本（材料＋外發）', money((s.mat||0)+(s.out||0))) +
-    kpi('外發毛利', money(s.profit)) + kpi('外發毛利率', pct(s.rate)) + kpi('計入訂單數', (s.n_done||0)) + kpi('成本缺製程金額的訂單', '<span style="color:var(--coral)">'+(s.n_missing||0)+'</span>'));
+    kpi('外發毛利', money(s.profit)) + kpi('外發毛利率', pct(s.rate)) + kpi('計入訂單數', (s.n_done||0)) + kpi('有無金額製程的訂單', '<span style="color:var(--coral)">'+(s.n_missing||0)+'</span>'));
   $('#noteBox').html('<b>怎麼算：</b>成本＝材料（製程為「材料／廠商代料」的移轉憑單）＋外發加工（其餘外部廠商的移轉憑單）。<b>廠內加工目前未計入</b>，所以這是「外發毛利」，實際毛利會略低。<br>'+
     '<b>相同料號不同製程：</b>每一列都以「訂單號＋料號」為單位，營收與成本在同一列內加總，不同製程的價格與成本不會互相混算；要看單一製程的平均請切換「依料號＋製程彙總」。<br>'+
     '<b>注意：</b>只有「已出齊／結案」的訂單毛利才算數，進行中的成本還沒齊（灰字）。另有 '+(s.unattr||0)+' 筆憑單（金額 '+money(s.unattr_amt)+'）找不到對應訂單，未計入。');
