@@ -83,6 +83,43 @@ if (!function_exists('eg_qcop_union_sql')) {
     }
 }
 
+if (!function_exists('eg_qcop_allowed_uids')) {
+    /**
+     * 檢驗作業只統計「有資格檢驗」的人（2026-12-22 使用者要求）：
+     *   ① 品管部門（含子部門）的人員——主職或兼任都算
+     *   ② 另外被指派「非品管/可檢驗人員」角色者（module=qc_check_list，qcl_inspect）
+     * 全站超級管理員（id=1）一律不列入；其餘人即使有紀錄也不統計。
+     * 回傳 user id 陣列（空陣列＝沒有任何人符合，呼叫端要當成 0 筆而不是不篩選）。
+     */
+    function eg_qcop_allowed_uids(PDO $db): array {
+        static $cache = null;
+        if ($cache !== null) return $cache;
+        $ids = [];
+        try {
+            require_once __DIR__ . '/org_role_lib.php';
+            require_once __DIR__ . '/people_lib.php';
+            $qcDepts = array_flip(array_map('intval', eg_org_dept_ids($db, 'qc_dept')));
+            if ($qcDepts) {
+                foreach (eg_people_list($db, []) as $p) {
+                    foreach (($p['dept_ids'] ?? [(int)($p['dept_id'] ?? 0)]) as $d) {
+                        if (isset($qcDepts[(int)$d])) { $ids[(int)$p['id']] = true; break; }
+                    }
+                }
+            }
+        } catch (Throwable $e) { error_log('[qcop] qc dept people: ' . $e->getMessage()); }
+        try {
+            $st = $db->query("SELECT DISTINCT ur.user_id FROM user_roles ur
+                              JOIN roles r ON r.role_id = ur.role_id
+                              JOIN role_features rf ON rf.role_id = r.role_id
+                              WHERE r.module = 'qc_check_list' AND rf.feature_code = 'qcl_inspect'
+                                AND r.role_name NOT LIKE '%管理員%'");
+            foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $u) $ids[(int)$u] = true;
+        } catch (Throwable $e) { error_log('[qcop] qc roles: ' . $e->getMessage()); }
+        unset($ids[1]);
+        return $cache = array_keys($ids);
+    }
+}
+
 if (!function_exists('eg_qcop_where')) {
     /**
      * 共用的篩選條件（清單與統計吃同一份，兩邊條件走鐘就會出現
@@ -93,6 +130,12 @@ if (!function_exists('eg_qcop_where')) {
         $w = []; $a = [];
         $kinds = eg_qcop_kinds();
         if (!empty($f['kind']) && isset($kinds[$f['kind']])) { $w[] = 'x.kind = ?'; $a[] = $f['kind']; }
+        if (isset($f['allow_uids']) && is_array($f['allow_uids'])) {
+            if (!$f['allow_uids']) { $w[] = '1=0'; }
+            else {
+                $w[] = 'x.ev_uid IN (' . implode(',', array_map('intval', $f['allow_uids'])) . ')';
+            }
+        }
         if (!empty($f['user_id']))   { $w[] = 'x.ev_uid = ?';  $a[] = (int)$f['user_id']; }
         if (!empty($f['date_from'])) { $w[] = 'x.ev_at >= ?';  $a[] = $f['date_from'] . ' 00:00:00'; }
         if (!empty($f['date_to']))   { $w[] = 'x.ev_at <= ?';  $a[] = $f['date_to']   . ' 23:59:59'; }
@@ -118,6 +161,7 @@ if (!function_exists('eg_qcop_query')) {
      * per=0 ＝ 不分頁（列印全部／匯出用）
      */
     function eg_qcop_query(PDO $db, array $f): array {
+        $f['allow_uids'] = eg_qcop_allowed_uids($db);
         [$w, $args] = eg_qcop_where($f);
         $base = eg_qcop_union_sql() . ' x LEFT JOIN `user` u ON u.id = x.ev_uid';
 
@@ -196,6 +240,7 @@ if (!function_exists('eg_qcop_stat')) {
         $ff['kind'] = $metrics[$mk]['kind'];
         $ff['year'] = $year;
         unset($ff['date_from'], $ff['date_to']);   // 統計以年度為單位，日期區間不適用
+        $ff['allow_uids'] = eg_qcop_allowed_uids($db);
         [$w, $args] = eg_qcop_where($ff);
 
         $sql = "SELECT MONTH(x.ev_at) AS m, {$dims[$dk]['expr']} AS dim_val,
@@ -263,6 +308,7 @@ if (!function_exists('eg_qcop_facets')) {
      */
     function eg_qcop_facets(PDO $db, array $f): array {
         $ff = $f; unset($ff['user_id'], $ff['process'], $ff['maker'], $ff['kw']);
+        $ff['allow_uids'] = eg_qcop_allowed_uids($db);
         if (!empty($f['only_uid'])) { $ff['user_id'] = (int)$f['only_uid']; }
         [$w, $args] = eg_qcop_where($ff);
         $base = eg_qcop_union_sql() . ' x LEFT JOIN `user` u ON u.id = x.ev_uid';
