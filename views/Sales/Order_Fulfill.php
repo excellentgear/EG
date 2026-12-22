@@ -1,0 +1,348 @@
+<?php
+/**
+ * Order_Fulfill.php — 訂單履約追蹤＋成本概估（2026-12-22 建立，使用者交辦）
+ * 背景：現場不願意做訂單綁定、報工不確實 → 全部改用「已經有的資料」推導，唯讀、零人工輸入。
+ *   分頁一「未交訂單追蹤」：出貨單以 同料號先來先扣 自動比對訂單（已綁定的優先）。
+ *   分頁二「成本與毛利概估」：移轉憑單的 ERP 訂單號直接對回訂單，材料＋外發加工；廠內加工暫不計。
+ * 計算唯一實作 src/common/order_fulfill_lib.php；資料端點 src/store/OrderFulfill_API.php
+ * 權限：追蹤＝ot_analysis；成本與毛利＝管理員或 order_profit 角色。
+ */
+ini_set('session.gc_maxlifetime', 43200);
+session_set_cookie_params(43200);
+session_start();
+if (!isset($_SESSION['userName'])) {
+    $_SESSION['lastpage'] = "../../views/Sales/Order_Fulfill.php";
+    header("Location:../../index.php");
+    exit;
+}
+include_once '../../src/common/_config.php';
+include_once '../../src/common/DBConnection.php';
+include_once '../../src/common/role_features_helper.php';
+
+$db  = (new DBConnection())->getPDO();
+$uid = (int)($_SESSION['id'] ?? 0);
+$feat    = rf_load_user_features_all($db, $uid);
+$isAdmin = in_array('all', $feat, true);
+$canView = $isAdmin || in_array('ot_analysis', $feat, true);
+$canCost = $isAdmin || rf_has_module_role($db, $uid, 'order_profit');
+?>
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>訂單履約與成本</title>
+<link href="../../resource/css/bootstrap.css" rel="stylesheet">
+<link href="../../resource/css/font-awesome.css" rel="stylesheet">
+<link href="../../resource/css/nprogress.css" rel="stylesheet">
+<link href="../../resource/css/custom.css" rel="stylesheet">
+<style>
+#sidebar-menu { visibility: hidden; }
+:root{ --ink:#4A3524; --cream:#FCF7F0; --sand:#F7E0BD; --amber:#F0A24B; --amber-d:#C77C1A;
+       --coral:#DD5138; --line:#E4D3BC; --muted:#8a6f52; --brown:#8a5a2b; }
+body { background:#F6F1EA; }
+.right_col .page-title { margin:8px 0 4px; overflow:hidden; clear:both; }
+.page-title h3 { color:var(--ink); margin:0; display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:22px; }
+.page-help-btn { height:30px; font-size:13px; padding:0 12px; border:1px solid var(--amber-d); background:#fff; color:var(--amber-d); border-radius:4px; }
+.page-help-btn:hover { background:var(--amber-d); color:#fff; }
+@media print { .page-help-btn, .no-print { display:none !important; } }
+.btn-warm { background:var(--amber); border:1px solid var(--amber-d); color:var(--ink); font-weight:bold; }
+.btn-warm:hover { background:var(--amber-d); color:#fff; }
+.btn-warm-o { background:#fff; border:1px solid var(--amber-d); color:var(--amber-d); }
+.btn-warm-o:hover { background:var(--sand); color:var(--ink); }
+.tabs { display:flex; gap:8px; margin:12px 0; flex-wrap:wrap; }
+.tab { padding:9px 20px; border:1px solid var(--line); background:#fff; color:var(--ink); border-radius:6px; font-weight:700; cursor:pointer; }
+.tab.on { background:var(--amber-d); border-color:var(--amber-d); color:#fff; }
+.kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:10px; margin-bottom:10px; }
+.kpi { background:#fff; border:1px solid var(--line); border-radius:6px; padding:10px 14px; cursor:default; }
+.kpi.click { cursor:pointer; } .kpi.click:hover { border-color:var(--amber-d); }
+.kpi .t { font-size:12px; color:var(--muted); } .kpi .v { font-size:26px; font-weight:700; color:var(--ink); line-height:1.3; }
+.warm-panel { background:#fff; border:1px solid var(--line); border-radius:6px; padding:12px 14px; margin-bottom:10px; }
+.filters { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px; }
+.filters .form-control { width:auto; height:32px; font-size:13px; }
+.tbl-wrap { background:#fff; border:1px solid var(--line); border-radius:6px; overflow-x:auto; }
+table.ft { width:100%; border-collapse:collapse; font-size:13.5px; }
+table.ft th { background:var(--sand); color:var(--ink); padding:8px 8px; text-align:left; white-space:nowrap; position:sticky; top:0; }
+table.ft td { padding:7px 8px; border-top:1px solid #F0E2C8; vertical-align:top; }
+table.ft td.n, table.ft th.n { text-align:right; font-variant-numeric:tabular-nums; }
+table.ft tr.main { cursor:pointer; } table.ft tr.main:hover td { background:#FFF8EA; }
+table.ft tr.sub td { background:#FBF6EC; color:var(--brown); font-size:13px; }
+.st { display:inline-block; padding:2px 8px; border-radius:4px; font-size:12.5px; line-height:18px; white-space:nowrap; }
+.st.done { background:#EADBC0; color:#6B4F32; } .st.part { background:#F7E0BD; color:var(--ink); }
+.st.none { background:#F7E0BD; color:var(--ink); } .st.confirm { background:var(--amber); color:var(--ink); }
+.st.late { background:var(--coral); color:#fff; }
+.muted { color:var(--muted); font-size:12.5px; }
+.note-box { background:#FFF3DC; border:1px solid var(--amber); border-radius:6px; padding:10px 14px; font-size:13.5px; line-height:1.7; margin-top:10px; }
+.bar { height:10px; background:#EBCB9B; border-radius:3px; overflow:hidden; min-width:60px; } .bar i { display:block; height:10px; background:var(--amber-d); }
+.pager { display:flex; gap:8px; align-items:center; justify-content:flex-end; margin:8px 0; }
+.m-mask { position:fixed; inset:0; background:rgba(74,53,36,.45); z-index:10300; display:none; }
+.m-win { background:#fff; border-radius:8px; width:760px; max-width:95vw; margin:4vh auto; box-shadow:0 8px 30px rgba(0,0,0,.3); display:flex; flex-direction:column; max-height:92vh; }
+.m-head { padding:10px 14px; border-bottom:1px solid var(--line); font-weight:700; color:var(--ink); display:flex; align-items:center; }
+.m-head .x { margin-left:auto; cursor:pointer; color:var(--muted); }
+.m-body { padding:14px; overflow:auto; } .m-foot { padding:10px 14px; border-top:1px solid var(--line); text-align:right; }
+.help-doc h4 { color:var(--amber-d); font-size:15px; margin:14px 0 6px; } .help-doc li { margin-bottom:4px; line-height:1.7; }
+</style>
+</head>
+<body class="nav-sm">
+<div class="container body"><div class="main_container">
+<?php include '../partPage/sideAndTopBarMenu.html'; ?>
+<div class="right_col" role="main">
+  <div class="page-title">
+    <h3><i class="fa fa-truck" style="color:var(--amber-d);"></i> 訂單履約與成本
+      <a href="NewOrder_Track.php" class="btn btn-xs btn-warm-o" style="font-weight:600;"><i class="fa fa-arrow-left"></i> 回訂單追蹤</a>
+      <button id="btnPageHelp" class="page-help-btn" style="margin-left:auto;"><i class="fa fa-question-circle"></i> 使用說明</button>
+    </h3>
+  </div>
+
+<?php if (!$canView): ?>
+  <div class="warm-panel" style="color:var(--coral);">您沒有檢視權限。請洽管理員於「訂單追蹤 → 角色設定」勾選 <code>ot_analysis</code>（訂單分析）。</div>
+<?php else: ?>
+
+  <div class="tabs no-print">
+    <button class="tab on" data-tab="track">未交訂單追蹤</button>
+<?php if ($canCost): ?>
+    <button class="tab" data-tab="cost">成本與毛利概估</button>
+<?php endif; ?>
+  </div>
+
+  <div class="filters no-print">
+    <select id="fMonths" class="form-control">
+      <option value="6">近 6 個月訂單</option><option value="12" selected>近 12 個月訂單</option>
+      <option value="24">近 24 個月訂單</option><option value="36">近 36 個月訂單</option>
+    </select>
+    <input id="fClient" class="form-control" placeholder="客戶（部分名稱）" style="width:150px">
+    <input id="fKw" class="form-control" placeholder="料號／訂單號／客戶單號" style="width:190px">
+    <select id="fStatus" class="form-control">
+      <option value="open">只看未出齊</option><option value="">全部</option><option value="late">只看逾期</option>
+      <option value="confirm">只看待確認</option><option value="soon">7 天內到期</option><option value="done">只看已出齊</option>
+    </select>
+    <select id="fView" class="form-control" style="display:none">
+      <option value="group">依訂單</option><option value="part">依「料號＋製程」彙總</option>
+    </select>
+    <select id="fCostSt" class="form-control" style="display:none">
+      <option value="final">只看已出齊（毛利才算數）</option><option value="">全部（含進行中暫估）</option><option value="nocost">只看查無成本</option>
+    </select>
+    <button id="btnGo" class="btn btn-sm btn-warm"><i class="fa fa-refresh"></i> 查詢</button>
+    <button id="btnCsv" class="btn btn-sm btn-warm-o"><i class="fa fa-download"></i> 匯出 CSV</button>
+    <span id="loadMsg" class="muted"></span>
+  </div>
+
+  <div id="kpis" class="kpis"></div>
+  <div class="tbl-wrap"><table class="ft" id="tbl"><thead></thead><tbody></tbody></table></div>
+  <div class="pager no-print"><span id="pgInfo" class="muted"></span>
+    <button class="btn btn-xs btn-warm-o" id="pgPrev">上一頁</button><button class="btn btn-xs btn-warm-o" id="pgNext">下一頁</button>
+    <select id="pgSize" class="form-control" style="width:auto;height:28px"><option>20</option><option>50</option><option>100</option></select></div>
+  <div id="noteBox" class="note-box"></div>
+
+<?php endif; ?>
+</div>
+</div></div>
+
+<div class="m-mask" id="helpUseMask"><div class="m-win">
+  <div class="m-head">訂單履約與成本 — 使用說明 <span class="x" onclick="$('#helpUseMask').hide()">✕</span></div>
+  <div class="m-body help-doc">
+    <h4>這頁做什麼</h4>
+    <ul><li>把「訂單」和「出貨單」自動比對，列出哪些訂單還沒出、哪些逾期；再用移轉憑單算出每張訂單的材料與外發成本與毛利。</li>
+        <li><b>完全唯讀、不用任何人輸入，也不需要做訂單綁定。</b>已經綁定過的出貨會優先採用。</li></ul>
+    <h4>訂單群組（毛利怎麼算才不會混在一起）</h4>
+    <ul><li>一列＝<b>同一個 ERP 訂單號＋同一個料號</b>。不同訂單的同料號各自獨立，所以「同料號不同製程」（單價與成本都不同）不會被混算。</li>
+        <li>同單同料號有多筆明細、數量相同但製程（或單價）不同（例：製程B×20、製程C×20 實際只有 20pcs、一張 BOM）：營收兩筆都算、件數只算一份，點開該列可看各筆明細。</li>
+        <li>「依料號＋製程彙總」會把相同料號、相同製程的多張訂單合併，看單一製程的平均毛利。</li></ul>
+    <h4>狀態</h4>
+    <ul><li><b>待確認</b>：同料號同時有製程不同的未出訂單，出貨是靠自動比對配的，可能配錯製程，請對照出貨單確認。</li>
+        <li>出貨比對規則：同料號（料號主檔 ID）、先來先扣；比對只在畫面計算，不會寫入資料。</li></ul>
+    <h4>成本與毛利</h4>
+    <ul><li>材料＝製程為「材料／廠商代料」的移轉憑單金額；外發加工＝其餘外部廠商的移轉憑單金額。<b>廠內加工目前未計入</b>，所以顯示的是「外發毛利」，實際毛利會略低。</li>
+        <li>只有「已出齊」的訂單毛利才算數；進行中的訂單成本還沒齊，僅供參考。</li>
+        <li>查無成本＝移轉憑單尚未匯入或憑單沒有 ERP 訂單號。</li></ul>
+    <h4>權限</h4>
+    <ul><li>追蹤：訂單追蹤角色的「訂單分析」(ot_analysis)。成本與毛利為敏感資料：管理員或「訂單毛利分析」角色。</li></ul>
+  </div>
+  <div class="m-foot"><button class="btn btn-warm" onclick="$('#helpUseMask').hide()">關閉</button></div>
+</div></div>
+
+<script src="../../resource/js/jquery.min.js"></script>
+<script src="../../resource/js/bootstrap.min.js"></script>
+<script src="../../resource/js/fastclick.js"></script>
+<script src="../../resource/js/nprogress.js"></script>
+<script src="../../resource/js/custom.min.js"></script>
+<script src="../../resource/js/eg_date_fmt.js?v=<?= @filemtime(__DIR__.'/../../resource/js/eg_date_fmt.js') ?>"></script>
+<script src="../../resource/js/eg_input_rules.js?v=<?= @filemtime(__DIR__.'/../../resource/js/eg_input_rules.js') ?>"></script>
+<?php if ($canView): ?>
+<script>
+$(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); });
+var API = '../../src/store/OrderFulfill_API.php';
+var CAN_COST = <?= $canCost ? 'true' : 'false' ?>;
+var tab = 'track', DATA = null, SUM = null, page = 1;
+function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
+function d(s){ return s ? (window.egFmtDate ? egFmtDate(s) : s) : ''; }
+function money(n){ return (n==null)?'—':Math.round(n).toLocaleString('en-US'); }
+function pct(n){ return n==null?'—':n.toFixed(1)+'%'; }
+$('#btnPageHelp').on('click', function(){ $('#helpUseMask').show(); });
+
+$('.tab').on('click', function(){
+  tab = $(this).data('tab'); $('.tab').removeClass('on'); $(this).addClass('on');
+  $('#fStatus').toggle(tab==='track'); $('#fView,#fCostSt').toggle(tab==='cost');
+  load();
+});
+$('#btnGo').on('click', load);
+$('#fStatus,#fView,#fCostSt').on('change', function(){ page=1; render(); });
+$('#fClient,#fKw').on('keydown', function(e){ if(e.which===13) load(); });
+$('#pgPrev').on('click', function(){ if(page>1){ page--; render(); } });
+$('#pgNext').on('click', function(){ page++; render(); });
+$('#pgSize').on('change', function(){ page=1; render(); });
+
+function load(){
+  $('#loadMsg').text('計算中…'); page = 1;
+  $.getJSON(API, { action: tab, months: $('#fMonths').val(), client: $('#fClient').val(), kw: $('#fKw').val() })
+   .done(function(r){
+     $('#loadMsg').text('');
+     if(!r.ok){ $('#loadMsg').text(r.error||'失敗'); return; }
+     DATA = r.rows; SUM = r.sum; render();
+   }).fail(function(x){ var m='載入失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){} $('#loadMsg').text(m); });
+}
+
+function filtered(){
+  var rows = DATA || [];
+  if(tab==='track'){
+    var f = $('#fStatus').val();
+    rows = rows.filter(function(g){
+      if(f==='open') return g.status!=='done';
+      if(f==='late') return g.late_days>0;
+      if(f==='confirm') return g.status==='confirm';
+      if(f==='soon') return g.soon;
+      if(f==='done') return g.status==='done';
+      return true;
+    });
+  } else {
+    var c = $('#fCostSt').val();
+    rows = rows.filter(function(g){
+      if(c==='final') return g.final && g.has_cost;
+      if(c==='nocost') return !g.has_cost;
+      return true;
+    });
+    if($('#fView').val()==='part') rows = aggPart(rows);
+  }
+  return rows;
+}
+
+function aggPart(rows){
+  var m = {}, out = [];
+  rows.forEach(function(g){
+    if(!g.has_cost || !g.final || !(g.rev>0)) return;   // 彙總只收毛利算數的訂單
+    var k = g.part + '||' + (g.process||'');
+    if(!m[k]){ m[k] = { part:g.part, process:g.process, client:g.client, n:0, qty:0, rev:0, mat:0, out:0, cost:0 }; out.push(m[k]); }
+    var a = m[k]; a.n++; a.qty+=g.qty; a.rev+=g.rev; a.mat+=g.mat; a.out+=g.out; a.cost+=g.cost;
+    if(a.client!==g.client) a.client='（多個客戶）';
+  });
+  out.forEach(function(a){ a.profit=a.rev-a.cost; a.rate=a.rev>0?(a.profit/a.rev*100):null; a.agg=true; });
+  out.sort(function(x,y){ return y.rev-x.rev; });
+  return out;
+}
+
+function kpi(t,v,cls,extra){ return '<div class="kpi '+(extra||'')+'" '+(cls||'')+'><div class="t">'+t+'</div><div class="v">'+v+'</div></div>'; }
+
+function render(){
+  if(!DATA) return;
+  var rows = filtered(), size = parseInt($('#pgSize').val(),10)||20;
+  var pages = Math.max(1, Math.ceil(rows.length/size)); if(page>pages) page=pages;
+  var slice = rows.slice((page-1)*size, page*size);
+  $('#pgInfo').text('共 '+rows.length+' 筆，第 '+page+' / '+pages+' 頁');
+  $('#pgPrev').prop('disabled', page<=1); $('#pgNext').prop('disabled', page>=pages);
+  if(tab==='track') renderTrack(slice); else renderCost(slice, rows);
+}
+
+function stHtml(g){
+  var c = g.status==='done'?'done':(g.status==='confirm'?'confirm':(g.status==='part'?'part':'none'));
+  var h = '<span class="st '+c+'">'+esc(g.status_text)+'</span>';
+  if(g.late_days>0) h += ' <span class="st late">逾期 '+g.late_days+' 天</span>';
+  return h;
+}
+function linesHtml(g, cols){
+  if(!g.lines || g.lines.length<2) return '';
+  var h = '';
+  g.lines.forEach(function(l){
+    h += '<tr class="sub" style="display:none" data-for="'+esc(g.key)+'"><td colspan="'+cols+'">↳ 明細：'+esc(l.process||'（未填製程）')+
+         '　數量 '+l.qty+'　單價 '+money(l.price)+'　小計 '+money(l.rev)+'</td></tr>';
+  });
+  return h;
+}
+function toggleSub(e){ var k=$(e.currentTarget).data('key'); $('tr.sub').filter(function(){return $(this).data('for')===k;}).toggle(); }
+
+function renderTrack(slice){
+  $('#tbl thead').html('<tr><th>訂單號／客戶</th><th>料號</th><th>製程</th><th class="n">訂量</th><th class="n">已出</th><th class="n">未出</th><th>交期</th><th>狀態</th><th>比對依據／說明</th></tr>');
+  var h = '';
+  slice.forEach(function(g){
+    h += '<tr class="main" data-key="'+esc(g.key)+'"><td><b>'+esc(g.oo)+'</b><br><span class="muted">'+esc(g.client)+(g.c_order?'　'+esc(g.c_order):'')+'</span></td>'+
+      '<td>'+esc(g.part)+'</td><td>'+esc(g.process)+'</td><td class="n">'+g.qty+'</td><td class="n">'+g.shipped+'</td><td class="n"><b>'+g.left+'</b></td>'+
+      '<td>'+d(g.dd)+'</td><td>'+stHtml(g)+'</td><td class="muted">'+esc(g.note)+'</td></tr>' + linesHtml(g, 9);
+  });
+  $('#tbl tbody').html(h || '<tr><td colspan="9" class="muted" style="text-align:center;padding:20px">沒有符合的資料</td></tr>');
+  $('#tbl tr.main').off('click').on('click', toggleSub);
+  var s = SUM||{};
+  $('#kpis').html(kpi('未出齊訂單', s.open||0) + kpi('已逾期', '<span style="color:var(--coral)">'+(s.late||0)+'</span>') +
+    kpi('待確認（製程可能配錯）', '<span style="color:var(--amber-d)">'+(s.confirm||0)+'</span>') + kpi('7 天內到期', s.soon||0));
+  $('#noteBox').html('<b>比對規則：</b>出貨單以「同料號、先來先扣」自動配到訂單（已綁定的優先採用），只在畫面計算、不寫入資料。'+
+    '同單同料號多筆明細（製程分開計價）自動合併成一份，件數不重複計算。<br><b>參考：</b>有 '+(s.unmatched_ship||0)+
+    ' 筆出貨沒有對到任何未出訂單（多半是查詢期間以前的舊訂單，或訂單尚未建立）。');
+}
+
+function renderCost(slice, rows){
+  var part = $('#fView').val()==='part';
+  if(part){
+    $('#tbl thead').html('<tr><th>料號</th><th>製程</th><th>客戶</th><th class="n">訂單數</th><th class="n">數量</th><th class="n">營收</th><th class="n">材料(實)</th><th class="n">外發加工(實)</th><th class="n">外發毛利</th><th class="n">毛利率</th></tr>');
+    var h='';
+    slice.forEach(function(a){
+      h += '<tr><td>'+esc(a.part)+'</td><td>'+esc(a.process)+'</td><td>'+esc(a.client)+'</td><td class="n">'+a.n+'</td><td class="n">'+a.qty+'</td><td class="n">'+money(a.rev)+
+        '</td><td class="n">'+money(a.mat)+'</td><td class="n">'+money(a.out)+'</td><td class="n"><b>'+money(a.profit)+'</b></td><td class="n"><b>'+pct(a.rate)+'</b></td></tr>';
+    });
+    $('#tbl tbody').html(h || '<tr><td colspan="10" class="muted" style="text-align:center;padding:20px">沒有符合的資料</td></tr>');
+  } else {
+    $('#tbl thead').html('<tr><th>訂單號／客戶</th><th>料號／製程</th><th class="n">數量</th><th class="n">營收</th><th class="n">材料(實)</th><th class="n">外發加工(實)</th><th class="n">成本合計</th><th class="n">外發毛利</th><th class="n">毛利率</th><th>狀態</th></tr>');
+    var h2='';
+    slice.forEach(function(g){
+      var pr = g.has_cost ? money(g.profit) : '<span class="muted">查無成本</span>';
+      var rt = g.has_cost ? pct(g.rate) : '—';
+      if(g.no_price){ pr = '<span class="muted">未開價</span>'; rt='—'; }
+      var dim = g.final ? '' : ' style="color:var(--muted)"';
+      h2 += '<tr class="main" data-key="'+esc(g.key)+'"><td><b>'+esc(g.oo)+'</b><br><span class="muted">'+esc(g.client)+'</span></td>'+
+        '<td>'+esc(g.part)+'<br><span class="muted">'+esc(g.process)+'</span></td><td class="n">'+g.qty+'</td><td class="n">'+money(g.rev)+
+        '</td><td class="n">'+money(g.mat)+'</td><td class="n">'+money(g.out)+'</td><td class="n">'+money(g.cost)+
+        '</td><td class="n"'+dim+'><b>'+pr+'</b></td><td class="n"'+dim+'><b>'+rt+'</b></td><td>'+stHtml(g)+(g.final?'':'<br><span class="muted">進行中，成本未齊</span>')+'</td></tr>'+linesHtml(g,10);
+    });
+    $('#tbl tbody').html(h2 || '<tr><td colspan="10" class="muted" style="text-align:center;padding:20px">沒有符合的資料</td></tr>');
+    $('#tbl tr.main').off('click').on('click', toggleSub);
+  }
+  var s = SUM||{};
+  $('#kpis').html(kpi('已出齊訂單營收', money(s.rev)) + kpi('外部成本（材料＋外發）', money((s.mat||0)+(s.out||0))) +
+    kpi('外發毛利', money(s.profit)) + kpi('外發毛利率', pct(s.rate)) + kpi('計入訂單數', (s.n_done||0)));
+  $('#noteBox').html('<b>怎麼算：</b>成本＝材料（製程為「材料／廠商代料」的移轉憑單）＋外發加工（其餘外部廠商的移轉憑單）。<b>廠內加工目前未計入</b>，所以這是「外發毛利」，實際毛利會略低。<br>'+
+    '<b>相同料號不同製程：</b>每一列都以「訂單號＋料號」為單位，營收與成本在同一列內加總，不同製程的價格與成本不會互相混算；要看單一製程的平均請切換「依料號＋製程彙總」。<br>'+
+    '<b>注意：</b>只有「已出齊／結案」的訂單毛利才算數，進行中的成本還沒齊（灰字）。另有 '+(s.unattr||0)+' 筆憑單（金額 '+money(s.unattr_amt)+'）找不到對應訂單，未計入。');
+}
+
+$('#btnCsv').on('click', function(){
+  var rows = filtered(); if(!rows.length){ return; }
+  var head, lines;
+  if(tab==='track'){
+    head = ['訂單號','客戶','料號','製程','訂量','已出','未出','交期','狀態','逾期天數','說明'];
+    lines = rows.map(function(g){ return [g.oo,g.client,g.part,g.process,g.qty,g.shipped,g.left,g.dd,g.status_text,g.late_days,g.note]; });
+  } else if($('#fView').val()==='part'){
+    head = ['料號','製程','客戶','訂單數','數量','營收','材料','外發加工','外發毛利','毛利率%'];
+    lines = rows.map(function(a){ return [a.part,a.process,a.client,a.n,a.qty,Math.round(a.rev),Math.round(a.mat),Math.round(a.out),Math.round(a.profit),a.rate==null?'':a.rate.toFixed(1)]; });
+  } else {
+    head = ['訂單號','客戶','料號','製程','數量','營收','材料','外發加工','成本','外發毛利','毛利率%','狀態'];
+    lines = rows.map(function(g){ return [g.oo,g.client,g.part,g.process,g.qty,Math.round(g.rev),g.mat,g.out,g.cost,g.profit==null?'':g.profit,g.rate==null?'':g.rate,g.status_text]; });
+  }
+  var csv = '﻿' + [head].concat(lines).map(function(r){ return r.map(function(c){ c = String(c==null?'':c).replace(/"/g,'""'); return '"'+c+'"'; }).join(','); }).join('\r\n');
+  var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8'}));
+  a.download = (tab==='track'?'未交訂單追蹤':'成本與毛利概估')+'.csv'; document.body.appendChild(a); a.click(); a.remove();
+});
+
+$('#fStatus').show();
+load();
+</script>
+<?php endif; ?>
+</body>
+</html>

@@ -1,0 +1,347 @@
+<?php
+/**
+ * order_fulfill_lib.php — 訂單履約追蹤＋成本概估（唯一實作）
+ * 建立：2026-12-22（使用者交辦：現場不願意綁定／報工不確實，改用「已經有的資料」推導）
+ *
+ * 設計原則：不要求任何人多按一個鈕，全部唯讀推導，不寫入任何資料表。
+ *
+ * ① 訂單明細併成「訂單群組」＝同 ERP 訂單號(Order_oo)＋同料號(d_id)。
+ *    成本與營收都在群組層級加總，所以同料號不同製程（不同單價、不同成本）永遠不會被混在一起算毛利；
+ *    不同 Order_oo 的同料號各自獨立。
+ *    拆計價（同單同料號數量相同、製程或單價不同，例：製程B×20、製程C×20 實際只有 20pcs、一張 BOM）：
+ *    營收兩筆都算、件數只算一份（取最大量）。
+ * ② 出貨追蹤：已綁定的出貨（shipment_order_map／is_order_map／is_list.Order_id）優先；
+ *    其餘出貨以「同料號（d_setting_id，沒有才用料號文字＋客戶）先來先扣」自動配到訂單，只在記憶體算、絕不寫入。
+ *    同料號同時有多張未出訂單且製程不同＝「待確認」（FIFO 可能配錯製程）。
+ * ③ 成本：bom_ing_transfer_log.order_no（ERP 訂單號）直接對回 order_track.Order_oo，不需要綁製令。
+ *    材料＝bom_ing.process_no 屬材料製程者的移轉憑單金額；外發加工＝其餘非廠內廠商的憑單金額；
+ *    廠內加工目前不計（報工不確實），畫面明確標示「未含廠內加工」。
+ */
+
+if (!function_exists('of_material_process_nos')) {
+
+/** 視為「材料」的製程代號（process_no.ProcessNo：170 材料、203 廠商代料） */
+function of_material_process_nos(): array { return [170, 203]; }
+/** 不產生成本的製程（客供料） */
+function of_no_cost_process_nos(): array { return [138]; }
+
+function of_ph(array $a): string { return implode(',', array_fill(0, count($a), '?')); }
+
+/**
+ * 載入訂單群組
+ * @param array $opt since(Y-m-d)／until／client(關鍵字)／kw(料號或訂單號關鍵字)
+ */
+function of_load_groups(PDO $db, array $opt = []): array
+{
+    $since = $opt['since'] ?? date('Y-m-d', strtotime('-12 months'));
+    $until = $opt['until'] ?? '';
+    $w = ["o.Order_date >= ?", "(o.Order_status IS NULL OR o.Order_status <> 6)"];
+    $p = [$since];
+    if ($until !== '') { $w[] = "o.Order_date <= ?"; $p[] = $until; }
+    if (!empty($opt['client'])) { $w[] = "o.Client_name LIKE ?"; $p[] = '%' . $opt['client'] . '%'; }
+    if (!empty($opt['kw'])) {
+        $w[] = "(o.d_id LIKE ? OR o.Order_oo LIKE ? OR o.C_order LIKE ?)";
+        $k = '%' . $opt['kw'] . '%'; array_push($p, $k, $k, $k);
+    }
+    $sql = "SELECT o.Order_id, o.Order_oo, o.d_id, o.d_id_ID, o.Client_name, o.Qty, o.Order_date,
+                   COALESCE(o.Delivery_date_3, o.Delivery_date_2, o.Delivery_date) AS dd,
+                   o.Processing_items, o.unit_price, o.exchange_rate, o.Order_status, o.parent_order_id,
+                   o.C_order, o.from_stock
+            FROM order_track o WHERE " . implode(' AND ', $w) . " ORDER BY o.Order_date, o.Order_id";
+    $st = $db->prepare($sql); $st->execute($p);
+    $rows = $st->fetchAll(PDO::FETCH_ASSOC);
+    if (!$rows) return [];
+
+    // 拆批：主單 Qty 含子批次，主單實際量＝Qty－子批次合計
+    $childSum = []; $hasChild = [];
+    foreach ($rows as $r) {
+        if (!empty($r['parent_order_id'])) {
+            $pid = (int)$r['parent_order_id'];
+            $childSum[$pid] = ($childSum[$pid] ?? 0) + (int)$r['Qty'];
+        }
+    }
+    $groups = [];
+    foreach ($rows as $r) {
+        $id = (int)$r['Order_id'];
+        $q = (int)$r['Qty'];
+        $isChild = !empty($r['parent_order_id']);
+        $isParent = isset($childSum[$id]);
+        if ($isParent) { $q = $q - $childSum[$id]; if ($q <= 0) continue; }
+        $oo = trim((string)$r['Order_oo']);
+        $part = trim((string)$r['d_id']);
+        // 沒有 ERP 訂單號（NA／空白）的訂單不能互相合併，各自獨立成一組
+        $noOO = ($oo === '' || strtoupper($oo) === 'NA');
+        $key = $noOO ? ('ID' . $id . '|' . $part) : ($oo . '|' . $part);
+        if (!isset($groups[$key])) {
+            $groups[$key] = [
+                'key' => $key, 'oo' => $oo, 'part' => $part, 'part_id' => (int)$r['d_id_ID'],
+                'client' => $r['Client_name'], 'c_order' => $r['C_order'],
+                'order_date' => $r['Order_date'], 'dd' => $r['dd'],
+                'lines' => [], 'order_ids' => [], 'closed' => true, 'split' => false,
+            ];
+        }
+        $g = &$groups[$key];
+        $rate = (float)$r['exchange_rate'] > 0 ? (float)$r['exchange_rate'] : 1.0;
+        $price = (float)$r['unit_price'] * $rate;
+        $g['lines'][] = [
+            'order_id' => $id, 'qty' => $q, 'process' => trim((string)$r['Processing_items']),
+            'price' => round($price, 4), 'rev' => round($price * $q, 2),
+            'dd' => $r['dd'], 'rel' => ($isChild || $isParent),
+        ];
+        $g['order_ids'][] = $id;
+        if ((int)$r['Order_status'] !== 9) $g['closed'] = false;
+        if ($r['dd'] && (!$g['dd'] || $r['dd'] > $g['dd'])) $g['dd'] = $r['dd'];
+        unset($g);
+    }
+    // 群組件數：拆計價（同量、製程或單價不同、非拆批關係）→ 件數只算一份
+    foreach ($groups as &$g) {
+        $n = count($g['lines']);
+        $qtys = array_column($g['lines'], 'qty');
+        $rel = (bool)array_filter(array_column($g['lines'], 'rel'));
+        $procs = array_unique(array_column($g['lines'], 'process'));
+        $prices = array_unique(array_map('strval', array_column($g['lines'], 'price')));
+        if ($n >= 2 && !$rel && count(array_unique($qtys)) === 1 && (count($procs) > 1 || count($prices) > 1)) {
+            $g['qty'] = max($qtys); $g['split'] = true;
+        } else {
+            $g['qty'] = array_sum($qtys);
+        }
+        $g['rev'] = round(array_sum(array_column($g['lines'], 'rev')), 2);
+        $g['process'] = implode(' ＋ ', array_values(array_filter($procs)));
+        $g['no_price'] = ($g['rev'] <= 0);
+    }
+    unset($g);
+    return $groups;
+}
+
+/** 已綁定出貨量：order_id => qty（shipment_order_map ＞ is_order_map ＞ is_list.Order_id，同一張出貨只算一次） */
+function of_bound_shipped(PDO $db, array $orderIds): array
+{
+    $out = [];
+    if (!$orderIds) return $out;
+    foreach (array_chunk($orderIds, 800) as $part) {
+        $ph = of_ph($part);
+        $sql = "SELECT Order_id, SUM(q) q FROM (
+                  SELECT s.Order_id, s.shipped_qty q FROM shipment_order_map s WHERE s.Order_id IN ($ph)
+                  UNION ALL
+                  SELECT m.Order_id, m.allocated_qty FROM is_order_map m
+                   WHERE m.Order_id IN ($ph) AND NOT EXISTS (SELECT 1 FROM shipment_order_map s2 WHERE s2.IS_id=m.IS_id)
+                  UNION ALL
+                  SELECT il.Order_id, il.Qty FROM is_list il
+                   WHERE il.Order_id IN ($ph)
+                     AND NOT EXISTS (SELECT 1 FROM shipment_order_map s3 WHERE s3.IS_id=il.IS_id)
+                     AND NOT EXISTS (SELECT 1 FROM is_order_map m3 WHERE m3.IS_id=il.IS_id)
+                ) t GROUP BY Order_id";
+        $st = $db->prepare($sql);
+        $st->execute(array_merge($part, $part, $part));
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $out[(int)$r['Order_id']] = (int)$r['q'];
+    }
+    return $out;
+}
+
+/** 追蹤：每個群組的已出量、狀態、比對依據 */
+function of_track(PDO $db, array $opt = []): array
+{
+    $groups = of_load_groups($db, $opt);
+    if (!$groups) return ['rows' => [], 'sum' => ['open' => 0, 'late' => 0, 'confirm' => 0, 'soon' => 0, 'unmatched_ship' => 0]];
+
+    $allIds = [];
+    foreach ($groups as $g) foreach ($g['order_ids'] as $i) $allIds[] = $i;
+    $bound = of_bound_shipped($db, $allIds);
+
+    // 每個群組先扣已綁定量
+    foreach ($groups as &$g) {
+        $b = 0; foreach ($g['order_ids'] as $i) $b += ($bound[$i] ?? 0);
+        $g['ship_bound'] = $b; $g['ship_auto'] = 0; $g['basis'] = ($b > 0 ? 'bound' : 'none'); $g['guess'] = false;
+    }
+    unset($g);
+
+    // 未綁定出貨（自動比對池）
+    $minDate = min(array_column($groups, 'order_date'));
+    $st = $db->prepare("SELECT il.IS_id, il.Order_date, il.Client_name, il.d_setting_id, il.Product_id, il.Qty
+        FROM is_list il
+        WHERE il.Order_date >= ? AND il.Order_id IS NULL
+          AND NOT EXISTS (SELECT 1 FROM shipment_order_map s WHERE s.IS_id=il.IS_id)
+          AND NOT EXISTS (SELECT 1 FROM is_order_map m WHERE m.IS_id=il.IS_id)
+        ORDER BY il.Order_date, il.IS_id");
+    $st->execute([$minDate]);
+    $ships = $st->fetchAll(PDO::FETCH_ASSOC);
+
+    $keyOfGroup = function ($g) { return $g['part_id'] > 0 ? 'p' . $g['part_id'] : 't' . $g['part'] . '|' . $g['client']; };
+    $byKey = [];
+    foreach ($groups as $k => $g) $byKey[$keyOfGroup($g)][] = $k;
+    foreach ($byKey as &$ks) usort($ks, function ($a, $b) use ($groups) {
+        return strcmp($groups[$a]['order_date'] . sprintf('%09d', min($groups[$a]['order_ids'])),
+                      $groups[$b]['order_date'] . sprintf('%09d', min($groups[$b]['order_ids'])));
+    });
+    unset($ks);
+
+    $unmatched = 0;
+    foreach ($ships as $s) {
+        $key = ((int)$s['d_setting_id'] > 0) ? 'p' . (int)$s['d_setting_id'] : 't' . trim($s['Product_id']) . '|' . $s['Client_name'];
+        if (empty($byKey[$key])) { $unmatched++; continue; }
+        $left = (int)$s['Qty'];
+        if ($left <= 0) continue;
+        $cands = $byKey[$key];
+        // 第一輪：下單日不晚於出貨日且還沒出齊的，最舊的優先；第二輪放寬日期（ERP 訂單常晚於出貨才補建）
+        foreach ([true, false] as $strict) {
+            foreach ($cands as $k) {
+                if ($left <= 0) break;
+                $g = &$groups[$k];
+                if (($strict && $g['order_date'] > $s['Order_date']) || $g['closed']) { unset($g); continue; }
+                $remain = $g['qty'] - $g['ship_bound'] - $g['ship_auto'];
+                if ($remain > 0) {
+                    $take = min($remain, $left);
+                    $g['ship_auto'] += $take; $left -= $take;
+                    if ($g['basis'] !== 'bound') $g['basis'] = 'auto';
+                    // 歧義：同一批候選裡另有「還沒出齊且製程不同」的訂單，這筆出貨可能配錯製程
+                    foreach ($cands as $k2) {
+                        if ($k2 === $k) continue;
+                        $o = $groups[$k2];
+                        if (!$o['closed'] && $o['process'] !== $g['process'] && ($o['qty'] - $o['ship_bound'] - $o['ship_auto']) > 0) {
+                            $groups[$k]['amb'] = true; $groups[$k2]['amb'] = true;
+                        }
+                    }
+                }
+                unset($g);
+            }
+            if ($left <= 0) break;
+        }
+        if ($left > 0) $unmatched++;
+    }
+
+    // 狀態與信心
+    $today = date('Y-m-d');
+    $rows = []; $sum = ['open' => 0, 'late' => 0, 'confirm' => 0, 'soon' => 0, 'unmatched_ship' => $unmatched];
+    foreach ($byKey as $key => $ks) {
+        $openCnt = 0; $procSet = [];
+        foreach ($ks as $k) {
+            $g = $groups[$k];
+            if (!$g['closed'] && ($g['ship_bound'] + $g['ship_auto']) < $g['qty']) { $openCnt++; $procSet[$g['process']] = 1; }
+        }
+        foreach ($ks as $k) {
+            $g = &$groups[$k];
+            $shipped = $g['ship_bound'] + $g['ship_auto'];
+            $g['shipped'] = $shipped;
+            $g['left'] = max(0, $g['qty'] - $shipped);
+            $done = $g['closed'] || $shipped >= $g['qty'];
+            if ($done) { $g['status'] = 'done'; $g['status_text'] = $g['closed'] ? '已結案' : '已出齊'; }
+            elseif ($shipped > 0) { $g['status'] = 'part'; $g['status_text'] = '部分已出'; }
+            else { $g['status'] = 'none'; $g['status_text'] = '未出'; }
+            $late = (!$done && $g['dd'] && $g['dd'] < $today);
+            $g['late_days'] = $late ? (int)((strtotime($today) - strtotime($g['dd'])) / 86400) : 0;
+            $g['soon'] = (!$done && $g['dd'] && $g['dd'] >= $today && $g['dd'] <= date('Y-m-d', strtotime('+7 days')));
+            // 待確認：同料號同時有 2 張以上未出訂單、且製程不同，而且這張是靠自動比對配的
+            $g['confirm'] = !empty($g['amb']) && !$done;
+            if ($g['confirm']) { $g['status'] = 'confirm'; $g['status_text'] = '待確認'; }
+            if (!$done) { $sum['open']++; if ($late) $sum['late']++; if ($g['soon']) $sum['soon']++; }
+            if ($g['confirm']) $sum['confirm']++;
+            $note = [];
+            if ($g['ship_bound'] > 0) $note[] = '已綁定出貨 ' . $g['ship_bound'];
+            if ($g['ship_auto'] > 0) $note[] = '自動比對 ' . $g['ship_auto'];
+            if ($g['split']) $note[] = '同單同料號 ' . count($g['lines']) . ' 筆明細（製程分開計價）件數以 1 份計';
+            if ($g['confirm']) $note[] = '同料號另有製程不同的訂單，這批出貨靠自動比對配到此單，可能配錯製程，請確認';
+            if (!$note) $note[] = ($done ? '' : '尚無對應出貨');
+            $g['note'] = implode('；', array_filter($note));
+            $rows[] = $g;
+            unset($g);
+        }
+    }
+    usort($rows, function ($a, $b) {
+        $ra = ($a['status'] === 'done') ? 1 : 0; $rb = ($b['status'] === 'done') ? 1 : 0;
+        if ($ra !== $rb) return $ra <=> $rb;
+        return strcmp((string)$a['dd'], (string)$b['dd']);
+    });
+    return ['rows' => $rows, 'sum' => $sum];
+}
+
+/** 成本：每個群組的材料／外發加工（移轉憑單）與毛利 */
+function of_cost(PDO $db, array $opt = []): array
+{
+    $tr = of_track($db, $opt);
+    $groups = [];
+    foreach ($tr['rows'] as $g) $groups[$g['key']] = $g;
+    if (!$groups) return ['rows' => [], 'sum' => []];
+
+    $ooList = []; $ooParts = []; $idToKey = [];
+    foreach ($groups as $k => $g) {
+        if (!($g['oo'] === '' || strtoupper($g['oo']) === 'NA')) { $ooList[$g['oo']] = 1; $ooParts[$g['oo']][$g['part']] = $k; }
+        foreach ($g['order_ids'] as $i) $idToKey[$i] = $k;
+    }
+    $oos = array_keys($ooList);
+
+    $internal = [];
+    try { $internal = $db->query("SELECT maker_id_no FROM maker_list WHERE internal=1")->fetchAll(PDO::FETCH_COLUMN) ?: []; } catch (Throwable $e) {}
+    $internalSet = array_flip($internal);
+
+    $trows = [];
+    foreach (array_chunk($oos, 500) as $part) {
+        $st = $db->prepare("SELECT t.transfer_id, t.order_no, t.bom, t.bom_sn, t.product_id, t.maker_from,
+                COALESCE(t.process_amount, IF(t.modified_unit_price>0,t.modified_unit_price,t.price) * COALESCE(NULLIF(t.paid_qty,0),NULLIF(t.transfer_qty,0),0)) AS amt
+            FROM bom_ing_transfer_log t WHERE t.order_no IN (" . of_ph($part) . ")");
+        $st->execute($part);
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $trows[] = $r;
+    }
+    // 沒有 order_no 的憑單：退回用製令綁定的訂單（bom.o_order_id）
+    $allIds = array_keys($idToKey);
+    foreach (array_chunk($allIds, 500) as $part) {
+        $st = $db->prepare("SELECT t.transfer_id, b.o_order_id AS oid, t.bom, t.bom_sn, t.product_id, t.maker_from,
+                COALESCE(t.process_amount, IF(t.modified_unit_price>0,t.modified_unit_price,t.price) * COALESCE(NULLIF(t.paid_qty,0),NULLIF(t.transfer_qty,0),0)) AS amt
+            FROM bom_ing_transfer_log t JOIN bom b ON b.bom=t.bom
+            WHERE (t.order_no IS NULL OR t.order_no='') AND b.o_order_id IN (" . of_ph($part) . ")");
+        $st->execute($part);
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) { $r['order_no'] = null; $trows[] = $r; }
+    }
+
+    // 製程歸類（材料／客供）
+    $boms = array_values(array_unique(array_column($trows, 'bom')));
+    $pno = [];
+    foreach (array_chunk($boms, 500) as $part) {
+        $st = $db->prepare("SELECT bom, bom_sn, process_no FROM bom_ing WHERE bom IN (" . of_ph($part) . ")");
+        $st->execute($part);
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $pno[$r['bom'] . '|' . $r['bom_sn']] = (int)$r['process_no'];
+    }
+    $matSet = array_flip(of_material_process_nos());
+    $costBy = []; $unattr = 0; $unattrAmt = 0.0;
+    foreach ($trows as $r) {
+        $amt = (float)$r['amt'];
+        if (isset($internalSet[$r['maker_from']])) continue;              // 廠內不計
+        $k = null;
+        if (!empty($r['order_no'])) {
+            $oo = $r['order_no'];
+            if (isset($ooParts[$oo][trim((string)$r['product_id'])])) $k = $ooParts[$oo][trim((string)$r['product_id'])];
+            elseif (isset($ooParts[$oo]) && count($ooParts[$oo]) === 1) $k = reset($ooParts[$oo]);
+        } elseif (!empty($r['oid'])) {
+            $k = $idToKey[(int)$r['oid']] ?? null;
+        }
+        if ($k === null) { $unattr++; $unattrAmt += $amt; continue; }
+        $pn = $pno[$r['bom'] . '|' . $r['bom_sn']] ?? 0;
+        if (in_array($pn, of_no_cost_process_nos(), true)) continue;
+        $kind = isset($matSet[$pn]) ? 'mat' : 'out';
+        $costBy[$k][$kind] = ($costBy[$k][$kind] ?? 0) + $amt;
+        $costBy[$k]['n'] = ($costBy[$k]['n'] ?? 0) + 1;
+        $costBy[$k]['boms'][$r['bom']] = 1;
+    }
+
+    $rows = []; $S = ['rev' => 0, 'mat' => 0, 'out' => 0, 'n_done' => 0];
+    foreach ($groups as $k => $g) {
+        $mat = round($costBy[$k]['mat'] ?? 0, 0);
+        $out = round($costBy[$k]['out'] ?? 0, 0);
+        $has = ($mat + $out) != 0;
+        $cost = $mat + $out;
+        $rev = (float)$g['rev'];
+        $g['mat'] = $mat; $g['out'] = $out; $g['cost'] = $cost; $g['has_cost'] = $has;
+        $g['profit'] = ($has && $rev > 0) ? round($rev - $cost) : null;
+        $g['rate'] = ($has && $rev > 0) ? round(($rev - $cost) / $rev * 100, 1) : null;
+        $g['boms'] = isset($costBy[$k]['boms']) ? array_keys($costBy[$k]['boms']) : [];
+        $g['final'] = in_array($g['status'], ['done'], true);   // 已出齊／結案才算最終毛利，其餘為進行中暫估
+        if ($has && $rev > 0 && $g['final']) { $S['rev'] += $rev; $S['mat'] += $mat; $S['out'] += $out; $S['n_done']++; }
+        $rows[] = $g;
+    }
+    usort($rows, function ($a, $b) { return strcmp((string)$b['order_date'], (string)$a['order_date']); });
+    $S['profit'] = $S['rev'] - $S['mat'] - $S['out'];
+    $S['rate'] = $S['rev'] > 0 ? round($S['profit'] / $S['rev'] * 100, 1) : null;
+    $S['unattr'] = $unattr; $S['unattr_amt'] = round($unattrAmt);
+    return ['rows' => $rows, 'sum' => $S];
+}
+
+}
