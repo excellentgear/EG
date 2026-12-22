@@ -252,11 +252,8 @@ function of_track(PDO $db, array $opt = []): array
             unset($g);
         }
     }
-    usort($rows, function ($a, $b) {
-        $ra = ($a['status'] === 'done') ? 1 : 0; $rb = ($b['status'] === 'done') ? 1 : 0;
-        if ($ra !== $rb) return $ra <=> $rb;
-        return strcmp((string)$a['dd'], (string)$b['dd']);
-    });
+    // 依 ERP 訂單號由新到舊（使用者 2026-12-22）
+    usort($rows, function ($a, $b) { return strcmp((string)$b['oo'], (string)$a['oo']) ?: strcmp((string)$a['part'], (string)$b['part']); });
     return ['rows' => $rows, 'sum' => $sum];
 }
 
@@ -312,10 +309,9 @@ function of_cost(PDO $db, array $opt = []): array
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $pno[$r['bom'] . '|' . $r['bom_sn']] = (int)$r['process_no'];
     }
     $matSet = array_flip(of_material_process_nos());
-    $costBy = []; $unattr = 0; $unattrAmt = 0.0;
+    $costBy = []; $unattr = 0; $unattrAmt = 0.0; $stepAmt = []; $gBoms = [];
     foreach ($trows as $r) {
         $amt = (float)$r['amt'];
-        if (isset($internalSet[$r['maker_from']])) continue;              // 廠內不計
         $k = null;
         if (!empty($r['order_no'])) {
             $oo = $r['order_no'];
@@ -324,13 +320,37 @@ function of_cost(PDO $db, array $opt = []): array
         } elseif (!empty($r['oid'])) {
             $k = $idToKey[(int)$r['oid']] ?? null;
         }
+        if ($k !== null) $gBoms[$k][$r['bom']] = 1;                       // 這張製令屬於這個訂單群組（含廠內製程的憑單）
+        if (isset($internalSet[$r['maker_from']])) continue;              // 廠內不計金額
+        $sk = $r['bom'] . '|' . $r['bom_sn'];
+        $stepAmt[$sk] = ($stepAmt[$sk] ?? 0) + $amt;
         if ($k === null) { $unattr++; $unattrAmt += $amt; continue; }
-        $pn = $pno[$r['bom'] . '|' . $r['bom_sn']] ?? 0;
+        $pn = $pno[$sk] ?? 0;
         if (in_array($pn, of_no_cost_process_nos(), true)) continue;
         $kind = isset($matSet[$pn]) ? 'mat' : 'out';
         $costBy[$k][$kind] = ($costBy[$k][$kind] ?? 0) + $amt;
         $costBy[$k]['n'] = ($costBy[$k]['n'] ?? 0) + 1;
-        $costBy[$k]['boms'][$r['bom']] = 1;
+    }
+    // 其他綁定來源：bom.o_order_id、bom_order_process_map（只用來「找出這張訂單有哪些製令」，不影響金額來源）
+    foreach ($bomOrd as $bm => $oid) { if (isset($idToKey[$oid])) $gBoms[$idToKey[$oid]][$bm] = 1; }
+    $allIds = array_keys($idToKey);
+    foreach (array_chunk($allIds, 800) as $part) {
+        $st = $db->prepare("SELECT bom, Order_id FROM bom_order_process_map WHERE Order_id IN (" . of_ph($part) . ")");
+        $st->execute($part);
+        foreach ($st->fetchAll(PDO::FETCH_NUM) as $r) { if (isset($idToKey[(int)$r[1]])) $gBoms[$idToKey[(int)$r[1]]][$r[0]] = 1; }
+    }
+    // 每張製令的製程清單（缺金額偵測＋綁定製程檢視）
+    $allBoms = [];
+    foreach ($gBoms as $bs) foreach ($bs as $bm => $_) $allBoms[$bm] = 1;
+    $allBoms = array_keys($allBoms);
+    $stepRows = [];
+    foreach (array_chunk($allBoms, 1000) as $part) {
+        $st = $db->prepare("SELECT bi.bom, bi.bom_sn, bi.process_no, pn.ProcessName AS pname, bi.maker_id_no, ml.maker_id AS mname, ml.internal AS mint
+            FROM bom_ing bi LEFT JOIN process_no pn ON pn.ProcessNo = bi.process_no
+            LEFT JOIN maker_list ml ON ml.maker_id_no = bi.maker_id_no
+            WHERE bi.bom IN (" . of_ph($part) . ") ORDER BY bi.bom, bi.bom_sn");
+        $st->execute($part);
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $stepRows[$r['bom']][] = $r;
     }
 
     $rows = []; $S = ['rev' => 0, 'mat' => 0, 'out' => 0, 'n_done' => 0];
@@ -343,12 +363,31 @@ function of_cost(PDO $db, array $opt = []): array
         $g['mat'] = $mat; $g['out'] = $out; $g['cost'] = $cost; $g['has_cost'] = $has;
         $g['profit'] = ($has && $rev > 0) ? round($rev - $cost) : null;
         $g['rate'] = ($has && $rev > 0) ? round(($rev - $cost) / $rev * 100, 1) : null;
-        $g['boms'] = isset($costBy[$k]['boms']) ? array_keys($costBy[$k]['boms']) : [];
+        $g['boms'] = isset($gBoms[$k]) ? array_keys($gBoms[$k]) : [];
+        $steps = []; $missing = 0;
+        foreach ($g['boms'] as $bm) {
+            foreach (($stepRows[$bm] ?? []) as $sr) {
+                $pn = (int)$sr['process_no']; $sk = $bm . '|' . $sr['bom_sn'];
+                $amtS = $stepAmt[$sk] ?? null;
+                if (in_array($pn, of_no_cost_process_nos(), true)) { $kind = 'free'; }
+                elseif ((string)$sr['maker_id_no'] === '') { $kind = 'nomaker'; }
+                elseif ((int)$sr['mint'] === 1) { $kind = 'inhouse'; }
+                elseif (isset($matSet[$pn])) { $kind = 'mat'; }
+                else { $kind = 'out'; }
+                $need = in_array($kind, ['out', 'mat'], true);
+                $ok = $need ? ($amtS !== null && abs($amtS) > 0.0001) : true;
+                if ($need && !$ok) $missing++;
+                $steps[] = ['bom' => $bm, 'sn' => (int)$sr['bom_sn'], 'process' => (string)$sr['pname'], 'maker' => (string)$sr['mname'],
+                            'kind' => $kind, 'amt' => $need ? ($amtS === null ? null : round($amtS)) : null, 'ok' => $ok];
+            }
+        }
+        $g['steps'] = $steps; $g['missing'] = $missing;
+        if ($missing > 0) $S['n_missing'] = ($S['n_missing'] ?? 0) + 1;
         $g['final'] = in_array($g['status'], ['done'], true);   // 已出齊／結案才算最終毛利，其餘為進行中暫估
         if ($has && $rev > 0 && $g['final']) { $S['rev'] += $rev; $S['mat'] += $mat; $S['out'] += $out; $S['n_done']++; }
         $rows[] = $g;
     }
-    usort($rows, function ($a, $b) { return strcmp((string)$b['order_date'], (string)$a['order_date']); });
+    usort($rows, function ($a, $b) { return strcmp((string)$b['oo'], (string)$a['oo']) ?: strcmp((string)$a['part'], (string)$b['part']); });
     $S['profit'] = $S['rev'] - $S['mat'] - $S['out'];
     $S['rate'] = $S['rev'] > 0 ? round($S['profit'] / $S['rev'] * 100, 1) : null;
     $S['unattr'] = $unattr; $S['unattr_amt'] = round($unattrAmt);

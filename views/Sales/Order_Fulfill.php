@@ -66,6 +66,10 @@ table.ft { width:100%; border-collapse:collapse; font-size:13.5px; }
 table.ft th { background:var(--sand); color:var(--ink); padding:8px 8px; text-align:left; white-space:nowrap; position:sticky; top:0; }
 table.ft td { padding:7px 8px; border-top:1px solid #F0E2C8; vertical-align:top; }
 table.ft td.n, table.ft th.n { text-align:right; font-variant-numeric:tabular-nums; }
+a.miss { color:var(--coral); font-weight:700; cursor:pointer; white-space:nowrap; display:inline-block; }
+a.bomv { color:var(--amber-d); cursor:pointer; font-size:12.5px; white-space:nowrap; display:inline-block; }
+.sk { display:inline-block; padding:1px 7px; border-radius:4px; font-size:12px; background:#EADBC0; color:#6B4F32; }
+.sk.lack { background:var(--coral); color:#fff; }
 a.pn { color:var(--amber-d); font-weight:600; text-decoration:underline; }
 table.ft tr.main { cursor:pointer; } table.ft tr.main:hover td { background:#FFF8EA; }
 table.ft tr.sub td { background:#FBF6EC; color:var(--brown); font-size:13px; }
@@ -73,6 +77,7 @@ table.ft tr.sub td { background:#FBF6EC; color:var(--brown); font-size:13px; }
 .st.done { background:#EADBC0; color:#6B4F32; } .st.part { background:#F7E0BD; color:var(--ink); }
 .st.none { background:#F7E0BD; color:var(--ink); } .st.confirm { background:var(--amber); color:var(--ink); }
 .st.late { background:var(--coral); color:#fff; }
+.neg { color:var(--coral); font-weight:700; }
 .muted { color:var(--muted); font-size:12.5px; }
 .note-box { background:#FFF3DC; border:1px solid var(--amber); border-radius:6px; padding:10px 14px; font-size:13.5px; line-height:1.7; margin-top:10px; }
 .bar { height:10px; background:#EBCB9B; border-radius:3px; overflow:hidden; min-width:60px; } .bar i { display:block; height:10px; background:var(--amber-d); }
@@ -140,6 +145,12 @@ table.ft tr.sub td { background:#FBF6EC; color:var(--brown); font-size:13px; }
 </div>
 </div></div>
 
+<div class="m-mask" id="bomMask"><div class="m-win" style="width:900px">
+  <div class="m-head"><span id="bomTitle">綁定的 BOM 製程</span> <span class="x" onclick="$('#bomMask').hide()">✕</span></div>
+  <div class="m-body" id="bomBody"></div>
+  <div class="m-foot"><button class="btn btn-warm" onclick="$('#bomMask').hide()">關閉</button></div>
+</div></div>
+
 <div class="m-mask" id="helpUseMask"><div class="m-win">
   <div class="m-head">訂單履約與成本 — 使用說明 <span class="x" onclick="$('#helpUseMask').hide()">✕</span></div>
   <div class="m-body help-doc">
@@ -178,8 +189,8 @@ var CAN_COST = <?= $canCost ? 'true' : 'false' ?>;
 var tab = 'track', SUM = null, page = 1, CUR = null, CACHE = {}, GEN = 0;
 function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
 function d(s){ return s ? (window.egFmtDate ? egFmtDate(s) : s) : ''; }
-function money(n){ return (n==null)?'—':Math.round(n).toLocaleString('en-US'); }
-function pct(n){ return n==null?'—':n.toFixed(1)+'%'; }
+function money(n){ if(n==null) return '—'; var t=Math.round(n).toLocaleString('en-US'); return n<0 ? '<span class="neg">'+t+'</span>' : t; }
+function pct(n){ if(n==null) return '—'; var t=n.toFixed(1)+'%'; return n<0 ? '<span class="neg">'+t+'</span>' : t; }
 $('#btnPageHelp').on('click', function(){ $('#helpUseMask').show(); });
 
 $('.tab').on('click', function(){
@@ -230,6 +241,34 @@ function pn(g){
 }
 $(document).on('click','a.pn',function(e){ e.preventDefault(); e.stopPropagation(); var pid=$(this).data('pid');
   window.open('../pm/bom_viewer.php?pk='+encodeURIComponent(pid),'drawing_'+pid,'width=1400,height=900,resizable=yes,scrollbars=yes'); });
+function outLink(g){
+  var h = '';
+  if(g.missing>0) h += '<br><a class="miss" data-key="'+esc(g.key)+'">缺 '+g.missing+' 製程金額</a>';
+  if(g.boms && g.boms.length) h += '<br><a class="bomv" data-key="'+esc(g.key)+'">'+g.boms.length+' 張 BOM 製程</a>';
+  else h += '<br><span class="muted">無綁定 BOM</span>';
+  return h;
+}
+var KIND = { out:'外發', mat:'材料', inhouse:'廠內', free:'客供料', nomaker:'未指定廠商' };
+$(document).on('click','a.miss,a.bomv',function(e){
+  e.preventDefault(); e.stopPropagation();
+  var key = $(this).data('key'), g = null;
+  (CUR.rows||[]).forEach(function(r){ if(r.key===key) g = r; });
+  if(!g) return;
+  $('#bomTitle').text('綁定的 BOM 製程：'+g.oo+'　'+g.part);
+  if(!g.steps || !g.steps.length){ $('#bomBody').html('<div class="muted">這張訂單沒有找到綁定的製令（BOM）。</div>'); $('#bomMask').show(); return; }
+  var by = {}, order = [];
+  g.steps.forEach(function(s){ if(!by[s.bom]){ by[s.bom]=[]; order.push(s.bom); } by[s.bom].push(s); });
+  var h = '<div class="muted" style="margin-bottom:8px">需有移轉憑單金額的製程＝非廠內廠商的外發與材料；紅字「缺金額」表示該製程還沒有任何移轉憑單金額。廠內與客供料不需金額。</div>';
+  order.forEach(function(b){
+    h += '<div style="font-weight:700;margin:10px 0 4px">'+esc(b)+'</div><table class="ft"><thead><tr><th>序</th><th>製程</th><th>廠商</th><th>類別</th><th class="n">移轉憑單金額</th></tr></thead><tbody>';
+    by[b].forEach(function(s){
+      var amt = (s.kind==='out'||s.kind==='mat') ? (s.ok ? money(s.amt) : '<span class="sk lack">缺金額</span>') : '<span class="muted">—</span>';
+      h += '<tr><td>'+s.sn+'</td><td>'+esc(s.process)+'</td><td>'+esc(s.maker)+'</td><td><span class="sk">'+(KIND[s.kind]||s.kind)+'</span></td><td class="n">'+amt+'</td></tr>';
+    });
+    h += '</tbody></table>';
+  });
+  $('#bomBody').html(h); $('#bomMask').show();
+});
 function kpi(t,v,cls,extra){ return '<div class="kpi '+(extra||'')+'" '+(cls||'')+'><div class="t">'+t+'</div><div class="v">'+v+'</div></div>'; }
 
 function render(){
@@ -294,7 +333,7 @@ function renderCost(slice){
       var dim = g.final ? '' : ' style="color:var(--muted)"';
       h2 += '<tr class="main" data-key="'+esc(g.key)+'"><td><b>'+esc(g.oo)+'</b><br><span class="muted">'+esc(g.client)+'</span></td>'+
         '<td>'+pn(g)+'<br><span class="muted">'+esc(g.process)+'</span></td><td class="n">'+g.qty+'</td><td class="n">'+money(g.rev)+
-        '</td><td class="n">'+money(g.mat)+'</td><td class="n">'+money(g.out)+'</td><td class="n">'+money(g.cost)+
+        '</td><td class="n">'+money(g.mat)+'</td><td class="n">'+money(g.out)+outLink(g)+'</td><td class="n">'+money(g.cost)+
         '</td><td class="n"'+dim+'><b>'+pr+'</b></td><td class="n"'+dim+'><b>'+rt+'</b></td><td>'+stHtml(g)+(g.final?'':'<br><span class="muted">進行中，成本未齊</span>')+'</td></tr>'+linesHtml(g,10);
     });
     $('#tbl tbody').html(h2 || '<tr><td colspan="10" class="muted" style="text-align:center;padding:20px">沒有符合的資料</td></tr>');
@@ -302,7 +341,7 @@ function renderCost(slice){
   }
   var s = SUM||{};
   $('#kpis').html(kpi('已出齊訂單營收', money(s.rev)) + kpi('外部成本（材料＋外發）', money((s.mat||0)+(s.out||0))) +
-    kpi('外發毛利', money(s.profit)) + kpi('外發毛利率', pct(s.rate)) + kpi('計入訂單數', (s.n_done||0)));
+    kpi('外發毛利', money(s.profit)) + kpi('外發毛利率', pct(s.rate)) + kpi('計入訂單數', (s.n_done||0)) + kpi('成本缺製程金額的訂單', '<span style="color:var(--coral)">'+(s.n_missing||0)+'</span>'));
   $('#noteBox').html('<b>怎麼算：</b>成本＝材料（製程為「材料／廠商代料」的移轉憑單）＋外發加工（其餘外部廠商的移轉憑單）。<b>廠內加工目前未計入</b>，所以這是「外發毛利」，實際毛利會略低。<br>'+
     '<b>相同料號不同製程：</b>每一列都以「訂單號＋料號」為單位，營收與成本在同一列內加總，不同製程的價格與成本不會互相混算；要看單一製程的平均請切換「依料號＋製程彙總」。<br>'+
     '<b>注意：</b>只有「已出齊／結案」的訂單毛利才算數，進行中的成本還沒齊（灰字）。另有 '+(s.unattr||0)+' 筆憑單（金額 '+money(s.unattr_amt)+'）找不到對應訂單，未計入。');
