@@ -2385,7 +2385,7 @@ if ($reply_id != "") {
                     // 部分回廠：總數欄顯示「本次回廠 / 製令總數」；兩者相同時直接顯示總數
                     var sqtyHtml = (_pqL !== null && _pqL < (parseFloat(item.sqty) || 0))
                         ? '<span style="font-weight:bold;color:#b8431f;line-height:1.2;" title="本次回廠可驗 ' + he(_pqL) + '，製令總數 ' + he(item.sqty) + '">' + he(_pqL) + '</span> / ' + he(item.sqty)
-                          + '<div style="font-size:11px;font-weight:normal;color:#6B4423;line-height:1.3;white-space:nowrap;">已驗 ' + he(window.qcProgress(item).done) + String(item.ob_ret_list || '').split('、').filter(Boolean).reverse().map(function(x){ return '<br>' + he(x.replace('：', '回')); }).join('') + '</div>'
+                          + '<div style="font-size:11px;font-weight:normal;color:#6B4423;line-height:1.3;white-space:nowrap;">' + String(item.ob_ret_list || '').split('、').filter(Boolean).reverse().map(function(x){ return he(x.replace('：', '回')); }).join('<br>') + '</div>'
                         : he(item.sqty);
 
                     var containerHtml = qcContainerCellHtml(item);
