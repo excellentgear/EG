@@ -47,6 +47,7 @@ if (!function_exists('eg_role_modules')) {
     'eng_log'             => ['prefix'=>'elog',    'label'=>'工程處理紀錄',        'page'=>'eng_log.php'],
     'print_sign_log'      => ['prefix'=>'psl',     'label'=>'列印與簽核紀錄',      'page'=>'print_sign_log.php'],
     'internal_audit'      => ['prefix'=>'ia',      'label'=>'內部稽核',            'page'=>'internal_audit.php'],
+    'bonus_calc'          => ['prefix'=>'bonus',   'label'=>'獎金制度試算',        'page'=>'bonus_calc.php'],
     'comm_mgmt'           => ['prefix'=>'cm',      'label'=>'溝通管理',            'page'=>'communication_mgmt.php'],
     'upload_list'         => ['prefix'=>'ul',      'label'=>'更新資料',           'page'=>'Upload_List.php'],
     'od_dispatch'         => ['prefix'=>'od',      'label'=>'批次發單',            'page'=>'od_dispatch.php'],

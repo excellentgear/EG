@@ -1,0 +1,557 @@
+<?php
+/**
+ * bonus_calc_lib.php — 獎金制度試算（views/GM/bonus_calc.php）資料與設定唯一實作
+ * 建立：2026-12-22（使用者交辦，規格書「獎金制度計算邏輯規格書」）
+ *
+ * 分工：
+ *   本檔只負責「從系統撈事實」與「存取設定」——營業額（訂單金額或出貨金額、單一／全製分類）、
+ *   外包金額（製程移轉單）、各製程報工率與品管未檢驗率、各單位建議人員與機台操作。
+ *   獎金公式本身（提撥率、上限、積分、削弱）全部在前端即時重算（拉桿要立刻看到結果），
+ *   公式與規格書逐條對應，寫在 bonus_calc.php 的 compute()。
+ *
+ * 口徑重點：
+ *   ①營業額可選「訂單金額」或「出貨金額」。訂單金額再選日期基準＝接單日或出貨日；
+ *     出貨日基準下一張訂單算在「最早一筆已綁定出貨」的日期（與訂單分析 oa_actual_ship_dates 同口徑），
+ *     出貨尚未綁定訂單的筆數無法判斷屬於哪張訂單，只回報筆數與金額供使用者知道缺多少。
+ *   ②排除暫停／取消（order_track.Order_status＝6，可在設定增加其他狀態）。
+ *   ③單一／全製分類：管理員自訂的關鍵字規則優先（可指定到製程），沒命中再用訂單分析既有的
+ *     全製／單製關鍵字規則（oa_proc_class，兩邊共用一份，不另訂一套），都不明就用預設類別。
+ *   ④外包金額＝製程移轉單（bom_ing_transfer_log）中，移出方不是廠內加工廠商（maker_list.internal≠1）的 process_amount 合計，
+ *     與製程移轉一覽表（Transfer_Log_Analysis.php）同一張表。
+ *   ⑤報工率與缺漏判定與「機台與人員效率分析」（Machine_Person_Efficiency.php）同一套：
+ *     有移轉單或有 QC 檢驗的廠內站別，若沒有任何報工＝缺報工；有移轉單卻沒有 QC 檢驗＝缺 QC。
+ */
+require_once __DIR__ . '/order_analysis_lib.php';
+require_once __DIR__ . '/people_lib.php';
+
+const BC_GROUP = 'BONUS_CALC';
+
+/* ───────────────────────── 設定存取 ───────────────────────── */
+function bc_param_get(PDO $db, string $key, $default = null)
+{
+    try {
+        $st = $db->prepare("SELECT param_value FROM system_parameters WHERE param_group=? AND param_key=? LIMIT 1");
+        $st->execute([BC_GROUP, $key]);
+        $v = $st->fetchColumn();
+        if ($v === false || $v === null || $v === '') return $default;
+        $d = json_decode((string)$v, true);
+        return $d === null ? $default : $d;
+    } catch (Throwable $e) { return $default; }
+}
+function bc_param_save(PDO $db, string $key, $val, string $by = ''): void
+{
+    $json = json_encode($val, JSON_UNESCAPED_UNICODE);
+    $st = $db->prepare("SELECT id FROM system_parameters WHERE param_group=? AND param_key=? LIMIT 1");
+    $st->execute([BC_GROUP, $key]);
+    $rid = $st->fetchColumn();
+    if ($rid) {
+        $db->prepare("UPDATE system_parameters SET param_value=?, updated_by=?, updated_at=NOW() WHERE id=?")->execute([$json, $by, $rid]);
+    } else {
+        $db->prepare("INSERT INTO system_parameters (param_group,param_key,param_value,description,updated_by,updated_at) VALUES (?,?,?,?,?,NOW())")
+           ->execute([BC_GROUP, $key, $json, '獎金制度試算：' . $key, $by]);
+    }
+}
+
+/** 單位預設（11 個直接製程＋10 個間接部門）。ptypes＝製程大類 id、pnos＝個別製程代號、dept_ids＝間接部門 id。 */
+function bc_default_units(): array
+{
+    $d = function ($id, $name, $pt, $kw, $pno = [], $mt = null) {
+        return ['id' => $id, 'kind' => 'direct', 'name' => $name, 'ptypes' => $pt, 'pnos' => $pno,
+                'mtypes' => $mt ?? $pt, 'kw' => $kw, 'share_s' => 10, 'share_f' => 10, 'cap' => 150,
+                'proc_mult' => 1, 'rate' => null, 'weaken' => 1];
+    };
+    $i = function ($id, $name, $dept, $qc = 0) {
+        return ['id' => $id, 'kind' => 'indirect', 'name' => $name, 'dept_ids' => $dept, 'share_s' => 10, 'share_f' => 10,
+                'cap' => 150, 'qc' => $qc, 'rate' => null];
+    };
+    return [
+        $d('d_gy', '齒研', [12], '齒研'),
+        $d('d_cc', '插齒', [5], '插齒'),
+        $d('d_gc', '滾齒', [4], '滾齒|滾切'),
+        $d('d_lc', '車床', [1], '車'),
+        $d('d_xc', '銑床', [2], '銑'),
+        $d('d_xg', '線割', [8], '線割'),
+        $d('d_ky', '孔研', [9], '孔研'),
+        $d('d_py', '平研', [10], '平研'),
+        $d('d_wy', '中心孔研+外研', [11], '外研|中心孔'),
+        $d('d_fd', '放電', [], '放電', [13], [189]),
+        array_merge($d('d_bz', '包裝', [16], '包裝'), ['weaken' => 0]),  // 包裝不走報工系統，預設不套用報工削弱
+        $i('i_sg', '生管', [6]),
+        $i('i_yw', '業務', [12]),
+        $i('i_sj', '司機', []),
+        $i('i_pg', '品管', [2, 3], 1),
+        $i('i_js', '技術', [1]),
+        $i('i_gl', '管理', [13]),
+        $i('i_cg', '採購', [7]),
+        $i('i_cb', '倉管', [8]),
+        $i('i_wg', '文管', [14]),
+        $i('i_zj', '總經理室', [15]),
+    ];
+}
+
+function bc_default_config(): array
+{
+    $titles = [
+        ['負責人', 200], ['總經理', 200], ['特助', 160], ['廠長', 150], ['經理', 140], ['副理', 120], ['課長', 110],
+        ['副課長', 100], ['組長', 90], ['副組長', 80], ['工程師', 80], ['會計', 70], ['司機', 60], ['組員', 60], ['助理', 50],
+    ];
+    return [
+        'rev_source'    => 'order',          // order 訂單金額／ship 出貨金額
+        'date_basis'    => 'order_date',     // 訂單金額時：order_date 接單日／ship_date 出貨日
+        'default_class' => 'single',         // 判斷不出來的訂單歸哪一類
+        'use_oa_rules'  => 1,                // 是否沿用訂單分析的全製／單製關鍵字規則
+        'excl_status'   => [6],              // 排除的訂單狀態（6＝暫停/取消）
+        'class_rules'   => [],               // [{kw,cls(single|full),unit}]
+        'rev_override'  => ['on' => 0, 'single' => 0, 'full' => 0],
+        'out_override'  => ['on' => 0, 'amount' => 0],
+        'rate_s' => 3.0, 'rate_f' => 1.0,    // 提撥率 %
+        'direct_s' => 70, 'direct_f' => 30,  // 直接人員分配比 %
+        'cap_s' => 5.0, 'cap_f' => 3.0, 'cap_total' => 3.5,
+        'deduct_out' => 0, 'deduct_cost' => 0, 'cost' => 0,
+        'boost' => ['over_pct' => 10, 'add_pool' => 2, 'plant_pct' => 50, 'add_rate' => 0.5],
+        'qc_weaken' => 1,                    // 品管單位是否套用未檢驗削弱
+        'weaken_direct' => 1,                // 直接製程是否套用報工率削弱
+        'titles' => array_map(fn($t) => ['name' => $t[0], 'score' => $t[1], 'part' => 0.5], $titles),
+        'skills' => ['solo' => 20, 'fault' => 5, 'minor' => 3, 'setup' => 5, 'load' => 2],
+        'machine_mult' => new stdClass(),    // {machine_id: 倍數}
+        'abilities' => [['id' => 'a1', 'name' => '堆高機證照', 'score' => 5, 'units' => []]],
+        'units'  => bc_default_units(),
+        'assigns' => [],                     // 人員配置（含自動建議後被使用者確認的）
+        'removed' => [],                     // 使用者移除的自動建議 key
+    ];
+}
+
+function bc_config(PDO $db): array
+{
+    $def = bc_default_config();
+    $saved = bc_param_get($db, 'config', null);
+    if (!is_array($saved)) return $def;
+    foreach ($def as $k => $v) {
+        if (!array_key_exists($k, $saved)) $saved[$k] = $v;
+    }
+    // 新版預設單位若使用者尚未擁有（日後新增單位）就補進去，不動既有的
+    $have = [];
+    foreach ($saved['units'] as $u) $have[$u['id']] = 1;
+    foreach ($def['units'] as $u) if (!isset($have[$u['id']])) $saved['units'][] = $u;
+    return $saved;
+}
+
+/** 把前端送來的設定正規化（型別、範圍、長度），不信任前端。 */
+function bc_config_sanitize(array $in): array
+{
+    $def = bc_default_config();
+    $num = function ($v, $min, $max, $d) { return is_numeric($v) ? max($min, min($max, (float)$v)) : $d; };
+    $str = fn($v, $n = 40) => mb_substr(trim((string)$v), 0, $n, 'UTF-8');
+    $o = $def;
+    $o['rev_source']    = in_array($in['rev_source'] ?? '', ['order', 'ship'], true) ? $in['rev_source'] : 'order';
+    $o['date_basis']    = in_array($in['date_basis'] ?? '', ['order_date', 'ship_date'], true) ? $in['date_basis'] : 'order_date';
+    $o['default_class'] = in_array($in['default_class'] ?? '', ['single', 'full'], true) ? $in['default_class'] : 'single';
+    $o['use_oa_rules']  = !empty($in['use_oa_rules']) ? 1 : 0;
+    $o['excl_status']   = array_values(array_unique(array_map('intval', (array)($in['excl_status'] ?? [6]))));
+    $rules = [];
+    foreach ((array)($in['class_rules'] ?? []) as $r) {
+        $kw = $str($r['kw'] ?? '', 120);
+        if ($kw === '') continue;
+        $rules[] = ['kw' => $kw, 'cls' => (($r['cls'] ?? '') === 'full') ? 'full' : 'single', 'unit' => $str($r['unit'] ?? '', 20)];
+    }
+    $o['class_rules'] = array_slice($rules, 0, 60);
+    $o['rev_override'] = ['on' => !empty($in['rev_override']['on']) ? 1 : 0,
+        'single' => $num($in['rev_override']['single'] ?? 0, 0, 1e10, 0), 'full' => $num($in['rev_override']['full'] ?? 0, 0, 1e10, 0)];
+    $o['out_override'] = ['on' => !empty($in['out_override']['on']) ? 1 : 0, 'amount' => $num($in['out_override']['amount'] ?? 0, 0, 1e10, 0)];
+    foreach (['rate_s' => [0, 10], 'rate_f' => [0, 10], 'cap_s' => [0, 10], 'cap_f' => [0, 10], 'cap_total' => [0, 10]] as $k => $r) {
+        $o[$k] = $num($in[$k] ?? $def[$k], $r[0], $r[1], $def[$k]);
+    }
+    foreach (['direct_s', 'direct_f'] as $k) $o[$k] = $num($in[$k] ?? $def[$k], 0, 100, $def[$k]);
+    foreach (['deduct_out', 'deduct_cost', 'qc_weaken', 'weaken_direct'] as $k) $o[$k] = !empty($in[$k]) ? 1 : 0;
+    $o['cost'] = $num($in['cost'] ?? 0, 0, 1e10, 0);
+    $b = (array)($in['boost'] ?? []);
+    $o['boost'] = ['over_pct' => $num($b['over_pct'] ?? 10, 0.1, 1000, 10), 'add_pool' => $num($b['add_pool'] ?? 2, 0, 100, 2),
+                   'plant_pct' => $num($b['plant_pct'] ?? 50, 0, 100, 50), 'add_rate' => $num($b['add_rate'] ?? 0.5, 0, 10, 0.5)];
+    $titles = [];
+    foreach ((array)($in['titles'] ?? []) as $t) {
+        $n = $str($t['name'] ?? '', 20);
+        if ($n === '') continue;
+        $titles[] = ['name' => $n, 'score' => (int)$num($t['score'] ?? 0, 0, 100000, 0), 'part' => $num($t['part'] ?? 0.5, 0, 1, 0.5)];
+    }
+    $o['titles'] = $titles ?: $def['titles'];
+    $sk = (array)($in['skills'] ?? []);
+    foreach (['solo', 'fault', 'minor', 'setup', 'load'] as $k) $o['skills'][$k] = $num($sk[$k] ?? $def['skills'][$k], 0, 100000, $def['skills'][$k]);
+    $mm = [];
+    foreach ((array)($in['machine_mult'] ?? []) as $k => $v) { if (preg_match('/^\d+$/', (string)$k)) $mm[(string)$k] = $num($v, 0, 100, 1); }
+    $o['machine_mult'] = $mm ?: new stdClass();
+    $ab = []; $usedId = [];
+    foreach ((array)($in['abilities'] ?? []) as $i => $a) {
+        $n = $str($a['name'] ?? '', 30);
+        if ($n === '') continue;
+        // 能力等級 id 要保持穩定（人員配置用 id 指到它），刪掉其他列不可讓 id 重新編號
+        $aid = (string)($a['id'] ?? '');
+        if (!preg_match('/^a\d{1,6}$/', $aid) || isset($usedId[$aid])) $aid = 'a' . (1000 + $i);
+        $usedId[$aid] = 1;
+        $ab[] = ['id' => $aid, 'name' => $n, 'score' => $num($a['score'] ?? 0, 0, 100000, 0),
+                 'units' => array_values(array_filter(array_map(fn($x) => $str($x, 20), (array)($a['units'] ?? []))))];
+    }
+    $o['abilities'] = $ab;
+    $units = [];
+    foreach ((array)($in['units'] ?? []) as $u) {
+        $id = preg_replace('/[^a-zA-Z0-9_]/', '', (string)($u['id'] ?? ''));
+        $name = $str($u['name'] ?? '', 30);
+        if ($id === '' || $name === '') continue;
+        $kind = (($u['kind'] ?? '') === 'indirect') ? 'indirect' : 'direct';
+        $ints = fn($a) => array_values(array_unique(array_filter(array_map('intval', (array)$a))));
+        $x = ['id' => $id, 'kind' => $kind, 'name' => $name, 'share_s' => $num($u['share_s'] ?? 0, 0, 1000, 0),
+              'share_f' => $num($u['share_f'] ?? 0, 0, 1000, 0), 'cap' => $num($u['cap'] ?? 150, 0, 100000, 150),
+              'weaken' => array_key_exists('weaken', $u) ? (!empty($u['weaken']) ? 1 : 0) : 1,
+              'rate' => (isset($u['rate']) && $u['rate'] !== '' && $u['rate'] !== null && is_numeric($u['rate'])) ? $num($u['rate'], 0, 100, 100) : null];
+        if ($kind === 'direct') {
+            $x += ['ptypes' => $ints($u['ptypes'] ?? []), 'pnos' => $ints($u['pnos'] ?? []), 'mtypes' => $ints($u['mtypes'] ?? []),
+                   'kw' => $str($u['kw'] ?? '', 80), 'proc_mult' => $num($u['proc_mult'] ?? 1, 0, 100, 1)];
+        } else {
+            $x += ['dept_ids' => $ints($u['dept_ids'] ?? []), 'qc' => !empty($u['qc']) ? 1 : 0];
+        }
+        $units[] = $x;
+    }
+    $o['units'] = $units ?: $def['units'];
+    $assign = [];
+    foreach ((array)($in['assigns'] ?? []) as $a) {
+        $uid = (int)($a['uid'] ?? 0);
+        $unit = preg_replace('/[^a-zA-Z0-9_]/', '', (string)($a['unit'] ?? ''));
+        if ($uid <= 0 || $unit === '') continue;
+        $mach = [];
+        foreach ((array)($a['machines'] ?? []) as $mid => $s) {
+            if (!preg_match('/^\d+$/', (string)$mid)) continue;
+            $mach[(string)$mid] = ['solo' => !empty($s['solo']) ? 1 : 0, 'fault' => !empty($s['fault']) ? 1 : 0, 'minor' => !empty($s['minor']) ? 1 : 0,
+                                   'setup' => !empty($s['setup']) ? 1 : 0, 'load' => !empty($s['load']) ? 1 : 0];
+        }
+        $assign[$uid . '|' . $unit] = ['uid' => $uid, 'name' => $str($a['name'] ?? '', 30), 'unit' => $unit,
+            'title' => $str($a['title'] ?? '組員', 20), 'part' => !empty($a['part']) ? 1 : 0,
+            'machines' => $mach ?: new stdClass(),
+            'abilities' => array_values(array_filter(array_map(fn($x) => $str($x, 10), (array)($a['abilities'] ?? [])))),
+            'adj' => $num($a['adj'] ?? 0, -100000, 100000, 0), 'off' => !empty($a['off']) ? 1 : 0];
+    }
+    $o['assigns'] = array_values($assign);
+    $o['removed'] = array_values(array_unique(array_map(fn($x) => $str($x, 40), (array)($in['removed'] ?? []))));
+    return $o;
+}
+
+/* ───────────────────────── 營業額 ───────────────────────── */
+function bc_kw_match(string $text, string $kw): bool
+{
+    $t = trim($text);
+    if ($t === '' || trim($kw) === '') return false;
+    foreach (explode(',', $kw) as $grp) {
+        $grp = trim($grp);
+        if ($grp === '') continue;
+        $hit = false;
+        foreach (explode('|', $grp) as $one) {
+            $one = trim($one);
+            if ($one !== '' && mb_stripos($t, $one, 0, 'UTF-8') !== false) { $hit = true; break; }
+        }
+        if (!$hit) return false;
+    }
+    return true;
+}
+
+/** 判一筆訂單屬單一或全製，並（單一時）判斷歸屬哪個直接製程單位。 */
+function bc_classify(string $text, array $cfg, array $oaRules, string $oaFb): array
+{
+    foreach ($cfg['class_rules'] as $r) {
+        if (bc_kw_match($text, $r['kw'])) return ['cls' => $r['cls'], 'unit' => $r['unit'] ?: null, 'by' => 'rule'];
+    }
+    $cls = 'unknown';
+    if ($cfg['use_oa_rules']) {
+        $c = oa_proc_class($text, $oaRules, $oaFb)['cls'];
+        if ($c === 'full' || $c === 'single') $cls = $c;
+    }
+    $by = $cls === 'unknown' ? 'default' : 'oa';
+    if ($cls === 'unknown') $cls = $cfg['default_class'];
+    return ['cls' => $cls, 'unit' => null, 'by' => $by];
+}
+
+function bc_units_by_text(string $text, array $units): array
+{
+    $hit = [];
+    foreach ($units as $u) {
+        if ($u['kind'] === 'direct' && bc_kw_match($text, (string)($u['kw'] ?? ''))) $hit[] = $u['id'];
+    }
+    return $hit;
+}
+
+function bc_revenue(PDO $db, array $cfg, string $from, string $to): array
+{
+    $oaRules = oa_proc_rules($db);
+    $oaFb    = oa_proc_fallback($db);
+    $excl    = array_values(array_filter(array_map('intval', $cfg['excl_status'])));
+    $out = ['single' => 0.0, 'full' => 0.0, 'cnt' => 0, 'cnt_single' => 0, 'cnt_full' => 0, 'noprice' => 0, 'excluded' => 0,
+            'by_unit' => [], 'unassigned' => 0.0, 'by_rule' => 0, 'by_oa' => 0, 'by_default' => 0,
+            'unbound_cnt' => 0, 'unbound_amt' => 0.0, 'source' => $cfg['rev_source'], 'basis' => $cfg['date_basis']];
+    $add = function (string $text, float $amount, bool $noprice) use (&$out, $cfg, $oaRules, $oaFb) {
+        $c = bc_classify($text, $cfg, $oaRules, $oaFb);
+        $out[$c['cls']] += $amount;
+        $out['cnt']++; $out['cnt_' . $c['cls']]++;
+        $out['by_' . $c['by']] = ($out['by_' . $c['by']] ?? 0) + 1;
+        if ($noprice) $out['noprice']++;
+        if ($c['cls'] === 'single' && $amount > 0) {
+            $us = $c['unit'] ? [$c['unit']] : bc_units_by_text($text, $cfg['units']);
+            if (!$us) $out['unassigned'] += $amount;
+            else foreach ($us as $uid) $out['by_unit'][$uid] = ($out['by_unit'][$uid] ?? 0) + $amount / count($us);
+        }
+    };
+    $exclSql = $excl ? ' AND (ot.Order_status IS NULL OR ot.Order_status NOT IN (' . implode(',', $excl) . '))' : '';
+
+    if ($cfg['rev_source'] === 'ship') {
+        // 出貨金額：出貨日期落在區間、出貨性質計入的出貨明細
+        $st = $db->prepare("SELECT isl.IS_id, isl.Qty, isl.Unit_price, isl.Order_id, isl.d_setting_id
+                              FROM is_list isl LEFT JOIN is_sale_type ist ON isl.sale_type = ist.sale_type_id
+                             WHERE isl.Order_date BETWEEN ? AND ? AND (ist.is_count IS NULL OR ist.is_count = 1)");
+        $st->execute([$from, $to]);
+        $ships = $st->fetchAll(PDO::FETCH_ASSOC);
+        $isIds = array_map(fn($r) => (int)$r['IS_id'], $ships);
+        $mapOrder = [];
+        foreach (array_chunk($isIds, 800) as $ch) {
+            $ph = implode(',', array_fill(0, count($ch), '?'));
+            $q = $db->prepare("SELECT IS_id, MAX(Order_id) oid FROM shipment_order_map WHERE IS_id IN ($ph) GROUP BY IS_id");
+            $q->execute($ch);
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $mapOrder[(int)$r['IS_id']] = (int)$r['oid'];
+        }
+        $oids = []; $pids = [];
+        foreach ($ships as $r) {
+            $oid = (int)($mapOrder[(int)$r['IS_id']] ?? 0) ?: (int)$r['Order_id'];
+            if ($oid) $oids[$oid] = 1; elseif ((int)$r['d_setting_id']) $pids[(int)$r['d_setting_id']] = 1;
+        }
+        $orderText = [];
+        foreach (array_chunk(array_keys($oids), 800) as $ch) {
+            $ph = implode(',', array_fill(0, count($ch), '?'));
+            $q = $db->prepare("SELECT Order_id, Processing_items, Order_status FROM order_track WHERE Order_id IN ($ph)");
+            $q->execute($ch);
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $orderText[(int)$r['Order_id']] = $r;
+        }
+        $partText = [];
+        foreach (array_chunk(array_keys($pids), 800) as $ch) {
+            $ph = implode(',', array_fill(0, count($ch), '?'));
+            $q = $db->prepare("SELECT d_id_ID, Processing_items FROM order_track WHERE d_id_ID IN ($ph) AND Processing_items IS NOT NULL AND Processing_items<>'' ORDER BY Order_date DESC");
+            $q->execute($ch);
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) if (!isset($partText[(int)$r['d_id_ID']])) $partText[(int)$r['d_id_ID']] = (string)$r['Processing_items'];
+        }
+        foreach ($ships as $r) {
+            $amt = (float)$r['Qty'] * (float)$r['Unit_price'];
+            $oid = (int)($mapOrder[(int)$r['IS_id']] ?? 0) ?: (int)$r['Order_id'];
+            if ($oid && isset($orderText[$oid]) && $excl && in_array((int)$orderText[$oid]['Order_status'], $excl, true)) { $out['excluded']++; continue; }
+            if ($oid && isset($orderText[$oid])) $text = (string)$orderText[$oid]['Processing_items'];
+            else { $text = (string)($partText[(int)$r['d_setting_id']] ?? ''); $out['unbound_cnt']++; $out['unbound_amt'] += $amt; }
+            $add($text, $amt, (float)$r['Unit_price'] <= 0);
+        }
+        return $out;
+    }
+
+    // 訂單金額
+    if ($cfg['date_basis'] === 'ship_date') {
+        $st = $db->prepare("SELECT DISTINCT oid FROM (
+                SELECT Order_id oid FROM is_list WHERE Order_date BETWEEN ? AND ? AND Order_id IS NOT NULL
+                UNION
+                SELECT som.Order_id FROM shipment_order_map som JOIN is_list il ON il.IS_id = som.IS_id WHERE il.Order_date BETWEEN ? AND ?) t");
+        $st->execute([$from, $to, $from, $to]);
+        $cand = array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN));
+        $first = oa_actual_ship_dates($db, $cand);
+        $ids = [];
+        foreach ($cand as $oid) if (isset($first[$oid]) && $first[$oid] >= $from && $first[$oid] <= $to) $ids[] = $oid;
+        $rows = [];
+        foreach (array_chunk($ids, 800) as $ch) {
+            $ph = implode(',', array_fill(0, count($ch), '?'));
+            $q = $db->prepare("SELECT ot.Qty, ot.unit_price, ot.Processing_items, ot.Order_status FROM order_track ot WHERE ot.Order_id IN ($ph)");
+            $q->execute($ch);
+            $rows = array_merge($rows, $q->fetchAll(PDO::FETCH_ASSOC));
+        }
+        // 區間內出貨但沒綁訂單的筆數（無法判斷屬於哪張訂單，提醒使用者）
+        $q = $db->prepare("SELECT COUNT(*) c, COALESCE(SUM(il.Qty*il.Unit_price),0) a FROM is_list il LEFT JOIN is_sale_type ist ON il.sale_type=ist.sale_type_id
+                            WHERE il.Order_date BETWEEN ? AND ? AND (ist.is_count IS NULL OR ist.is_count=1) AND il.Order_id IS NULL
+                              AND NOT EXISTS (SELECT 1 FROM shipment_order_map m WHERE m.IS_id = il.IS_id)");
+        $q->execute([$from, $to]);
+        $u = $q->fetch(PDO::FETCH_ASSOC);
+        $out['unbound_cnt'] = (int)$u['c']; $out['unbound_amt'] = (float)$u['a'];
+    } else {
+        $q = $db->prepare("SELECT ot.Qty, ot.unit_price, ot.Processing_items, ot.Order_status FROM order_track ot WHERE ot.Order_date BETWEEN ? AND ?" . $exclSql);
+        $q->execute([$from, $to]);
+        $rows = $q->fetchAll(PDO::FETCH_ASSOC);
+    }
+    foreach ($rows as $r) {
+        if ($excl && in_array((int)$r['Order_status'], $excl, true)) { $out['excluded']++; continue; }
+        $price = (float)($r['unit_price'] ?? 0);
+        $add((string)$r['Processing_items'], $price > 0 ? (float)$r['Qty'] * $price : 0.0, $price <= 0);
+    }
+    return $out;
+}
+
+/* ───────────────────────── 外包金額 ───────────────────────── */
+function bc_outsource(PDO $db, string $from, string $to): array
+{
+    $st = $db->prepare("SELECT COALESCE(SUM(t.process_amount),0) amt, COUNT(*) c
+                          FROM bom_ing_transfer_log t LEFT JOIN maker_list m ON m.maker_id_no = t.maker_from
+                         WHERE t.transfer_date BETWEEN ? AND ? AND (m.internal IS NULL OR m.internal <> 1)");
+    $st->execute([$from, $to]);
+    $r = $st->fetch(PDO::FETCH_ASSOC);
+    $st2 = $db->prepare("SELECT COALESCE(SUM(t.process_amount),0) FROM bom_ing_transfer_log t LEFT JOIN maker_list m ON m.maker_id_no = t.maker_from
+                          WHERE t.transfer_date BETWEEN ? AND ? AND m.internal = 1");
+    $st2->execute([$from, $to]);
+    return ['amount' => (float)$r['amt'], 'cnt' => (int)$r['c'], 'internal_amount' => (float)$st2->fetchColumn()];
+}
+
+/* ───────────────────────── 報工率／未檢驗率 ───────────────────────── */
+function bc_unit_match(array $u, $pt, $pno): bool
+{
+    if ($u['kind'] !== 'direct') return false;
+    if ($pt !== null && $pt !== '' && in_array((int)$pt, array_map('intval', $u['ptypes'] ?? []), true)) return true;
+    return $pno !== null && $pno !== '' && in_array((int)$pno, array_map('intval', $u['pnos'] ?? []), true);
+}
+
+function bc_report_rates(PDO $db, array $cfg, string $from, string $to): array
+{
+    $exclMk = [];
+    try {
+        $v = $db->query("SELECT param_value FROM system_parameters WHERE param_group='MACHINE_EFF' AND param_key='miss_excl_makers' LIMIT 1")->fetchColumn();
+        $d = json_decode((string)$v, true);
+        if (is_array($d)) $exclMk = array_map('strval', $d);
+    } catch (Throwable $e) {}
+    $stations = [];
+    // A：區間內有移轉單的站別（任何廠商）
+    $st = $db->prepare("SELECT bi.bom_ing_fid, MIN(bi.process_no) pno, MIN(pn.process_type_id) pt, MAX(m.internal) internal, MIN(t.maker_from) mk,
+            EXISTS(SELECT 1 FROM qc_check q WHERE q.bom_ing_fid_ref = CAST(bi.bom_ing_fid AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_unicode_ci) hasqc,
+            EXISTS(SELECT 1 FROM pm_process_daily_report r WHERE r.bom_ing_fid = bi.bom_ing_fid) hasrep
+          FROM bom_ing_transfer_log t
+          JOIN bom_ing bi ON bi.bom = t.bom AND bi.bom_sn = t.bom_sn
+          LEFT JOIN maker_list m ON m.maker_id_no = t.maker_from
+          LEFT JOIN process_no pn ON pn.ProcessNo = bi.process_no
+         WHERE t.transfer_date BETWEEN ? AND ?
+         GROUP BY bi.bom_ing_fid");
+    $st->execute([$from, $to]);
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        $stations[(int)$r['bom_ing_fid']] = ['pno' => $r['pno'], 'pt' => $r['pt'], 'internal' => (int)$r['internal'] === 1, 'mk' => (string)$r['mk'],
+            'hasqc' => (int)$r['hasqc'], 'hasrep' => (int)$r['hasrep'], 'tr' => 1];
+    }
+    $trTotal = count($stations);
+    // B：區間內有 QC 檢驗的廠內加工站別（有檢驗卻沒報工）
+    $st = $db->prepare("SELECT bi.bom_ing_fid, MIN(bi.process_no) pno, MIN(pn.process_type_id) pt, MIN(bi.maker_id_no) mk,
+            EXISTS(SELECT 1 FROM pm_process_daily_report r WHERE r.bom_ing_fid = bi.bom_ing_fid) hasrep
+          FROM qc_check q
+          JOIN bom_ing bi ON bi.bom_ing_fid = CAST(q.bom_ing_fid_ref AS UNSIGNED)
+          JOIN maker_list ml ON ml.maker_id_no = bi.maker_id_no AND ml.internal = 1
+          LEFT JOIN process_no pn ON pn.ProcessNo = bi.process_no
+         WHERE q.QC_check_date >= ? AND q.QC_check_date < DATE_ADD(?, INTERVAL 1 DAY)
+         GROUP BY bi.bom_ing_fid");
+    $st->execute([$from, $to]);
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        $id = (int)$r['bom_ing_fid'];
+        if (isset($stations[$id])) { $stations[$id]['internal'] = true; $stations[$id]['qcin'] = 1; continue; }
+        $stations[$id] = ['pno' => $r['pno'], 'pt' => $r['pt'], 'internal' => true, 'mk' => (string)$r['mk'], 'hasqc' => 1, 'hasrep' => (int)$r['hasrep'], 'tr' => 0, 'qcin' => 1];
+    }
+    $units = [];
+    foreach ($cfg['units'] as $u) if ($u['kind'] === 'direct') $units[$u['id']] = ['need' => 0, 'missing' => 0];
+    $qc = ['need' => 0, 'missing' => 0];
+    foreach ($stations as $s) {
+        if (!empty($s['tr'])) { $qc['need']++; if (!$s['hasqc']) $qc['missing']++; }
+        if (!$s['internal'] || in_array($s['mk'], $exclMk, true)) continue;
+        foreach ($cfg['units'] as $u) {
+            if (!bc_unit_match($u, $s['pt'], $s['pno'])) continue;
+            $units[$u['id']]['need']++;
+            if (!$s['hasrep']) $units[$u['id']]['missing']++;
+            break;
+        }
+    }
+    foreach ($units as $k => &$v) $v['rate'] = $v['need'] > 0 ? round(100 * (1 - $v['missing'] / $v['need']), 1) : 100.0;
+    unset($v);
+    $qc['rate'] = $qc['need'] > 0 ? round(100 * (1 - $qc['missing'] / $qc['need']), 1) : 100.0;
+    return ['units' => $units, 'qc' => $qc, 'stations' => $trTotal];
+}
+
+/* ───────────────────────── 人員建議與機台 ───────────────────────── */
+function bc_title_guess(string $pos, array $titles): string
+{
+    foreach ($titles as $t) if ($t['name'] === $pos) return $t['name'];
+    $best = '';
+    foreach ($titles as $t) if ($pos !== '' && mb_strpos($pos, $t['name']) !== false && mb_strlen($t['name']) > mb_strlen($best)) $best = $t['name'];
+    return $best !== '' ? $best : '組員';
+}
+
+function bc_people(PDO $db, array $cfg, string $from, string $to): array
+{
+    $titles = $cfg['titles'];
+    $all = [];     // uid => [name, dept, pos]
+    $posts = eg_people_posts($db, []);
+    $byDept = [];
+    foreach ($posts as $p) {
+        $uid = (int)$p['id'];
+        if (!isset($all[$uid]) || !empty($p['is_main'])) $all[$uid] = ['id' => $uid, 'name' => (string)$p['user_cname'], 'dept' => (string)$p['dept_name'], 'pos' => (string)$p['position_name']];
+        $byDept[(int)$p['dept_id']][] = $p;
+    }
+    $sugg = [];
+    // 間接部門：部門成員（主職→主職、兼任→兼任）
+    foreach ($cfg['units'] as $u) {
+        if ($u['kind'] !== 'indirect') continue;
+        foreach ($u['dept_ids'] ?? [] as $did) {
+            foreach ($byDept[(int)$did] ?? [] as $p) {
+                $key = (int)$p['id'] . '|' . $u['id'];
+                if (isset($sugg[$key])) continue;
+                $sugg[$key] = ['uid' => (int)$p['id'], 'name' => (string)$p['user_cname'], 'unit' => $u['id'], 'title' => bc_title_guess((string)$p['position_name'], $titles),
+                               'part' => empty($p['is_main']) ? 1 : 0, 'machines' => new stdClass(), 'abilities' => [], 'adj' => 0, 'off' => 0, 'auto' => 1, 'cnt' => 0];
+            }
+        }
+    }
+    // 直接製程：區間內有報工的人（架機人員→架機、生產人員→上下料）
+    $st = $db->prepare("SELECT r.production_user_id pu, r.setup_user_id su, r.machine_id, r.process_no pno, pn.process_type_id pt, COUNT(*) c
+                          FROM pm_process_daily_report r LEFT JOIN process_no pn ON pn.ProcessNo = r.process_no
+                         WHERE r.report_date BETWEEN ? AND ? GROUP BY r.production_user_id, r.setup_user_id, r.machine_id, r.process_no, pn.process_type_id");
+    $st->execute([$from, $to]);
+    $cnt = [];
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        $unit = null;
+        foreach ($cfg['units'] as $u) if (bc_unit_match($u, $r['pt'], $r['pno'])) { $unit = $u['id']; break; }
+        if (!$unit) continue;
+        foreach ([['pu', 'load'], ['su', 'setup']] as [$col, $skill]) {
+            $uid = (int)$r[$col];
+            if ($uid <= 0) continue;
+            $key = $uid . '|' . $unit;
+            if (!isset($sugg[$key])) {
+                $nm = $all[$uid]['name'] ?? '';
+                if ($nm === '') continue;   // 已離職者不建議
+                $sugg[$key] = ['uid' => $uid, 'name' => $nm, 'unit' => $unit, 'title' => bc_title_guess($all[$uid]['pos'] ?? '', $titles), 'part' => 0,
+                               'machines' => [], 'abilities' => [], 'adj' => 0, 'off' => 0, 'auto' => 1, 'cnt' => 0];
+            }
+            if (!is_array($sugg[$key]['machines'])) $sugg[$key]['machines'] = [];
+            $sugg[$key]['cnt'] += (int)$r['c'];
+            $cnt[$uid][$unit] = ($cnt[$uid][$unit] ?? 0) + (int)$r['c'];
+            if ((int)$r['machine_id'] > 0) {
+                $m = (string)(int)$r['machine_id'];
+                $sugg[$key]['machines'][$m] = $sugg[$key]['machines'][$m] ?? ['solo' => 0, 'fault' => 0, 'minor' => 0, 'setup' => 0, 'load' => 0];
+                $sugg[$key]['machines'][$m][$skill] = 1;
+            }
+        }
+    }
+    // 同一人在多個直接製程出現時，報工最多的那個是主職，其餘視為兼任
+    foreach ($cnt as $uid => $per) {
+        arsort($per);
+        $first = true;
+        foreach ($per as $unit => $c) { $sugg[$uid . '|' . $unit]['part'] = $first ? 0 : 1; $first = false; }
+    }
+    foreach ($sugg as &$s) if (is_array($s['machines']) && !$s['machines']) $s['machines'] = new stdClass();
+    unset($s);
+    // 機台清單（依單位）
+    $machines = [];
+    $ms = $db->query("SELECT machine_id, COALESCE(NULLIF(field_no,''),machine) nm, machine_type_id FROM machine_list WHERE (state IS NULL OR state <> '1') ORDER BY nm")->fetchAll(PDO::FETCH_ASSOC);
+    foreach ($cfg['units'] as $u) {
+        if ($u['kind'] !== 'direct') continue;
+        $mt = array_map('intval', $u['mtypes'] ?? []);
+        foreach ($ms as $m) if (in_array((int)$m['machine_type_id'], $mt, true)) $machines[$u['id']][] = ['id' => (string)$m['machine_id'], 'name' => (string)$m['nm']];
+    }
+    return ['suggest' => array_values($sugg), 'people' => array_values($all), 'machines' => $machines];
+}
+
+/** 全部資料（一次回給前端） */
+function bc_load(PDO $db, array $cfg, string $from, string $to): array
+{
+    $rev = bc_revenue($db, $cfg, $from, $to);
+    $out = bc_outsource($db, $from, $to);
+    $rates = bc_report_rates($db, $cfg, $from, $to);
+    $ppl = bc_people($db, $cfg, $from, $to);
+    $depts = $db->query("SELECT id, name FROM department ORDER BY sort_order")->fetchAll(PDO::FETCH_ASSOC);
+    $ptypes = $db->query("SELECT process_type_id id, process_type name FROM process_type WHERE is_active=1 ORDER BY sort_order, process_type_id")->fetchAll(PDO::FETCH_ASSOC);
+    return ['from' => $from, 'to' => $to, 'rev' => $rev, 'out' => $out, 'rates' => $rates, 'ppl' => $ppl, 'depts' => $depts, 'ptypes' => $ptypes];
+}
