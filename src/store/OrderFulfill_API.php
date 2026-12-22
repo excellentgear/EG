@@ -54,7 +54,8 @@ function ofSlim(array $g, bool $cost): array {
     ];
     if ($cost) {
         $o += ['rev' => $g['rev'], 'no_price' => $g['no_price'], 'mat' => $g['mat'], 'out' => $g['out'], 'cost' => $g['cost'],
-               'has_cost' => $g['has_cost'], 'profit' => $g['profit'], 'rate' => $g['rate'], 'final' => $g['final'], 'boms' => $g['boms'], 'steps' => $g['steps'], 'missing' => $g['missing'], 'steps_total' => $g['steps_total']];
+               'has_cost' => $g['has_cost'], 'profit' => $g['profit'], 'rate' => $g['rate'], 'final' => $g['final'], 'boms' => $g['boms'], 'steps' => $g['steps'], 'missing' => $g['missing'], 'steps_total' => $g['steps_total'],
+               'n_inhouse' => count(array_filter($g['steps'], function ($x) { return $x['kind'] === 'inhouse'; }))];
     }
     return $o;
 }
@@ -103,9 +104,79 @@ function ofSlice(array $rows, int $page, int $per): array {
     return ['rows' => array_slice($rows, ($page - 1) * $per, $per), 'total' => $total, 'page' => $page, 'pages' => $pages];
 }
 
+// 計算結果快取（同一組期間共用 120 秒）：篩選、換頁、排序都只是在快取結果上再處理，不必每次重算全部訂單
+function ofCache(string $name, string $since, callable $fn) {
+    $f = sys_get_temp_dir() . '/of_cache_' . $name . '_' . md5($since) . '.ser';
+    if (empty($_GET['nocache']) && is_file($f) && time() - filemtime($f) < 120) {
+        $d = @unserialize((string)file_get_contents($f));
+        if ($d !== false) return $d;
+    }
+    $d = $fn();
+    @file_put_contents($f, serialize($d), LOCK_EX);
+    return $d;
+}
+function ofRateFilter(array $rows, string $rf, float $lo, float $hi): array {
+    if ($rf === '') return $rows;
+    return array_values(array_filter($rows, function ($g) use ($rf, $lo, $hi) {
+        $r = $g['rate'] ?? null; if ($r === null) return false;
+        if ($rf === 'low') return $r < $lo;
+        if ($rf === 'high') return $r > $hi;
+        return $r < $lo || $r > $hi;
+    }));
+}
+function ofSort(array $rows, string $sort): array {
+    if ($sort === '' || $sort === 'oo') return $rows;
+    usort($rows, function ($a, $b) use ($sort) {
+        $ra = $a['rate'] ?? null; $rb = $b['rate'] ?? null; $pa = $a['profit'] ?? null; $pb = $b['profit'] ?? null;
+        if ($sort === 'rate_asc' || $sort === 'rate_desc') {
+            if ($ra === null && $rb === null) return 0; if ($ra === null) return 1; if ($rb === null) return -1;   // 無毛利率的永遠排最後
+            return $sort === 'rate_asc' ? $ra <=> $rb : $rb <=> $ra;
+        }
+        if ($pa === null && $pb === null) return 0; if ($pa === null) return 1; if ($pb === null) return -1;
+        return $sort === 'profit_asc' ? $pa <=> $pb : $pb <=> $pa;
+    });
+    return $rows;
+}
+/** 系統判定建議（規則式，非模型）：依「料號＋製程」彙總已出齊且有成本的訂單 */
+function ofInsights(array $rows, float $lo, float $hi): array {
+    $m = [];
+    foreach ($rows as $g) {
+        if (!$g['has_cost'] || !$g['final'] || !($g['rev'] > 0)) continue;
+        $k = $g['part'] . '||' . $g['process'];
+        if (!isset($m[$k])) $m[$k] = ['part' => $g['part'], 'process' => $g['process'], 'client' => $g['client'], 'n' => 0, 'rev' => 0, 'cost' => 0, 'steps' => 0, 'inh' => 0, 'miss' => 0, 'rates' => []];
+        $a = &$m[$k]; $a['n']++; $a['rev'] += $g['rev']; $a['cost'] += $g['cost'];
+        $a['steps'] += (int)$g['steps_total']; $a['miss'] += (int)$g['missing'];
+        $a['inh'] += count(array_filter($g['steps'], function ($x) { return $x['kind'] === 'inhouse'; }));
+        if ($g['rate'] !== null) $a['rates'][] = $g['rate'];
+        unset($a);
+    }
+    $out = [];
+    foreach ($m as $a) {
+        $rate = $a['rev'] > 0 ? ($a['rev'] - $a['cost']) / $a['rev'] * 100 : null; if ($rate === null) continue;
+        $rate = round($rate, 1);
+        $share = $a['steps'] > 0 ? ($a['inh'] + $a['miss']) / $a['steps'] : 0;
+        $base = ['part' => $a['part'], 'process' => $a['process'], 'client' => $a['client'], 'n' => $a['n'], 'rate' => $rate, 'rev' => round($a['rev'])];
+        if ($rate < 0) {
+            $out[] = $base + ['lv' => 3, 'title' => '虧損', 'text' => '外部成本已高於營收，毛利率 ' . $rate . '%。', 'advice' => '確認單價是否漏調、或外發價是否異常。'];
+        } elseif ($rate < $lo) {
+            $out[] = $base + ['lv' => 2, 'title' => '毛利率偏低', 'text' => '毛利率 ' . $rate . '% 低於下限 ' . $lo . '%（共 ' . $a['n'] . ' 張訂單）。' . ($share >= 0.4 ? '且仍有廠內／無金額製程未計入，實際可能更低。' : ''), 'advice' => '檢討報價或外發單價。'];
+        } elseif ($share >= 0.4) {
+            $out[] = $base + ['lv' => 2, 'title' => '隱形成本風險', 'text' => '毛利率 ' . $rate . '% 看起來不低，但製程中有 ' . ($a['inh'] + $a['miss']) . '/' . $a['steps'] . ' 道是廠內或無金額，這些成本沒有算進去。', 'advice' => '到「廠內製程計價」補上此料號廠內製程的單價，再看實際毛利。'];
+        }
+        if (count($a['rates']) >= 2 && (max($a['rates']) - min($a['rates'])) >= 25) {
+            $out[] = $base + ['lv' => 1, 'title' => '毛利率不一致', 'text' => '同料號同製程不同訂單的毛利率差 ' . round(max($a['rates']) - min($a['rates'])) . ' 個百分點（' . min($a['rates']) . '% ～ ' . max($a['rates']) . '%）。', 'advice' => '檢查各張訂單的單價與外發價是否一致。'];
+        }
+    }
+    usort($out, function ($x, $y) { return ($y['lv'] <=> $x['lv']) ?: ($y['rev'] <=> $x['rev']); });
+    return array_slice($out, 0, 20);
+}
+$sortBy = (string)($_GET['sort'] ?? 'oo');
+$rf = (string)($_GET['rf'] ?? '');
+$rlo = (float)($_GET['rlo'] ?? 15); $rhi = (float)($_GET['rhi'] ?? 70);
+
 switch ($action) {
     case 'track': {
-        $r = of_track($db, $opt);
+        $r = ofCache('track', $opt['since'], function () use ($db, $opt) { return of_track($db, $opt); });
         $base = of_filter_rows($r['rows'], array_diff_key($flt, ['tags' => 1]));      // 標籤選項不受標籤篩選影響
         $tagOpts = of_tag_opts($base);
         $rows = of_filter_rows($base, ['tags' => $flt['tags']]);
@@ -118,19 +189,25 @@ switch ($action) {
     }
     case 'cost': {
         if (!$canCost) ofErr('成本與毛利屬敏感資料，請洽管理員開通「訂單毛利分析」角色', 403);
-        $r = of_cost($db, $opt);
+        $r = ofCache('cost', $opt['since'], function () use ($db, $opt) { return of_cost($db, $opt); });
         $base = of_filter_rows($r['rows'], array_diff_key($flt, ['tags' => 1]));
         $tagOpts = of_tag_opts($base);
         $rows = of_filter_rows($base, ['tags' => $flt['tags']]);
         $rows = ofFilterCost($rows, (string)($_GET['costst'] ?? 'final'));
+        $insights = ofInsights($rows, $rlo, $rhi);           // 建議不受毛利率篩選影響（才看得到偏低的）
+        $rows = ofRateFilter($rows, $rf, $rlo, $rhi);
+        $rows = ofSort($rows, $sortBy);
         $sum = of_cost_sum($rows) + ['unattr' => $r['sum']['unattr'], 'unattr_amt' => $r['sum']['unattr_amt']];
         if (($_GET['view'] ?? 'group') === 'part') {
-            $sl = ofSlice(ofAggPart($rows), $page, $per);
-            ofOut(['rows' => $sl['rows'], 'total' => $sl['total'], 'page' => $sl['page'], 'pages' => $sl['pages'], 'sum' => $sum, 'tag_opts' => $tagOpts]);
+            $agg = ofAggPart($rows);
+            $agg = ofRateFilter($agg, $rf, $rlo, $rhi);
+            $agg = ofSort($agg, $sortBy);
+            $sl = ofSlice($agg, $page, $per);
+            ofOut(['rows' => $sl['rows'], 'total' => $sl['total'], 'page' => $sl['page'], 'pages' => $sl['pages'], 'sum' => $sum, 'tag_opts' => $tagOpts, 'insights' => $insights]);
         }
         $sl = ofSlice($rows, $page, $per);
         ofOut(['rows' => array_map(function ($g) { return ofSlim($g, true); }, $sl['rows']),
-               'total' => $sl['total'], 'page' => $sl['page'], 'pages' => $sl['pages'], 'sum' => $sum, 'tag_opts' => $tagOpts]);
+               'total' => $sl['total'], 'page' => $sl['page'], 'pages' => $sl['pages'], 'sum' => $sum, 'tag_opts' => $tagOpts, 'insights' => $insights]);
     }
     case 'ships': {
         $key = (string)($_GET['key'] ?? '');

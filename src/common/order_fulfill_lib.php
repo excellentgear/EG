@@ -165,7 +165,7 @@ function of_track(PDO $db, array $opt = []): array
 
     // 未綁定出貨（自動比對池）
     $minDate = min(array_column($groups, 'order_date'));
-    $st = $db->prepare("SELECT il.IS_id, il.IS_number, il.Order_date, il.Client_name, il.d_setting_id, il.Product_id, il.Qty
+    $st = $db->prepare("SELECT il.IS_id, il.IS_number, il.Order_date, il.Client_name, il.d_setting_id, il.Product_id, il.Qty, il.Specification, il.Note, il.Content
         FROM is_list il
         WHERE il.Order_date >= ? AND il.Order_id IS NULL
           AND NOT EXISTS (SELECT 1 FROM shipment_order_map s WHERE s.IS_id=il.IS_id)
@@ -230,7 +230,7 @@ function of_track(PDO $db, array $opt = []): array
         // 已綁定的出貨（含同料號其他訂單）
         if ($ids) {
             $ph = of_ph($ids);
-            $st2 = $db->prepare("SELECT t.Order_id, t.IS_id, t.q, il.IS_number, il.Order_date FROM (
+            $st2 = $db->prepare("SELECT t.Order_id, t.IS_id, t.q, il.IS_number, il.Order_date, il.Specification, il.Note, il.Content FROM (
                   SELECT s.Order_id, s.IS_id, s.shipped_qty q FROM shipment_order_map s WHERE s.Order_id IN ($ph)
                   UNION ALL SELECT m.Order_id, m.IS_id, m.allocated_qty FROM is_order_map m WHERE m.Order_id IN ($ph) AND NOT EXISTS (SELECT 1 FROM shipment_order_map s2 WHERE s2.IS_id=m.IS_id)
                   UNION ALL SELECT il2.Order_id, il2.IS_id, il2.Qty FROM is_list il2 WHERE il2.Order_id IN ($ph)
@@ -239,7 +239,7 @@ function of_track(PDO $db, array $opt = []): array
             $st2->execute(array_merge($ids, $ids, $ids));
             foreach ($st2->fetchAll(PDO::FETCH_ASSOC) as $r) {
                 $tg = $idToG[(int)$r['Order_id']] ?? null;
-                $row = ['is' => $r['IS_number'], 'date' => $r['Order_date'], 'qty' => (int)$r['q'], 'basis' => '已綁定'];
+                $row = ['is' => $r['IS_number'], 'date' => $r['Order_date'], 'qty' => (int)$r['q'], 'basis' => '已綁定', 'spec' => (string)$r['Specification'], 'note' => implode(' ／ ', array_filter([trim((string)$r['Note']), trim((string)$r['Content'])]))];
                 if ($tg === $dk) $matched[] = $row;
                 else { $row['to'] = $groups[$tg]['oo'] ?? ''; $others[] = $row; }
             }
@@ -249,7 +249,7 @@ function of_track(PDO $db, array $opt = []): array
             $al = $shipAlloc[$sr['IS_id']] ?? [];
             $mine = 0; $tos = [];
             foreach ($al as $a) { if ($a[0] === $dk) $mine += $a[1]; else $tos[] = $groups[$a[0]]['oo'] . '（' . $a[1] . '）'; }
-            $row = ['is' => $sr['IS_number'], 'date' => $sr['Order_date'], 'qty' => (int)$sr['Qty'], 'basis' => '自動比對'];
+            $row = ['is' => $sr['IS_number'], 'date' => $sr['Order_date'], 'qty' => (int)$sr['Qty'], 'basis' => '自動比對', 'spec' => (string)$sr['Specification'], 'note' => implode(' ／ ', array_filter([trim((string)$sr['Note']), trim((string)$sr['Content'])]))];
             if ($mine > 0) { $row['alloc'] = $mine; $matched[] = $row; }
             if ($mine < (int)$sr['Qty']) {
                 $o = $row; unset($o['alloc']); $o['qty'] = (int)$sr['Qty'] - $mine;
@@ -325,9 +325,10 @@ function of_cost(PDO $db, array $opt = []): array
     // 憑單一次掃出（order_no 沒有索引，分批 IN 會全表掃很多次；一次範圍掃描只要幾十毫秒）
     $minOO = min($oos);
     $amtSql = "COALESCE(t.process_amount, IF(t.modified_unit_price>0,t.modified_unit_price,t.price) * COALESCE(NULLIF(t.paid_qty,0),NULLIF(t.transfer_qty,0),0))";
+    $qSql = "COALESCE(NULLIF(t.paid_qty,0), NULLIF(t.transfer_qty,0), 0)";
     $ooSet = array_flip($oos);
     $trows = [];
-    $st = $db->prepare("SELECT t.order_no, t.bom, t.bom_sn, t.product_id, t.maker_from, $amtSql AS amt
+    $st = $db->prepare("SELECT t.order_no, t.bom, t.bom_sn, t.product_id, t.maker_from, $amtSql AS amt, $qSql AS q
         FROM bom_ing_transfer_log t WHERE t.order_no >= ?");
     $st->execute([$minOO]);
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) { if (isset($ooSet[$r['order_no']])) $trows[] = $r; }
@@ -337,7 +338,7 @@ function of_cost(PDO $db, array $opt = []): array
         if (isset($idToKey[(int)$r[1]])) $bomOrd[$r[0]] = (int)$r[1];
     }
     if ($bomOrd) {
-        $st = $db->prepare("SELECT t.bom, t.bom_sn, t.product_id, t.maker_from, $amtSql AS amt
+        $st = $db->prepare("SELECT t.bom, t.bom_sn, t.product_id, t.maker_from, $amtSql AS amt, $qSql AS q
             FROM bom_ing_transfer_log t WHERE (t.order_no IS NULL OR t.order_no = '') AND t.transfer_date >= ?");
         $st->execute([date('Y-m-d', strtotime($opt['since'] ?? '-12 months') - 180 * 86400)]);
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
@@ -355,7 +356,7 @@ function of_cost(PDO $db, array $opt = []): array
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $pno[$r['bom'] . '|' . $r['bom_sn']] = (int)$r['process_no'];
     }
     $matSet = array_flip(of_material_process_nos());
-    $costBy = []; $unattr = 0; $unattrAmt = 0.0; $stepAmt = []; $gBoms = [];
+    $costBy = []; $unattr = 0; $unattrAmt = 0.0; $stepAmt = []; $stepQty = []; $gBoms = [];
     foreach ($trows as $r) {
         $amt = (float)$r['amt'];
         $k = null;
@@ -370,6 +371,7 @@ function of_cost(PDO $db, array $opt = []): array
         if (isset($internalSet[$r['maker_from']])) continue;              // 廠內不計金額
         $sk = $r['bom'] . '|' . $r['bom_sn'];
         $stepAmt[$sk] = ($stepAmt[$sk] ?? 0) + $amt;
+        if ((float)$r['amt'] > 0) $stepQty[$sk] = ($stepQty[$sk] ?? 0) + (int)$r['q'];   // 單價＝正數金額合計 ÷ 數量（負數是折讓／調整，不進數量）
         if ($k === null) { $unattr++; $unattrAmt += $amt; continue; }
         $pn = $pno[$sk] ?? 0;
         if (in_array($pn, of_no_cost_process_nos(), true)) continue;
@@ -424,7 +426,8 @@ function of_cost(PDO $db, array $opt = []): array
                 $ok = $need ? ($amtS !== null && abs($amtS) > 0.0001) : true;
                 if ($need && !$ok) $missing++;
                 $steps[] = ['bom' => $bm, 'sn' => (int)$sr['bom_sn'], 'process' => (string)$sr['pname'], 'maker' => (string)$sr['mname'], 'mid' => (string)$sr['maker_id_no'],
-                            'kind' => $kind, 'amt' => $need ? ($amtS === null ? null : round($amtS)) : null, 'ok' => $ok];
+                            'kind' => $kind, 'amt' => $need ? ($amtS === null ? null : round($amtS)) : null, 'ok' => $ok,
+                            'unit' => ($need && $amtS !== null && ($stepQty[$sk] ?? 0) > 0) ? round($amtS / $stepQty[$sk], 2) : null];
             }
         }
         $g['steps'] = $steps; $g['missing'] = $missing; $g['steps_total'] = count($steps);
