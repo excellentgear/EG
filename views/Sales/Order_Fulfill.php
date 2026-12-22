@@ -294,15 +294,18 @@ $(document).on('dblclick','.pnx',function(e){
   e.preventDefault(); e.stopPropagation(); clearTimeout(_pt);
   $('#fKw').val($(this).data('part')); reload();
 });
+/* 金額下方補「單價 /pc」＝金額 ÷ 訂單數量 */
+function unitTxt(amt, qty){ if(!qty || amt==null || amt===0) return ''; var u = amt/qty; var t = (Math.abs(u)>=100) ? Math.round(u).toLocaleString('en-US') : (Math.round(u*100)/100).toString(); return '<br><span class="muted" style="font-weight:400">單價 '+t+' /pc</span>'; }
+function mu(amt, qty){ return money(amt) + unitTxt(amt, qty); }
 function inhCell(g){
-  var h = (g.inh ? money(g.inh) : '<span class="muted">—</span>');
+  var h = (g.inh ? mu(g.inh, g.qty) : '<span class="muted">—</span>');
   if(g.inh_no>0) h += '<br><span class="muted" title="這些廠內製程還沒有設定單價，也沒有可代入的舊價，所以沒有估算（不是 0 元）">'+g.inh_no+' 道未計價</span>';
   return h;
 }
 function outCell(g){
   var t = g.steps_total||0, m = g.missing||0, h = '';
   if(m>0 && !(g.out)) h += '<a class="miss" data-key="'+esc(g.key)+'" title="這些製程沒有移轉憑單金額（含未指定廠商），不能當 0 元">無金額 '+m+'/'+t+'</a>';
-  else { h += money(g.out); if(m>0) h += '<br><a class="miss" data-key="'+esc(g.key)+'" title="這些製程沒有移轉憑單金額（含未指定廠商）">無金額 '+m+'/'+t+'</a>'; }
+  else { h += mu(g.out, g.qty); if(m>0) h += '<br><a class="miss" data-key="'+esc(g.key)+'" title="這些製程沒有移轉憑單金額（含未指定廠商）">無金額 '+m+'/'+t+'</a>'; }
   if(g.boms && g.boms.length) h += '<br><a class="bomv" data-key="'+esc(g.key)+'" title="點一下展開／收合 BOM 製程（'+g.boms.length+' 張）"><span class="okbom">✓</span> BOM</a>';
   else h += '<br><span class="muted">無 BOM</span>';
   return h;
@@ -316,11 +319,12 @@ function bomHtml(g){
   var h = '';
   if(!order.length) h = '<span class="muted">這張訂單沒有找到綁定的製令（BOM）。</span>';
   order.forEach(function(b){
-    h += '<div class="bomline"><b>'+esc(b)+'</b>';
+    var bi = null; (g.bom_info||[]).forEach(function(x){ if(x.bom===b) bi = x; });
+    h += '<div class="bomline"><b>'+esc(b)+'</b>'+(bi ? ' <span class="muted" title="BOM 有時多批合併或多做庫存，所以數量可能大於本單；成本只算本單分配的數量">BOM數量 '+bi.qty.toLocaleString('en-US')+(bi.alloc!==bi.qty?'（本單分配 '+bi.alloc.toLocaleString('en-US')+'）':'')+'</span>' : '');
     by[b].forEach(function(s){
       var need = (s.kind==='out'||s.kind==='mat'||s.kind==='nomaker');
       var tail = need ? (s.ok ? ('單價 '+(s.unit!=null?money(s.unit):'—')) : '無金額') : (KIND[s.kind]||s.kind);
-      var tip = need && s.ok ? ' title="總金額 '+Math.round(s.amt)+'"' : '';
+      var tip = need && s.ok ? ' title="本單金額 '+Math.round(s.amt)+'（單價 × 本單分配數量 '+s.alloc+'）；憑單實際總額 '+Math.round(s.amt_actual)+'"' : '';
       if(s.kind==='inhouse'){
         var srcL = {rule:'設定', old:'自動(舊價)', 'default':'預設'};
         tail = s.est ? ('廠內 單價 '+money(s.unit)+' <u>'+srcL[s.src]+'</u>') : '廠內 未計價';
@@ -333,7 +337,7 @@ function bomHtml(g){
     });
     h += '</div>';
   });
-  return h + '<div class="muted" style="margin-top:4px">外發、材料與未指定廠商的製程都需有移轉憑單金額（顯示為單價，滑過可看總金額），紅色＝無金額（不能當 0 元）；灰色＝廠內／客供料，不需金額。</div>';
+  return h + '<div class="muted" style="margin-top:4px">外發、材料與未指定廠商的製程都需有移轉憑單金額（顯示為單價，滑過可看本單金額與憑單實際總額；本單金額＝單價 × 本單分配數量），紅色＝無金額（不能當 0 元）；灰色＝廠內／客供料，不需金額。</div>';
 }
 function toggleBom(key, want){      // want: true 展開／false 收合／undefined 切換
   var g = null; (CUR.rows||[]).forEach(function(r){ if(r.key===key) g = r; });
@@ -547,8 +551,8 @@ function renderCost(slice){
     $('#tbl thead').html('<tr><th>料號</th><th>製程</th><th>客戶</th><th class="n">訂單數</th><th class="n">數量</th><th class="n">營收</th><th class="n">材料(實)</th><th class="n">外發加工(實)</th><th class="n">廠內加工(估)</th><th class="n">毛利</th><th class="n">毛利率</th></tr>');
     var h='';
     slice.forEach(function(a){
-      h += '<tr><td><span class="pnx" data-part="'+esc(a.part)+'" title="快速點兩下＝以此料號篩選">'+esc(a.part)+'</span></td><td>'+esc(a.process)+'</td><td>'+esc(a.client)+'</td><td class="n">'+a.n+'</td><td class="n">'+a.qty+'</td><td class="n">'+money(a.rev)+
-        '</td><td class="n">'+money(a.mat)+'</td><td class="n">'+money(a.out)+'</td><td class="n">'+money(a.inh)+'</td><td class="n"><b>'+money(a.profit)+'</b></td><td class="n"><b>'+pct(a.rate)+'</b></td></tr>';
+      h += '<tr><td><span class="pnx" data-part="'+esc(a.part)+'" title="快速點兩下＝以此料號篩選">'+esc(a.part)+'</span></td><td>'+esc(a.process)+'</td><td>'+esc(a.client)+'</td><td class="n">'+a.n+'</td><td class="n">'+a.qty+'</td><td class="n">'+mu(a.rev,a.qty)+
+        '</td><td class="n">'+mu(a.mat,a.qty)+'</td><td class="n">'+mu(a.out,a.qty)+'</td><td class="n">'+mu(a.inh,a.qty)+'</td><td class="n"><b>'+money(a.profit)+'</b></td><td class="n"><b>'+pct(a.rate)+'</b></td></tr>';
     });
     $('#tbl tbody').html(h || '<tr><td colspan="11" class="muted" style="text-align:center;padding:20px">沒有符合的資料</td></tr>');
   } else {
@@ -561,8 +565,8 @@ function renderCost(slice){
       var dim = (g.final && !(g.missing>0)) ? '' : ' style="color:var(--muted)"';
       if(g.has_cost && g.missing>0) rt += '<br><span class="muted" style="font-weight:400">成本不完整</span>';
       h2 += '<tr class="main" data-key="'+esc(g.key)+'"><td><b>'+esc(g.oo)+'</b><br><span class="muted">'+esc(g.client)+'</span></td>'+
-        '<td>'+pn(g)+'<br><span class="muted">'+esc(g.process)+'</span>'+tagsHtml(g)+'</td><td class="n">'+g.qty+'</td><td class="n">'+money(g.rev)+
-        '</td><td class="n">'+money(g.mat)+'</td><td class="n outc" data-key="'+esc(g.key)+'">'+outCell(g)+'</td><td class="n">'+inhCell(g)+'</td><td class="n">'+money(g.cost)+
+        '<td>'+pn(g)+'<br><span class="muted">'+esc(g.process)+'</span>'+tagsHtml(g)+'</td><td class="n">'+g.qty+'</td><td class="n">'+mu(g.rev, g.qty)+
+        '</td><td class="n">'+mu(g.mat, g.qty)+'</td><td class="n outc" data-key="'+esc(g.key)+'">'+outCell(g)+'</td><td class="n">'+inhCell(g)+'</td><td class="n">'+mu(g.cost, g.qty)+
         '</td><td class="n"'+dim+'><b>'+pr+'</b></td><td class="n"'+dim+'><b>'+rt+'</b></td><td>'+stHtml(g)+(g.final?'':'<br><span class="muted">進行中，成本未齊</span>')+'<br><a class="shipv" data-key="'+esc(g.key)+'">看出貨</a></td></tr>'+linesHtml(g,11);
     });
     $('#tbl tbody').html(h2 || '<tr><td colspan="11" class="muted" style="text-align:center;padding:20px">沒有符合的資料</td></tr>');

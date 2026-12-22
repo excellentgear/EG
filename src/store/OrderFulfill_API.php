@@ -55,7 +55,7 @@ function ofSlim(array $g, bool $cost): array {
     ];
     if ($cost) {
         $o += ['rev' => $g['rev'], 'no_price' => $g['no_price'], 'mat' => $g['mat'], 'out' => $g['out'], 'inh' => $g['inh'], 'inh_no' => $g['inh_no'], 'part_id' => $g['part_id'], 'cost' => $g['cost'],
-               'has_cost' => $g['has_cost'], 'profit' => $g['profit'], 'rate' => $g['rate'], 'final' => $g['final'], 'boms' => $g['boms'], 'steps' => $g['steps'], 'missing' => $g['missing'], 'steps_total' => $g['steps_total'],
+               'has_cost' => $g['has_cost'], 'profit' => $g['profit'], 'rate' => $g['rate'], 'final' => $g['final'], 'boms' => $g['boms'], 'bom_info' => $g['bom_info'], 'steps' => $g['steps'], 'missing' => $g['missing'], 'steps_total' => $g['steps_total'],
                'n_inhouse' => count(array_filter($g['steps'], function ($x) { return $x['kind'] === 'inhouse' && empty($x['est']); }))];
     }
     return $o;
@@ -107,7 +107,9 @@ function ofSlice(array $rows, int $page, int $per): array {
 
 // 計算結果快取（同一組期間共用 120 秒）：篩選、換頁、排序都只是在快取結果上再處理，不必每次重算全部訂單
 function ofCache(string $name, string $since, callable $fn) {
-    $f = sys_get_temp_dir() . '/of_cache_' . $name . '_' . md5($since) . '.ser';
+    // 程式碼一改（計算邏輯變了）快取就自動失效
+    $ver = (string)@filemtime(__DIR__ . '/../common/order_fulfill_lib.php') . '.' . (string)@filemtime(__DIR__ . '/../common/order_fulfill_inhouse_lib.php');
+    $f = sys_get_temp_dir() . '/of_cache_' . $name . '_' . md5($since . '|' . $ver) . '.ser';
     if (empty($_GET['nocache']) && is_file($f) && time() - filemtime($f) < 120) {
         $d = @unserialize((string)file_get_contents($f));
         if ($d !== false) return $d;

@@ -402,16 +402,29 @@ function of_cost(PDO $db, array $opt = []): array
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $stepRows[$r['bom']][] = $r;
     }
 
+    // BOM 數量（有時多批合併或多做庫存）：成本一律「單價 × 本單分配數量」，不是整張 BOM 的總金額
+    $bomQty = [];
+    foreach (array_chunk($allBoms, 1000) as $part) {
+        $st = $db->prepare("SELECT bom, sqty FROM bom WHERE bom IN (" . of_ph($part) . ")");
+        $st->execute($part);
+        foreach ($st->fetchAll(PDO::FETCH_NUM) as $r) $bomQty[$r[0]] = (int)$r[1];
+    }
     ofi_ensure($db);
     $iRules = ofi_rules($db);
     $iOld = ofi_old_prices($db);
     $rows = []; $S = ['rev' => 0, 'mat' => 0, 'out' => 0, 'inh' => 0, 'n_done' => 0];
     foreach ($groups as $k => $g) {
-        $mat = round($costBy[$k]['mat'] ?? 0, 0);
-        $out = round($costBy[$k]['out'] ?? 0, 0);
         $rev = (float)$g['rev'];
         $g['boms'] = isset($gBoms[$k]) ? array_keys($gBoms[$k]) : [];
-        $steps = []; $missing = 0; $inh = 0.0; $inhNo = 0;
+        // 這張訂單分配到每張 BOM 的數量＝訂單數量 × 該 BOM 數量占本單全部 BOM 數量的比例
+        $sumQ = 0; foreach ($g['boms'] as $bm) $sumQ += max(0, $bomQty[$bm] ?? 0);
+        $alloc = []; $nb = count($g['boms']);
+        foreach ($g['boms'] as $bm) {
+            $alloc[$bm] = $sumQ > 0 ? (int)round((int)$g['qty'] * max(0, $bomQty[$bm] ?? 0) / $sumQ) : ($nb > 0 ? (int)round((int)$g['qty'] / $nb) : 0);
+        }
+        $g['bom_info'] = [];
+        foreach ($g['boms'] as $bm) $g['bom_info'][] = ['bom' => $bm, 'qty' => (int)($bomQty[$bm] ?? 0), 'alloc' => $alloc[$bm]];
+        $steps = []; $missing = 0; $inh = 0.0; $inhNo = 0; $mat = 0.0; $out = 0.0;
         foreach ($g['boms'] as $bm) {
             foreach (($stepRows[$bm] ?? []) as $sr) {
                 $pn = (int)$sr['process_no']; $sk = $bm . '|' . $sr['bom_sn'];
@@ -424,17 +437,28 @@ function of_cost(PDO $db, array $opt = []): array
                 $need = in_array($kind, ['out', 'mat', 'nomaker'], true);   // 未指定廠商也要有金額才算有資料（不能直接當 0 元）
                 $ok = $need ? ($amtS !== null && abs($amtS) > 0.0001) : true;
                 if ($need && !$ok) $missing++;
+                $unitS = ($need && $amtS !== null && ($stepQty[$sk] ?? 0) > 0) ? round($amtS / $stepQty[$sk], 4) : null;
+                // 本單金額：憑單數量與 BOM 數量相近(0.1～3 倍，含分批只轉出一部分)＝依「單價 × 分配數量」（BOM 比訂單多＝多做庫存或合併多批，只算本單那份）；
+                // 數量對不上（例：材料整批記 1 個）＝依 BOM 比例分攤憑單實際總額，避免單價×數量算出離譜的金額
+                $bq = (int)($bomQty[$bm] ?? 0); $sq = (int)($stepQty[$sk] ?? 0); $al = (int)$alloc[$bm];
+                $mine = null; $uShow = $unitS;
+                if ($need && $ok) {
+                    if ($unitS !== null && ($bq <= 0 || ($sq >= max(3, 0.1 * $bq) && $sq <= 3 * $bq))) { $mine = $unitS * $al; }
+                    else { $share = $bq > 0 ? min(1, $al / $bq) : 1; $mine = (float)$amtS * $share; $uShow = $al > 0 ? $mine / $al : null; }
+                }
                 $st = ['bom' => $bm, 'sn' => (int)$sr['bom_sn'], 'process' => (string)$sr['pname'], 'pno' => $pn, 'maker' => (string)$sr['mname'], 'mid' => (string)$sr['maker_id_no'],
-                       'kind' => $kind, 'amt' => $need ? ($amtS === null ? null : round($amtS)) : null, 'ok' => $ok,
-                       'unit' => ($need && $amtS !== null && ($stepQty[$sk] ?? 0) > 0) ? round($amtS / $stepQty[$sk], 2) : null];
+                       'kind' => $kind, 'amt' => $mine !== null ? round($mine) : null, 'amt_actual' => ($need && $amtS !== null) ? round($amtS) : null, 'ok' => $ok,
+                       'unit' => $uShow !== null ? round($uShow, 2) : null, 'alloc' => $al];
+                if ($mine !== null) { if ($kind === 'mat') $mat += $mine; else $out += $mine; }
                 if ($kind === 'inhouse') {     // 廠內製程：估價（設定／舊價自動代入／預設），估不出來就標未計價，不當 0 元
-                    $e = ofi_estimate($db, $iRules, $iOld, (int)$g['part_id'], (string)$g['part'], $pn, (int)$g['qty']);
-                    if ($e) { $st['est'] = true; $st['unit'] = $e['unit']; $st['amt'] = round($e['unit'] * (int)$g['qty']); $st['src'] = $e['src']; $st['srcnote'] = $e['note']; $inh += $st['amt']; }
+                    $e = ofi_estimate($db, $iRules, $iOld, (int)$g['part_id'], (string)$g['part'], $pn, (int)$alloc[$bm]);
+                    if ($e) { $st['est'] = true; $st['unit'] = $e['unit']; $st['amt'] = round($e['unit'] * $alloc[$bm]); $st['src'] = $e['src']; $st['srcnote'] = $e['note']; $inh += $st['amt']; }
                     else { $st['est'] = false; $inhNo++; }
                 }
                 $steps[] = $st;
             }
         }
+        $mat = round($mat); $out = round($out);
         $inh = round($inh);
         $cost = $mat + $out + $inh;
         $has = ($mat + $out + $inh) != 0;
