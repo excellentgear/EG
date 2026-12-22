@@ -68,6 +68,11 @@ table.ft td { padding:7px 8px; border-top:1px solid #F0E2C8; vertical-align:top;
 table.ft td.n, table.ft th.n { text-align:right; font-variant-numeric:tabular-nums; }
 a.miss { color:var(--coral); font-weight:700; cursor:pointer; white-space:nowrap; display:inline-block; }
 a.bomv { color:var(--amber-d); cursor:pointer; font-size:12.5px; white-space:nowrap; display:inline-block; }
+.bomline { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:3px 0; font-size:12.5px; }
+.chip { display:inline-block; padding:2px 8px; border-radius:4px; background:#EADBC0; color:#4A3524; white-space:nowrap; }
+.chip i { font-style:normal; font-weight:700; }
+.chip.lack { background:var(--coral); color:#fff; }
+.chip.dim { background:#F3ECDF; color:var(--muted); }
 .sk { display:inline-block; padding:1px 7px; border-radius:4px; font-size:12px; background:#EADBC0; color:#6B4F32; }
 .sk.lack { background:var(--coral); color:#fff; }
 a.pn { color:var(--amber-d); font-weight:600; text-decoration:underline; }
@@ -143,12 +148,6 @@ table.ft tr.sub td { background:#FBF6EC; color:var(--brown); font-size:13px; }
 
 <?php endif; ?>
 </div>
-</div></div>
-
-<div class="m-mask" id="bomMask"><div class="m-win" style="width:900px">
-  <div class="m-head"><span id="bomTitle">綁定的 BOM 製程</span> <span class="x" onclick="$('#bomMask').hide()">✕</span></div>
-  <div class="m-body" id="bomBody"></div>
-  <div class="m-foot"><button class="btn btn-warm" onclick="$('#bomMask').hide()">關閉</button></div>
 </div></div>
 
 <div class="m-mask" id="helpUseMask"><div class="m-win">
@@ -249,25 +248,32 @@ function outLink(g){
   return h;
 }
 var KIND = { out:'外發', mat:'材料', inhouse:'廠內', free:'客供料', nomaker:'未指定廠商' };
+/* 點「缺 N 製程金額／N 張 BOM 製程」→ 在該訂單下方就地展開一列（不開跳窗、不遮住原資料），再點一次收合 */
 $(document).on('click','a.miss,a.bomv',function(e){
   e.preventDefault(); e.stopPropagation();
   var key = $(this).data('key'), g = null;
   (CUR.rows||[]).forEach(function(r){ if(r.key===key) g = r; });
   if(!g) return;
-  $('#bomTitle').text('綁定的 BOM 製程：'+g.oo+'　'+g.part);
-  if(!g.steps || !g.steps.length){ $('#bomBody').html('<div class="muted">這張訂單沒有找到綁定的製令（BOM）。</div>'); $('#bomMask').show(); return; }
+  var $main = $('#tbl tbody tr.main').filter(function(){ return $(this).data('key')===key; }).first();
+  var $ex = $('#tbl tbody tr.bomrow').filter(function(){ return $(this).data('for')===key; });
+  if($ex.length){ $ex.remove(); return; }
   var by = {}, order = [];
-  g.steps.forEach(function(s){ if(!by[s.bom]){ by[s.bom]=[]; order.push(s.bom); } by[s.bom].push(s); });
-  var h = '<div class="muted" style="margin-bottom:8px">需有移轉憑單金額的製程＝非廠內廠商的外發與材料；紅字「缺金額」表示該製程還沒有任何移轉憑單金額。廠內與客供料不需金額。</div>';
+  (g.steps||[]).forEach(function(s){ if(!by[s.bom]){ by[s.bom]=[]; order.push(s.bom); } by[s.bom].push(s); });
+  var h = '';
+  if(!order.length) h = '<span class="muted">這張訂單沒有找到綁定的製令（BOM）。</span>';
   order.forEach(function(b){
-    h += '<div style="font-weight:700;margin:10px 0 4px">'+esc(b)+'</div><table class="ft"><thead><tr><th>序</th><th>製程</th><th>廠商</th><th>類別</th><th class="n">移轉憑單金額</th></tr></thead><tbody>';
+    h += '<div class="bomline"><b>'+esc(b)+'</b>';
     by[b].forEach(function(s){
-      var amt = (s.kind==='out'||s.kind==='mat') ? (s.ok ? money(s.amt) : '<span class="sk lack">缺金額</span>') : '<span class="muted">—</span>';
-      h += '<tr><td>'+s.sn+'</td><td>'+esc(s.process)+'</td><td>'+esc(s.maker)+'</td><td><span class="sk">'+(KIND[s.kind]||s.kind)+'</span></td><td class="n">'+amt+'</td></tr>';
+      var need = (s.kind==='out'||s.kind==='mat');
+      var tail = need ? (s.ok ? money(s.amt) : '缺金額') : (KIND[s.kind]||s.kind);
+      h += '<span class="chip'+(need&&!s.ok?' lack':'')+(s.kind==='inhouse'||s.kind==='free'||s.kind==='nomaker'?' dim':'')+'">'+s.sn+' '+esc(s.process)+(s.maker?'・'+esc(s.maker):'')+
+           ' <i>'+(need?(KIND[s.kind]+' '):'')+tail+'</i></span>';
     });
-    h += '</tbody></table>';
+    h += '</div>';
   });
-  $('#bomBody').html(h); $('#bomMask').show();
+  var cols = $main.children('td').length;
+  $main.after('<tr class="bomrow" data-for="'+esc(key)+'"><td colspan="'+cols+'" style="background:#FFF8EA">'+h+
+    '<div class="muted" style="margin-top:4px">外發與材料需有移轉憑單金額，紅色＝缺金額；灰色＝廠內／客供料／未指定廠商，不需金額。</div></td></tr>');
 });
 function kpi(t,v,cls,extra){ return '<div class="kpi '+(extra||'')+'" '+(cls||'')+'><div class="t">'+t+'</div><div class="v">'+v+'</div></div>'; }
 
