@@ -735,7 +735,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
                 <div id="rcVendorList"></div>
                 <span class="hint" id="rcVendorHint">輸入廠商名稱或編號，從清單點選後才算綁定</span></div>
             <div class="pq-fld"><label>ERP 進貨單號（選填）</label>
-                <input type="text" id="rcErp" autocomplete="off" data-eg-hint="格式：II＋民國年＋月日＋流水號三碼，例 II-1151126001">
+                <input type="text" id="rcErp" autocomplete="off" data-eg-hint="格式：II＋民國年＋月日＋流水號三碼，例 II1151126001">
                 <span class="hint" id="rcErpHint" style="color:#B8741A;">建議填寫 ERP 進貨單號，日後對帳比對用（不填也可以登錄）</span></div>
             <div class="pq-fld" id="rcMileWrap" style="display:none;"><label>里程數（公里，選填）</label>
                 <input type="text" id="rcMileage" inputmode="numeric" data-eg-hint="車輛保養時填目前里程，方便日後查紀錄；不確定可以留白" autocomplete="off"></div></div>

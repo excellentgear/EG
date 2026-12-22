@@ -1929,8 +1929,8 @@ case 'receive': {
     }
     if (!$lines && !$extras) jerr('請至少填一筆到貨數量');
     $rcptDate = pdate('rcpt_date') ?: date('Y-m-d');
-    // ERP 進貨單號（II-民國年MMDD流水三碼）非必填；只存大寫、去空白，格式提醒由畫面負責，這裡不阻擋
-    $erpNo = strtoupper(preg_replace('/\s+/', '', pv('erp_rcpt_no')));
+    // ERP 進貨單號（II＋民國年三碼＋MMDD＋流水三碼，不帶連字號）非必填；只存大寫、去空白與連字號，格式提醒由畫面負責，這裡不阻擋
+    $erpNo = strtoupper(preg_replace('/[\s-]+/', '', pv('erp_rcpt_no')));
     if (mb_strlen($erpNo) > 20) jerr('ERP 進貨單號太長（最多 20 字）');
     $erpNo = $erpNo !== '' ? $erpNo : null;
     $allowedLocs = purchase_recv_loc_ids($db);   // 管理員限定的入庫儲位（空＝不限）
@@ -2130,7 +2130,7 @@ case 'adjust_amounts': {
     }
     $updErp = $db->prepare("UPDATE purchase_receipt SET erp_rcpt_no=? WHERE rcpt_id=? AND req_id=?");
     foreach (pjson('erp') as $e) {   // ERP 進貨單號可更正（對帳鎖帳前）；只存大寫、去空白
-        $no = strtoupper(preg_replace('/\s+/', '', (string)($e['erp_rcpt_no'] ?? '')));
+        $no = strtoupper(preg_replace('/[\s-]+/', '', (string)($e['erp_rcpt_no'] ?? '')));
         if (mb_strlen($no) > 20) { $db->rollBack(); jerr('ERP 進貨單號太長（最多 20 字）'); }
         $updErp->execute([$no !== '' ? $no : null, (int)($e['rcpt_id'] ?? 0), $reqId]);
     }

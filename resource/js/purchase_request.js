@@ -2078,8 +2078,8 @@ $(document).on('input', '#rcErp', syncRcErp);
 function syncRcErp() {
     var v = $.trim($('#rcErp').val() || '').toUpperCase(), $h = $('#rcErpHint');
     if (v === '') $h.text('建議填寫 ERP 進貨單號，日後對帳比對用（不填也可以登錄）').css('color', '#B8741A');
-    else if (/^II-\d{10}$/.test(v)) $h.text('格式正確').css('color', '#4a7a2b');
-    else $h.text('格式看起來不太對（應為 II-民國年MMDD流水號三碼，例 II-1151126001）；仍可登錄').css('color', '#DD5138');
+    else if (/^II\d{10}$/.test(v)) $h.text('格式正確').css('color', '#4a7a2b');
+    else $h.text('格式看起來不太對（應為 II＋民國年三碼＋MMDD＋流水號三碼，例 II1151126001）；仍可登錄').css('color', '#DD5138');
 }
 /* 金額核對：未稅＝各品項（採購實際數量×單價）＋到貨細項；含稅總額可人工調整（廠商四捨五入／捨去），差額限 ±50 */
 function updateRecvTotals() {
