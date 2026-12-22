@@ -436,7 +436,14 @@ function of_cost(PDO $db, array $opt = []): array
                 else { $kind = 'out'; }
                 $need = in_array($kind, ['out', 'mat', 'nomaker'], true);   // 未指定廠商也要有金額才算有資料（不能直接當 0 元）
                 $ok = $need ? ($amtS !== null && abs($amtS) > 0.0001) : true;
-                if ($need && !$ok) $missing++;
+                // 未指定廠商且沒有憑單金額：自動代入同料號同製程數量相近的外包舊價（標「自動(舊價)」，計入外發）
+                $autoOld = null;
+                if ($kind === 'nomaker' && !$ok && (int)$alloc[$bm] > 0 && !empty($iOld[$g['part'] . '|' . $pn])) {
+                    foreach ($iOld[$g['part'] . '|' . $pn] as $o) {
+                        if ($o['qty'] >= $alloc[$bm] * 0.5 && $o['qty'] <= $alloc[$bm] * 2) { $autoOld = $o; break; }
+                    }
+                }
+                if ($need && !$ok && !$autoOld) $missing++;
                 $unitS = ($need && $amtS !== null && ($stepQty[$sk] ?? 0) > 0) ? round($amtS / $stepQty[$sk], 4) : null;
                 // 本單金額：憑單數量與 BOM 數量相近(0.1～3 倍，含分批只轉出一部分)＝依「單價 × 分配數量」（BOM 比訂單多＝多做庫存或合併多批，只算本單那份）；
                 // 數量對不上（例：材料整批記 1 個）＝依 BOM 比例分攤憑單實際總額，避免單價×數量算出離譜的金額
@@ -449,6 +456,10 @@ function of_cost(PDO $db, array $opt = []): array
                 $st = ['bom' => $bm, 'sn' => (int)$sr['bom_sn'], 'process' => (string)$sr['pname'], 'pno' => $pn, 'maker' => (string)$sr['mname'], 'mid' => (string)$sr['maker_id_no'],
                        'kind' => $kind, 'amt' => $mine !== null ? round($mine) : null, 'amt_actual' => ($need && $amtS !== null) ? round($amtS) : null, 'ok' => $ok,
                        'unit' => $uShow !== null ? round($uShow, 2) : null, 'alloc' => $al];
+                if ($autoOld) {
+                    $mine = $autoOld['unit'] * $al; $st['amt'] = round($mine); $st['unit'] = round($autoOld['unit'], 2);
+                    $st['auto_old'] = true; $st['srcnote'] = '未指定廠商，自動帶入舊價：' . $autoOld['bom'] . '　' . $autoOld['date'] . '　數量 ' . $autoOld['qty'] . '　' . $autoOld['maker'];
+                }
                 if ($mine !== null) { if ($kind === 'mat') $mat += $mine; else $out += $mine; }
                 if ($kind === 'inhouse') {     // 廠內製程：估價（設定／舊價自動代入／預設），估不出來就標未計價，不當 0 元
                     $e = ofi_estimate($db, $iRules, $iOld, (int)$g['part_id'], (string)$g['part'], $pn, (int)$alloc[$bm]);
