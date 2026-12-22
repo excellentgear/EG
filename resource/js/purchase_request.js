@@ -438,7 +438,7 @@ function renderList(r) {
     r.rows.forEach(function (x) {
         var urg = parseInt(x.is_urgent, 10) || parseInt(x.urgent_cnt, 10);
         h += '<tr>' +
-            '<td><a href="javascript:;" class="op-detail" data-id="' + x.req_id + '">' + esc(x.req_no) + '</a></td>' +
+            '<td><a href="javascript:;" class="op-detail" data-id="' + x.req_id + '">' + esc(dispNo(x)) + '</a></td>' +
             '<td class="l">' + esc(x.title || '') + (urg ? ' <span class="urg">急</span>' : '') + '</td>' +
             '<td class="l">' + (x.purpose_type
                 ? '<span class="hint">' + esc(ppTypeName(x.purpose_type)) + '</span>' +
@@ -488,7 +488,7 @@ function exportCsv() {
                     '狀態', '發票號碼', '發票日期', '付款狀態', '付款日', '付款方式', '申請日', '核准日', '下單日'];
         var lines = [head.join(',')];
         r.rows.forEach(function (x) {
-            lines.push([x.req_no, x.title, ppTypeName(x.purpose_type), ppRest(x.purpose_type, x.purpose_label),
+            lines.push([dispNo(x), x.title, ppTypeName(x.purpose_type), ppRest(x.purpose_type, x.purpose_label),
                 x.requester_name, x.dept_name, x.item_cnt, x.vendor_name,
                 (META.tax_types[x.tax_type] || x.tax_type), x.subtotal, x.tax_amount, x.grand_total,
                 (META.statuses[x.status] || x.status), x.invoice_no, x.invoice_date,
@@ -1262,7 +1262,7 @@ function flowBar(q) {
     return '<div class="flow">' + h + '</div>';
 }
 function renderDetail(q) {
-    $('#dtTitle').text('採購單 ' + q.req_no + '　' + (q.title || ''));
+    $('#dtTitle').text('採購單 ' + dispNo(q) + '　' + (q.title || ''));
     var types = { quote: '估價單', invoice: '發票', receipt: '收據', delivery: '進貨單', other: '其他' };
     var h = flowBar(q);
     // 簽核人（輪到自己簽主管／最高主管這一關）只看申請內容；採購實際、稅額、發票、付款等與簽核無關，不顯示
@@ -1488,6 +1488,12 @@ function renderDetail(q) {
     if (q.can.close)   f += '<button class="pq-btn" id="dtClose">結案</button> ';
     $('#dtFoot').html(f);
 }
+/** 顯示用單號：有登錄 ERP 進貨單號就用它（req_no 是系統內部鍵、附件資料夾依它，不改存值） */
+function dispNo(x) {
+    var e = x.erp_nos;
+    if (!e && x.receipts) { var a = []; x.receipts.forEach(function (rc) { if (rc.erp_rcpt_no && a.indexOf(rc.erp_rcpt_no) < 0) a.push(rc.erp_rcpt_no); }); e = a.join('、'); }
+    return e || x.req_no;
+}
 function fld(l, v) { return '<div class="pq-fld"><label>' + esc(l) + '</label><div style="font-size:13px;color:#5b3a1e;">' + v + '</div></div>'; }
 
 $(document).on('click', '#dtAttGo', function () {
@@ -1507,7 +1513,7 @@ $(document).on('click', '#dtAttGo', function () {
     });
 });
 $(document).on('click', '#dtEdit', function () { closeMask('mDetail'); openReq(CUR.req_id); });
-$(document).on('click', '#dtDel', function () { DELID = CUR.req_id; $('#delWho').text('單號 ' + CUR.req_no);
+$(document).on('click', '#dtDel', function () { DELID = CUR.req_id; $('#delWho').text('單號 ' + dispNo(CUR));
     $('#delReason').val(''); openMask('mDel'); });
 $(document).on('click', '#dtQuote', function () { closeMask('mDetail'); openQuote(); });
 $(document).on('click', '.q-edit', function () { closeMask('mDetail'); openQuote($(this).data('id')); });
@@ -1580,7 +1586,7 @@ $(document).on('click', '#dtPrint', function () {
     var showAmt = q.grand_total !== null && q.grand_total !== undefined;
     var T = function (l, v) { return '<td class="k">' + esc(l) + '</td><td>' + v + '</td>'; };
     var h = '<div class="co">' + esc(pm.company || '') + '</div><div class="ti">' + esc(title) + '</div>' +
-        '<table class="g"><tr>' + T('單號', esc(q.req_no)) + T('狀態', esc((META.statuses || {})[q.status] || q.status)) + '</tr>' +
+        '<table class="g"><tr>' + T('單號', esc(dispNo(q))) + T('狀態', esc((META.statuses || {})[q.status] || q.status)) + '</tr>' +
         '<tr>' + T('申請日期', esc(dotDate(applyDateOf(q))) + (isBackfill(q) ? '　<b>【補單】</b>' : '')) +
         T('希望到貨日', esc(dotDate(q.need_date) || '—')) + '</tr>' +
         '<tr>' + T('申請人／部門', esc(q.requester_name || '') + '／' + esc(q.dept_name || '') + (q.proxy_by_name ? '（' + esc(q.proxy_by_name) + ' 補單）' : '')) +
@@ -2528,7 +2534,7 @@ function saveAcct() {
 function openSign() {
     var q = CUR;
     var h = '<div class="pq-sec"><div class="pq-grid" style="margin:0;">' +
-        fld('單號', esc(q.req_no) + (parseInt(q.is_urgent, 10) ? ' <span class="urg">急件</span>' : '')) +
+        fld('單號', esc(dispNo(q)) + (parseInt(q.is_urgent, 10) ? ' <span class="urg">急件</span>' : '')) +
         fld('申請人', esc(q.requester_name) + '／' + esc(q.dept_name || '') + (q.proxy_by_name ? ' <span class="urg" style="background:#F0A24B;color:#fff;">補單：' + esc(q.proxy_by_name) + '</span>' : '')) +
         fld('用途', q.purpose_type
             ? '<b>' + esc(ppTypeName(q.purpose_type)) + '</b>' + (ppRest(q.purpose_type, q.purpose_label) ? '　' + esc(ppRest(q.purpose_type, q.purpose_label)) : '')

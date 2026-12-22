@@ -1064,12 +1064,12 @@ case 'req_export': {
     if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $df)) { $where[] = 'DATE(r.Created_At)>=?'; $bind[] = $df; }
     if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $dt)) { $where[] = 'DATE(r.Created_At)<=?'; $bind[] = $dt; }
     if ($kw !== '') {
-        $where[] = "(r.req_no LIKE ? OR r.title LIKE ? OR r.requester_name LIKE ? OR r.dept_name LIKE ?
+        $where[] = "(r.req_no LIKE ? OR EXISTS (SELECT 1 FROM purchase_receipt rcx WHERE rcx.req_id=r.req_id AND rcx.erp_rcpt_no LIKE ?) OR r.title LIKE ? OR r.requester_name LIKE ? OR r.dept_name LIKE ?
                      OR r.vendor_name LIKE ? OR r.invoice_no LIKE ? OR r.purpose_label LIKE ?
                      OR EXISTS (SELECT 1 FROM purchase_request_item pi WHERE pi.req_id=r.req_id
                                 AND (pi.item_name LIKE ? OR pi.spec_text LIKE ? OR pi.purpose_label LIKE ?)))";
         $lk = '%' . $kw . '%';
-        array_push($bind, $lk, $lk, $lk, $lk, $lk, $lk, $lk, $lk, $lk, $lk);
+        array_push($bind, $lk, $lk, $lk, $lk, $lk, $lk, $lk, $lk, $lk, $lk, $lk);
     }
     $wNoPhase = implode(' AND ', $where);   // 卡片上的進行中／已完成筆數不受 phase 影響
     if ($hasPhase && $scope !== 'sign') {
@@ -1087,7 +1087,8 @@ case 'req_export': {
 
     $sql = "SELECT r.*, (SELECT COUNT(*) FROM purchase_request_item pi WHERE pi.req_id=r.req_id) item_cnt,
             (SELECT SUM(pi.is_urgent) FROM purchase_request_item pi WHERE pi.req_id=r.req_id) urgent_cnt,
-            (SELECT GROUP_CONCAT(DISTINCT pi.item_name ORDER BY pi.sort_order, pi.pr_item_id SEPARATOR '||') FROM purchase_request_item pi WHERE pi.req_id=r.req_id) item_names
+            (SELECT GROUP_CONCAT(DISTINCT pi.item_name ORDER BY pi.sort_order, pi.pr_item_id SEPARATOR '||') FROM purchase_request_item pi WHERE pi.req_id=r.req_id) item_names,
+            (SELECT GROUP_CONCAT(DISTINCT rc.erp_rcpt_no ORDER BY rc.rcpt_id SEPARATOR '、') FROM purchase_receipt rc WHERE rc.req_id=r.req_id AND rc.erp_rcpt_no IS NOT NULL AND rc.erp_rcpt_no<>'') AS erp_nos
             FROM purchase_request r WHERE $w ORDER BY r.Created_At DESC";
 
     // 待簽核分頁：簽核關卡要逐單解析，無法寫進 SQL —— 先撈全部、過濾完再自行分頁，
