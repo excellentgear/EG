@@ -1044,7 +1044,7 @@ case 'req_export': {
         $where[] = '(r.requester_id=? OR r.proxy_by_id=?' . $udSql . ')'; array_push($bind, $uid, $uid);
     }
     elseif ($scope === 'buy')    { if (!$perms['canBuy']) jerr('無採購作業權限', 403);
-                                   $where[] = "r.status IN ('pending_sup','pending_top','submitted','quoting','approved','ordered','partial')"; }
+                                   $where[] = "r.status IN ('pending_sup','pending_top','submitted','quoting','quoted','approved','ordered','partial')"; }
     elseif ($scope === 'sign')   { /* 條件在下方依 phase 組：待我簽(進行中)＋我簽過的(已完成) */ }
     elseif ($scope === 'unpaid') { if (!$perms['canBuy']) jerr('無採購作業權限', 403);
                                    $where[] = "r.pay_status='unpaid' AND r.status IN ('ordered','partial','received','closed')"; }
@@ -1154,7 +1154,7 @@ case 'req_badges': {
     $out['mine'] = (int)$st->fetchColumn();
     if ($perms['canBuy']) {
         $out['buy'] = (int)$db->query("SELECT COUNT(*) FROM purchase_request WHERE is_active=1
-                                       AND status IN ('submitted','quoting','approved','ordered','partial')")->fetchColumn();
+                                       AND status IN ('pending_sup','pending_top','submitted','quoting','quoted','approved','ordered','partial')")->fetchColumn();
         $out['unpaid'] = (int)$db->query("SELECT COUNT(*) FROM purchase_request WHERE is_active=1
                                           AND pay_status='unpaid' AND status IN ('ordered','partial','received','closed')")->fetchColumn();
     }
