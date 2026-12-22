@@ -133,7 +133,7 @@ table.ft tr.sub td { background:#FBF6EC; color:var(--brown); font-size:13px; }
   <div class="tbl-wrap"><table class="ft" id="tbl"><thead></thead><tbody></tbody></table></div>
   <div class="pager no-print"><span id="pgInfo" class="muted"></span>
     <button class="btn btn-xs btn-warm-o" id="pgPrev">上一頁</button><button class="btn btn-xs btn-warm-o" id="pgNext">下一頁</button>
-    <select id="pgSize" class="form-control" style="width:auto;height:28px"><option>20</option><option>50</option><option>100</option></select></div>
+    <select id="pgSize" class="form-control" style="width:auto;height:28px"><option>10</option><option>20</option><option>50</option><option>100</option></select></div>
   <div id="noteBox" class="note-box"></div>
 
 <?php endif; ?>
@@ -175,7 +175,7 @@ table.ft tr.sub td { background:#FBF6EC; color:var(--brown); font-size:13px; }
 $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); });
 var API = '../../src/store/OrderFulfill_API.php';
 var CAN_COST = <?= $canCost ? 'true' : 'false' ?>;
-var tab = 'track', DATA = null, SUM = null, page = 1;
+var tab = 'track', SUM = null, page = 1, CUR = null, CACHE = {}, GEN = 0;
 function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
 function d(s){ return s ? (window.egFmtDate ? egFmtDate(s) : s) : ''; }
 function money(n){ return (n==null)?'—':Math.round(n).toLocaleString('en-US'); }
@@ -185,62 +185,44 @@ $('#btnPageHelp').on('click', function(){ $('#helpUseMask').show(); });
 $('.tab').on('click', function(){
   tab = $(this).data('tab'); $('.tab').removeClass('on'); $(this).addClass('on');
   $('#fStatus').toggle(tab==='track'); $('#fView,#fCostSt').toggle(tab==='cost');
-  load();
+  reload();
 });
-$('#btnGo').on('click', load);
-$('#fStatus,#fView,#fCostSt').on('change', function(){ page=1; render(); });
-$('#fClient,#fKw').on('keydown', function(e){ if(e.which===13) load(); });
-$('#pgPrev').on('click', function(){ if(page>1){ page--; render(); } });
-$('#pgNext').on('click', function(){ page++; render(); });
-$('#pgSize').on('change', function(){ page=1; render(); });
+$('#btnGo').on('click', function(){ reload(); });
+$('#fStatus,#fView,#fCostSt,#pgSize,#fMonths').on('change', function(){ reload(); });
+$('#fClient,#fKw').on('keydown', function(e){ if(e.which===13) reload(); });
+$('#pgPrev').on('click', function(){ if(page>1) goPage(page-1); });
+$('#pgNext').on('click', function(){ if(CUR && page<CUR.pages) goPage(page+1); });
 
-function load(){
-  $('#loadMsg').text('計算中…'); page = 1;
-  $.getJSON(API, { action: tab, months: $('#fMonths').val(), client: $('#fClient').val(), kw: $('#fKw').val() })
-   .done(function(r){
-     $('#loadMsg').text('');
-     if(!r.ok){ $('#loadMsg').text(r.error||'失敗'); return; }
-     DATA = r.rows; SUM = r.sum; render();
-   }).fail(function(x){ var m='載入失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){} $('#loadMsg').text(m); });
+/* 分頁：後端篩選＋切頁。先載入目前頁，畫完再背景預載前後頁；篩選／切分頁時清空快取重載 */
+function params(p, per){
+  return { action: tab, months: $('#fMonths').val(), client: $('#fClient').val(), kw: $('#fKw').val(),
+           status: $('#fStatus').val(), costst: $('#fCostSt').val(), view: $('#fView').val(),
+           per: (per==null ? (parseInt($('#pgSize').val(),10)||10) : per), page: p };
 }
-
-function filtered(){
-  var rows = DATA || [];
-  if(tab==='track'){
-    var f = $('#fStatus').val();
-    rows = rows.filter(function(g){
-      if(f==='open') return g.status!=='done';
-      if(f==='late') return g.late_days>0;
-      if(f==='confirm') return g.status==='confirm';
-      if(f==='soon') return g.soon;
-      if(f==='done') return g.status==='done';
-      return true;
-    });
-  } else {
-    var c = $('#fCostSt').val();
-    rows = rows.filter(function(g){
-      if(c==='final') return g.final && g.has_cost;
-      if(c==='nocost') return !g.has_cost;
-      return true;
-    });
-    if($('#fView').val()==='part') rows = aggPart(rows);
-  }
-  return rows;
+function sig(p){ return JSON.stringify(params(p)); }
+function fetchPage(p){
+  var k = sig(p);
+  if(CACHE[k]) return $.Deferred().resolve(CACHE[k]).promise();
+  var gen = GEN;
+  return $.getJSON(API, params(p)).then(function(r){
+    if(!r.ok) return $.Deferred().reject(r.error||'失敗').promise();
+    if(gen===GEN) CACHE[k] = r;
+    return r;
+  }, function(x){ var m='載入失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){} return m; });
 }
-
-function aggPart(rows){
-  var m = {}, out = [];
-  rows.forEach(function(g){
-    if(!g.has_cost || !g.final || !(g.rev>0)) return;   // 彙總只收毛利算數的訂單
-    var k = g.part + '||' + (g.process||'');
-    if(!m[k]){ m[k] = { part:g.part, process:g.process, client:g.client, n:0, qty:0, rev:0, mat:0, out:0, cost:0 }; out.push(m[k]); }
-    var a = m[k]; a.n++; a.qty+=g.qty; a.rev+=g.rev; a.mat+=g.mat; a.out+=g.out; a.cost+=g.cost;
-    if(a.client!==g.client) a.client='（多個客戶）';
-  });
-  out.forEach(function(a){ a.profit=a.rev-a.cost; a.rate=a.rev>0?(a.profit/a.rev*100):null; a.agg=true; });
-  out.sort(function(x,y){ return y.rev-x.rev; });
-  return out;
+function reload(){ CACHE = {}; GEN++; goPage(1); }
+function goPage(p){
+  var gen = GEN;
+  $('#loadMsg').text(CACHE[sig(p)] ? '' : '載入中…');
+  fetchPage(p).done(function(r){
+    if(gen!==GEN) return;
+    $('#loadMsg').text('');
+    CUR = r; page = r.page; SUM = r.sum; render();
+    // 背景預載前後頁（不阻擋畫面，失敗也不提示）
+    [page+1, page-1].forEach(function(q){ if(q>=1 && q<=r.pages){ fetchPage(q).fail(function(){}); } });
+  }).fail(function(m){ if(gen===GEN) $('#loadMsg').text(m); });
 }
+function load(){ reload(); }
 
 function pn(g){
   if(g.part_id>0) return '<a href="#" class="pn" data-pid="'+g.part_id+'" title="開啟圖面">'+esc(g.part)+'</a>';
@@ -251,13 +233,10 @@ $(document).on('click','a.pn',function(e){ e.preventDefault(); e.stopPropagation
 function kpi(t,v,cls,extra){ return '<div class="kpi '+(extra||'')+'" '+(cls||'')+'><div class="t">'+t+'</div><div class="v">'+v+'</div></div>'; }
 
 function render(){
-  if(!DATA) return;
-  var rows = filtered(), size = parseInt($('#pgSize').val(),10)||20;
-  var pages = Math.max(1, Math.ceil(rows.length/size)); if(page>pages) page=pages;
-  var slice = rows.slice((page-1)*size, page*size);
-  $('#pgInfo').text('共 '+rows.length+' 筆，第 '+page+' / '+pages+' 頁');
-  $('#pgPrev').prop('disabled', page<=1); $('#pgNext').prop('disabled', page>=pages);
-  if(tab==='track') renderTrack(slice); else renderCost(slice, rows);
+  if(!CUR) return;
+  $('#pgInfo').text('共 '+CUR.total+' 筆，第 '+CUR.page+' / '+CUR.pages+' 頁');
+  $('#pgPrev').prop('disabled', CUR.page<=1); $('#pgNext').prop('disabled', CUR.page>=CUR.pages);
+  if(tab==='track') renderTrack(CUR.rows); else renderCost(CUR.rows);
 }
 
 function stHtml(g){
@@ -281,7 +260,7 @@ function renderTrack(slice){
   $('#tbl thead').html('<tr><th>訂單號／客戶</th><th>料號</th><th>製程</th><th class="n">訂量</th><th class="n">已出</th><th class="n">未出</th><th>交期</th><th>狀態</th><th>比對依據／說明</th></tr>');
   var h = '';
   slice.forEach(function(g){
-    h += '<tr class="main" data-key="'+esc(g.key)+'"><td><b>'+esc(g.oo)+'</b><br><span class="muted">'+esc(g.client)+(g.c_order?'　'+esc(g.c_order):'')+'</span></td>'+
+    h += '<tr class="main" data-key="'+esc(g.key)+'"><td><b>'+esc(g.oo)+'</b><br><span class="muted">'+esc(g.client)+((g.c_order && g.c_order.toUpperCase()!=='NA')?'　'+esc(g.c_order):'')+'</span></td>'+
       '<td>'+pn(g)+'</td><td>'+esc(g.process)+'</td><td class="n">'+g.qty+'</td><td class="n">'+g.shipped+'</td><td class="n"><b>'+g.left+'</b></td>'+
       '<td>'+d(g.dd)+'</td><td>'+stHtml(g)+'</td><td class="muted">'+esc(g.note)+'</td></tr>' + linesHtml(g, 9);
   });
@@ -295,7 +274,7 @@ function renderTrack(slice){
     ' 筆出貨沒有對到任何未出訂單（多半是查詢期間以前的舊訂單，或訂單尚未建立）。');
 }
 
-function renderCost(slice, rows){
+function renderCost(slice){
   var part = $('#fView').val()==='part';
   if(part){
     $('#tbl thead').html('<tr><th>料號</th><th>製程</th><th>客戶</th><th class="n">訂單數</th><th class="n">數量</th><th class="n">營收</th><th class="n">材料(實)</th><th class="n">外發加工(實)</th><th class="n">外發毛利</th><th class="n">毛利率</th></tr>');
@@ -330,7 +309,11 @@ function renderCost(slice, rows){
 }
 
 $('#btnCsv').on('click', function(){
-  var rows = filtered(); if(!rows.length){ return; }
+  $('#loadMsg').text('匯出中…');
+  $.getJSON(API, params(1, 0)).done(function(r){ $('#loadMsg').text(''); if(r.ok) doCsv(r.rows); });
+});
+function doCsv(rows){
+  if(!rows.length){ return; }
   var head, lines;
   if(tab==='track'){
     head = ['訂單號','客戶','料號','製程','訂量','已出','未出','交期','狀態','逾期天數','說明'];
@@ -345,10 +328,9 @@ $('#btnCsv').on('click', function(){
   var csv = '﻿' + [head].concat(lines).map(function(r){ return r.map(function(c){ c = String(c==null?'':c).replace(/"/g,'""'); return '"'+c+'"'; }).join(','); }).join('\r\n');
   var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8'}));
   a.download = (tab==='track'?'未交訂單追蹤':'成本與毛利概估')+'.csv'; document.body.appendChild(a); a.click(); a.remove();
-});
-
+}
 $('#fStatus').show();
-load();
+reload();
 </script>
 <?php endif; ?>
 </body>

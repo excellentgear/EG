@@ -55,15 +55,70 @@ function ofSlim(array $g, bool $cost): array {
     return $o;
 }
 
+// 後端篩選／彙總／分頁（使用者 2026-12-22：預設每頁 10 筆，前端先載第一頁、背景載前後頁）
+function ofFilterTrack(array $rows, string $f): array {
+    return array_values(array_filter($rows, function ($g) use ($f) {
+        if ($f === 'open') return $g['status'] !== 'done';
+        if ($f === 'late') return $g['late_days'] > 0;
+        if ($f === 'confirm') return $g['status'] === 'confirm';
+        if ($f === 'soon') return !empty($g['soon']);
+        if ($f === 'done') return $g['status'] === 'done';
+        return true;
+    }));
+}
+function ofFilterCost(array $rows, string $c): array {
+    return array_values(array_filter($rows, function ($g) use ($c) {
+        if ($c === 'final') return $g['final'] && $g['has_cost'];
+        if ($c === 'nocost') return !$g['has_cost'];
+        return true;
+    }));
+}
+function ofAggPart(array $rows): array {
+    $m = [];
+    foreach ($rows as $g) {
+        if (!$g['has_cost'] || !$g['final'] || !($g['rev'] > 0)) continue;
+        $k = $g['part'] . '||' . $g['process'];
+        if (!isset($m[$k])) $m[$k] = ['agg' => true, 'part' => $g['part'], 'part_id' => $g['part_id'], 'process' => $g['process'], 'client' => $g['client'], 'n' => 0, 'qty' => 0, 'rev' => 0, 'mat' => 0, 'out' => 0, 'cost' => 0];
+        $a = &$m[$k]; $a['n']++; $a['qty'] += $g['qty']; $a['rev'] += $g['rev']; $a['mat'] += $g['mat']; $a['out'] += $g['out']; $a['cost'] += $g['cost'];
+        if ($a['client'] !== $g['client']) $a['client'] = '（多個客戶）';
+        unset($a);
+    }
+    $out = array_values($m);
+    foreach ($out as &$a) { $a['profit'] = $a['rev'] - $a['cost']; $a['rate'] = $a['rev'] > 0 ? round($a['profit'] / $a['rev'] * 100, 1) : null; }
+    unset($a);
+    usort($out, function ($x, $y) { return $y['rev'] <=> $x['rev']; });
+    return $out;
+}
+$page = max(1, (int)($_GET['page'] ?? 1));
+$per  = (int)($_GET['per'] ?? 10);            // 0＝全部（匯出用）
+if ($per < 0 || $per > 500) $per = 10;
+function ofSlice(array $rows, int $page, int $per): array {
+    $total = count($rows);
+    if ($per === 0) return ['rows' => $rows, 'total' => $total, 'page' => 1, 'pages' => 1];
+    $pages = max(1, (int)ceil($total / $per)); if ($page > $pages) $page = $pages;
+    return ['rows' => array_slice($rows, ($page - 1) * $per, $per), 'total' => $total, 'page' => $page, 'pages' => $pages];
+}
+
 switch ($action) {
     case 'track': {
         $r = of_track($db, $opt);
-        ofOut(['rows' => array_map(function ($g) { return ofSlim($g + ['mat'=>0,'out'=>0,'cost'=>0,'has_cost'=>false,'profit'=>null,'rate'=>null,'final'=>false,'boms'=>[]], false); }, $r['rows']), 'sum' => $r['sum'], 'can_cost' => $canCost]);
+        $rows = ofFilterTrack($r['rows'], (string)($_GET['status'] ?? 'open'));
+        $sl = ofSlice($rows, $page, $per);
+        $pad = ['mat'=>0,'out'=>0,'cost'=>0,'has_cost'=>false,'profit'=>null,'rate'=>null,'final'=>false,'boms'=>[]];
+        ofOut(['rows' => array_map(function ($g) use ($pad) { return ofSlim($g + $pad, false); }, $sl['rows']),
+               'total' => $sl['total'], 'page' => $sl['page'], 'pages' => $sl['pages'], 'sum' => $r['sum']]);
     }
     case 'cost': {
         if (!$canCost) ofErr('成本與毛利屬敏感資料，請洽管理員開通「訂單毛利分析」角色', 403);
         $r = of_cost($db, $opt);
-        ofOut(['rows' => array_map(function ($g) { return ofSlim($g, true); }, $r['rows']), 'sum' => $r['sum']]);
+        $rows = ofFilterCost($r['rows'], (string)($_GET['costst'] ?? 'final'));
+        if (($_GET['view'] ?? 'group') === 'part') {
+            $sl = ofSlice(ofAggPart($rows), $page, $per);
+            ofOut(['rows' => $sl['rows'], 'total' => $sl['total'], 'page' => $sl['page'], 'pages' => $sl['pages'], 'sum' => $r['sum']]);
+        }
+        $sl = ofSlice($rows, $page, $per);
+        ofOut(['rows' => array_map(function ($g) { return ofSlim($g, true); }, $sl['rows']),
+               'total' => $sl['total'], 'page' => $sl['page'], 'pages' => $sl['pages'], 'sum' => $r['sum']]);
     }
     default: ofErr('無效的操作');
 }
