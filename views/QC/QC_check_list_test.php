@@ -2018,6 +2018,10 @@ if ($reply_id != "") {
                 const _pq = window.qcPartialQty(item);   // 部分回廠：自動帶入的數量一律以「本次回廠可驗量」為準
                 const sqtyEsc = he(_pq !== null ? _pq : window.qcProgress(item).total);   // 允收／異常預設量＝發單量扣掉報廢、取回、發單短少
                 const itemPsEsc = he(item.ps); // bom_ing.ps (general remark)
+                // 分批回廠：「本次回廠」＝最近一次回廠量（不超過累計待驗量）；累計待驗量另註明
+                const _thisRet = (_pq !== null) ? Math.min(_pq, parseFloat(item.ob_last_ret_qty) || _pq) : null;
+                const thisEsc = he(_thisRet !== null ? _thisRet : sqtyEsc);
+                const cumNote = (_pq !== null && _thisRet !== _pq) ? ('（累計待驗 ' + sqtyEsc + '）') : '';
 
                 // Modal for QR Code
                 itemModalsHtml += `
@@ -2091,7 +2095,7 @@ if ($reply_id != "") {
                 //         <div class="modal-content">
                 //             <div class="modal-header">
                 //                 <button type="button" class="close" data-dismiss="modal">&times;</button>
-                //                 <h4 class="modal-title">${bomEsc} / ${dIdEsc} 允收紀錄<br><small>製程：${processNameEsc}&emsp;廠商：${makerIdEsc}&emsp;${_pq !== null ? '本次回廠：' : '總數：'}${sqtyEsc}<br>備註：${itemPsEsc}&emsp;檢驗日</small></h4>
+                //                 <h4 class="modal-title">${bomEsc} / ${dIdEsc} 允收紀錄<br><small>製程：${processNameEsc}&emsp;廠商：${makerIdEsc}&emsp;${_pq !== null ? '本次回廠：' : '總數：'}${thisEsc}${cumNote}<br>備註：${itemPsEsc}&emsp;檢驗日</small></h4>
                 //             </div>
                 //             <div class="modal-body">
                 //                 <form action="../../src/store/_updateQC_check_list_reply.php?bi=${bomIngFidEsc}&id=${currentUserId}" method="POST" class="form-horizontal form-label-center" novalidate>
@@ -2118,10 +2122,10 @@ if ($reply_id != "") {
                     <div class="modal-dialog"><div class="modal-content">
                         <div class="modal-header">
                             <button type="button" class="close" data-dismiss="modal">&times;</button>
-                            <h4 class="modal-title">${bomEsc} / ${dIdEsc} 異常紀錄<br><small>製程：${processNameEsc}&emsp;廠商：${makerIdEsc}&emsp;${_pq !== null ? '本次回廠：' : '總數：'}${sqtyEsc}<br>備註：${itemPsEsc}</small></h4>
+                            <h4 class="modal-title">${bomEsc} / ${dIdEsc} 異常紀錄<br><small>製程：${processNameEsc}&emsp;廠商：${makerIdEsc}&emsp;${_pq !== null ? '本次回廠：' : '總數：'}${thisEsc}${cumNote}<br>備註：${itemPsEsc}</small></h4>
                         </div>
                         <div class="modal-body">
-                            <form method="POST" action="../../src/store/_updateQC_check_list_QQ.php?bi=${bomIngFidEsc}&id=${currentUserId}" data-sqty="${sqtyEsc}" data-sqty-max="${he(_pq !== null ? (parseFloat(item.ob_ret_sum) || 0) : sqtyEsc)}" data-initial-abnormal-qty="${he(item.QC_QQ_sqty || 0)}">
+                            <form method="POST" action="../../src/store/_updateQC_check_list_QQ.php?bi=${bomIngFidEsc}&id=${currentUserId}" data-sqty="${sqtyEsc}" data-sqty-max="${he(_pq !== null ? (parseFloat(item.ob_ret_sum) || 0) : sqtyEsc)}" data-partial="${_pq !== null ? 1 : 0}" data-initial-abnormal-qty="${he(item.QC_QQ_sqty || 0)}">
                                 <div class="abnormal-entries-container">                                   
                                     <div class="abnormal-entry-row abnormal-entry-header" style="display: flex; margin-bottom: 5px; font-weight: bold;">
                                         <div style="flex: 0 0 120px; margin-right: 10px;">異常數</div>
@@ -2179,10 +2183,10 @@ if ($reply_id != "") {
                     <div class="modal-dialog"><div class="modal-content">
                         <div class="modal-header">
                             <button type="button" class="close" data-dismiss="modal">&times;</button>
-                            <h4 class="modal-title">${bomEsc} / ${dIdEsc} 允收紀錄<br><small>製程：${processNameEsc}&emsp;廠商：${makerIdEsc}&emsp;${_pq !== null ? '本次回廠：' : '總數：'}${sqtyEsc}<br>備註：${itemPsEsc}</small></h4>
+                            <h4 class="modal-title">${bomEsc} / ${dIdEsc} 允收紀錄<br><small>製程：${processNameEsc}&emsp;廠商：${makerIdEsc}&emsp;${_pq !== null ? '本次回廠：' : '總數：'}${thisEsc}${cumNote}<br>備註：${itemPsEsc}</small></h4>
                         </div>
                         <div class="modal-body">
-                            <form method="POST" action="../../src/store/_updateQC_check_list_ok.php?bi=${bomIngFidEsc}&id=${currentUserId}" data-sqty="${sqtyEsc}" data-sqty-max="${he(_pq !== null ? (parseFloat(item.ob_ret_sum) || 0) : sqtyEsc)}" data-pending="${_pq !== null ? sqtyEsc : ''}">
+                            <form method="POST" action="../../src/store/_updateQC_check_list_ok.php?bi=${bomIngFidEsc}&id=${currentUserId}" data-sqty="${sqtyEsc}" data-sqty-max="${he(_pq !== null ? (parseFloat(item.ob_ret_sum) || 0) : sqtyEsc)}" data-pending="${_pq !== null ? thisEsc : ''}" data-partial="${_pq !== null ? 1 : 0}">
                                 <div class="ok-entries-container">
                                     <div class="ok-entry-row ok-entry-header" style="display: flex; margin-bottom: 5px; font-weight: bold;">
                                         <div style="flex: 0 0 120px; margin-right: 10px;">允收數量</div>
@@ -3419,6 +3423,8 @@ if ($reply_id != "") {
                                     // 分批回廠：先前各次已驗的列之外，自動補一列「本次回廠待驗量」，才看得到並能報第二次以後回廠的結果
                                     var _pend = parseFloat($form.data('pending')) || 0;
                                     if (_pend > 0) {
+                                        // 先前各次已登錄的列不顯示（避免被改到）；但仍留在表單內一併送出，後端才不會把它們當成被刪除的列
+                                        $wrapper.find('.ok-entry-row').hide();
                                         $wrapper.append(`
                                             <div class="ok-entry-row" style="display: flex; align-items: center; margin-bottom: 10px;">
                                                 <div style="width: 100px; margin-right: 10px; flex-shrink: 0;">
@@ -3515,6 +3521,22 @@ if ($reply_id != "") {
                                             </div>`;
                                         $wrapper.append(newRowHtml);
                                     });
+                                    if (parseInt($form.data('partial')) === 1) {
+                                        // 分批回廠：先前各次已登錄的異常列不顯示（避免被改到），仍留在表單內一併送出；另補一列空白供本次填寫
+                                        $wrapper.find('.abnormal-entry-row').hide();
+                                        $wrapper.append(`
+                                            <div class="abnormal-entry-row" style="display: flex; align-items: center; margin-bottom: 10px;">
+                                                <div style="flex: 0 0 100px; margin-right: 10px;">
+                                                    <input type="number" class="form-control abnormal-qty-input" name="qq_total_qty[]" value="" style="width: 90px;" min="0" max="99999" placeholder="數量">
+                                                    <input type="hidden" name="qc_check_id[]" value="">
+                                                </div>
+                                                <div style="flex: 1; margin-right: 10px;">
+                                                    <textarea rows="1" class="form-control abnormal-remark-input" style="width: 100%;" name="QCmessage[]" placeholder="請填寫異常原因（本次回廠）"></textarea>
+                                                </div>
+                                                <div style="flex: 0 0 80px; margin-right: 10px;" class="abnormal-check-date"></div>
+                                                <div style="flex: 0 0 110px;" class="abnormal-action-buttons"></div>
+                                            </div>`);
+                                    }
                                 } else {
                                     var blankRowHtml = `<!-- If no existing QQ records, add one blank row -->
                                         <div class="abnormal-entry-row" style="display: flex; align-items: center; margin-bottom: 10px;">
