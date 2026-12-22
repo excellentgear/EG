@@ -19,6 +19,7 @@
  */
 
 @include_once __DIR__ . '/order_as_tag_lib.php';
+@include_once __DIR__ . '/order_fulfill_inhouse_lib.php';
 
 if (!function_exists('of_material_process_nos')) {
 
@@ -401,18 +402,16 @@ function of_cost(PDO $db, array $opt = []): array
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $stepRows[$r['bom']][] = $r;
     }
 
-    $rows = []; $S = ['rev' => 0, 'mat' => 0, 'out' => 0, 'n_done' => 0];
+    ofi_ensure($db);
+    $iRules = ofi_rules($db);
+    $iOld = ofi_old_prices($db);
+    $rows = []; $S = ['rev' => 0, 'mat' => 0, 'out' => 0, 'inh' => 0, 'n_done' => 0];
     foreach ($groups as $k => $g) {
         $mat = round($costBy[$k]['mat'] ?? 0, 0);
         $out = round($costBy[$k]['out'] ?? 0, 0);
-        $has = ($mat + $out) != 0;
-        $cost = $mat + $out;
         $rev = (float)$g['rev'];
-        $g['mat'] = $mat; $g['out'] = $out; $g['cost'] = $cost; $g['has_cost'] = $has;
-        $g['profit'] = ($has && $rev > 0) ? round($rev - $cost) : null;
-        $g['rate'] = ($has && $rev > 0) ? round(($rev - $cost) / $rev * 100, 1) : null;
         $g['boms'] = isset($gBoms[$k]) ? array_keys($gBoms[$k]) : [];
-        $steps = []; $missing = 0;
+        $steps = []; $missing = 0; $inh = 0.0; $inhNo = 0;
         foreach ($g['boms'] as $bm) {
             foreach (($stepRows[$bm] ?? []) as $sr) {
                 $pn = (int)$sr['process_no']; $sk = $bm . '|' . $sr['bom_sn'];
@@ -425,19 +424,31 @@ function of_cost(PDO $db, array $opt = []): array
                 $need = in_array($kind, ['out', 'mat', 'nomaker'], true);   // 未指定廠商也要有金額才算有資料（不能直接當 0 元）
                 $ok = $need ? ($amtS !== null && abs($amtS) > 0.0001) : true;
                 if ($need && !$ok) $missing++;
-                $steps[] = ['bom' => $bm, 'sn' => (int)$sr['bom_sn'], 'process' => (string)$sr['pname'], 'maker' => (string)$sr['mname'], 'mid' => (string)$sr['maker_id_no'],
-                            'kind' => $kind, 'amt' => $need ? ($amtS === null ? null : round($amtS)) : null, 'ok' => $ok,
-                            'unit' => ($need && $amtS !== null && ($stepQty[$sk] ?? 0) > 0) ? round($amtS / $stepQty[$sk], 2) : null];
+                $st = ['bom' => $bm, 'sn' => (int)$sr['bom_sn'], 'process' => (string)$sr['pname'], 'pno' => $pn, 'maker' => (string)$sr['mname'], 'mid' => (string)$sr['maker_id_no'],
+                       'kind' => $kind, 'amt' => $need ? ($amtS === null ? null : round($amtS)) : null, 'ok' => $ok,
+                       'unit' => ($need && $amtS !== null && ($stepQty[$sk] ?? 0) > 0) ? round($amtS / $stepQty[$sk], 2) : null];
+                if ($kind === 'inhouse') {     // 廠內製程：估價（設定／舊價自動代入／預設），估不出來就標未計價，不當 0 元
+                    $e = ofi_estimate($db, $iRules, $iOld, (int)$g['part_id'], (string)$g['part'], $pn, (int)$g['qty']);
+                    if ($e) { $st['est'] = true; $st['unit'] = $e['unit']; $st['amt'] = round($e['unit'] * (int)$g['qty']); $st['src'] = $e['src']; $st['srcnote'] = $e['note']; $inh += $st['amt']; }
+                    else { $st['est'] = false; $inhNo++; }
+                }
+                $steps[] = $st;
             }
         }
+        $inh = round($inh);
+        $cost = $mat + $out + $inh;
+        $has = ($mat + $out + $inh) != 0;
+        $g['mat'] = $mat; $g['out'] = $out; $g['inh'] = $inh; $g['inh_no'] = $inhNo; $g['cost'] = $cost; $g['has_cost'] = $has;
+        $g['profit'] = ($has && $rev > 0) ? round($rev - $cost) : null;
+        $g['rate'] = ($has && $rev > 0) ? round(($rev - $cost) / $rev * 100, 1) : null;
         $g['steps'] = $steps; $g['missing'] = $missing; $g['steps_total'] = count($steps);
         if ($missing > 0) $S['n_missing'] = ($S['n_missing'] ?? 0) + 1;
         $g['final'] = in_array($g['status'], ['done'], true);   // 已出齊／結案才算最終毛利，其餘為進行中暫估
-        if ($has && $rev > 0 && $g['final']) { $S['rev'] += $rev; $S['mat'] += $mat; $S['out'] += $out; $S['n_done']++; }
+        if ($has && $rev > 0 && $g['final']) { $S['rev'] += $rev; $S['mat'] += $mat; $S['out'] += $out; $S['inh'] += $inh; $S['n_done']++; }
         $rows[] = $g;
     }
     usort($rows, function ($a, $b) { return strcmp((string)$b['oo'], (string)$a['oo']) ?: strcmp((string)$a['part'], (string)$b['part']); });
-    $S['profit'] = $S['rev'] - $S['mat'] - $S['out'];
+    $S['profit'] = $S['rev'] - $S['mat'] - $S['out'] - $S['inh'];
     $S['rate'] = $S['rev'] > 0 ? round($S['profit'] / $S['rev'] * 100, 1) : null;
     $S['unattr'] = $unattr; $S['unattr_amt'] = round($unattrAmt);
     return ['rows' => $rows, 'sum' => $S];
@@ -492,12 +503,12 @@ function of_track_sum(array $rows): array
 /** 成本頁卡片數字（以篩選後的資料計；只有已出齊且有成本的才算毛利） */
 function of_cost_sum(array $rows): array
 {
-    $S = ['rev' => 0, 'mat' => 0, 'out' => 0, 'n_done' => 0, 'n_missing' => 0];
+    $S = ['rev' => 0, 'mat' => 0, 'out' => 0, 'inh' => 0, 'n_done' => 0, 'n_missing' => 0];
     foreach ($rows as $g) {
         if (!empty($g['missing'])) $S['n_missing']++;
-        if ($g['has_cost'] && $g['rev'] > 0 && $g['final']) { $S['rev'] += $g['rev']; $S['mat'] += $g['mat']; $S['out'] += $g['out']; $S['n_done']++; }
+        if ($g['has_cost'] && $g['rev'] > 0 && $g['final']) { $S['rev'] += $g['rev']; $S['mat'] += $g['mat']; $S['out'] += $g['out']; $S['inh'] += $g['inh']; $S['n_done']++; }
     }
-    $S['profit'] = $S['rev'] - $S['mat'] - $S['out'];
+    $S['profit'] = $S['rev'] - $S['mat'] - $S['out'] - $S['inh'];
     $S['rate'] = $S['rev'] > 0 ? round($S['profit'] / $S['rev'] * 100, 1) : null;
     return $S;
 }

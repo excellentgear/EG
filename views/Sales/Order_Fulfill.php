@@ -25,6 +25,8 @@ $feat    = rf_load_user_features_all($db, $uid);
 $isAdmin = in_array('all', $feat, true);
 $canView = $isAdmin || in_array('ot_analysis', $feat, true);
 $canCost = $isAdmin || rf_has_module_role($db, $uid, 'order_profit');
+if (empty($_SESSION['of_csrf'])) $_SESSION['of_csrf'] = bin2hex(random_bytes(16));
+$CSRF = $_SESSION['of_csrf'];
 ?>
 <!DOCTYPE html>
 <html lang="zh-Hant">
@@ -85,6 +87,9 @@ a.shipv { color:var(--amber-d); cursor:pointer; font-size:12.5px; white-space:no
 .chip { display:inline-block; padding:2px 8px; border-radius:4px; background:#EADBC0; color:#4A3524; white-space:nowrap; }
 .chip i { font-style:normal; font-weight:700; }
 .chip.lack { background:var(--coral); color:#fff; }
+.chip.inh { cursor:pointer; border:1px dashed var(--amber-d); }
+.chip.inh u { text-decoration:none; background:var(--amber); color:var(--ink); border-radius:3px; padding:0 4px; font-weight:700; }
+.ihm label { font-size:12.5px; color:var(--muted); display:block; margin-top:6px; }
 .chip.dim { background:#F3ECDF; color:var(--muted); }
 .sk { display:inline-block; padding:1px 7px; border-radius:4px; font-size:12px; background:#EADBC0; color:#6B4F32; }
 .sk.lack { background:var(--coral); color:#fff; }
@@ -174,6 +179,13 @@ table.ft tr.sub td { background:#FBF6EC; color:var(--brown); font-size:13px; }
 </div>
 </div></div>
 
+<div class="m-mask" id="inhMask"><div class="m-win" style="width:980px">
+  <div class="m-head"><span id="inhTitle">廠內製程計價</span> <span class="x" onclick="$('#inhMask').hide()">✕</span></div>
+  <div class="m-body ihm" id="inhBody"></div>
+  <div class="m-foot"><span id="inhMsg" class="muted" style="margin-right:12px"></span>
+    <button class="btn btn-warm-o" id="inhDel">刪除此設定</button> <button class="btn btn-warm" id="inhSave">儲存</button> <button class="btn btn-warm-o" onclick="$('#inhMask').hide()">關閉</button></div>
+</div></div>
+
 <div class="m-mask" id="helpUseMask"><div class="m-win">
   <div class="m-head">訂單履約與成本 — 使用說明 <span class="x" onclick="$('#helpUseMask').hide()">✕</span></div>
   <div class="m-body help-doc">
@@ -188,7 +200,7 @@ table.ft tr.sub td { background:#FBF6EC; color:var(--brown); font-size:13px; }
     <ul><li><b>待確認</b>：同料號同時有製程不同的未出訂單，出貨是靠自動比對配的，可能配錯製程，請對照出貨單確認。</li>
         <li>出貨比對規則：同料號（料號主檔 ID）、先來先扣；比對只在畫面計算，不會寫入資料。</li></ul>
     <h4>成本與毛利</h4>
-    <ul><li>材料＝製程為「材料／廠商代料」的移轉憑單金額；外發加工＝其餘外部廠商的移轉憑單金額。<b>廠內加工目前未計入</b>，所以顯示的是「外發毛利」，實際毛利會略低。</li>
+    <ul><li>材料＝製程為「材料／廠商代料」的移轉憑單金額；外發加工＝其餘外部廠商的移轉憑單金額。廠內加工為「估算」：點 BOM 展開列裡的廠內製程可設定單價（固定／時薪／依齒輪資料），沒設定時會自動代入同料號同製程數量相近的外包舊價（標「自動(舊價)」），都沒有就標「未計價」，不當 0 元。</li>
         <li>只有「已出齊」的訂單毛利才算數；進行中的訂單成本還沒齊，僅供參考。</li>
         <li>查無成本＝移轉憑單尚未匯入或憑單沒有 ERP 訂單號。</li></ul>
     <h4>權限</h4>
@@ -209,6 +221,7 @@ table.ft tr.sub td { background:#FBF6EC; color:var(--brown); font-size:13px; }
 $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); });
 var API = '../../src/store/OrderFulfill_API.php';
 var CAN_COST = <?= $canCost ? 'true' : 'false' ?>;
+var CSRF = '<?= htmlspecialchars($CSRF, ENT_QUOTES) ?>';
 var tab = 'track', SUM = null, page = 1, CUR = null, CACHE = {}, GEN = 0, TAGS = {}, TAGOPTS = [];
 function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
 function d(s){ return s ? (window.egFmtDate ? egFmtDate(s) : s) : ''; }
@@ -281,6 +294,11 @@ $(document).on('dblclick','.pnx',function(e){
   e.preventDefault(); e.stopPropagation(); clearTimeout(_pt);
   $('#fKw').val($(this).data('part')); reload();
 });
+function inhCell(g){
+  var h = (g.inh ? money(g.inh) : '<span class="muted">—</span>');
+  if(g.inh_no>0) h += '<br><span class="muted" title="這些廠內製程還沒有設定單價，也沒有可代入的舊價，所以沒有估算（不是 0 元）">'+g.inh_no+' 道未計價</span>';
+  return h;
+}
 function outCell(g){
   var t = g.steps_total||0, m = g.missing||0, h = '';
   if(m>0 && !(g.out)) h += '<a class="miss" data-key="'+esc(g.key)+'" title="這些製程沒有移轉憑單金額（含未指定廠商），不能當 0 元">無金額 '+m+'/'+t+'</a>';
@@ -292,6 +310,7 @@ function outCell(g){
 var KIND = { out:'外發', mat:'材料', inhouse:'廠內', free:'客供料', nomaker:'未指定廠商' };
 /* 點「無金額／✓ BOM」（或在外發加工欄快速點兩下）→ 在該訂單下方就地展開 BOM 製程，再點一次收合 */
 function bomHtml(g){
+  var G = g;
   var by = {}, order = [];
   (g.steps||[]).forEach(function(s){ if(!by[s.bom]){ by[s.bom]=[]; order.push(s.bom); } by[s.bom].push(s); });
   var h = '';
@@ -302,7 +321,14 @@ function bomHtml(g){
       var need = (s.kind==='out'||s.kind==='mat'||s.kind==='nomaker');
       var tail = need ? (s.ok ? ('單價 '+(s.unit!=null?money(s.unit):'—')) : '無金額') : (KIND[s.kind]||s.kind);
       var tip = need && s.ok ? ' title="總金額 '+Math.round(s.amt)+'"' : '';
-      h += '<span class="chip'+(need&&!s.ok?' lack':'')+(s.kind==='inhouse'||s.kind==='free'?' dim':'')+'"'+tip+'>'+s.sn+' '+esc(s.process)+(s.maker?'・'+esc(s.maker):'')+
+      if(s.kind==='inhouse'){
+        var srcL = {rule:'設定', old:'自動(舊價)', 'default':'預設'};
+        tail = s.est ? ('廠內 單價 '+money(s.unit)+' <u>'+srcL[s.src]+'</u>') : '廠內 未計價';
+        tip = ' title="'+esc(s.est ? (s.srcnote+'；總計 '+Math.round(s.amt)+'（點一下設定廠內單價）') : '點一下設定廠內單價')+'"';
+        h += '<span class="chip inh'+(s.est?'':' dim')+'" data-pno="'+s.pno+'" data-part="'+esc(g.part)+'" data-pid="'+(g.part_id||0)+'" data-qty="'+g.qty+'"'+tip+'>'+s.sn+' '+esc(s.process)+(s.maker?'・'+esc(s.maker):'')+' <i>'+tail+'</i> ⚙</span>';
+        return;
+      }
+      h += '<span class="chip'+(need&&!s.ok?' lack':'')+(s.kind==='free'?' dim':'')+'"'+tip+'>'+s.sn+' '+esc(s.process)+(s.maker?'・'+esc(s.maker):'')+
            ' <i>'+(need?(KIND[s.kind]+' '):'')+tail+'</i></span>';
     });
     h += '</div>';
@@ -351,6 +377,97 @@ $(document).on('click','a.shipv',function(e){
       '<div><b>此料號其他出貨</b> <span class="muted">（歸屬其他訂單或尚未配對）</span>'+tbl(D.others,'o')+'</div></div>');
   }).fail(function(){ $row.find('td').text('載入失敗'); });
 });
+
+/* ===== 廠內製程計價設定（點 BOM 展開列裡的廠內製程標籤） ===== */
+var INH = null;
+$(document).on('click','.chip.inh',function(e){
+  e.stopPropagation();
+  var d0 = $(this).data();
+  $('#inhMsg').text(''); $('#inhBody').html('<span class="muted">載入中…</span>'); $('#inhMask').show();
+  $.getJSON(API, { action:'inh_get', part_id:d0.pid, part:d0.part, pno:d0.pno, qty:d0.qty }).done(function(r){
+    if(!r.ok){ $('#inhBody').text(r.error||'載入失敗'); return; }
+    INH = { r:r, pid:d0.pid, part:d0.part, pno:d0.pno, qty:d0.qty };
+    renderInh();
+  }).fail(function(x){ var m='載入失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){} $('#inhBody').text(m); });
+});
+function renderInh(){
+  var r = INH.r, st = r.stat||{}, h = '';
+  $('#inhTitle').text('廠內製程計價：'+INH.part+'　'+(r.process||''));
+  h += '<div style="margin-bottom:8px">目前估價：'+(r.current ? '<b>'+money(r.current.unit)+' 元/顆</b> <span class="muted">（'+esc(r.current.note)+'）</span>' : '<span class="muted">尚未計價（沒有設定、也沒有數量相近的外包舊價）</span>')+'</div>';
+  // 報工
+  h += '<div style="font-weight:700;margin:6px 0 4px">此料號相同製程大類的報工資料（件/小時＝報工數量 ÷ 加工時數；極值以 IQR 自動剔除，不納入平均）</div>';
+  if(!(r.reports||[]).length) h += '<div class="muted">沒有此料號同製程大類的報工資料。</div>';
+  else {
+    h += '<div style="max-height:190px;overflow:auto;border:1px solid var(--line)"><table class="ft"><thead><tr><th>日期</th><th>製令</th><th>製程</th><th class="n">數量</th><th class="n">加工時數</th><th class="n">架機時數</th><th class="n">件/小時</th><th>判定</th></tr></thead><tbody>';
+    r.reports.forEach(function(x){
+      h += '<tr'+(x.out?' style="color:var(--muted);text-decoration:line-through"':'')+'><td>'+d(x.date)+'</td><td>'+esc(x.bom)+'</td><td>'+esc(x.process)+'</td><td class="n">'+x.qty+'</td><td class="n">'+x.hours+'</td><td class="n">'+(x.setup||'')+'</td><td class="n">'+x.pph+'</td><td>'+(x.out?'極值（剔除）':'採用')+'</td></tr>';
+    });
+    h += '</tbody></table></div>';
+    h += '<div style="margin-top:4px">共 '+st.n+' 筆，採用 '+st.used+' 筆，去極值後平均 <b>'+(st.pph!=null?st.pph:'—')+' 件/小時</b>'+(st.lo!=null?'　<span class="muted">（合理範圍 '+st.lo+' ～ '+st.hi+'）</span>':'<span class="muted">（資料少於 4 筆，不剔除極值）</span>')+'</div>';
+  }
+  // 舊價
+  h += '<div style="font-weight:700;margin:12px 0 4px">同料號同製程的外包舊價（數量 0.5～2 倍會自動代入）</div>';
+  if(!(r.old||[]).length) h += '<div class="muted">沒有外包舊價。</div>';
+  else { h += '<table class="ft"><thead><tr><th>日期</th><th>製令</th><th>廠商</th><th class="n">數量</th><th class="n">單價</th></tr></thead><tbody>';
+    r.old.forEach(function(o){ var near = INH.qty>0 && o.qty>=INH.qty*0.5 && o.qty<=INH.qty*2;
+      h += '<tr'+(near?' style="background:#FFF3DC"':'')+'><td>'+d(o.date)+'</td><td>'+esc(o.bom)+'</td><td>'+esc(o.maker)+'</td><td class="n">'+o.qty+(near?' ✓':'')+'</td><td class="n">'+money(o.unit)+'</td></tr>'; });
+    h += '</tbody></table>'; }
+  // 設定
+  var gf = r.gear_fields||{}, gv = r.gear||{};
+  var gearOpts = ''; Object.keys(gf).forEach(function(k){ gearOpts += '<option value="'+k+'">'+gf[k]+(gv[k]!=null?'（此料號 '+Math.round(gv[k]*100)/100+'）':'（無資料）')+'</option>'; });
+  h += '<div style="font-weight:700;margin:14px 0 4px">設定單價</div><div class="filters" style="margin-bottom:4px">'+
+    '<label style="margin:0"><input type="radio" name="inhScope" value="part" '+(INH.pid>0?'checked':'disabled')+'> 只用於此料號</label>'+
+    '<label style="margin:0"><input type="radio" name="inhScope" value="default" '+(INH.pid>0?'':'checked')+'> 此製程所有料號的預設</label>'+
+    '<select id="inhMode" class="form-control"><option value="fixed">固定單價（元/顆）</option><option value="hourly">時薪 × 每顆加工分鐘</option><option value="gear">依齒輪資料：基本價 ＋ 係數 × 欄位</option></select></div>'+
+    '<div class="filters" id="inhFields" style="margin-bottom:4px"></div>'+
+    '<div class="filters"><input id="inhNote" class="form-control" placeholder="備註（選填）" style="width:320px"></div>'+
+    '<div id="inhCalc" style="padding:8px 10px;background:#FFF3DC;border:1px solid var(--amber);border-radius:6px"></div>';
+  $('#inhBody').html(h);
+  function loadRule(){
+    var scope = $('input[name=inhScope]:checked').val(); var rule = scope==='default' ? r.rule_default : r.rule_part;
+    $('#inhMode').val(rule ? rule.mode : 'fixed'); fields(rule); $('#inhNote').val(rule ? (rule.note||'') : ''); $('#inhDel').toggle(!!rule); calc();
+  }
+  function fields(rule){
+    var m = $('#inhMode').val(), v = rule||{}, f = '';
+    if(m==='fixed') f = '單價 <input id="inhUnit" class="form-control" style="width:110px" value="'+(v.unit_price!=null?parseFloat(v.unit_price):'')+'"> 元/顆';
+    if(m==='hourly') f = '時薪 <input id="inhHr" class="form-control" style="width:100px" value="'+(v.hourly_rate!=null?parseFloat(v.hourly_rate):'')+'"> 元/小時　每顆 <input id="inhMin" class="form-control" style="width:90px" value="'+(v.minutes_per_pc!=null?parseFloat(v.minutes_per_pc):'')+'"> 分鐘 <button type="button" class="btn btn-xs btn-warm-o" id="inhUsePph">用報工件/小時帶入</button>';
+    if(m==='gear') f = '基本價 <input id="inhGb" class="form-control" style="width:90px" value="'+(v.gear_base!=null?parseFloat(v.gear_base):'')+'"> ＋ 係數 <input id="inhGc" class="form-control" style="width:90px" value="'+(v.gear_coef!=null?parseFloat(v.gear_coef):'')+'"> × <select id="inhGf" class="form-control">'+gearOpts+'</select>';
+    $('#inhFields').html(f); if(m==='gear' && v.gear_field) $('#inhGf').val(v.gear_field);
+  }
+  function unit(){
+    var m = $('#inhMode').val(), n = function(id){ var x = parseFloat($(id).val()); return isNaN(x) ? null : x; };
+    if(m==='fixed') return n('#inhUnit');
+    if(m==='hourly'){ var a=n('#inhHr'), b=n('#inhMin'); return (a==null||b==null) ? null : a*b/60; }
+    var gb=n('#inhGb')||0, gc=n('#inhGc')||0, val=gv[$('#inhGf').val()];
+    return val==null ? null : gb + gc*val;
+  }
+  function calc(){
+    var u = unit(), pph = st.pph, h = '';
+    if(u==null) h = '<span class="muted">請輸入設定值。</span>';
+    else { h = '單價 <b>'+(Math.round(u*100)/100)+'</b> 元/顆';
+      if(INH.qty>0) h += '　× 訂單數量 '+INH.qty+' ＝ <b>'+money(u*INH.qty)+'</b> 元';
+      if(pph) h += '<br>依去極值報工 '+pph+' 件/小時，約等於每小時加工金額 <b>'+money(u*pph)+'</b> 元　<span class="muted">（請對照機台時薪／外包行情判斷是否合理）</span>';
+      else h += '<br><span class="muted">沒有可用的報工資料，無法換算每小時加工金額。</span>'; }
+    $('#inhCalc').html(h);
+  }
+  $('#inhBody').off('input change click', '.ihm-x');
+  $('#inhBody').on('change','input[name=inhScope]',loadRule).on('change','#inhMode',function(){ fields(null); calc(); })
+    .on('input change','#inhFields input,#inhFields select',calc)
+    .on('click','#inhUsePph',function(){ if(st.pph){ $('#inhMin').val(Math.round(60/st.pph*100)/100); calc(); } });
+  loadRule();
+}
+function inhPost(action){
+  var scope = $('input[name=inhScope]:checked').val(), m = $('#inhMode').val();
+  var data = { action:action, csrf:CSRF, scope:scope, part_id:INH.pid, pno:INH.pno, mode:m, note:$('#inhNote').val(),
+    unit_price:$('#inhUnit').val(), hourly_rate:$('#inhHr').val(), minutes_per_pc:$('#inhMin').val(), gear_base:$('#inhGb').val(), gear_coef:$('#inhGc').val(), gear_field:$('#inhGf').val() };
+  $('#inhMsg').text('儲存中…');
+  $.post(API, data, null, 'json').done(function(r){
+    if(!r.ok){ $('#inhMsg').text(r.error||'失敗'); return; }
+    $('#inhMask').hide(); reload();      // 成本快取已作廢，重新載入
+  }).fail(function(x){ var m2='失敗'; try{ m2=JSON.parse(x.responseText).error||m2; }catch(e){} $('#inhMsg').text(m2); });
+}
+$('#inhSave').on('click', function(){ inhPost('inh_save'); });
+$('#inhDel').on('click', function(){ if(confirm('確定刪除這個設定？')) inhPost('inh_del'); });
 function kpi(t,v,cls,extra){ return '<div class="kpi '+(extra||'')+'" '+(cls||'')+'><div class="t">'+t+'</div><div class="v">'+v+'</div></div>'; }
 
 function render(){
@@ -427,15 +544,15 @@ function renderTrack(slice){
 function renderCost(slice){
   var part = $('#fView').val()==='part';
   if(part){
-    $('#tbl thead').html('<tr><th>料號</th><th>製程</th><th>客戶</th><th class="n">訂單數</th><th class="n">數量</th><th class="n">營收</th><th class="n">材料(實)</th><th class="n">外發加工(實)</th><th class="n">外發毛利</th><th class="n">毛利率</th></tr>');
+    $('#tbl thead').html('<tr><th>料號</th><th>製程</th><th>客戶</th><th class="n">訂單數</th><th class="n">數量</th><th class="n">營收</th><th class="n">材料(實)</th><th class="n">外發加工(實)</th><th class="n">廠內加工(估)</th><th class="n">毛利</th><th class="n">毛利率</th></tr>');
     var h='';
     slice.forEach(function(a){
       h += '<tr><td><span class="pnx" data-part="'+esc(a.part)+'" title="快速點兩下＝以此料號篩選">'+esc(a.part)+'</span></td><td>'+esc(a.process)+'</td><td>'+esc(a.client)+'</td><td class="n">'+a.n+'</td><td class="n">'+a.qty+'</td><td class="n">'+money(a.rev)+
-        '</td><td class="n">'+money(a.mat)+'</td><td class="n">'+money(a.out)+'</td><td class="n"><b>'+money(a.profit)+'</b></td><td class="n"><b>'+pct(a.rate)+'</b></td></tr>';
+        '</td><td class="n">'+money(a.mat)+'</td><td class="n">'+money(a.out)+'</td><td class="n">'+money(a.inh)+'</td><td class="n"><b>'+money(a.profit)+'</b></td><td class="n"><b>'+pct(a.rate)+'</b></td></tr>';
     });
-    $('#tbl tbody').html(h || '<tr><td colspan="10" class="muted" style="text-align:center;padding:20px">沒有符合的資料</td></tr>');
+    $('#tbl tbody').html(h || '<tr><td colspan="11" class="muted" style="text-align:center;padding:20px">沒有符合的資料</td></tr>');
   } else {
-    $('#tbl thead').html('<tr><th>訂單號／客戶</th><th>料號／製程</th><th class="n">數量</th><th class="n">營收</th><th class="n">材料(實)</th><th class="n">外發加工(實)</th><th class="n">成本合計</th><th class="n">外發毛利</th><th class="n">毛利率</th><th>狀態</th></tr>');
+    $('#tbl thead').html('<tr><th>訂單號／客戶</th><th>料號／製程</th><th class="n">數量</th><th class="n">營收</th><th class="n">材料(實)</th><th class="n">外發加工(實)</th><th class="n">廠內加工(估)</th><th class="n">成本合計</th><th class="n">毛利</th><th class="n">毛利率</th><th>狀態</th></tr>');
     var h2='';
     slice.forEach(function(g){
       var pr = g.has_cost ? money(g.profit) : '<span class="muted">查無成本</span>';
@@ -445,16 +562,16 @@ function renderCost(slice){
       if(g.has_cost && g.missing>0) rt += '<br><span class="muted" style="font-weight:400">成本不完整</span>';
       h2 += '<tr class="main" data-key="'+esc(g.key)+'"><td><b>'+esc(g.oo)+'</b><br><span class="muted">'+esc(g.client)+'</span></td>'+
         '<td>'+pn(g)+'<br><span class="muted">'+esc(g.process)+'</span>'+tagsHtml(g)+'</td><td class="n">'+g.qty+'</td><td class="n">'+money(g.rev)+
-        '</td><td class="n">'+money(g.mat)+'</td><td class="n outc" data-key="'+esc(g.key)+'">'+outCell(g)+'</td><td class="n">'+money(g.cost)+
-        '</td><td class="n"'+dim+'><b>'+pr+'</b></td><td class="n"'+dim+'><b>'+rt+'</b></td><td>'+stHtml(g)+(g.final?'':'<br><span class="muted">進行中，成本未齊</span>')+'<br><a class="shipv" data-key="'+esc(g.key)+'">看出貨</a></td></tr>'+linesHtml(g,10);
+        '</td><td class="n">'+money(g.mat)+'</td><td class="n outc" data-key="'+esc(g.key)+'">'+outCell(g)+'</td><td class="n">'+inhCell(g)+'</td><td class="n">'+money(g.cost)+
+        '</td><td class="n"'+dim+'><b>'+pr+'</b></td><td class="n"'+dim+'><b>'+rt+'</b></td><td>'+stHtml(g)+(g.final?'':'<br><span class="muted">進行中，成本未齊</span>')+'<br><a class="shipv" data-key="'+esc(g.key)+'">看出貨</a></td></tr>'+linesHtml(g,11);
     });
-    $('#tbl tbody').html(h2 || '<tr><td colspan="10" class="muted" style="text-align:center;padding:20px">沒有符合的資料</td></tr>');
+    $('#tbl tbody').html(h2 || '<tr><td colspan="11" class="muted" style="text-align:center;padding:20px">沒有符合的資料</td></tr>');
     $('#tbl tr.main').off('click').on('click', toggleSub);
   }
   var s = SUM||{};
-  $('#kpis').html(kpi('已出齊訂單營收', money(s.rev)) + kpi('外部成本（材料＋外發）', money((s.mat||0)+(s.out||0))) +
-    kpi('外發毛利', money(s.profit)) + kpi('外發毛利率', pct(s.rate)) + kpi('計入訂單數', (s.n_done||0)) + kpi('有無金額製程的訂單', '<span style="color:var(--coral)">'+(s.n_missing||0)+'</span>'));
-  $('#noteBox').html('<b>怎麼算：</b>成本＝材料（製程為「材料／廠商代料」的移轉憑單）＋外發加工（其餘外部廠商的移轉憑單）。<b>廠內加工目前未計入</b>，所以這是「外發毛利」，實際毛利會略低。<br>'+
+  $('#kpis').html(kpi('已出齊訂單營收', money(s.rev)) + kpi('外部成本（材料＋外發）', money((s.mat||0)+(s.out||0))) + kpi('廠內加工（估算）', money(s.inh)) +
+    kpi('毛利（含廠內估算）', money(s.profit)) + kpi('毛利率（含廠內估算）', pct(s.rate)) + kpi('計入訂單數', (s.n_done||0)) + kpi('有無金額製程的訂單', '<span style="color:var(--coral)">'+(s.n_missing||0)+'</span>'));
+  $('#noteBox').html('<b>怎麼算：</b>成本＝材料（製程為「材料／廠商代料」的移轉憑單）＋外發加工（其餘外部廠商的移轉憑單）。<b>廠內加工(估)</b>＝設定單價、或同料號同製程數量相近的外包舊價自動代入（標「自動」），都沒有的標「未計價」不當 0 元；點 BOM 展開列裡的廠內製程可設定單價。<br>'+
     '<b>相同料號不同製程：</b>每一列都以「訂單號＋料號」為單位，營收與成本在同一列內加總，不同製程的價格與成本不會互相混算；要看單一製程的平均請切換「依料號＋製程彙總」。<br>'+
     '<b>注意：</b>只有「已出齊／結案」的訂單毛利才算數，進行中的成本還沒齊（灰字）。另有 '+(s.unattr||0)+' 筆憑單（金額 '+money(s.unattr_amt)+'）找不到對應訂單，未計入。');
 }
@@ -470,11 +587,11 @@ function doCsv(rows){
     head = ['訂單號','客戶','料號','製程','訂量','已出','未出','交期','狀態','逾期天數','說明'];
     lines = rows.map(function(g){ return [g.oo,g.client,g.part,g.process,g.qty,g.shipped,g.left,g.dd,g.status_text,g.late_days,g.note]; });
   } else if($('#fView').val()==='part'){
-    head = ['料號','製程','客戶','訂單數','數量','營收','材料','外發加工','外發毛利','毛利率%'];
-    lines = rows.map(function(a){ return [a.part,a.process,a.client,a.n,a.qty,Math.round(a.rev),Math.round(a.mat),Math.round(a.out),Math.round(a.profit),a.rate==null?'':a.rate.toFixed(1)]; });
+    head = ['料號','製程','客戶','訂單數','數量','營收','材料','外發加工','廠內加工(估)','毛利','毛利率%'];
+    lines = rows.map(function(a){ return [a.part,a.process,a.client,a.n,a.qty,Math.round(a.rev),Math.round(a.mat),Math.round(a.out),Math.round(a.inh||0),Math.round(a.profit),a.rate==null?'':a.rate.toFixed(1)]; });
   } else {
-    head = ['訂單號','客戶','料號','製程','數量','營收','材料','外發加工','成本','外發毛利','毛利率%','狀態'];
-    lines = rows.map(function(g){ return [g.oo,g.client,g.part,g.process,g.qty,Math.round(g.rev),g.mat,g.out,g.cost,g.profit==null?'':g.profit,g.rate==null?'':g.rate,g.status_text]; });
+    head = ['訂單號','客戶','料號','製程','數量','營收','材料','外發加工','廠內加工(估)','成本','毛利','毛利率%','狀態'];
+    lines = rows.map(function(g){ return [g.oo,g.client,g.part,g.process,g.qty,Math.round(g.rev),g.mat,g.out,g.inh||0,g.cost,g.profit==null?'':g.profit,g.rate==null?'':g.rate,g.status_text]; });
   }
   var csv = '﻿' + [head].concat(lines).map(function(r){ return r.map(function(c){ c = String(c==null?'':c).replace(/"/g,'""'); return '"'+c+'"'; }).join(','); }).join('\r\n');
   var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8'}));

@@ -11,6 +11,7 @@ include_once $document_root . '/EGsystem/src/common/_config.php';
 include_once $document_root . '/EGsystem/src/common/DBConnection.php';
 include_once $document_root . '/EGsystem/src/common/role_features_helper.php';
 include_once $document_root . '/EGsystem/src/common/order_fulfill_lib.php';
+include_once $document_root . '/EGsystem/src/common/order_fulfill_inhouse_lib.php';
 
 set_exception_handler(function ($e) {
     header('Content-Type: application/json; charset=utf-8');
@@ -53,9 +54,9 @@ function ofSlim(array $g, bool $cost): array {
         'lines' => array_map(function ($l) { return ['process' => $l['process'], 'qty' => $l['qty'], 'price' => $l['price'], 'rev' => $l['rev']]; }, $g['lines']),
     ];
     if ($cost) {
-        $o += ['rev' => $g['rev'], 'no_price' => $g['no_price'], 'mat' => $g['mat'], 'out' => $g['out'], 'cost' => $g['cost'],
+        $o += ['rev' => $g['rev'], 'no_price' => $g['no_price'], 'mat' => $g['mat'], 'out' => $g['out'], 'inh' => $g['inh'], 'inh_no' => $g['inh_no'], 'part_id' => $g['part_id'], 'cost' => $g['cost'],
                'has_cost' => $g['has_cost'], 'profit' => $g['profit'], 'rate' => $g['rate'], 'final' => $g['final'], 'boms' => $g['boms'], 'steps' => $g['steps'], 'missing' => $g['missing'], 'steps_total' => $g['steps_total'],
-               'n_inhouse' => count(array_filter($g['steps'], function ($x) { return $x['kind'] === 'inhouse'; }))];
+               'n_inhouse' => count(array_filter($g['steps'], function ($x) { return $x['kind'] === 'inhouse' && empty($x['est']); }))];
     }
     return $o;
 }
@@ -83,8 +84,8 @@ function ofAggPart(array $rows): array {
     foreach ($rows as $g) {
         if (!$g['has_cost'] || !$g['final'] || !($g['rev'] > 0)) continue;
         $k = $g['part'] . '||' . $g['process'];
-        if (!isset($m[$k])) $m[$k] = ['agg' => true, 'part' => $g['part'], 'part_id' => $g['part_id'], 'process' => $g['process'], 'client' => $g['client'], 'n' => 0, 'qty' => 0, 'rev' => 0, 'mat' => 0, 'out' => 0, 'cost' => 0];
-        $a = &$m[$k]; $a['n']++; $a['qty'] += $g['qty']; $a['rev'] += $g['rev']; $a['mat'] += $g['mat']; $a['out'] += $g['out']; $a['cost'] += $g['cost'];
+        if (!isset($m[$k])) $m[$k] = ['agg' => true, 'part' => $g['part'], 'part_id' => $g['part_id'], 'process' => $g['process'], 'client' => $g['client'], 'n' => 0, 'qty' => 0, 'rev' => 0, 'mat' => 0, 'out' => 0, 'inh' => 0, 'cost' => 0];
+        $a = &$m[$k]; $a['n']++; $a['qty'] += $g['qty']; $a['rev'] += $g['rev']; $a['mat'] += $g['mat']; $a['out'] += $g['out']; $a['inh'] += $g['inh']; $a['cost'] += $g['cost'];
         if ($a['client'] !== $g['client']) $a['client'] = '（多個客戶）';
         unset($a);
     }
@@ -146,7 +147,7 @@ function ofInsights(array $rows, float $lo, float $hi): array {
         if (!isset($m[$k])) $m[$k] = ['part' => $g['part'], 'process' => $g['process'], 'client' => $g['client'], 'n' => 0, 'rev' => 0, 'cost' => 0, 'steps' => 0, 'inh' => 0, 'miss' => 0, 'rates' => []];
         $a = &$m[$k]; $a['n']++; $a['rev'] += $g['rev']; $a['cost'] += $g['cost'];
         $a['steps'] += (int)$g['steps_total']; $a['miss'] += (int)$g['missing'];
-        $a['inh'] += count(array_filter($g['steps'], function ($x) { return $x['kind'] === 'inhouse'; }));
+        $a['inh'] += count(array_filter($g['steps'], function ($x) { return $x['kind'] === 'inhouse' && empty($x['est']); }));
         if ($g['rate'] !== null) $a['rates'][] = $g['rate'];
         unset($a);
     }
@@ -213,6 +214,48 @@ switch ($action) {
         $key = (string)($_GET['key'] ?? '');
         $r = of_track($db, $opt + ['detail_key' => $key]);
         ofOut(['detail' => $r['detail'] ?? ['matched' => [], 'others' => []]]);
+    }
+    case 'inh_get': {      // 廠內製程計價設定畫面：現有設定、報工資料（去極值）、舊價候選、目前估價
+        if (!$canCost) ofErr('沒有權限', 403);
+        $partId = (int)($_GET['part_id'] ?? 0); $part = trim((string)($_GET['part'] ?? '')); $pno = (int)($_GET['pno'] ?? 0); $qty = (int)($_GET['qty'] ?? 0);
+        if ($pno <= 0) ofErr('缺少製程');
+        $rules = ofi_rules($db); $old = ofi_old_prices($db);
+        $pn = $db->prepare("SELECT ProcessName FROM process_no WHERE ProcessNo = ?"); $pn->execute([$pno]); $pname = (string)$pn->fetchColumn();
+        $rep = ofi_reports($db, $partId, $part, $pno);
+        $cur = ofi_estimate($db, $rules, $old, $partId, $part, $pno, $qty);
+        ofOut(['process' => $pname, 'part' => $part, 'rule_part' => $rules[$partId . '|' . $pno] ?? null, 'rule_default' => $rules['0|' . $pno] ?? null,
+               'reports' => $rep['rows'], 'stat' => $rep['stat'], 'old' => array_slice($old[$part . '|' . $pno] ?? [], 0, 8),
+               'gear' => ofi_gear_values($db, $partId), 'gear_fields' => ofi_gear_fields(), 'current' => $cur]);
+    }
+    case 'inh_save': case 'inh_del': {
+        if (!$canCost) ofErr('沒有權限', 403);
+        if (empty($_SESSION['of_csrf']) || !hash_equals((string)$_SESSION['of_csrf'], (string)($_POST['csrf'] ?? ''))) ofErr('連線憑證失效，請重新整理頁面後再試 (CSRF)', 403);
+        ofi_ensure($db);
+        $scope = ($_POST['scope'] ?? 'part') === 'default' ? 'default' : 'part';
+        $partId = $scope === 'default' ? 0 : (int)($_POST['part_id'] ?? 0);
+        $pno = (int)($_POST['pno'] ?? 0);
+        if ($pno <= 0) ofErr('缺少製程');
+        if ($scope === 'part' && $partId <= 0) ofErr('此料號沒有綁定料號主檔，無法設定個別單價（可改設為此製程的預設）');
+        if ($action === 'inh_del') {
+            $db->prepare("DELETE FROM of_inhouse_price WHERE part_id = ? AND process_no = ?")->execute([$partId, $pno]);
+        } else {
+            $mode = (string)($_POST['mode'] ?? 'fixed');
+            if (!in_array($mode, ['fixed', 'hourly', 'gear'], true)) ofErr('設定方式不正確');
+            $num = function ($k, $lo = 0, $hi = 10000000) { $v = trim((string)($_POST[$k] ?? '')); if ($v === '') return null; if (!is_numeric($v) || (float)$v < $lo || (float)$v > $hi) ofErr('欄位 ' . $k . ' 數值不正確'); return (float)$v; };
+            $unit = $num('unit_price'); $hr = $num('hourly_rate'); $mpp = $num('minutes_per_pc'); $gb = $num('gear_base'); $gc = $num('gear_coef', -1000000, 1000000);
+            $gf = (string)($_POST['gear_field'] ?? ''); if ($mode === 'gear' && !isset(ofi_gear_fields()[$gf])) ofErr('請選擇齒輪欄位');
+            if ($mode === 'fixed' && $unit === null) ofErr('請輸入固定單價');
+            if ($mode === 'hourly' && ($hr === null || $mpp === null)) ofErr('請輸入時薪與每顆加工分鐘');
+            if ($mode === 'gear' && ($gb === null && $gc === null)) ofErr('請輸入基本價或係數');
+            $note = mb_substr(trim((string)($_POST['note'] ?? '')), 0, 200);
+            $db->prepare("INSERT INTO of_inhouse_price (part_id, process_no, mode, unit_price, hourly_rate, minutes_per_pc, gear_field, gear_base, gear_coef, note, updated_by, updated_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,NOW())
+                ON DUPLICATE KEY UPDATE mode=VALUES(mode), unit_price=VALUES(unit_price), hourly_rate=VALUES(hourly_rate), minutes_per_pc=VALUES(minutes_per_pc),
+                    gear_field=VALUES(gear_field), gear_base=VALUES(gear_base), gear_coef=VALUES(gear_coef), note=VALUES(note), updated_by=VALUES(updated_by), updated_at=NOW()")
+               ->execute([$partId, $pno, $mode, $unit, $hr, $mpp, $mode === 'gear' ? $gf : null, $gb, $gc, $note, $uid]);
+        }
+        foreach (glob(sys_get_temp_dir() . '/of_cache_cost_*.ser') ?: [] as $f) @unlink($f);     // 設定改了，成本快取作廢
+        ofOut(['saved' => true]);
     }
     default: ofErr('無效的操作');
 }
