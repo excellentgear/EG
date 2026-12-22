@@ -279,29 +279,34 @@ function of_cost(PDO $db, array $opt = []): array
     try { $internal = $db->query("SELECT maker_id_no FROM maker_list WHERE internal=1")->fetchAll(PDO::FETCH_COLUMN) ?: []; } catch (Throwable $e) {}
     $internalSet = array_flip($internal);
 
+    // 憑單一次掃出（order_no 沒有索引，分批 IN 會全表掃很多次；一次範圍掃描只要幾十毫秒）
+    $minOO = min($oos);
+    $amtSql = "COALESCE(t.process_amount, IF(t.modified_unit_price>0,t.modified_unit_price,t.price) * COALESCE(NULLIF(t.paid_qty,0),NULLIF(t.transfer_qty,0),0))";
+    $ooSet = array_flip($oos);
     $trows = [];
-    foreach (array_chunk($oos, 500) as $part) {
-        $st = $db->prepare("SELECT t.transfer_id, t.order_no, t.bom, t.bom_sn, t.product_id, t.maker_from,
-                COALESCE(t.process_amount, IF(t.modified_unit_price>0,t.modified_unit_price,t.price) * COALESCE(NULLIF(t.paid_qty,0),NULLIF(t.transfer_qty,0),0)) AS amt
-            FROM bom_ing_transfer_log t WHERE t.order_no IN (" . of_ph($part) . ")");
-        $st->execute($part);
-        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $trows[] = $r;
-    }
+    $st = $db->prepare("SELECT t.order_no, t.bom, t.bom_sn, t.product_id, t.maker_from, $amtSql AS amt
+        FROM bom_ing_transfer_log t WHERE t.order_no >= ?");
+    $st->execute([$minOO]);
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) { if (isset($ooSet[$r['order_no']])) $trows[] = $r; }
     // 沒有 order_no 的憑單：退回用製令綁定的訂單（bom.o_order_id）
-    $allIds = array_keys($idToKey);
-    foreach (array_chunk($allIds, 500) as $part) {
-        $st = $db->prepare("SELECT t.transfer_id, b.o_order_id AS oid, t.bom, t.bom_sn, t.product_id, t.maker_from,
-                COALESCE(t.process_amount, IF(t.modified_unit_price>0,t.modified_unit_price,t.price) * COALESCE(NULLIF(t.paid_qty,0),NULLIF(t.transfer_qty,0),0)) AS amt
-            FROM bom_ing_transfer_log t JOIN bom b ON b.bom=t.bom
-            WHERE (t.order_no IS NULL OR t.order_no='') AND b.o_order_id IN (" . of_ph($part) . ")");
-        $st->execute($part);
-        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) { $r['order_no'] = null; $trows[] = $r; }
+    $bomOrd = [];
+    foreach ($db->query("SELECT bom, o_order_id FROM bom WHERE o_order_id IS NOT NULL AND o_order_id <> ''")->fetchAll(PDO::FETCH_NUM) as $r) {
+        if (isset($idToKey[(int)$r[1]])) $bomOrd[$r[0]] = (int)$r[1];
+    }
+    if ($bomOrd) {
+        $st = $db->prepare("SELECT t.bom, t.bom_sn, t.product_id, t.maker_from, $amtSql AS amt
+            FROM bom_ing_transfer_log t WHERE (t.order_no IS NULL OR t.order_no = '') AND t.transfer_date >= ?");
+        $st->execute([date('Y-m-d', strtotime($opt['since'] ?? '-12 months') - 180 * 86400)]);
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            if (!isset($bomOrd[$r['bom']])) continue;
+            $r['order_no'] = null; $r['oid'] = $bomOrd[$r['bom']]; $trows[] = $r;
+        }
     }
 
     // 製程歸類（材料／客供）
     $boms = array_values(array_unique(array_column($trows, 'bom')));
     $pno = [];
-    foreach (array_chunk($boms, 500) as $part) {
+    foreach (array_chunk($boms, 1000) as $part) {
         $st = $db->prepare("SELECT bom, bom_sn, process_no FROM bom_ing WHERE bom IN (" . of_ph($part) . ")");
         $st->execute($part);
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $pno[$r['bom'] . '|' . $r['bom_sn']] = (int)$r['process_no'];
