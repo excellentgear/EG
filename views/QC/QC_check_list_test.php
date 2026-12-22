@@ -2121,7 +2121,7 @@ if ($reply_id != "") {
                             <h4 class="modal-title">${bomEsc} / ${dIdEsc} 異常紀錄<br><small>製程：${processNameEsc}&emsp;廠商：${makerIdEsc}&emsp;${_pq !== null ? '本次回廠：' : '總數：'}${sqtyEsc}<br>備註：${itemPsEsc}</small></h4>
                         </div>
                         <div class="modal-body">
-                            <form method="POST" action="../../src/store/_updateQC_check_list_QQ.php?bi=${bomIngFidEsc}&id=${currentUserId}" data-sqty="${sqtyEsc}" data-initial-abnormal-qty="${he(item.QC_QQ_sqty || 0)}">
+                            <form method="POST" action="../../src/store/_updateQC_check_list_QQ.php?bi=${bomIngFidEsc}&id=${currentUserId}" data-sqty="${sqtyEsc}" data-sqty-max="${he(_pq !== null ? (parseFloat(item.ob_ret_sum) || 0) : sqtyEsc)}" data-initial-abnormal-qty="${he(item.QC_QQ_sqty || 0)}">
                                 <div class="abnormal-entries-container">                                   
                                     <div class="abnormal-entry-row abnormal-entry-header" style="display: flex; margin-bottom: 5px; font-weight: bold;">
                                         <div style="flex: 0 0 120px; margin-right: 10px;">異常數</div>
@@ -2182,7 +2182,7 @@ if ($reply_id != "") {
                             <h4 class="modal-title">${bomEsc} / ${dIdEsc} 允收紀錄<br><small>製程：${processNameEsc}&emsp;廠商：${makerIdEsc}&emsp;${_pq !== null ? '本次回廠：' : '總數：'}${sqtyEsc}<br>備註：${itemPsEsc}</small></h4>
                         </div>
                         <div class="modal-body">
-                            <form method="POST" action="../../src/store/_updateQC_check_list_ok.php?bi=${bomIngFidEsc}&id=${currentUserId}" data-sqty="${sqtyEsc}">
+                            <form method="POST" action="../../src/store/_updateQC_check_list_ok.php?bi=${bomIngFidEsc}&id=${currentUserId}" data-sqty="${sqtyEsc}" data-sqty-max="${he(_pq !== null ? (parseFloat(item.ob_ret_sum) || 0) : sqtyEsc)}" data-pending="${_pq !== null ? sqtyEsc : ''}">
                                 <div class="ok-entries-container">
                                     <div class="ok-entry-row ok-entry-header" style="display: flex; margin-bottom: 5px; font-weight: bold;">
                                         <div style="flex: 0 0 120px; margin-right: 10px;">允收數量</div>
@@ -2381,6 +2381,7 @@ if ($reply_id != "") {
                     // 部分回廠：總數欄顯示「本次回廠 / 製令總數」；兩者相同時直接顯示總數
                     var sqtyHtml = (_pqL !== null && _pqL < (parseFloat(item.sqty) || 0))
                         ? '<span style="font-weight:bold;color:#b8431f;line-height:1.2;" title="本次回廠可驗 ' + he(_pqL) + '，製令總數 ' + he(item.sqty) + '">' + he(_pqL) + '</span> / ' + he(item.sqty)
+                          + '<div style="font-size:11px;font-weight:normal;color:#6B4423;line-height:1.3;white-space:normal;" title="逐次回廠：' + he(item.ob_ret_list || '') + '">已回廠 ' + he(item.ob_ret_sum) + '、已驗 ' + he(window.qcProgress(item).done) + (item.ob_ret_list ? '<br>' + he(item.ob_ret_list) : '') + '</div>'
                         : he(item.sqty);
 
                     var containerHtml = qcContainerCellHtml(item);
@@ -2712,7 +2713,8 @@ if ($reply_id != "") {
                 const $form = $(formElement);
                 const actionUrl = $form.attr('action');
                 const bomIngId = new URL(actionUrl, window.location.href).searchParams.get("bi");
-                const sqty = parseFloat($form.data('sqty') || 0);
+                // 分批回廠時，表單內是「累計」（含先前各次已驗的列），上限要用累計已回廠量，不能用「本次待驗量」
+                const sqty = parseFloat($form.data('sqty-max') || $form.data('sqty') || 0);
 
                 let currentAbnormalQty = 0;
                 const abnormalQtyInput = $('#abnormal_total_qty_' + bomIngId);
@@ -3414,6 +3416,22 @@ if ($reply_id != "") {
                                             </div>`;
                                         $wrapper.append(newRowHtml);
                                     });
+                                    // 分批回廠：先前各次已驗的列之外，自動補一列「本次回廠待驗量」，才看得到並能報第二次以後回廠的結果
+                                    var _pend = parseFloat($form.data('pending')) || 0;
+                                    if (_pend > 0) {
+                                        $wrapper.append(`
+                                            <div class="ok-entry-row" style="display: flex; align-items: center; margin-bottom: 10px;">
+                                                <div style="width: 100px; margin-right: 10px; flex-shrink: 0;">
+                                                    <input type="number" class="form-control ok-qty-input" name="ok_total_qty[]" value="${_pend}" style="width: 90px;" min="0" max="99999" placeholder="數量">
+                                                    <input type="hidden" name="qc_check_id[]" value="">
+                                                </div>
+                                                <div style="flex-grow: 1; margin-right: 10px;">
+                                                    <textarea rows="1" class="form-control ok-remark-input" style="width: 100%;" name="QCmessage[]" placeholder="允收備註（本列＝後續回廠待驗量 ${_pend}，不驗請刪除此列）"></textarea>
+                                                </div>
+                                                <div style="width: 80px; margin-right: 10px; flex-shrink: 0; padding-top: 7px;" class="ok-check-date"></div>
+                                                <div style="width: 80px; flex-shrink: 0; text-align: left;" class="ok-action-buttons"><button type="button" class="btn btn-danger btn-xs remove-ok-row" title="刪除此筆"><i class="fa fa-minus"></i></button></div>
+                                            </div>`);
+                                    }
                                 } else { // No existing 'ok' records, add one blank row
                                     var sqty = parseFloat($form.data('sqty')) || 0; // Use total sqty as default for blank row
                                     var newRowHtml = `

@@ -209,6 +209,7 @@ SELECT SQL_CALC_FOUND_ROWS
     COALESCE(ob.withdrawn_qty,0) AS outsource_withdrawn_qty,   -- 取回不加工（含發單短少）：不會回廠，要從可驗量扣掉
     ob.scrap_vendors AS outsource_scrap_vendors,
     COALESCE(ob.ret_sum,0)  AS ob_ret_sum,
+    ob.ret_list             AS ob_ret_list,   -- 逐次回廠明細（日期：數量），供待驗清單總數欄顯示
     COALESCE(ob.send_sum,0) AS ob_send_sum,
     COALESCE(ob.open_n,0)   AS ob_open_n,
     pn.ProcessNo,
@@ -261,6 +262,8 @@ LEFT JOIN process_no pn ON pn.ProcessNo = bi.process_no
 LEFT JOIN (
     SELECT bom_ing_fid, SUM(scrap_qty) AS scrap_qty, SUM(withdrawn_qty) AS withdrawn_qty,
            GROUP_CONCAT(DISTINCT CASE WHEN scrap_qty > 0 THEN NULLIF(maker_id,'') END SEPARATOR '、') AS scrap_vendors,
+           (SELECT GROUP_CONCAT(CONCAT(DATE_FORMAT(r2.return_date,'%m/%d'),'：',CAST(r2.return_qty AS SIGNED)) ORDER BY r2.return_date, r2.return_id SEPARATOR '、')
+              FROM bom_ing_outsource_return r2 WHERE r2.bom_ing_fid = bom_ing_outsource_batch.bom_ing_fid AND r2.return_qty > 0) AS ret_list,
            SUM(return_qty) AS ret_sum, SUM(send_qty) AS send_sum, SUM(status = 'open') AS open_n,
            COALESCE((SELECT DATE_FORMAT(MAX(r.return_date),'%m/%d') FROM bom_ing_outsource_return r WHERE r.bom_ing_fid = bom_ing_outsource_batch.bom_ing_fid),
                     CASE WHEN SUM(return_qty) > 0 THEN DATE_FORMAT(MAX(updated_at),'%m/%d') END) AS last_ret   -- 逐次回廠紀錄上線前記的回廠沒有日期，退回批次最後更新日
