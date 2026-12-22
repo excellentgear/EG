@@ -66,6 +66,7 @@ table.ft { width:100%; border-collapse:collapse; font-size:13.5px; }
 table.ft th { background:var(--sand); color:var(--ink); padding:8px 8px; text-align:left; white-space:nowrap; position:sticky; top:0; }
 table.ft td { padding:7px 8px; border-top:1px solid #F0E2C8; vertical-align:top; }
 table.ft td.n, table.ft th.n { text-align:right; font-variant-numeric:tabular-nums; }
+a.pn { color:var(--amber-d); font-weight:600; text-decoration:underline; }
 table.ft tr.main { cursor:pointer; } table.ft tr.main:hover td { background:#FFF8EA; }
 table.ft tr.sub td { background:#FBF6EC; color:var(--brown); font-size:13px; }
 .st { display:inline-block; padding:2px 8px; border-radius:4px; font-size:12.5px; line-height:18px; white-space:nowrap; }
@@ -241,6 +242,12 @@ function aggPart(rows){
   return out;
 }
 
+function pn(g){
+  if(g.part_id>0) return '<a href="#" class="pn" data-pid="'+g.part_id+'" title="開啟圖面">'+esc(g.part)+'</a>';
+  return esc(g.part)+' <span class="muted" title="沒有綁定料號主檔，無法開圖面">（未綁主檔）</span>';
+}
+$(document).on('click','a.pn',function(e){ e.preventDefault(); e.stopPropagation(); var pid=$(this).data('pid');
+  window.open('../pm/bom_viewer.php?pk='+encodeURIComponent(pid),'drawing_'+pid,'width=1400,height=900,resizable=yes,scrollbars=yes'); });
 function kpi(t,v,cls,extra){ return '<div class="kpi '+(extra||'')+'" '+(cls||'')+'><div class="t">'+t+'</div><div class="v">'+v+'</div></div>'; }
 
 function render(){
@@ -263,8 +270,8 @@ function linesHtml(g, cols){
   if(!g.lines || g.lines.length<2) return '';
   var h = '';
   g.lines.forEach(function(l){
-    h += '<tr class="sub" style="display:none" data-for="'+esc(g.key)+'"><td colspan="'+cols+'">↳ 明細：'+esc(l.process||'（未填製程）')+
-         '　數量 '+l.qty+'　單價 '+money(l.price)+'　小計 '+money(l.rev)+'</td></tr>';
+    h += '<tr class="sub" style="display:none" data-for="'+esc(g.key)+'"><td colspan="'+cols+'">↳ 同單同料號的其中一筆訂單明細：'+esc(l.process||'（未填製程）')+
+         '　數量 '+l.qty+'　'+(l.price>0?('單價 '+money(l.price)+'　小計 '+money(l.rev)):'<span style="color:var(--coral)">未開價</span>')+'</td></tr>';
   });
   return h;
 }
@@ -275,7 +282,7 @@ function renderTrack(slice){
   var h = '';
   slice.forEach(function(g){
     h += '<tr class="main" data-key="'+esc(g.key)+'"><td><b>'+esc(g.oo)+'</b><br><span class="muted">'+esc(g.client)+(g.c_order?'　'+esc(g.c_order):'')+'</span></td>'+
-      '<td>'+esc(g.part)+'</td><td>'+esc(g.process)+'</td><td class="n">'+g.qty+'</td><td class="n">'+g.shipped+'</td><td class="n"><b>'+g.left+'</b></td>'+
+      '<td>'+pn(g)+'</td><td>'+esc(g.process)+'</td><td class="n">'+g.qty+'</td><td class="n">'+g.shipped+'</td><td class="n"><b>'+g.left+'</b></td>'+
       '<td>'+d(g.dd)+'</td><td>'+stHtml(g)+'</td><td class="muted">'+esc(g.note)+'</td></tr>' + linesHtml(g, 9);
   });
   $('#tbl tbody').html(h || '<tr><td colspan="9" class="muted" style="text-align:center;padding:20px">沒有符合的資料</td></tr>');
@@ -307,7 +314,7 @@ function renderCost(slice, rows){
       if(g.no_price){ pr = '<span class="muted">未開價</span>'; rt='—'; }
       var dim = g.final ? '' : ' style="color:var(--muted)"';
       h2 += '<tr class="main" data-key="'+esc(g.key)+'"><td><b>'+esc(g.oo)+'</b><br><span class="muted">'+esc(g.client)+'</span></td>'+
-        '<td>'+esc(g.part)+'<br><span class="muted">'+esc(g.process)+'</span></td><td class="n">'+g.qty+'</td><td class="n">'+money(g.rev)+
+        '<td>'+pn(g)+'<br><span class="muted">'+esc(g.process)+'</span></td><td class="n">'+g.qty+'</td><td class="n">'+money(g.rev)+
         '</td><td class="n">'+money(g.mat)+'</td><td class="n">'+money(g.out)+'</td><td class="n">'+money(g.cost)+
         '</td><td class="n"'+dim+'><b>'+pr+'</b></td><td class="n"'+dim+'><b>'+rt+'</b></td><td>'+stHtml(g)+(g.final?'':'<br><span class="muted">進行中，成本未齊</span>')+'</td></tr>'+linesHtml(g,10);
     });

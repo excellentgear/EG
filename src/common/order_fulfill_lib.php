@@ -43,11 +43,16 @@ function of_load_groups(PDO $db, array $opt = []): array
         $w[] = "(o.d_id LIKE ? OR o.Order_oo LIKE ? OR o.C_order LIKE ?)";
         $k = '%' . $opt['kw'] . '%'; array_push($p, $k, $k, $k);
     }
-    $sql = "SELECT o.Order_id, o.Order_oo, o.d_id, o.d_id_ID, o.Client_name, o.Qty, o.Order_date,
+    $sql = "SELECT o.Order_id, o.Order_oo, o.d_id, o.d_id_ID,
+                   COALESCE(NULLIF(NULLIF(TRIM(o.Client_name),''),'NA'), c1.customer, c2.customer, '') AS Client_name, o.Qty, o.Order_date,
                    COALESCE(o.Delivery_date_3, o.Delivery_date_2, o.Delivery_date) AS dd,
                    o.Processing_items, o.unit_price, o.exchange_rate, o.Order_status, o.parent_order_id,
                    o.C_order, o.from_stock
-            FROM order_track o WHERE " . implode(' AND ', $w) . " ORDER BY o.Order_date, o.Order_id";
+            FROM order_track o
+            LEFT JOIN customer_list c1 ON c1.customer_id = o.Client_name_ID
+            LEFT JOIN d_setting ds ON ds.d_id = o.d_id_ID
+            LEFT JOIN customer_list c2 ON c2.customer_id = ds.Customer_Id
+            WHERE " . implode(' AND ', $w) . " ORDER BY o.Order_date, o.Order_id";
     $st = $db->prepare($sql); $st->execute($p);
     $rows = $st->fetchAll(PDO::FETCH_ASSOC);
     if (!$rows) return [];
@@ -70,8 +75,9 @@ function of_load_groups(PDO $db, array $opt = []): array
         $oo = trim((string)$r['Order_oo']);
         $part = trim((string)$r['d_id']);
         // 沒有 ERP 訂單號（NA／空白）的訂單不能互相合併，各自獨立成一組
-        $noOO = ($oo === '' || strtoupper($oo) === 'NA');
-        $key = $noOO ? ('ID' . $id . '|' . $part) : ($oo . '|' . $part);
+        // 訂單號 NA／空白＝沒有 ERP 訂單，不列入（使用者 2026-12-22）
+        if ($oo === '' || strtoupper($oo) === 'NA') continue;
+        $key = $oo . '|' . $part;
         if (!isset($groups[$key])) {
             $groups[$key] = [
                 'key' => $key, 'oo' => $oo, 'part' => $part, 'part_id' => (int)$r['d_id_ID'],
@@ -264,7 +270,7 @@ function of_cost(PDO $db, array $opt = []): array
 
     $ooList = []; $ooParts = []; $idToKey = [];
     foreach ($groups as $k => $g) {
-        if (!($g['oo'] === '' || strtoupper($g['oo']) === 'NA')) { $ooList[$g['oo']] = 1; $ooParts[$g['oo']][$g['part']] = $k; }
+        $ooList[$g['oo']] = 1; $ooParts[$g['oo']][$g['part']] = $k;
         foreach ($g['order_ids'] as $i) $idToKey[$i] = $k;
     }
     $oos = array_keys($ooList);

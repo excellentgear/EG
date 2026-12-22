@@ -42,7 +42,7 @@ $opt = [
 // 回前端的欄位（不外送內部暫存結構）
 function ofSlim(array $g, bool $cost): array {
     $o = [
-        'key' => $g['key'], 'oo' => $g['oo'], 'part' => $g['part'], 'client' => $g['client'], 'c_order' => $g['c_order'],
+        'key' => $g['key'], 'oo' => $g['oo'], 'part' => $g['part'], 'part_id' => $g['part_id'], 'client' => $g['client'], 'c_order' => $g['c_order'],
         'order_date' => $g['order_date'], 'dd' => $g['dd'], 'qty' => $g['qty'], 'process' => $g['process'],
         'status' => $g['status'], 'status_text' => $g['status_text'], 'shipped' => $g['shipped'], 'left' => $g['left'],
         'late_days' => $g['late_days'], 'soon' => $g['soon'], 'note' => $g['note'], 'split' => $g['split'],
