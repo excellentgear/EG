@@ -194,7 +194,7 @@ table.ft tr.sub td { background:#FBF6EC; color:var(--brown); font-size:13px; }
         <li><b>完全唯讀、不用任何人輸入，也不需要做訂單綁定。</b>已經綁定過的出貨會優先採用。</li></ul>
     <h4>訂單群組（毛利怎麼算才不會混在一起）</h4>
     <ul><li>一列＝<b>同一個 ERP 訂單號＋同一個料號</b>。不同訂單的同料號各自獨立，所以「同料號不同製程」（單價與成本都不同）不會被混算。</li>
-        <li>同單同料號有多筆明細、數量相同但製程（或單價）不同（例：製程B×20、製程C×20 實際只有 20pcs、一張 BOM）：營收兩筆都算、件數只算一份，點開該列可看各筆明細。</li>
+        <li>同單同料號有多筆明細、數量相同但製程（或單價）不同（例：製程B×20、製程C×20 實際只有 20pcs、一張 BOM）：訂單金額兩筆都算（製程、單價、數量完全相同的重複明細只算一筆）、件數只算一份，點開該列可看各筆明細。</li>
         <li>「依料號＋製程彙總」會把相同料號、相同製程的多張訂單合併，看單一製程的平均毛利。</li></ul>
     <h4>狀態</h4>
     <ul><li><b>待確認</b>：同料號同時有製程不同的未出訂單，出貨是靠自動比對配的，可能配錯製程，請對照出貨單確認。</li>
@@ -552,7 +552,7 @@ function renderTrack(slice){
 function renderCost(slice){
   var part = $('#fView').val()==='part';
   if(part){
-    $('#tbl thead').html('<tr><th>料號</th><th>製程</th><th>客戶</th><th class="n">訂單數</th><th class="n">數量</th><th class="n">營收</th><th class="n">材料(實)</th><th class="n">外發加工(實)</th><th class="n">廠內加工(估)</th><th class="n">毛利</th><th class="n">毛利率</th></tr>');
+    $('#tbl thead').html('<tr><th>料號</th><th>製程</th><th>客戶</th><th class="n">訂單數</th><th class="n">數量</th><th class="n">訂單金額</th><th class="n">材料(實)</th><th class="n">外發加工(實)</th><th class="n">廠內加工(估)</th><th class="n">毛利</th><th class="n">毛利率</th></tr>');
     var h='';
     slice.forEach(function(a){
       h += '<tr><td><span class="pnx" data-part="'+esc(a.part)+'" title="快速點兩下＝以此料號篩選">'+esc(a.part)+'</span></td><td>'+esc(a.process)+'</td><td>'+esc(a.client)+'</td><td class="n">'+a.n+'</td><td class="n">'+a.qty+'</td><td class="n">'+mu(a.rev,a.qty)+
@@ -560,7 +560,7 @@ function renderCost(slice){
     });
     $('#tbl tbody').html(h || '<tr><td colspan="11" class="muted" style="text-align:center;padding:20px">沒有符合的資料</td></tr>');
   } else {
-    $('#tbl thead').html('<tr><th>訂單號／客戶</th><th>料號／製程</th><th class="n">數量</th><th class="n">營收</th><th class="n">材料(實)</th><th class="n">外發加工(實)</th><th class="n">廠內加工(估)</th><th class="n">成本合計</th><th class="n">毛利</th><th class="n">毛利率</th><th>狀態</th></tr>');
+    $('#tbl thead').html('<tr><th>訂單號／客戶</th><th>料號／製程</th><th class="n">數量</th><th class="n">訂單金額</th><th class="n">材料(實)</th><th class="n">外發加工(實)</th><th class="n">廠內加工(估)</th><th class="n">成本合計</th><th class="n">毛利</th><th class="n">毛利率</th><th>狀態</th></tr>');
     var h2='';
     slice.forEach(function(g){
       var pr = g.has_cost ? money(g.profit) : '<span class="muted">查無成本</span>';
@@ -577,10 +577,10 @@ function renderCost(slice){
     $('#tbl tr.main').off('click').on('click', toggleSub);
   }
   var s = SUM||{};
-  $('#kpis').html(kpi('已出齊訂單營收', money(s.rev)) + kpi('外部成本（材料＋外發）', money((s.mat||0)+(s.out||0))) + kpi('廠內加工（估算）', money(s.inh)) +
+  $('#kpis').html(kpi('已出齊訂單金額', money(s.rev)) + kpi('外部成本（材料＋外發）', money((s.mat||0)+(s.out||0))) + kpi('廠內加工（估算）', money(s.inh)) +
     kpi('毛利（含廠內估算）', money(s.profit)) + kpi('毛利率（含廠內估算）', pct(s.rate)) + kpi('計入訂單數', (s.n_done||0)) + kpi('有無金額製程的訂單', '<span style="color:var(--coral)">'+(s.n_missing||0)+'</span>'));
   $('#noteBox').html('<b>怎麼算：</b>成本＝材料（製程為「材料／廠商代料」的移轉憑單）＋外發加工（其餘外部廠商的移轉憑單）。<b>廠內加工(估)</b>＝設定單價、或同料號同製程數量相近的外包舊價自動代入（標「自動」），都沒有的標「未計價」不當 0 元；點 BOM 展開列裡的廠內製程可設定單價。<br>'+
-    '<b>相同料號不同製程：</b>每一列都以「訂單號＋料號」為單位，營收與成本在同一列內加總，不同製程的價格與成本不會互相混算；要看單一製程的平均請切換「依料號＋製程彙總」。<br>'+
+    '<b>相同料號不同製程：</b>每一列都以「訂單號＋料號」為單位，訂單金額與成本在同一列內加總，不同製程的價格與成本不會互相混算；要看單一製程的平均請切換「依料號＋製程彙總」。<br>'+
     '<b>注意：</b>只有「已出齊／結案」的訂單毛利才算數，進行中的成本還沒齊（灰字）。另有 '+(s.unattr||0)+' 筆憑單（金額 '+money(s.unattr_amt)+'）找不到對應訂單，未計入。');
 }
 
@@ -595,10 +595,10 @@ function doCsv(rows){
     head = ['訂單號','客戶','料號','製程','訂量','已出','未出','交期','狀態','逾期天數','說明'];
     lines = rows.map(function(g){ return [g.oo,g.client,g.part,g.process,g.qty,g.shipped,g.left,g.dd,g.status_text,g.late_days,g.note]; });
   } else if($('#fView').val()==='part'){
-    head = ['料號','製程','客戶','訂單數','數量','營收','材料','外發加工','廠內加工(估)','毛利','毛利率%'];
+    head = ['料號','製程','客戶','訂單數','數量','訂單金額','材料','外發加工','廠內加工(估)','毛利','毛利率%'];
     lines = rows.map(function(a){ return [a.part,a.process,a.client,a.n,a.qty,Math.round(a.rev),Math.round(a.mat),Math.round(a.out),Math.round(a.inh||0),Math.round(a.profit),a.rate==null?'':a.rate.toFixed(1)]; });
   } else {
-    head = ['訂單號','客戶','料號','製程','數量','營收','材料','外發加工','廠內加工(估)','成本','毛利','毛利率%','狀態'];
+    head = ['訂單號','客戶','料號','製程','數量','訂單金額','材料','外發加工','廠內加工(估)','成本','毛利','毛利率%','狀態'];
     lines = rows.map(function(g){ return [g.oo,g.client,g.part,g.process,g.qty,Math.round(g.rev),g.mat,g.out,g.inh||0,g.cost,g.profit==null?'':g.profit,g.rate==null?'':g.rate,g.status_text]; });
   }
   var csv = '﻿' + [head].concat(lines).map(function(r){ return r.map(function(c){ c = String(c==null?'':c).replace(/"/g,'""'); return '"'+c+'"'; }).join(','); }).join('\r\n');

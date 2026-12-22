@@ -111,6 +111,14 @@ function of_load_groups(PDO $db, array $opt = []): array
         $prices = array_unique(array_map('strval', array_column($g['lines'], 'price')));
         if ($n >= 2 && !$rel && count(array_unique($qtys)) === 1 && (count($procs) > 1 || count($prices) > 1)) {
             $g['qty'] = max($qtys); $g['split'] = true;
+            // 拆計價內「製程＋單價＋數量完全相同」的明細是重複建立（件數只有一份），只留一筆，不重複計入訂單金額
+            $seenL = []; $uniq = [];
+            foreach ($g['lines'] as $ln) {
+                $lk = $ln['process'] . '|' . $ln['price'] . '|' . $ln['qty'];
+                if (isset($seenL[$lk])) { $g['dup_lines'] = ($g['dup_lines'] ?? 0) + 1; continue; }
+                $seenL[$lk] = 1; $uniq[] = $ln;
+            }
+            $g['lines'] = $uniq;
         } else {
             $g['qty'] = array_sum($qtys);
         }
@@ -291,7 +299,7 @@ function of_track(PDO $db, array $opt = []): array
             $note = [];
             if ($g['ship_bound'] > 0) $note[] = '已綁定出貨 ' . $g['ship_bound'];
             if ($g['ship_auto'] > 0) $note[] = '自動比對 ' . $g['ship_auto'];
-            if ($g['split']) $note[] = '同單同料號 ' . count($g['lines']) . ' 筆明細（製程分開計價）件數以 1 份計';
+            if ($g['split']) $note[] = '同單同料號 ' . count($g['lines']) . ' 筆明細（製程分開計價）件數以 1 份計' . (!empty($g['dup_lines']) ? '；另有 ' . $g['dup_lines'] . ' 筆製程／單價／數量完全相同的重複明細不重複計入' : '');
             if ($g['confirm']) $note[] = '同料號另有製程不同的訂單，這批出貨靠自動比對配到此單，可能配錯製程，請確認';
             if (!$note) $note[] = ($done ? '' : '尚無對應出貨');
             $g['note'] = implode('；', array_filter($note));
