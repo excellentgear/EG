@@ -156,8 +156,10 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
         <label><input type="radio" name="mKind" value="free"> 無單據開立（例：賣廢料）</label>
       </div>
       <div id="mOrderPick">
-        <div class="a-bar"><label>搜尋訂單</label>
-          <input type="text" id="mKw" placeholder="客戶ID／客戶名稱／訂單編號／料號／客戶單號（可空白分隔多個關鍵字）" style="width:420px;" autocomplete="off">
+        <div class="a-bar"><label>客戶</label>
+          <input type="text" id="mCust" placeholder="客戶ID或名稱（模糊）" style="width:190px;" autocomplete="off">
+          <label>搜尋訂單</label>
+          <input type="text" id="mKw" placeholder="訂單編號／料號／客戶單號（可空白分隔多個關鍵字）" style="width:340px;" autocomplete="off">
           <button id="btnMSearch" class="btn-warm"><i class="fa fa-search"></i> 搜尋</button>
           <span id="mHit" style="color:#8a6d45;font-size:12.5px;"></span></div>
         <div class="a-wrap" style="max-height:260px;overflow:auto;"><table class="a-t"><thead><tr><th><input type="checkbox" id="mAll" title="全選（同一客戶才能併成一張）" data-eg-skip></th><th>客戶</th><th>訂單編號</th><th>客戶單號</th><th>料號</th><th>數量</th><th>訂單日</th><th>已預收</th><th>客戶溢繳</th><th></th></tr></thead>
@@ -187,7 +189,7 @@ $roleLbl = $perms['isAdmin'] ? '管理者'
         <select id="lSide"><option value="">全部傳票</option><option value="ar">客戶（應收）</option><option value="ap">廠商（應付）</option><option value="rcpt">收款／入帳傳票</option><option value="pay">付款傳票</option><option value="order">訂單預收</option><option value="free">無單據</option></select>
         <select id="lStatus"><option value="">全部狀態</option><option value="open">有效</option><option value="void">已作廢</option></select>
         <label><input type="checkbox" id="lNoNo"> 只看尚未填傳票號碼</label>
-        <input type="text" id="lKw" placeholder="傳票號碼／客戶(含編號)／單號／料號／發票號碼" style="width:260px;">
+        <input type="text" id="lKw" placeholder="傳票號碼／客戶ID或名稱（打字出清單可選）／單號／料號／發票號碼" style="width:380px;" autocomplete="off">
       </div>
       <div class="a-pager"><span id="lInfo" style="margin-right:auto;color:#8a6d45;"></span>
         每頁 <select id="lPer"><option>5</option><option>10</option><option selected>20</option><option>50</option></select> 筆 <span id="lPg"></span></div>
@@ -318,7 +320,7 @@ $.getJSON(API,{action:'meta'},function(r){
   if(/^\d{4}-\d{2}$/.test(qb||'') && qp){
     $('#vSide').val(q.get('side')==='ap'?'ap':'ar'); $('#vBm').val(qb);
     window.afterParties=function(){
-      if(!$('#vParty option').filter(function(){ return this.value===qp; }).length){ toast(esc(qp)+' 在 '+esc(qb)+' 沒有可開傳票的明細', true); return; }
+      if(!$('#vParty option').filter(function(){ return this.value===qp; }).length){ toast(esc(qp)+' 在 '+esc(qb)+' 沒有可開傳票的明細'+(q.get('side')==='ap'?'（若付款方式為現金／零用金，系統視為不進應付，需先在對帳作業改判為月結；也可能帳款月份被指定到別月或已全數開立）':''), true); return; }
       window.afterItems=function(){
         $('#btnVAll').trigger('click');
         var inv=q.get('inv'), idt=q.get('idate');
@@ -376,8 +378,8 @@ function mSwitch(){
 }
 $(document).on('change','input[name=mKind]',function(){ M_ORDERS=[]; $('#mPicked').hide(); mSwitch(); });
 function mSearch(){
-  var kw=$.trim($('#mKw').val()); if(!kw){ $('#mBody').html('<tr><td colspan="10" style="padding:14px;color:#8a6d45;">輸入關鍵字搜尋訂單</td></tr>'); return; }
-  $.post(API+'?action=vch_order_search',{kw:kw},function(r){
+  var kw=$.trim($('#mKw').val()), cust=$.trim($('#mCust').val()); if(!kw&&!cust){ $('#mBody').html('<tr><td colspan="10" style="padding:14px;color:#8a6d45;">輸入客戶或關鍵字搜尋訂單</td></tr>'); return; }
+  $.post(API+'?action=vch_order_search',{kw:kw,cust:cust},function(r){
     if(!r.ok){ toast(esc(r.error||'查詢失敗'),true); return; }
     window.M_ROWS=r.rows;
     var h=r.rows.length?'':'<tr><td colspan="10" style="padding:14px;color:#8a6d45;">找不到符合的訂單</td></tr>';
@@ -391,7 +393,27 @@ function mSearch(){
   },'json').fail(function(x){ failMsg(x,'查詢失敗'); });
 }
 $('#btnMSearch').on('click',mSearch);
-$('#mKw').on('keydown',function(e){ if(e.which===13){ e.preventDefault(); mSearch(); } });
+/* 客戶欄：打字即時模糊比對客戶ID／名稱，出清單點選 */
+var M_CUSTS=null;
+function mCustMenu(){
+  var $i=$('#mCust'), $m=$('#mCustMenu');
+  if(!$m.length){ $m=$('<div id="mCustMenu" style="display:none;position:fixed;z-index:10600;background:#fff;border:1px solid #D9B98A;box-shadow:0 4px 12px rgba(0,0,0,.18);max-height:260px;overflow:auto;min-width:260px;font-size:13px;"></div>').appendTo('body'); }
+  var words=$.trim($i.val()).toLowerCase().split(/\s+/).filter(Boolean);
+  var list=(M_CUSTS||[]).filter(function(c){ var s=(c.name+' '+c.id).toLowerCase(); return words.every(function(w){ return s.indexOf(w)>=0; }); }).slice(0,50);
+  if(!list.length){ $m.hide(); return; }
+  var h=''; list.forEach(function(c){ h+='<div class="m-cust-opt" data-name="'+esc(c.name)+'" style="padding:5px 10px;cursor:pointer;border-bottom:1px solid #F3E6D0;">'+esc(c.name)+' <span style="color:#8a6d45;">'+esc(c.id)+'</span></div>'; });
+  var r=$i[0].getBoundingClientRect();
+  $m.html(h).css({left:r.left,top:r.bottom+2,width:Math.max(r.width,260)}).show();
+}
+function mCustLoad(cb){
+  if(M_CUSTS){ cb(); return; }
+  $.post(API+'?action=vch_party_names',{only_customer:1},function(r){ M_CUSTS=(r&&r.names)||[]; cb(); },'json');
+}
+$('#mCust').on('focus input',function(){ mCustLoad(mCustMenu); });
+$(document).on('mousedown','.m-cust-opt',function(e){ e.preventDefault(); $('#mCust').val($(this).data('name')); $('#mCustMenu').hide(); mSearch(); });
+$('#mCust').on('blur',function(){ setTimeout(function(){ $('#mCustMenu').hide(); },150); });
+$('#mCust').on('keydown',function(e){ if(e.which===27) $('#mCustMenu').hide(); });
+$('#mKw,#mCust').on('keydown',function(e){ if(e.which===13){ e.preventDefault(); mSearch(); } });
 function mChkCount(){ var n=$('.m-chk:checked').length; $('#btnMUse').prop('disabled',!n).text('併成一張傳票開立（已勾 '+n+' 筆）'); }
 $(document).on('change','.m-chk',mChkCount);
 $(document).on('change','#mAll',function(){ $('.m-chk').prop('checked',this.checked); mChkCount(); });
@@ -1013,9 +1035,17 @@ function autoLines(){
       L.push({code:'2251000',name:'預收貨款',side:'D',amount:off,memo:'沖預收 '+PP_NOS,ai:-1,sysmemo:'沖預收 '+PP_NOS,pp:1});
     }
   }
+  // 發票上已扣除的預收：應收維持發票金額，銷貨收入加回、另借預收貨款（與後端同一規則）
+  if(side==='ar' && PP_DED>0 && IG){
+    var rvIx=-1; L.forEach(function(l,i){ if(rvIx<0 && !l.del && l.code===A('ar_rev').code && l.side==='C') rvIx=i; });
+    if(rvIx>=0){
+      L[rvIx].amount=Math.round((L[rvIx].amount+PP_DED)*100)/100;
+      L.push({code:'2251000',name:'預收貨款',side:'D',amount:PP_DED,memo:'沖預收 '+PP_DNOS,ai:-1,sysmemo:'沖預收 '+PP_DNOS,pp:1});
+    }
+  }
   return L;
 }
-var jBalanced=false, AOVR={}, PP_AVAIL=0, PP_NOS='';
+var jBalanced=false, AOVR={}, PP_AVAIL=0, PP_NOS='', PP_DED=0, PP_DNOS='';
 /* 自動帶出的會計科目可直接手改：輸入代號或名稱，下方出現符合的科目清單可選；離開欄位時驗證必須在科目表內 */
 $(document).on('change','.j-acode',function(){
   var ai=+$(this).data('ai'), v=$.trim(this.value), a=null, up=v.toUpperCase();
@@ -1431,10 +1461,12 @@ $('#btnVCreate').on('click',function(){
   $('#jTitle').text('確認傳票 '+noV);
   $('#jRound').val('round'); EXPSEL={}; TAXFREE={}; APMODE=null; APAMODE='merge'; RETMODE='merge'; renderExp();
   $('#jHead').html('<b>'+esc($('#vParty option:selected').text().split('　')[0])+'</b>　帳款月份 '+esc($('#vBm').val())+'　傳票日期 '+dd(d)+'　共 '+k.length+' 筆憑證、未稅合計 '+nf2(selNet()));
-  PP_AVAIL=0; PP_NOS='';
+  PP_AVAIL=0; PP_NOS=''; PP_DED=0; PP_DNOS='';
   journalRender(); openMask('mkJ');
   if($('#vSide').val()==='ar'){
     $.post(API+'?action=vch_prepay_avail',{sel:JSON.stringify(k.map(function(i){ return {src_type:items[i].src_type, src_id:items[i].src_id}; }))},function(r){
+      if(r.ok && Number(r.ded)>0){ PP_DED=Number(r.ded); PP_DNOS=(r.ded_nos||[]).join('、'); journalRender();
+        $('#jHead').append('　<span style="color:#3f5a1c;background:#EAF1DA;border:1px solid #B7CC8C;border-radius:3px;padding:1px 6px;">發票已扣預收 '+nf2(PP_DED)+'，已帶入借 預收貨款</span>'); }
       if(r.ok && Number(r.avail)>0){ PP_AVAIL=Number(r.avail); PP_NOS=Object.keys(r.orders||{}).map(function(o){ return r.orders[o].no; }).join('、'); journalRender();
         $('#jHead').append('　<span style="color:#3f5a1c;background:#EAF1DA;border:1px solid #B7CC8C;border-radius:3px;padding:1px 6px;">此客戶訂單有預收 '+nf2(PP_AVAIL)+'，已自動沖抵應收</span>'); }
     },'json');
@@ -1489,7 +1521,7 @@ function loadList(){
   var mySeq=++lSeq;
   $('#lBody').html('<tr><td colspan="10" style="padding:18px;color:#8a6d45;">查詢中…</td></tr>');
   $.post(API+'?action=vch_list',{bm_from:$('#lFrom').val(),bm_to:$('#lTo').val(),side:$('#lSide').val(),status:$('#lStatus').val(),
-    no_number:$('#lNoNo').is(':checked')?'1':'',kw:$('#lKw').val(),page:lPage,per_page:$('#lPer').val()},function(r){
+    no_number:$('#lNoNo').is(':checked')?'1':'',kw:L_SEL?'':$('#lKw').val(),party_id:L_SEL?L_SEL.id:'',party_name:L_SEL?L_SEL.name:'',page:lPage,per_page:$('#lPer').val()},function(r){
     if(mySeq!==lSeq) return;   // 打字很快時只採用最後一次查詢
     if(!r.ok){ toast(esc(r.error||'查詢失敗'), true); return; }
     var h='';
@@ -1524,6 +1556,26 @@ function loadListLive(){ lPage=1; loadList(); }
 $('#lPer,#lSide,#lStatus,#lNoNo,#lFrom,#lTo').on('change',loadListLive);
 $('#lKw').on('input',function(){ clearTimeout(lTimer); lTimer=setTimeout(loadListLive,350); })
   .on('keydown',function(e){ if(e.which===13){ clearTimeout(lTimer); loadListLive(); } });
+/* 查詢關鍵字：打客戶／廠商 ID 或名稱即時模糊比對，出清單點選後以該 ID 篩選 */
+var L_PARTIES=null, L_SEL=null;   // L_SEL＝已從清單選定的客戶／廠商（精準篩選）
+function lPartyMenu(){
+  var $i=$('#lKw'), $m=$('#lPartyMenu');
+  if(!$m.length){ $m=$('<div id="lPartyMenu" style="display:none;position:fixed;z-index:10600;background:#fff;border:1px solid #D9B98A;box-shadow:0 4px 12px rgba(0,0,0,.18);max-height:260px;overflow:auto;min-width:300px;font-size:13px;"></div>').appendTo('body'); }
+  var words=$.trim($i.val()).toLowerCase().split(/\s+/).filter(Boolean);
+  if(!words.length){ $m.hide(); return; }
+  var list=(L_PARTIES||[]).filter(function(c){ var s=(c.name+' '+c.id).toLowerCase(); return words.every(function(w){ return s.indexOf(w)>=0; }); }).slice(0,50);
+  if(!list.length){ $m.hide(); return; }
+  var h=''; list.forEach(function(c){ h+='<div class="l-party-opt" data-id="'+esc(c.id)+'" data-name="'+esc(c.name)+'" style="padding:5px 10px;cursor:pointer;border-bottom:1px solid #F3E6D0;">'+esc(c.name)+' <span style="color:#8a6d45;">'+esc(c.id)+'</span></div>'; });
+  var r=$i[0].getBoundingClientRect();
+  $m.html(h).css({left:r.left,top:r.bottom+2,width:Math.max(r.width,300)}).show();
+}
+function lPartyLoad(){
+  if(L_PARTIES){ lPartyMenu(); return; }
+  $.post(API+'?action=vch_party_names',{},function(r){ L_PARTIES=(r&&r.names)||[]; lPartyMenu(); },'json');
+}
+$('#lKw').on('input',function(){ L_SEL=null; lPartyLoad(); });
+$(document).on('mousedown','.l-party-opt',function(e){ e.preventDefault(); L_SEL={id:String($(this).data('id')),name:String($(this).data('name'))}; $('#lKw').val(L_SEL.name); $('#lPartyMenu').hide(); clearTimeout(lTimer); loadListLive(); });
+$('#lKw').on('blur',function(){ setTimeout(function(){ $('#lPartyMenu').hide(); },150); }).on('keydown',function(e){ if(e.which===27||e.which===13) $('#lPartyMenu').hide(); });
 $(document).on('click','#lPg button',function(){ lPage=+$(this).data('p'); loadList(); });
 $(document).on('click','.v-preinv',function(){
   var $b=$(this), id=$b.data('id');

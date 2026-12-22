@@ -1246,6 +1246,13 @@ case 'req_detail': {
         'delete'  => $perms['canAdmin'] || ($isOwner && (in_array($req['status'], ['pending_sup', 'submitted'], true) || ($req['status'] === 'rejected' && (int)$req['pre_reject'] === 1))),
     ];
     $req['acc_locked'] = purchase_acc_locked($db, $reqId) ? 1 : 0;
+    // 結帳方式（現金／零用金不進應付，開不出應付傳票）：判定唯一實作在 acc_lib，前端只顯示
+    try {
+        if (!function_exists('acc_purc_settle_mode')) require_once __DIR__ . '/../common/acc_lib.php';
+        $fm = $db->prepare("SELECT settle_mode FROM acc_purc_flag WHERE req_id=?"); $fm->execute([$reqId]);
+        $req['settle_mode']   = acc_purc_settle_mode($req, $fm->fetchColumn() ?: null);
+        $req['settle_reason'] = acc_purc_mode_reason($req, null);
+    } catch (Throwable $e) { $req['settle_mode'] = 'CREDIT'; $req['settle_reason'] = ''; }
     // 進貨後可修改金額：到貨權或採購權，對帳鎖帳前
     $req['can']['amend'] = ($perms['canReceive'] || $perms['canBuy'] || $perms['canAdmin'])
         && in_array($req['status'], ['approved', 'ordered', 'partial', 'received'], true) && !$req['acc_locked'];

@@ -1453,6 +1453,13 @@ function renderDetail(q) {
         ah += '<span class="tag-chip">' + esc(types[a.att_type] || '') + '｜<a href="' + esc(a.url) + '" target="_blank">' +
               esc(a.original_name || a.file_name) + '</a></span> ';
     });
+    // 到貨之後仍可補傳附件（進貨單／送貨單／發票／收據…），採購、會計、管理員可用
+    var canLateAtt = (q.receipts && q.receipts.length) && META.perms && (META.perms.canBuy || META.perms.canAdmin || META.perms.canApply) && !q.applicant_view;
+    if (canLateAtt) {
+        ah += '<div style="margin-top:8px;"><span class="hint">到貨後補傳：</span> ' +
+              '<select id="dtAttType" style="height:28px;"><option value="delivery">進貨單</option><option value="invoice">發票</option><option value="receipt">收據</option><option value="other">其他</option></select> ' +
+              '<input type="file" id="dtAttFile" multiple> <button class="pq-btn warm" id="dtAttGo"><i class="fa fa-upload"></i> 上傳</button> <span id="dtAttHint" class="hint"></span></div>';
+    }
     h += '<div class="pq-sec"><h5>附件</h5>' + (ah || '<span class="hint">無</span>') + '</div>';
     $('#dtBody').html(h);
 
@@ -1471,7 +1478,10 @@ function renderDetail(q) {
     if (q.can.account) f += '<button class="pq-btn" id="dtAcct"><i class="fa fa-file-text"></i> 發票</button> ';
     // 已有發票與廠商：給會計一個直接開傳票的入口（開到傳票頁，條件已帶好；權限由傳票頁自己把關）
     if (q.invoice_no && q.invoice_date && q.vendor_id && !q.masked_vendor && META.perms && (META.perms.canBuy || META.perms.canAdmin)) {
-        f += '<a class="pq-btn warm" target="_blank" rel="noopener" href="../ACC/voucher.php?side=ap&bm=' + encodeURIComponent(String(q.invoice_date).substr(0, 7)) +
+        var isCash = (q.settle_mode === 'CASH');
+        f += '<a class="pq-btn warm" target="_blank" rel="noopener"' +
+             (isCash ? ' onclick="return confirm(\'這張單的結帳方式被判為現金／零用金（' + esc(q.settle_reason || '').replace(/\'/g, '') + '），不進應付，傳票頁會找不到明細。\\n\\n要開應付傳票請先由會計在「對帳作業」的現金／零用金清單改判為月結。\\n仍要前往傳票頁嗎？\');"' : '') +
+             ' href="../ACC/voucher.php?side=ap&bm=' + encodeURIComponent(String(q.invoice_date).substr(0, 7)) +
              '&party=' + encodeURIComponent(q.vendor_id) + '&inv=' + encodeURIComponent(q.invoice_no) + '&idate=' + encodeURIComponent(q.invoice_date) +
              '"><i class="fa fa-file-text-o"></i> 開傳票（會計）</a> ';
     }
@@ -1480,6 +1490,22 @@ function renderDetail(q) {
 }
 function fld(l, v) { return '<div class="pq-fld"><label>' + esc(l) + '</label><div style="font-size:13px;color:#5b3a1e;">' + v + '</div></div>'; }
 
+$(document).on('click', '#dtAttGo', function () {
+    var el = document.getElementById('dtAttFile'), files = el && el.files ? Array.prototype.slice.call(el.files) : [];
+    if (!files.length) { $('#dtAttHint').text('請先選擇檔案').css('color', '#DD5138'); return; }
+    var type = $('#dtAttType').val() || 'other', done = 0, bad = [], reqId = CUR.req_id;
+    files.forEach(function (file) {
+        var fd = new FormData();
+        fd.append('action', 'att_upload'); fd.append('req_id', reqId); fd.append('att_type', type); fd.append('file', file);
+        $.ajax({ url: API, type: 'POST', data: fd, processData: false, contentType: false, dataType: 'json' }).done(function (r) {
+            if (!r.ok) bad.push(file.name + '（' + r.error + '）');
+        }).fail(function () { bad.push(file.name); }).always(function () {
+            if (++done < files.length) return;
+            if (bad.length) { $('#dtAttHint').text('失敗：' + bad.join('、')).css('color', '#DD5138'); }
+            if (typeof openDetail === 'function') openDetail(reqId);   // 重新載入明細，附件清單即時更新
+        });
+    });
+});
 $(document).on('click', '#dtEdit', function () { closeMask('mDetail'); openReq(CUR.req_id); });
 $(document).on('click', '#dtDel', function () { DELID = CUR.req_id; $('#delWho').text('單號 ' + CUR.req_no);
     $('#delReason').val(''); openMask('mDel'); });
