@@ -2494,6 +2494,9 @@ function saveRecv() {
 
 /* ── 記帳 / 簽核 ──────────────────────────── */
 function openAcct() {
+    var pms = ((META && META.pay_methods) || ['匯款', '支票', '現金', '信用狀', '貨到付款']).slice(), cur = CUR.pay_method || '';
+    if (cur && pms.indexOf(cur) < 0) pms.unshift(cur);
+    $('#aPayMethod').html('<option value="">（未填）</option>' + pms.map(function (m) { return '<option value="' + esc(m) + '">' + esc(m) + '</option>'; }).join('')).val(cur);
     $('#aInvNo').val(CUR.invoice_no || ''); $('#aInvDate').val(CUR.invoice_date || '');
     $('#aPayInfo').text(CUR.masked_vendor ? '＊＊＊' : (CUR.pay_status === 'paid' ? '已付（會計已沖帳）' : '未付')); checkInvNo();
     openMask('mAcct');
@@ -2514,7 +2517,7 @@ $(document).on('input', '#aInvNo', checkInvNo);
 function saveAcct() {
     if (!checkInvNo()) { $('#aInvNo').focus(); return; }
     if (normInvNo() !== '' && !$('#aInvDate').val()) { alert('有發票號碼時請一併填發票日期（帳款月份要依發票日期判定）'); $('#aInvDate').focus(); return; }
-    api('save_account', { req_id: CUR.req_id, invoice_no: normInvNo(), invoice_date: $('#aInvDate').val(),
+    api('save_account', { req_id: CUR.req_id, invoice_no: normInvNo(), invoice_date: $('#aInvDate').val(), pay_method: $('#aPayMethod').val(),
         }, 'POST')
     .done(function (r) {
         closeMask('mAcct'); reload(); loadBadges();

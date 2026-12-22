@@ -2184,9 +2184,14 @@ case 'save_account': {
     $invDate = pdate('invoice_date');
     if ($inv !== '' && !$invDate) jerr('有發票號碼時請一併填發票日期（帳款月份要依發票日期判定）');
     $db->beginTransaction();
-    // 付款狀態、付款日、付款方式都不在這裡改：付款以會計的付款沖帳為唯一真相（acc_purc_sync_pay_status 回寫）
+    // 付款狀態、付款日不在這裡改：付款以會計的付款沖帳為唯一真相（acc_purc_sync_pay_status 回寫）
+    // 付款方式可在此指定（現金單也可能用轉帳）；沒送這個欄位＝不動
     $db->prepare("UPDATE purchase_request SET invoice_no=?, invoice_date=?, Modified_By=? WHERE req_id=?")
        ->execute([$inv ?: null, $invDate, $uid, $reqId]);
+    if (array_key_exists('pay_method', $_POST)) {
+        $pmv = mb_substr(trim((string)$_POST['pay_method']), 0, 40);
+        $db->prepare("UPDATE purchase_request SET pay_method=? WHERE req_id=?")->execute([$pmv !== '' ? $pmv : null, $reqId]);
+    }
     $db->commit();
     // 有發票就自動接進會計的應付對帳（鎖帳＋登錄廠商發票）；失敗不影響發票已存
     $acc = null;

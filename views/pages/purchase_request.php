@@ -867,6 +867,8 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
             <div class="pq-fld"><label>發票號碼</label><input type="text" id="aInvNo" maxlength="11" autocomplete="off" style="text-transform:uppercase;">
                 <span class="hint" id="aInvErr"></span></div>
             <div class="pq-fld"><label>發票日期</label><input type="date" id="aInvDate"></div>
+            <div class="pq-fld"><label>付款方式</label><select id="aPayMethod" style="height:30px;"></select>
+                <span class="hint">含「現金」「零用金」會視為現金單、不進應付；現金單若是轉帳請改選匯款</span></div>
             <div class="pq-fld"><label>付款狀態</label><div id="aPayInfo" style="height:30px;line-height:30px;font-weight:bold;"></div>
                 <span class="hint">付款由會計「付款沖帳」決定，這裡只顯示結果</span></div>
         </div>
