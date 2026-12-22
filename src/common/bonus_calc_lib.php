@@ -223,7 +223,7 @@ function bc_config_sanitize(array $in): array
                                    'setup' => !empty($s['setup']) ? 1 : 0, 'load' => !empty($s['load']) ? 1 : 0];
         }
         $assign[$uid . '|' . $unit] = ['uid' => $uid, 'name' => $str($a['name'] ?? '', 30), 'unit' => $unit,
-            'title' => $str($a['title'] ?? '組員', 20), 'part' => !empty($a['part']) ? 1 : 0,
+            'title' => $str($a['title'] ?? '組員', 20), 'ref' => $str($a['ref'] ?? '', 20), 'label' => $str($a['label'] ?? '', 20), 'part' => !empty($a['part']) ? 1 : 0,
             'machines' => $mach ?: new stdClass(),
             'abilities' => array_values(array_filter(array_map(fn($x) => $str($x, 10), (array)($a['abilities'] ?? [])))),
             'adj' => $num($a['adj'] ?? 0, -100000, 100000, 0), 'off' => !empty($a['off']) ? 1 : 0];

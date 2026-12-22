@@ -246,13 +246,13 @@ function load(first){
 }
 function normAssign(s){
   var m=s.machines; if(!m||Array.isArray(m)) m={};
-  return {uid:s.uid,name:s.name,unit:s.unit,title:s.title||'組員',part:+s.part?1:0,machines:m,abilities:s.abilities||[],adj:num(s.adj),off:+s.off?1:0,auto:s.auto?1:0};
+  return {uid:s.uid,name:s.name,unit:s.unit,title:s.title||'組員',ref:s.ref||'',label:s.label||'',part:+s.part?1:0,machines:m,abilities:s.abilities||[],adj:num(s.adj),off:+s.off?1:0,auto:s.auto?1:0};
 }
-function cleanAssign(a){return {uid:a.uid,name:a.name,unit:a.unit,title:a.title,part:a.part,machines:a.machines,abilities:a.abilities,adj:a.adj,off:a.off};}
+function cleanAssign(a){return {uid:a.uid,name:a.name,unit:a.unit,title:a.title,ref:a.ref,label:a.label,part:a.part,machines:a.machines,abilities:a.abilities,adj:a.adj,off:a.off};}
 
 /* ───────── 公式（對應規格書） ───────── */
 function personPts(a,u){
-  var t=titleOf(a.title), base=t.score*(a.part?num(t.part,0.5):1), mach=0, ab=0, sk=CFG.skills;
+  var t=titleOf(a.ref||a.title), base=t.score*(a.part?num(t.part,0.5):1), mach=0, ab=0, sk=CFG.skills;
   if(u.kind==='direct'){
     for(var mid in a.machines){
       var s=a.machines[mid]; if(!s) continue;
@@ -450,16 +450,17 @@ function renderPeople(){
        '<span style="margin-left:auto"></span>'+addMemberHtml(u)+'</div><div class="ub">';
     if(!rows.length) h+='<span class="muted">尚無人員。'+(u.kind==='direct'?'期間內沒有報工紀錄':'此部門沒有成員或尚未對應部門')+'，請由右上角「加入人員」設定。</span>';
     else{
-      h+='<table class="bt"><tr><th>姓名</th><th>職稱</th><th>兼任</th><th>有效積分</th><th>預估獎金</th><th></th></tr>';
+      h+='<table class="bt"><tr><th>姓名</th><th>職稱名稱</th><th>基準分參照職稱</th><th>兼任</th><th>有效積分</th><th>預估獎金</th><th></th></tr>';
       rows.forEach(function(a){
         var k=akey(a), op=OPEN[k];
         h+='<tr data-k="'+esc(k)+'"'+(a.off?' style="opacity:.5"':'')+'><td><b>'+esc(a.name)+'</b> '+(a.auto?'<span class="tag auto">自動</span>':'')+(a.off?' <span class="tag">不列入</span>':'')+'</td>'+
-          '<td><select data-a="'+esc(k)+'" data-f="title">'+CFG.titles.map(function(t){return '<option'+(a.title===t.name?' selected':'')+'>'+esc(t.name)+'</option>';}).join('')+'</select></td>'+
-          '<td><input type="checkbox" data-a="'+esc(k)+'" data-f="part" '+(a.part?'checked':'')+'> <span class="muted">×'+titleOf(a.title).part+'</span></td>'+
+          '<td><select data-a="'+esc(k)+'" data-f="title">'+CFG.titles.map(function(t){return '<option'+(a.title===t.name?' selected':'')+'>'+esc(t.name)+'</option>';}).join('')+'</select><br><input type="text" class="bc-in" style="width:170px;margin-top:3px" maxlength="20" placeholder="自訂顯示名稱（選填）" data-a="'+esc(k)+'" data-f="label" value="'+esc(a.label||'')+'"></td>'+
+          '<td><select style="min-width:210px" data-a="'+esc(k)+'" data-f="ref"><option value="">（同職稱：'+esc(a.title)+' '+titleOf(a.title).score+' 分）</option>'+CFG.titles.map(function(t){return '<option value="'+esc(t.name)+'"'+(a.ref===t.name?' selected':'')+'>比照 '+esc(t.name)+'（'+t.score+' 分）</option>';}).join('')+'</select></td>'+
+          '<td><input type="checkbox" data-a="'+esc(k)+'" data-f="part" '+(a.part?'checked':'')+'> <span class="muted">×'+titleOf(a.ref||a.title).part+'</span></td>'+
           '<td data-pts="'+esc(k)+'"></td><td data-bon="'+esc(k)+'"></td>'+
           '<td style="white-space:nowrap"><button class="bc-btn sm" data-act="togg" data-k="'+esc(k)+'">'+(op?'收合':'技能／能力')+'</button> '+
           '<button class="bc-btn sm" data-act="delA" data-k="'+esc(k)+'">移除</button></td></tr>';
-        if(op) h+='<tr class="dtl"><td colspan="6">'+detailHtml(a,u)+'</td></tr>';
+        if(op) h+='<tr class="dtl"><td colspan="7">'+detailHtml(a,u)+'</td></tr>';
       });
       h+='</table>';
     }
@@ -587,6 +588,8 @@ $(document).on('input change','[data-path]',function(ev){
 $(document).on('change','[data-a]',function(){
   var $e=$(this), k=$e.data('a'), a=A.filter(function(x){return akey(x)===k;})[0]; if(!a) return;
   if($e.data('f')==='title') a.title=$e.val();
+  else if($e.data('f')==='ref') a.ref=$e.val();
+  else if($e.data('f')==='label') a.label=$e.val();
   else if($e.data('f')==='part'){ a.part=$e.prop('checked')?1:0; }
   else if($e.data('f')==='off') a.off=$e.prop('checked')?1:0;
   else if($e.data('f')==='adj') a.adj=num($e.val());
@@ -598,7 +601,7 @@ $(document).on('change','[data-a]',function(){
   }
   else if($e.data('ab')!=null){var id=String($e.data('ab')),i=a.abilities.indexOf(id); if($e.prop('checked')){if(i<0)a.abilities.push(id);}else if(i>=0)a.abilities.splice(i,1);}
   a.auto=0; markDirty();
-  if($e.data('m')!=null||$e.data('f')==='off'||$e.data('f')==='part'||$e.data('f')==='title'){ renderPeople(); }
+  if($e.data('m')!=null||$e.data('f')==='off'||$e.data('f')==='part'||$e.data('f')==='title'||$e.data('f')==='ref'){ renderPeople(); }
   recalc();
 });
 $(document).on('click','[data-act]',function(){
