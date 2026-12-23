@@ -224,29 +224,29 @@ body { background:#F6F1EA; }
 .td-btn:hover { background:var(--amber-d); }
 .td-btn.ghost { background:#fff; color:var(--ink); border:1px solid var(--line); }
 .td-btn.danger { background:var(--coral); }
-.td-chips { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0; align-items:center; }
-.td-chip { border:1px solid var(--line); background:#fff; color:var(--ink); border-radius:14px; padding:2px 11px; cursor:pointer; font-size:12px; line-height:18px; }
+.td-chips { display:flex; flex-wrap:wrap; gap:4px 6px; margin:3px 0; align-items:center; }
+.td-chip { border:1px solid var(--line); background:#fff; color:var(--ink); border-radius:12px; padding:0 9px; cursor:pointer; font-size:12px; line-height:20px; }
 .td-chip.on { background:var(--amber); color:#fff; border-color:var(--amber); }
 .td-chip.tag { background:var(--sand); border-color:#EBCB98; }
 .td-chip.tag.on { background:var(--amber-d); color:#fff; }
 .td-lbl { color:var(--muted); font-size:12px; margin-right:2px; }
 table.td-tbl { width:100%; background:#fff; border-collapse:separate; border-spacing:0; table-layout:fixed; border:1px solid var(--line); border-radius:8px; overflow:hidden; box-shadow:0 1px 4px rgba(74,53,36,.08); }
-.td-tbl th { background:var(--sand); color:var(--ink); padding:9px 10px; text-align:left; font-weight:600; font-size:12px; letter-spacing:.5px; border-bottom:2px solid #EBCB98; }
-.td-tbl td { padding:10px; border-bottom:1px solid #F0E6D6; color:var(--ink); vertical-align:middle; word-break:break-all; line-height:20px; }
+.td-tbl th { background:var(--sand); color:var(--ink); padding:5px 8px; text-align:left; font-weight:600; font-size:12px; letter-spacing:.5px; border-bottom:2px solid #EBCB98; }
+.td-tbl td { padding:4px 8px; border-bottom:1px solid #F0E6D6; color:var(--ink); vertical-align:middle; word-break:break-all; line-height:17px; font-size:12px; }
 .td-tbl tbody tr:nth-child(even) td { background:#FCF8F1; }
 .td-tbl tbody tr:hover td { background:#FDEFD6; }
 .td-tbl tbody tr:last-child td { border-bottom:0; }
-.td-tbl td span, .td-tbl td a { line-height:20px; }
-.td-ico { display:inline-block; min-width:40px; height:26px; line-height:26px; padding:0 6px; text-align:center; border-radius:5px; background:#a08a6f; color:#fff; margin-right:10px; float:left; font-size:11px; font-weight:700; letter-spacing:.5px; text-decoration:none !important; cursor:pointer; margin-top:1px; }
+.td-tbl td span, .td-tbl td a { line-height:17px; }
+.td-ico { display:inline-block; min-width:34px; height:22px; line-height:22px; padding:0 5px; text-align:center; border-radius:5px; background:#a08a6f; color:#fff; margin-right:8px; float:left; font-size:10px; font-weight:700; letter-spacing:.5px; text-decoration:none !important; cursor:pointer; margin-top:1px; }
 .td-ico:hover { filter:brightness(1.1); color:#fff; }
 .td-ico.pdf { background:#DD5138; } .td-ico.doc { background:#C77C1A; } .td-ico.xls { background:#8a6b2e; } .td-ico.img { background:#F0A24B; }
 #tdBody tr.td-row { cursor:pointer; }
 .td-ttl { overflow:hidden; }
-.td-ttl b { font-size:14px; }
-.td-act a { display:inline-block; padding:1px 9px; border:1px solid var(--line); border-radius:12px; background:#fff; color:var(--ink); font-size:12px; margin:1px 2px 1px 0; text-decoration:none; }
+.td-ttl b { font-size:13px; }
+.td-act a { display:inline-block; padding:0 8px; border:1px solid var(--line); border-radius:10px; background:#fff; color:var(--ink); font-size:11px; margin:1px 2px 1px 0; text-decoration:none; }
 .td-act a:hover { background:var(--amber); color:#fff; border-color:var(--amber); }
 .td-act a.dng { color:var(--coral); } .td-act a.dng:hover { background:var(--coral); color:#fff; border-color:var(--coral); }
-.td-tg { color:#1565C0; cursor:pointer; font-size:12px; margin-right:8px; white-space:nowrap; background:none; border:0; padding:0; }
+.td-tg { color:#1565C0; cursor:pointer; font-size:11px; margin-right:8px; white-space:nowrap; background:none; border:0; padding:0; }
 .td-tg:hover { text-decoration:underline; }
 .td-tg.on { font-weight:700; text-decoration:underline; }
 .no-vis .c-vis { display:none; }
