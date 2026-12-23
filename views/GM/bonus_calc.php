@@ -92,6 +92,8 @@ $defTo   = date('Y-m-t', strtotime('first day of last month'));
 .seg { display:inline-flex; background:#F4E6CB; border-radius:999px; padding:3px; gap:2px; }
 .seg button { border:0; background:transparent; color:#8a5a2b; padding:3px 14px; font-size:12px; border-radius:999px; cursor:pointer; line-height:1.5; white-space:nowrap; }
 .seg button:hover:not(:disabled) { background:#EBD3A6; }
+.seg.sm { padding:1px; gap:1px; }
+.seg.sm button { padding:0 8px; font-size:11px; line-height:1.5; }
 .seg button.cur { background:#fff; color:#8a5a2b; font-weight:700; }
 .seg button.on { background:#D98A33; color:#fff; font-weight:700; box-shadow:0 1px 2px rgba(0,0,0,.2); }
 .seg button.on.ex { background:#DD5138; }
@@ -542,12 +544,12 @@ function shareInfoHtml(){
 }
 function shareCell(i,u,field){
   var v=num(u[field]), dis=u.excl?' disabled':'';
-  return '<input type="range" min="0" max="100" step="1" value="'+v+'" data-sh="'+i+':'+field+'"'+dis+' style="width:110px;accent-color:#D98A33"> <input type="number" min="0" max="100" step="1" value="'+v+'" data-sh="'+i+':'+field+'"'+dis+' style="width:60px"> %';
+  return '<input type="range" min="0" max="100" step="1" value="'+v+'" data-sh="'+i+':'+field+'"'+dis+' style="width:70px;accent-color:#D98A33;vertical-align:middle"> <input type="number" min="0" max="100" step="1" value="'+v+'" data-sh="'+i+':'+field+'"'+dis+' style="width:50px"> %';
 }
 function fCell(i,u,AS){
   if(u.kind!=='direct') return shareCell(i,u,'share_f');
   var hasF=num((DATA.rev.full_by_unit||{})[u.id])>0, canF=num(u.share_f)>0, on=+u.auto_f===1&&canF&&hasF;
-  var seg='<span class="seg"><button type="button" class="'+(on?'on':'')+'" data-ufauto="'+i+'" data-v="1"'+(canF?'':' disabled title="請先切到手動並設定比例，才能使用自動"')+'>自動</button><button type="button" class="'+(on?'':'on')+'" data-ufauto="'+i+'" data-v="0">手動</button></span> ';
+  var seg='<span class="seg sm"><button type="button" class="'+(on?'on':'')+'" data-ufauto="'+i+'" data-v="1"'+(canF?'':' disabled title="請先切到手動並設定比例，才能使用自動"')+'>自動</button><button type="button" class="'+(on?'':'on')+'" data-ufauto="'+i+'" data-v="0">手動</button></span> ';
   if(on) return seg+'<b>'+r1(AS.baseF[u.id]||0)+'%</b> <span class="muted">（依訂單BOM廠內製程）</span>';
   return seg+shareCell(i,u,'share_f')+(AS.aFSum>0&&!u.excl?'<div class="muted">手動權重；實際 '+r1(AS.baseF[u.id]||0)+'%'+(hasF?'':'（無自動資料）')+'</div>':'');
 }
@@ -571,7 +573,7 @@ function renderUnits(){
     if(u.kind==='direct'){
       var hasAuto=num((DATA.rev.by_unit||{})[u.id])>0;
       var fixOn=num(u.fix_s)>0, canAutoS=num(u.share_s)>0&&!fixOn;
-      ssCell=(hasAuto&&!fixOn?'<span class="seg"><button type="button" class="'+(+u.auto_s!==0&&canAutoS?'on':'')+'" data-uauto="'+i+'" data-v="1"'+(canAutoS?'':' disabled title="請先切到手動並設定比例，才能使用自動（避免無自動資料時比例是未設定的值）"')+'>自動</button><button type="button" class="'+(+u.auto_s===0||!canAutoS?'on':'')+'" data-uauto="'+i+'" data-v="0">手動</button></span> ':'')+
+      ssCell=(hasAuto&&!fixOn?'<span class="seg sm"><button type="button" class="'+(+u.auto_s!==0&&canAutoS?'on':'')+'" data-uauto="'+i+'" data-v="1"'+(canAutoS?'':' disabled title="請先切到手動並設定比例，才能使用自動（避免無自動資料時比例是未設定的值）"')+'>自動</button><button type="button" class="'+(+u.auto_s===0||!canAutoS?'on':'')+'" data-uauto="'+i+'" data-v="0">手動</button></span> ':'')+
         (fixOn?'<b>'+r1(AS.base[u.id]||0)+'%</b> <span class="muted">（強制）</span>':((hasAuto&&+u.auto_s!==0&&canAutoS)?'<b>'+r1(AS.base[u.id]||0)+'%</b> <span class="muted">（依訂單金額）</span>':shareCell(i,u,'share_s')+(u.excl?'':'<div class="muted">手動權重；實際 '+r1(AS.base[u.id]||0)+'%</div>')))+
         (u.excl?'':'<div style="margin-top:3px"><span class="muted">強制占比</span> <input type="number" min="0" max="100" step="1" style="width:56px" data-fx="'+i+'" value="'+(fixOn?num(u.fix_s):'')+'" placeholder="無"> %</div>');
     } else ssCell=shareCell(i,u,'share_s');
@@ -587,7 +589,7 @@ function renderUnits(){
     }
     h+='<tr'+(u.excl?' style="opacity:.55;background:#FBF6EC"':'')+'><td><span class="seg"><button type="button" class="'+(u.excl?'':'on')+'" data-uex="'+i+'" data-v="0">使用</button><button type="button" class="'+(u.excl?'on ex':'')+'" data-uex="'+i+'" data-v="1">排除</button></span></td>'+
       '<td><b>'+esc(u.name)+'</b>'+(u.qc?' <span class="tag">品管</span>':'')+'</td>'+
-      '<td style="min-width:200px">'+ssCell+'</td><td style="min-width:200px">'+fCell(i,u,AS)+'</td>'+
+      '<td style="min-width:200px;white-space:nowrap">'+ssCell+'</td><td style="min-width:200px;white-space:nowrap">'+fCell(i,u,AS)+'</td>'+
       '<td><input type="number" min="0" step="5" data-path="units.'+i+'.cap" data-type="num" value="'+num(u.cap)+'"><div class="muted" style="font-size:12px;margin-top:4px;white-space:nowrap" data-capinfo="'+i+'"></div></td>'+
       '<td>'+(ar==null?'<span class="muted">—</span>':'<b>'+ar+'%</b>')+'<br><span class="muted">'+esc(nd||'系統自動帶入')+'</span></td>'+
       '<td>'+((u.kind==='direct')?'<input type="checkbox" data-path="units.'+i+'.weaken" data-type="chk" '+(+u.weaken===0?'':'checked')+'>':(u.qc?'<span class="muted">見「品管」開關</span>':''))+'</td>'+
@@ -795,8 +797,8 @@ $(document).on('input change','input[type=range]',paintRanges);
 function unitCapInfo(u){
   var sk=CFG.skills, rows=A.filter(function(a){return a.unit===u.id&&!a.off;}), cur=0, mx=0;
   rows.forEach(function(a){ cur+=personPts(a,u); });
-  var base=0; rows.forEach(function(a){ var t=titleOf(a.ref||a.title); if(num(t.score)>base) base=num(t.score); });
-  if(!base) CFG.titles.forEach(function(t){ if(num(t.score)>base) base=num(t.score); });
+  var base=0, bt=''; rows.forEach(function(a){ var t=titleOf(a.ref||a.title); if(num(t.score)>base){ base=num(t.score); bt=t.name; } });
+  if(!base) CFG.titles.forEach(function(t){ if(num(t.score)>base){ base=num(t.score); bt=t.name; } });
   var mach=0;
   if(u.kind==='direct'){
     (DATA.ppl.machines[u.id]||[]).forEach(function(m){
@@ -811,13 +813,13 @@ function unitCapInfo(u){
     var r=x.ratios||{}; ABL.forEach(function(z){ ab+=num(x.score)*num(r[z[0]])/100; });
   });
   mx=base+mach+ab;
-  return {heads:rows.length, avg:rows.length?cur/rows.length:0, max:mx, base:base, mach:mach, ab:ab};
+  return {heads:rows.length, avg:rows.length?cur/rows.length:0, max:mx, base:base, bt:bt, mach:mach, ab:ab};
 }
 function paintCapInfo(){
   CFG.units.forEach(function(u,i){
     var $e=$('[data-capinfo="'+i+'"]'); if(!$e.length) return;
     var c=unitCapInfo(u), over=num(u.cap)>c.max&&c.max>0;
-    $e.html('目前人均 <b>'+r1(c.avg)+'</b>'+(c.heads?'（'+c.heads+' 人）':'')+'<br>全機台＋全能力最高 <b>'+r1(c.max)+'</b><br><span title="最高職稱基準分＋所有機台最高技能＋所有能力等級全選">（職稱 '+r1(c.base)+'＋機台 '+r1(c.mach)+'＋能力 '+r1(c.ab)+'）</span>'+(over?'<br><span style="color:#DD5138;font-weight:700">上限高於理論最高，可能設定過高</span>':''));
+    $e.html('目前人均 <b>'+r1(c.avg)+'</b>'+(c.heads?'（'+c.heads+' 人）':'')+'<br>全機台＋全能力最高 <b>'+r1(c.max)+'</b><br><span title="最高職稱基準分＋所有機台最高技能＋所有能力等級全選">（職稱「'+esc(c.bt)+'」 '+r1(c.base)+'＋機台 '+r1(c.mach)+'＋能力 '+r1(c.ab)+'）</span>'+(over?'<br><span style="color:#DD5138;font-weight:700">上限高於理論最高，可能設定過高</span>':''));
   });
 }
 function recalc(){
