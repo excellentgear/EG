@@ -321,7 +321,11 @@ function load(first){
     var ovU={}; A.forEach(function(a){ if(a.part_ov) ovU[a.uid]=1; });
     A.forEach(function(a){ var k=akey(a); if(!a.manual&&sg[k]&&!ovU[a.uid]) a.part=+sg[k].part?1:0; });
     DIRTY=keepDirty;
+    // 局部更新不跳動：保留捲動位置與製程文字篩選條件
+    var sy=window.pageYOffset||document.documentElement.scrollTop||0, tq=$('#tagQ').val()||'', tf=$('#tagF').val()||'';
     renderAll();
+    if(tq||tf){ $('#tagQ').val(tq); $('#tagF').val(tf); tagFilter(); }
+    window.scrollTo(0,sy); requestAnimationFrame(function(){ window.scrollTo(0,sy); });
   }).fail(function(x){var m='載入失敗';try{m=JSON.parse(x.responseText).error||m;}catch(e){}alert(m);})
   .always(function(){LOADING=false;NProgress.done();$('#btnLoad').prop('disabled',false);});
 }
@@ -577,7 +581,7 @@ function astagTableHtml(){
   var cn={single:'單一',full:'全製',skip:'不列入'};
   var h='<h4 style="margin:6px 0 6px">訂單標籤歸類　<span class="tag auto" style="font-size:11px">第一優先</span></h4>'+
     '<p class="muted">資料來自訂單追蹤的「稽核製程標籤（AS 認定）」。訂單有設定標籤的，一律先依這裡的認定歸類為單一／全製（點按鈕即可修改；「不列入」＝不計入獎金營業額，例如廠內治具；按「預設」還原）；單一製程的歸屬單位預設依標籤的製程對應，也可改指定。沒有設定標籤的訂單，才依下方的製程文字規則歸類。修改後會自動重新抓取。</p>'+
-    '<div style="max-height:380px;overflow:auto"><table class="bt"><tr><th>稽核製程標籤</th><th>本期筆數</th><th>本期金額</th><th>預設認定</th><th>目前歸類</th><th>修改認定（點選）</th><th>單一製程歸屬單位</th></tr>';
+    '<div><table class="bt"><tr><th>稽核製程標籤</th><th>本期筆數</th><th>本期金額</th><th>預設認定</th><th>目前歸類</th><th>修改認定（點選）</th><th>單一製程歸屬單位</th></tr>';
   rows.forEach(function(d,i){
     var ov=CFG.astag_map[d.key]||null, a=st[d.key]||null, cls=ov?ov.cls:d.defcls;
     var uopt='<option value="">（依標籤製程'+(d.defunit?'：'+esc(un[d.defunit]||d.defunit):'／文字判斷')+'）</option>'+dirs.map(function(u){return '<option value="'+esc(u.id)+'"'+(ov&&ov.unit===u.id?' selected':'')+'>'+esc(u.name)+'</option>';}).join('');
@@ -605,7 +609,7 @@ function tagTableHtml(rv){
   var h='<h4 style="margin:16px 0 6px">本期「未設定訂單標籤」訂單的製程文字一覽與歸類（可逐項修改）</h4>'+
     '<p class="muted">列出本期實際出現的製程文字（依金額由大到小，共 '+(rv.tags_total||tags.length)+' 種'+(rv.tags_total>tags.length?'，僅顯示前 '+tags.length+' 種':'')+'）。「目前歸類」是套用上方規則後的結果；在「指定歸類」選了就以逐項指定為準（優先於所有規則），選「（依規則）」即取消指定。修改後會自動重新抓取。</p>'+
     '<div style="display:flex;gap:8px;margin-bottom:6px;flex-wrap:wrap"><input type="text" id="tagQ" class="w-wide" placeholder="輸入製程文字關鍵字篩選…" style="max-width:260px"> <select id="tagF"><option value="">全部歸類</option><option value="single">只看單一</option><option value="full">只看全製</option><option value="over">只看已逐項指定</option></select></div>'+
-    '<div style="max-height:420px;overflow:auto"><table class="bt" id="tagTbl"><tr><th>製程文字</th><th>筆數</th><th>金額</th><th>目前歸類</th><th>歸類依據</th><th>指定歸類</th></tr>';
+    '<div><table class="bt" id="tagTbl"><tr><th>製程文字</th><th>筆數</th><th>金額</th><th>目前歸類</th><th>歸類依據</th><th>指定歸類</th></tr>';
   tags.forEach(function(t,i){
     var ov=CFG.tag_over[t.text], cur=ov?(ov.cls+':'+(ov.unit||'')):'';
     var opts='<option value="">（依規則）</option><option value="full:"'+(cur==='full:'?' selected':'')+'>全製</option><option value="single:"'+(cur==='single:'?' selected':'')+'>單一（自動判斷製程）</option>'+
