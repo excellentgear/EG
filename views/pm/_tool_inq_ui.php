@@ -369,9 +369,10 @@ function fillYears(ys){
   Object.keys(set).sort().reverse().forEach(function(y){ $s.append('<option value="'+y+'">'+y+'</option>'); });
   $s.append('<option value="">全部</option>'); $s.val(cur===''?'':(set[cur]?cur:thisY));
 }
-function deepLink(){ var m = location.search.match(/[?&]id=(\d+)/); if (m) openEdit(parseInt(m[1],10)); }
+var URLQ = location.search;   /* 先記下原始網址參數：showTab() 會用 replaceState 把 ?kw= 清掉 */
+function deepLink(){ var m = URLQ.match(/[?&]id=(\d+)/); if (m) openEdit(parseInt(m[1],10)); }
 /* 網址 ?kw=詢價單號：把關鍵字放進「其他」篩選並顯示全部年度（從報價單／未下訂清單連過來時篩出該筆） */
-function applyUrlFilter(){ var m = location.search.match(/[?&]kw=([^&]+)/); if (!m) return; $('#tfYear').val(''); $('#tfKw').val(decodeURIComponent(m[1].replace(/\+/g,' '))); }
+function applyUrlFilter(){ var m = URLQ.match(/[?&]kw=([^&]+)/); if (!m) return; $('#tfYear').val(''); $('#tfKw').val(decodeURIComponent(m[1].replace(/\+/g,' '))); }
 
 /* ───────── 清單 ───────── */
 function filters(){ return {year:$('#tfYear').val(), status:$('#tfStatus').val(), tool_type:$('#tfType').val(), customer:$('#tfCust').val(), part:$('#tfPart').val(), vendor:$('#tfVendor').val(), kw:$('#tfKw').val(), psize:$('#tfPsize').val()}; }
@@ -456,7 +457,7 @@ function renderList(rows, total){
       + '<button class="ti-mini" data-act="print" data-id="'+r.id+'">列印</button>'
       + '<button class="ti-mini" data-act="pdf" data-id="'+r.id+'" title="每家廠商存成一個 PDF 檔（檔名＝廠商名稱_工件編號）">轉存PDF</button>'
       + '<button class="ti-mini" data-act="edit" data-id="'+r.id+'">'+(canEdit?'編輯':'檢視')+'</button>'
-      + (canEdit?'<button class="ti-mini" data-act="close" data-id="'+r.id+'" data-v="'+(r.is_closed?0:1)+'">'+(r.is_closed?'重新開啟':'結案')+'</button>':'') + (canEdit?'<button class="ti-mini" data-act="nobuy" data-id="'+r.id+'" title="客戶沒有下訂：綁定報價單後從清單隱藏">客戶未下訂</button>':'') + ((PERM.canToolAdmin || r.created_by===PERM.uid)?'<button class="ti-mini" style="color:#DD5138;" data-act="del" data-id="'+r.id+'">刪除</button>':'')
+      + (canEdit?'<button class="ti-mini" data-act="close" data-id="'+r.id+'" data-v="'+(r.is_closed?0:1)+'">'+(r.is_closed?'重新開啟':'結案')+'</button>':'') + (canEdit?'<button class="ti-mini" data-act="qbind" data-id="'+r.id+'" title="'+(r.nb_quote_no?'已綁定報價單 '+esc(r.nb_quote_no)+'，點此修改':'綁定此料號的報價單（OP單）')+'">'+(r.nb_quote_no?'報價單 '+esc(r.nb_quote_no):'綁定報價單')+'</button>':'') + (canEdit?'<button class="ti-mini" data-act="nobuy" data-id="'+r.id+'" data-bound="'+(r.nb_quote_no?1:0)+'" title="客戶沒有下訂：從清單隱藏，集中到「未下訂」分頁">客戶未下訂</button>':'') + ((PERM.canToolAdmin || r.created_by===PERM.uid)?'<button class="ti-mini" style="color:#DD5138;" data-act="del" data-id="'+r.id+'">刪除</button>':'')
       + '</span></div>';
     $c.append(hd);
     if (od.length) $c.append('<div class="ti-od-note">⚠ '+od.map(function(x){ return esc(x.vendor)+' 交期 '+esc(dt(x.due))+' 已逾期 '+x.days+' 天'; }).join('；')+'　（已置頂，到貨後自動取消）</div>');
@@ -495,7 +496,11 @@ $('#tList').on('click', '[data-act]', function(){
   else if (act==='pdf') startPdf(id);
   else if (act==='vendor') openVendor(id, parseInt($(this).data('vid'),10));
   else if (act==='close') tpost('set_closed', {id:id, closed:$(this).data('v')}, function(){ loadList(T.page); });
-  else if (act==='nobuy') openNoBuy(id, false);
+  else if (act==='qbind') openNoBuy(id, 'bind');
+  else if (act==='nobuy') {
+    if (parseInt($(this).data('bound'),10)) { if (confirm('這張詢價單已綁定報價單，直接設為「客戶未下訂」並沿用該綁定？')) tpost('nobuy_set', {id:id, keep:1}, function(){ loadList(T.page); }); }   // 已綁定者不用重新選報價單
+    else openNoBuy(id, 'nobuy');
+  }
   else if (act==='del') {
     var ans = prompt('確定刪除這張刀具詢價單？廠商回覆與附件會一併刪除，無法復原（會保留刪除紀錄）。' + String.fromCharCode(10,10) + '請輸入大寫 Y 確認刪除：');
     if (ans === null) return;
@@ -531,11 +536,12 @@ $('#tDelPager').on('click', '#dlPrev', function(){ loadDelLog(DL.page-1); }).on(
 
 /* ───────── 客戶未下訂 ───────── */
 var NB = {id:0, page:1, pages:1};
-function openNoBuy(id, rebind){
-  NB.id = id; NB.rebind = !!rebind;
-  $('#tnbTitle').text(rebind ? '修改綁定的報價單' : '客戶未下訂：選擇要綁定的報價單');
-  $('#tnbInfo').text('以下是此料號的報價單，點選其中一筆即綁定並設為客戶未下訂。'); $('#tnbList').html('<div style="padding:16px;color:#999;text-align:center;">載入中…</div>');
-  $('#tnbNoQuote').text(rebind ? '解除報價單綁定（仍維持未下訂）' : '不綁定報價單，直接標記');
+function openNoBuy(id, mode){
+  NB.id = id; NB.mode = mode || 'nobuy';
+  var bind = NB.mode === 'bind';
+  $('#tnbTitle').text(bind ? '綁定／修改報價單' : '客戶未下訂：選擇要綁定的報價單');
+  $('#tnbInfo').text(bind ? '以下是此料號的報價單，點選其中一筆即綁定（不會改變是否未下訂）。' : '以下是此料號的報價單，點選其中一筆即綁定並設為客戶未下訂。'); $('#tnbList').html('<div style="padding:16px;color:#999;text-align:center;">載入中…</div>');
+  $('#tnbNoQuote').text(bind ? '解除報價單綁定' : '不綁定報價單，直接標記');
   openMask('tnbMask');
   $.getJSON(TAPI, {action:'nobuy_quotes', id:id}, function(res){
     if (!res.success) { $('#tnbList').html('<div style="padding:16px;color:#C4442D;">'+esc(res.message||'載入失敗')+'</div>'); return; }
@@ -547,7 +553,7 @@ function openNoBuy(id, rebind){
   });
 }
 function nbSave(qid){
-  tpost('nobuy_set', {id:NB.id, quote_id:qid}, function(){ closeMask('tnbMask'); if ($('#tNoBuyPane').is(':visible')) loadNoBuy(NB.page); else loadList(T.page); });
+  tpost(NB.mode==='bind' ? 'quote_bind' : 'nobuy_set', {id:NB.id, quote_id:qid}, function(){ closeMask('tnbMask'); if ($('#tNoBuyPane').is(':visible')) loadNoBuy(NB.page); else loadList(T.page); });
 }
 $('#tnbList').on('click', '.nb-pick', function(){ nbSave(parseInt($(this).data('q'),10)); });
 $('#tnbNoQuote').on('click', function(){ nbSave(0); });
@@ -568,7 +574,7 @@ function loadNoBuy(pg){
   });
 }
 $('#tNbPager').on('click', '#nbPrev', function(){ loadNoBuy(NB.page-1); }).on('click', '#nbNext', function(){ loadNoBuy(NB.page+1); });
-$('#tNbList').on('click', '.nb-rebind', function(){ openNoBuy(parseInt($(this).data('id'),10), true); })
+$('#tNbList').on('click', '.nb-rebind', function(){ openNoBuy(parseInt($(this).data('id'),10), 'bind'); })
   .on('click', '.nb-cancel', function(){
     if (!confirm('確定取消「客戶未下訂」？這張詢價單會回到詢價單清單。')) return;
     tpost('nobuy_cancel', {id:parseInt($(this).data('id'),10)}, function(){ loadNoBuy(NB.page); });

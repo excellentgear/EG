@@ -278,7 +278,12 @@ case 'nobuy_quotes': {   // 這張詢價單的料號可綁定的報價單
     jout(true, ['rows' => ti_nobuy_quotes($db, (int)($_GET['id'] ?? 0))]);
 }
 case 'nobuy_set': {      // 設為客戶未下訂／修改綁定的報價單
-    [$ok, $msg] = ti_nobuy_set($db, (int)($_POST['id'] ?? 0), (int)($_POST['quote_id'] ?? 0), $perm, $uid, $uname);
+    [$ok, $msg] = ti_nobuy_set($db, (int)($_POST['id'] ?? 0), (int)($_POST['quote_id'] ?? 0), $perm, $uid, $uname, !empty($_POST['keep']));
+    if (!$ok) jerr($msg);
+    jout(true);
+}
+case 'quote_bind': {     // 只綁定／改綁／解除報價單，不改變是否未下訂
+    [$ok, $msg] = ti_quote_bind($db, (int)($_POST['id'] ?? 0), (int)($_POST['quote_id'] ?? 0), $perm, $uid, $uname);
     if (!$ok) jerr($msg);
     jout(true);
 }

@@ -615,7 +615,7 @@ function ti_list(PDO $db, array $o): array {
     }
     // 客戶未下訂的單預設隱藏；篩選狀態／客戶／料號／廠商／其他任一項時才會出現
     ti_nobuy_ensure($db);
-    if (($o['status'] ?? '') === '' && !$words($o['customer'] ?? '') && !$words($o['part'] ?? '') && !$words($o['vendor'] ?? '') && !$words($o['kw'] ?? '')) $w[] = "NOT EXISTS (SELECT 1 FROM tool_inq_nobuy nb WHERE nb.inq_id=i.id)";
+    if (($o['status'] ?? '') === '' && !$words($o['customer'] ?? '') && !$words($o['part'] ?? '') && !$words($o['vendor'] ?? '') && !$words($o['kw'] ?? '')) $w[] = "NOT EXISTS (SELECT 1 FROM tool_inq_nobuy nb WHERE nb.inq_id=i.id AND nb.is_nobuy=1)";
     $where = $w ? ' WHERE ' . implode(' AND ', $w) : '';
     $cnt = $db->prepare("SELECT COUNT(*) FROM tool_inq i LEFT JOIN d_setting d ON d.d_id=i.part_id LEFT JOIN customer_list c ON c.customer_id=d.Customer_Id" . $where);
     $cnt->execute($p);
@@ -627,8 +627,15 @@ function ti_list(PDO $db, array $o): array {
     $st = $db->prepare(ti_select_sql() . $where . " ORDER BY (i.is_closed=0 AND $overdueSql) DESC, i.inq_date DESC, i.id DESC LIMIT " . $psize . " OFFSET " . (($page - 1) * $psize));
     $st->execute($p);
     $rows = array_map(function ($r) use ($db) { return ti_row($db, $r, false); }, $st->fetchAll(PDO::FETCH_ASSOC));
+    if ($rows) {   // 每張卡片的「報價單綁定」狀態
+        $ids = array_map(function ($r) { return (int)$r['id']; }, $rows);
+        $m = [];
+        foreach ($db->query("SELECT inq_id, is_nobuy, quote_no FROM tool_inq_nobuy WHERE inq_id IN (" . implode(',', $ids) . ")")->fetchAll(PDO::FETCH_ASSOC) as $x) $m[(int)$x['inq_id']] = $x;
+        foreach ($rows as &$r) { $x = $m[(int)$r['id']] ?? null; $r['nb_quote_no'] = $x ? (string)$x['quote_no'] : ''; $r['nb_on'] = $x ? (int)$x['is_nobuy'] : 0; }
+        unset($r);
+    }
     // 逾期總數不受篩選影響（清單上方提示列用）；到貨、結案或不採用的廠商自動不再計入＝自動取消置頂
-    $odn = (int)$db->query("SELECT COUNT(*) FROM tool_inq i WHERE i.is_closed=0 AND NOT EXISTS (SELECT 1 FROM tool_inq_nobuy nb WHERE nb.inq_id=i.id) AND $overdueSql")->fetchColumn();
+    $odn = (int)$db->query("SELECT COUNT(*) FROM tool_inq i WHERE i.is_closed=0 AND NOT EXISTS (SELECT 1 FROM tool_inq_nobuy nb WHERE nb.inq_id=i.id AND nb.is_nobuy=1) AND $overdueSql")->fetchColumn();
     return ['rows' => $rows, 'page' => $page, 'pages' => $pages, 'total' => $total, 'overdue_total' => $odn];
 }
 
@@ -1446,6 +1453,8 @@ function ti_nobuy_ensure(PDO $db): void {
             KEY idx_quote (quote_no)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='刀具詢價—客戶未下訂'");
     }
+    $c = $db->query("SHOW COLUMNS FROM tool_inq_nobuy LIKE 'is_nobuy'")->fetchAll();
+    if (!$c) $db->exec("ALTER TABLE tool_inq_nobuy ADD COLUMN is_nobuy TINYINT NOT NULL DEFAULT 1 COMMENT '1＝客戶未下訂（隱藏）；0＝只綁定報價單、尚未標記未下訂' AFTER inq_id");
     $done = true;
 }
 /** 這張詢價單的料號可綁定的報價單（同料號主檔、非草稿） */
@@ -1468,44 +1477,72 @@ function ti_nobuy_quotes(PDO $db, int $inqId): array {
     $q->execute([$pid]);
     return $q->fetchAll(PDO::FETCH_ASSOC);
 }
-/** 設為客戶未下訂／修改綁定的報價單。回 [ok, 訊息] */
-function ti_nobuy_set(PDO $db, int $inqId, int $quoteId, array $perm, int $uid, string $uname): array {
-    ti_nobuy_ensure($db);
+/** 取得並驗證詢價單與報價單，回 [錯誤, 詢價單列, 報價單號|null] */
+function ti_nobuy_check(PDO $db, int $inqId, int $quoteId, array $perm): array {
     $st = $db->prepare("SELECT * FROM tool_inq WHERE id=?"); $st->execute([$inqId]);
     $inq = $st->fetch(PDO::FETCH_ASSOC);
-    if (!$inq) return [false, '查無此詢價單'];
-    if (!ti_can_edit($perm, $inq)) return [false, '您沒有編輯這張詢價單的權限'];
+    if (!$inq) return ['查無此詢價單', null, null];
+    if (!ti_can_edit($perm, $inq)) return ['您沒有編輯這張詢價單的權限', null, null];
     $qno = null;
     if ($quoteId > 0) {
-        $ok = null;
-        foreach (ti_nobuy_quotes($db, $inqId) as $r) if ((int)$r['quote_id'] === $quoteId) { $ok = $r; break; }
-        if (!$ok) return [false, '這張報價單不在此料號的報價單清單內，請重新整理後再選'];
-        $qno = $ok['quote_no'];
+        foreach (ti_nobuy_quotes($db, $inqId) as $r) if ((int)$r['quote_id'] === $quoteId) { $qno = $r['quote_no']; break; }
+        if ($qno === null) return ['這張報價單不在此料號的報價單清單內，請重新整理後再選', null, null];
     }
+    return ['', $inq, $qno];
+}
+/** 設為客戶未下訂。$quoteId>0＝同時綁定／改綁；$keep＝沿用已綁定的報價單（不重選）；其餘＝不綁定。回 [ok, 訊息] */
+function ti_nobuy_set(PDO $db, int $inqId, int $quoteId, array $perm, int $uid, string $uname, bool $keep = false): array {
+    ti_nobuy_ensure($db);
+    [$err, $inq, $qno] = ti_nobuy_check($db, $inqId, $quoteId, $perm);
+    if ($err !== '') return [false, $err];
     $now = ti_now($db)['n'];
-    $db->prepare("INSERT INTO tool_inq_nobuy (inq_id, quote_id, quote_no, marked_by, marked_by_name, marked_at, bound_by, bound_by_name, bound_at)
-                  VALUES (?,?,?,?,?,?,?,?,?)
-                  ON DUPLICATE KEY UPDATE quote_id=VALUES(quote_id), quote_no=VALUES(quote_no), bound_by=VALUES(bound_by), bound_by_name=VALUES(bound_by_name), bound_at=VALUES(bound_at)")
-       ->execute([$inqId, $quoteId ?: null, $qno, $uid, $uname, $now, $quoteId ? $uid : null, $quoteId ? $uname : null, $quoteId ? $now : null]);
+    $old = $db->prepare("SELECT * FROM tool_inq_nobuy WHERE inq_id=?"); $old->execute([$inqId]);
+    $o = $old->fetch(PDO::FETCH_ASSOC);
+    if ($o && (int)$o['is_nobuy'] === 1 && $quoteId <= 0 && $keep) return [true, ''];   // 已是未下訂，沒事可做
+    if ($quoteId <= 0 && $keep && $o) { $quoteId = (int)$o['quote_id']; $qno = $o['quote_no']; $bb = [$o['bound_by'], $o['bound_by_name'], $o['bound_at']]; }
+    else $bb = $quoteId > 0 ? [$uid, $uname, $now] : [null, null, null];
+    $db->prepare("INSERT INTO tool_inq_nobuy (inq_id, is_nobuy, quote_id, quote_no, marked_by, marked_by_name, marked_at, bound_by, bound_by_name, bound_at)
+                  VALUES (?,1,?,?,?,?,?,?,?,?)
+                  ON DUPLICATE KEY UPDATE quote_id=VALUES(quote_id), quote_no=VALUES(quote_no),
+                    marked_by=IF(is_nobuy=1, marked_by, VALUES(marked_by)), marked_by_name=IF(is_nobuy=1, marked_by_name, VALUES(marked_by_name)), marked_at=IF(is_nobuy=1, marked_at, VALUES(marked_at)),
+                    bound_by=VALUES(bound_by), bound_by_name=VALUES(bound_by_name), bound_at=VALUES(bound_at), is_nobuy=1")
+       ->execute([$inqId, $quoteId ?: null, $qno, $uid, $uname, $now, $bb[0], $bb[1], $bb[2]]);
     return [true, ''];
 }
+/** 只綁定／改綁／解除報價單（不改變是否未下訂）；$quoteId＝0 解除 */
+function ti_quote_bind(PDO $db, int $inqId, int $quoteId, array $perm, int $uid, string $uname): array {
+    ti_nobuy_ensure($db);
+    [$err, $inq, $qno] = ti_nobuy_check($db, $inqId, $quoteId, $perm);
+    if ($err !== '') return [false, $err];
+    $now = ti_now($db)['n'];
+    if ($quoteId <= 0) {
+        $db->prepare("UPDATE tool_inq_nobuy SET quote_id=NULL, quote_no=NULL, bound_by=NULL, bound_by_name=NULL, bound_at=NULL WHERE inq_id=?")->execute([$inqId]);
+        $db->prepare("DELETE FROM tool_inq_nobuy WHERE inq_id=? AND is_nobuy=0")->execute([$inqId]);
+        return [true, ''];
+    }
+    $db->prepare("INSERT INTO tool_inq_nobuy (inq_id, is_nobuy, quote_id, quote_no, bound_by, bound_by_name, bound_at) VALUES (?,0,?,?,?,?,?)
+                  ON DUPLICATE KEY UPDATE quote_id=VALUES(quote_id), quote_no=VALUES(quote_no), bound_by=VALUES(bound_by), bound_by_name=VALUES(bound_by_name), bound_at=VALUES(bound_at)")
+       ->execute([$inqId, $quoteId, $qno, $uid, $uname, $now]);
+    return [true, ''];
+}
+/** 取消客戶未下訂：已綁定報價單者保留綁定，否則整筆刪除 */
 function ti_nobuy_cancel(PDO $db, int $inqId, array $perm): array {
     ti_nobuy_ensure($db);
-    $st = $db->prepare("SELECT * FROM tool_inq WHERE id=?"); $st->execute([$inqId]);
-    $inq = $st->fetch(PDO::FETCH_ASSOC);
-    if (!$inq) return [false, '查無此詢價單'];
-    if (!ti_can_edit($perm, $inq)) return [false, '您沒有編輯這張詢價單的權限'];
-    $db->prepare("DELETE FROM tool_inq_nobuy WHERE inq_id=?")->execute([$inqId]);
+    [$err] = ti_nobuy_check($db, $inqId, 0, $perm);
+    if ($err !== '') return [false, $err];
+    $db->prepare("UPDATE tool_inq_nobuy SET is_nobuy=0 WHERE inq_id=?")->execute([$inqId]);
+    $db->prepare("DELETE FROM tool_inq_nobuy WHERE inq_id=? AND quote_no IS NULL")->execute([$inqId]);
     return [true, ''];
 }
 function ti_nobuy_list(PDO $db, array $perm, int $page, int $per): array {
     ti_nobuy_ensure($db);
-    $total = (int)$db->query("SELECT COUNT(*) FROM tool_inq_nobuy n JOIN tool_inq i ON i.id=n.inq_id")->fetchColumn();
+    $total = (int)$db->query("SELECT COUNT(*) FROM tool_inq_nobuy n JOIN tool_inq i ON i.id=n.inq_id WHERE n.is_nobuy=1")->fetchColumn();
     $per = max(5, min(50, $per)); $pages = max(1, (int)ceil($total / $per)); $page = max(1, min($pages, $page));
     $rows = $db->query("SELECT n.*, i.inq_no, i.inq_date, i.qty, i.tool_type, i.created_by, i.created_by_name inq_by, COALESCE(d.D_Setting_Id,i.part_no_text) part_no, i.part_id,
                                COALESCE(c.customer,i.customer_text,'') customer
                         FROM tool_inq_nobuy n JOIN tool_inq i ON i.id=n.inq_id
                         LEFT JOIN d_setting d ON d.d_id=i.part_id LEFT JOIN customer_list c ON c.customer_id=d.Customer_Id
+                        WHERE n.is_nobuy=1
                         ORDER BY n.marked_at DESC, n.inq_id DESC LIMIT " . (($page - 1) * $per) . "," . $per)->fetchAll(PDO::FETCH_ASSOC);
     foreach ($rows as &$r) {
         $r['can_edit'] = ti_can_edit($perm, $r);
@@ -1522,7 +1559,7 @@ function ti_nobuy_list(PDO $db, array $perm, int $page, int $per): array {
 function ti_nobuy_by_part(PDO $db, int $partId): array {
     if ($partId <= 0) return [];
     ti_nobuy_ensure($db);
-    $st = $db->prepare("SELECT i.inq_no, n.quote_no, n.marked_by_name, n.marked_at FROM tool_inq_nobuy n JOIN tool_inq i ON i.id=n.inq_id WHERE i.part_id=? ORDER BY n.marked_at DESC LIMIT 5");
+    $st = $db->prepare("SELECT i.inq_no, n.quote_no, n.marked_by_name, n.marked_at FROM tool_inq_nobuy n JOIN tool_inq i ON i.id=n.inq_id WHERE i.part_id=? AND n.is_nobuy=1 ORDER BY n.marked_at DESC LIMIT 5");
     $st->execute([$partId]);
     return $st->fetchAll(PDO::FETCH_ASSOC);
 }
