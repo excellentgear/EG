@@ -40,6 +40,9 @@ function dwg_ensure_schema(PDO $pdo): void {
     $done = true;
     try { $pdo->exec("ALTER TABLE part_attachments ADD COLUMN issue_stamp_date DATE NULL COMMENT '發行章日期（自家出圖蓋章日；圖面變更新舊依據，預設帶上傳日可改）'"); } catch (Throwable $e) {}
     try { $pdo->exec("ALTER TABLE part_attachments ADD INDEX idx_issue_stamp (d_id, issue_stamp_date)"); } catch (Throwable $e) {}
+    // 附件日期：沒有發行章日期的附件（客戶圖、報價圖、說明文件…）可自行填文件日期，供清單排序／顯示；
+    // 與 issue_stamp_date 分開，才不會誤觸圖面變更判定。
+    try { $pdo->exec("ALTER TABLE part_attachments ADD COLUMN file_date DATE NULL COMMENT '附件日期（無發行章日期者自填的文件日期，僅供排序顯示）'"); } catch (Throwable $e) {}
     try {
         $pdo->exec("ALTER TABLE quotation_file_categories ADD COLUMN is_own_drawing TINYINT NOT NULL DEFAULT 0 COMMENT '1=自家出的圖（需填發行章日期並參與圖面變更判定）'");
         // 只有「剛加上這欄」時才預設勾這三個；之後由使用者在標籤設定自行調整，不再被覆寫

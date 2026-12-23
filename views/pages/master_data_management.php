@@ -13434,6 +13434,12 @@ $mdMakerPaytermView = _mdPerm('payterm','view', true); $mdMakerPaytermEditV = _m
         <input type="date" id="pae-issue-date" class="form-control input-sm">
         <div id="pae-issue-hint" style="font-size:11px;margin-top:3px;"></div>
     </div>
+    <div class="form-group" id="pae-filedate-wrap" style="display:none;">
+        <label style="font-size:12px;font-weight:700;color:#555;">附件日期
+            <small style="color:#aaa;font-weight:normal;">（選填；無發行章日期者可填文件日期，清單依此排序）</small></label>
+        <input type="date" id="pae-file-date" class="form-control input-sm" style="max-width:200px;">
+        <div id="pae-filedate-hint" style="font-size:11px;margin-top:3px;"></div>
+    </div>
     <div class="form-group">
         <label style="font-size:12px;font-weight:700;color:#555;">版次</label>
         <input type="text" id="pae-revision" class="form-control input-sm" maxlength="50" placeholder="選填">
@@ -24785,13 +24791,19 @@ function _pavRenderList() {
     // 就地排序同一個陣列（filteredFiles），pavSelectFile(idx) 的索引才會與畫面一致；
     // 沒有發行日的排在後面並維持原本順序（Array.sort 為穩定排序）。
     if (files && files.length > 1) {
-        var _issKey = function(f){ return f && f.issue_stamp_date ? String(f.issue_stamp_date).substring(0,10) : ''; };
+        // 文件日期＝發行章日期，沒有才用自填的附件日期；兩者混合排序，同日再依上傳時間（新→舊）
+        var _issKey = function(f){
+            var d = f ? (f.issue_stamp_date || f.file_date || '') : '';
+            return d ? String(d).substring(0,10) : '';
+        };
+        var _upKey = function(f){ return f && f.uploaded_at ? String(f.uploaded_at).replace('T',' ') : ''; };
         files.sort(function(a, b){
             var ka = _issKey(a), kb = _issKey(b);
-            if (ka && kb) return ka < kb ? 1 : (ka > kb ? -1 : 0);
-            if (ka) return -1;
-            if (kb) return 1;
-            return 0;
+            if (ka && kb && ka !== kb) return ka < kb ? 1 : -1;
+            if (ka && !kb) return -1;
+            if (kb && !ka) return 1;
+            var ua = _upKey(a), ub = _upKey(b);
+            return ua < ub ? 1 : (ua > ub ? -1 : 0);
         });
     }
     // ── 相簿標籤（如產品照片）：左側列相簿（資料夾），右側九宮格 ──────
@@ -24873,6 +24885,8 @@ function _pavRenderList() {
         if (f.source !== 'quote') {
             if (f.issue_stamp_date)
                 html += '<span style="flex-shrink:0;background:#FFF3E2;color:#8a5a12;border:1px solid #E4D3BC;font-size:10px;font-weight:600;padding:0 5px;border-radius:3px;" title="發行章日期（圖面變更的新舊依據）">發行 '+escHtml(egFmtDate(f.issue_stamp_date))+'</span>';
+            else if (f.file_date && !_pavIsOwnDrawing(f))
+                html += '<span style="flex-shrink:0;background:#F3E9DC;color:#6B4A2B;border:1px solid #E4D3BC;font-size:10px;font-weight:600;padding:0 5px;border-radius:3px;" title="附件日期（自填的文件日期，用於排序）">日期 '+escHtml(egFmtDate(f.file_date))+'</span>';
             else if (_pavIsOwnDrawing(f))
                 html += '<span style="flex-shrink:0;background:#fdecea;color:#c0392b;border:1px solid #f5b7b1;font-size:10px;font-weight:600;padding:0 5px;border-radius:3px;" title="自家出的圖但沒有發行章日期，無法偵測圖面變更——請按編輯補上">未設發行日</span>';
         }
@@ -27232,6 +27246,7 @@ function pavEditMeta() {
     document.getElementById('pae-revision').value = (f.revision === null || f.revision === undefined) ? '' : String(f.revision);
     _paeStoredIssue = (f.issue_stamp_date || '').substring(0,10);   // 這筆附件原本存的發行章日期
     document.getElementById('pae-issue-date').value = _paeStoredIssue;
+    document.getElementById('pae-file-date').value = (f.file_date || '').substring(0,10);
     // 綁定報價單／廠商：帶入這筆附件原本存的值（候選清單依所屬料號現查）
     _paeStoredQuote = f.bind_quote_no || '';
     var _paeQw = document.getElementById('pae-quote-wrap'); if (_paeQw) _paeQw.style.display = 'none';
@@ -27334,6 +27349,8 @@ function refreshPaeIssueRow() {
     document.querySelectorAll('.pae-cat-chk:checked').forEach(function(cb){ ids.push(String(cb.value)); });
     var need = ids.some(function(id){ return own.indexOf(id)>=0; });
     wrap.style.display = need ? '' : 'none';
+    var fdw = document.getElementById('pae-filedate-wrap');
+    if (fdw) fdw.style.display = need ? 'none' : '';   // 要填發行章日期者不需要附件日期
     if (!need) return;
     // 編輯既有附件時，一律顯示它原本存的發行章日期，不可自動蓋成今天
     //（原本會蓋今天，等於把「這張圖是哪一天發行的」偷偷改掉，且使用者不會發現）。
@@ -27386,6 +27403,12 @@ function submitAttachEdit() {
     var payload = { action:'update_meta', id:id, category_ids:catIds.join(','), note:note, revision:revision };
     if (procTouched) payload.process_sel = JSON.stringify(procSel);
     if (shownIssue) payload.issue_stamp_date = issueDate;
+    var shownFileDate = (document.getElementById('pae-filedate-wrap').style.display !== 'none');
+    var fileDate = shownFileDate ? (document.getElementById('pae-file-date').value||'') : null;
+    if (shownFileDate) {
+        if (fileDate && fileDate > _todayStr()) { showToast('附件日期不可以是未來日期','error'); document.getElementById('pae-file-date').focus(); return; }
+        payload.file_date = fileDate;
+    }
     // 綁定報價單／廠商：同樣「欄位沒顯示就不送」＝後端維持原值，不會被標籤一改就洗掉
     var shownQuote = (document.getElementById('pae-quote-wrap')||{}).style && document.getElementById('pae-quote-wrap').style.display !== 'none';
     var shownMaker = (document.getElementById('pae-maker-wrap')||{}).style && document.getElementById('pae-maker-wrap').style.display !== 'none';
@@ -27398,6 +27421,7 @@ function submitAttachEdit() {
         if (f) {
             f.category_ids = catIds.join(','); f.note = note; f.revision = revision;
             if (procTouched) { f.process_sel = _paeProcEl._epp.sel.slice(); f.process_tag = f.process_sel.map(function(x){ return x.name; }).join('、'); }
+            if (shownFileDate) f.file_date = fileDate || null;
             if (shownIssue) f.issue_stamp_date = issueDate;   // 沒送就別動本地快取，否則下次開編輯又會變成空的
             if (shownQuote) f.bind_quote_no = payload.quote_no;
             if (shownMaker) f.maker_no = payload.maker_no;

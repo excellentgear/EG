@@ -283,7 +283,7 @@ switch ($action) {
         } catch(Exception $_e) {}
 
         // 1. 直接上傳的料號附件（JOIN user 取中文名稱）
-        $partStmt = $pdo->prepare("SELECT pa.id,'part' AS source,pa.filename,pa.original_name,pa.category_ids,pa.tag_var_values,pa.file_size,pa.note,pa.revision,pa.issue_stamp_date,pa.process_tag,pa.album_id,
+        $partStmt = $pdo->prepare("SELECT pa.id,'part' AS source,pa.filename,pa.original_name,pa.category_ids,pa.tag_var_values,pa.file_size,pa.note,pa.revision,pa.issue_stamp_date,pa.file_date,pa.process_tag,pa.album_id,
             COALESCE(u.user_cname, pa.uploaded_by) AS uploaded_by, pa.uploaded_at, '' AS quote_no,
             COALESCE(pa.quote_no,'') AS bind_quote_no, COALESCE(pa.maker_no,'') AS maker_no,
             COALESCE(NULLIF(ml.maker_id,''), ml.maker_id_all, '') AS maker_name
@@ -318,7 +318,7 @@ switch ($action) {
             }
             if ($relMap) {
                 $rph = implode(',', array_fill(0, count($relMap), '?'));
-                $rs = $pdo->prepare("SELECT pa.id,'part' AS source,pa.d_id,pa.filename,pa.original_name,pa.category_ids,pa.tag_var_values,pa.file_size,pa.note,pa.revision,pa.issue_stamp_date,pa.process_tag,NULL AS album_id,
+                $rs = $pdo->prepare("SELECT pa.id,'part' AS source,pa.d_id,pa.filename,pa.original_name,pa.category_ids,pa.tag_var_values,pa.file_size,pa.note,pa.revision,pa.issue_stamp_date,pa.file_date,pa.process_tag,NULL AS album_id,
                     COALESCE(u.user_cname, pa.uploaded_by) AS uploaded_by, pa.uploaded_at, '' AS quote_no,
                     '' AS bind_quote_no, COALESCE(pa.maker_no,'') AS maker_no,
                     COALESCE(NULLIF(ml.maker_id,''), ml.maker_id_all, '') AS maker_name
@@ -347,7 +347,7 @@ switch ($action) {
             if ($dSettingId && _paQuotCanView($pdo)) {
                 $qStmt = $pdo->prepare("
                     SELECT a.id,'quote' AS source,a.filename,a.original_name,a.category_ids,
-                           NULL AS tag_var_values,a.file_size,NULL AS note,NULL AS revision,NULL AS issue_stamp_date,NULL AS process_tag,NULL AS album_id,
+                           NULL AS tag_var_values,a.file_size,NULL AS note,NULL AS revision,NULL AS issue_stamp_date,NULL AS file_date,NULL AS process_tag,NULL AS album_id,
                            '' AS bind_quote_no, '' AS maker_no, '' AS maker_name,
                            COALESCE(u.user_cname, a.uploaded_by) AS uploaded_by,
                            a.uploaded_at, a.quote_no
@@ -929,6 +929,12 @@ switch ($action) {
         if ($hasIssue && $mIssue !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $mIssue)) {
             echo json_encode(['success'=>false,'message'=>'發行章日期格式錯誤（需 YYYY-MM-DD）']); exit;
         }
+        // 附件日期（無發行章日期者自填）：沒送＝不動，送空字串＝清除
+        $hasFileDate = array_key_exists('file_date', $_POST);
+        $mFileDate   = $hasFileDate ? trim((string)$_POST['file_date']) : '';
+        if ($hasFileDate && $mFileDate !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $mFileDate)) {
+            echo json_encode(['success'=>false,'message'=>'附件日期格式錯誤（需 YYYY-MM-DD）']); exit;
+        }
         $mCatIds = array_values(array_filter(array_map('intval', explode(',', (string)($_POST['category_ids'] ?? '')))));
         if (!$mCatIds) { echo json_encode(['success'=>false,'message'=>'請至少選擇一個附件類別標籤']); exit; }
         // 下載權限分類鎖定（唯一實作 attach_download_perm_lib）：若這次改標籤會牽動「客供／
@@ -967,6 +973,7 @@ switch ($action) {
         $sets = ['category_ids=?','tag_var_values=?','note=?','revision=?','dl_is_customer=?'];
         $vals = [$catIds, $tagVals, $note, $revision, $lockChk['new_is_customer']];
         if ($hasIssue) { $sets[] = 'issue_stamp_date=?'; $vals[] = ($mIssue !== '' ? $mIssue : null); }
+        if ($hasFileDate) { $sets[] = 'file_date=?'; $vals[] = ($mFileDate !== '' ? $mFileDate : null); }
         if ($hasProc)  { $sets[] = 'process_tag=?';      $vals[] = ($mProc  !== '' ? $mProc  : null); }
         if ($hasQuote) { $sets[] = 'quote_no=?';         $vals[] = $mQuote; }
         if ($hasMaker) { $sets[] = 'maker_no=?';         $vals[] = $mMaker; }
