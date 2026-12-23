@@ -493,6 +493,7 @@ function renderSkills(){
   h+='</div><p class="muted">個人機台技能分＝該機台勾選技能積分合計 × 機台倍數 × 所屬製程倍數。「全獨立作業」建議積分大於其餘四項加總。機台依「機台型號」歸類，同型號的機台共用同一個倍數。</p>'+
      '<table class="bt"><tr><th style="width:200px">製程</th><th>機台型號（同型號合併顯示）與機台倍數</th></tr>';
   MG={};
+  var opn={}; $('#bdSkills details[data-mu]').each(function(){ if(this.open) opn[$(this).attr('data-mu')]=1; });
   CFG.units.forEach(function(u,ui){
     if(u.kind!=='direct'||u.excl) return;
     var msAll=(DATA.ppl.machines[u.id]||[]), ms=msAll.filter(function(m){return !m.excl;}), g={}, order=[];
@@ -504,7 +505,7 @@ function renderSkills(){
       var v=(CFG.machine_mult&&CFG.machine_mult[ids[0]]!=null)?CFG.machine_mult[ids[0]]:1;
       h+='<span class="mchip" title="'+esc(g[key].map(function(m){return mLabel(m);}).join('、'))+'"><b>'+esc(key)+'</b> <span class="muted">'+ids.length+' 台</span> ×<input type="number" step="0.1" min="0" style="width:56px" data-mgm="'+esc(mk)+'" value="'+v+'"></span>';
     });
-    if(msAll.length) h+='<details style="margin-top:6px"><summary class="adv-sum">機台明細／排除／改歸其他製程（'+msAll.length+' 台）</summary>'+machDetail(u,msAll)+'</details>';
+    if(msAll.length) h+='<details data-mu="'+esc(u.id)+'"'+(opn[u.id]?' open':'')+' style="margin-top:6px"><summary class="adv-sum">機台明細／排除／改歸其他製程（'+msAll.length+' 台）</summary>'+machDetail(u,msAll)+'</details>';
     h+='</td></tr>';
   });
   $('#bdSkills').html(h+'</table>');
