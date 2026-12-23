@@ -379,7 +379,7 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
         rows += '<tr class="td-row" data-url="'+url+'"><td data-l="名稱"><a class="td-ico '+ek+'" href="'+url+'" target="_blank" title="開啟">'+esc((d.ext||'FILE').toUpperCase().slice(0,4))+'</a><div class="td-ttl"><b>'+esc(d.title)+'</b></div></td>'
           + '<td data-l="大類">'+(d.cats.length?d.cats.map(esc).join('、'):'—')+'</td>'
           + '<td data-l="#標籤">'+d.tags.map(function(x){return '<span class="td-chip tag" data-tag="'+esc(x)+'">#'+esc(x)+'</span>';}).join(' ')+'</td>'
-          + '<td data-l="可見度"><span class="vis '+d.visibility+'">'+(d.visibility==='private'?'私人':'共用')+'</span></td>'
+          + '<td data-l="可見度">'+(d.visibility==='private'?'<span class="vis private">私人</span>':'')+'</td>'
           + '<td data-l="上傳者／時間">'+esc(d.uploader)+'<div class="td-lbl">'+esc(d.uploaded_at)+(d.modified_at?'（修改 '+esc(d.modified_at)+'）':'')+'</div></td>'
           + '<td data-l="操作" class="td-act">'
           + (d.can_edit ? '<a href="#" class="td-edit" data-id="'+d.id+'">編輯</a> <a href="#" class="td-del dng" data-id="'+d.id+'">刪除</a>' : '') + '</td></tr>';
