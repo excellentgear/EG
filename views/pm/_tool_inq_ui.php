@@ -56,6 +56,7 @@ if ($TI_PART === 'style') { ?>
 .ti-card { border:1px solid #E8D5B5; border-radius:6px; background:#fff; margin-bottom:8px; }
 .ti-card-hd { display:flex; align-items:center; gap:12px; flex-wrap:wrap; padding:8px 12px; background:#FBF2DE; border-bottom:1px solid #E8D5B5; border-radius:6px 6px 0 0; }
 .ti-card-hd .no { font-weight:bold; color:#b5762a; font-size:13.5px; } .ti-card-hd .dt { font-size:11px; color:#999; display:block; }
+.ti-card-hd .ti-part-link { cursor:pointer; text-decoration:underline dotted; } .ti-card-hd .ti-part-link:hover { color:#DD5138; }
 .ti-card-hd .part { font-weight:bold; color:#5b3a1e; font-size:14px; } .ti-card-hd .cust { font-size:12px; color:#8a6d45; }
 .ti-type { font-size:11px; font-weight:bold; color:#fff; background:#8A5A2B; border-radius:3px; padding:2px 8px; white-space:nowrap; }
 .ti-tagpill { display:inline-block; font-size:12px; font-weight:bold; border-radius:10px; padding:1px 10px; line-height:1.5; }
@@ -428,7 +429,7 @@ function renderList(rows, total){
     var canEdit = PERM.canToolAdmin || r.created_by===PERM.uid || (PERM.myDepts||[]).indexOf('sales')>=0;
     var od = (r.overdue||[]); var $c = $('<div class="ti-card'+(od.length?' overdue':'')+'"></div>');
     var hd = '<div class="ti-card-hd"><div><span class="no">'+esc(r.inq_no)+'</span><span class="dt">'+esc(dt(r.inq_date))+'</span></div>'
-      + '<div><span class="part">'+esc(r.part_no)+'</span><br><span class="cust">'+esc(r.customer||'（未填客戶）')+'</span></div>'
+      + '<div><span class="part ti-part-link" data-pid="'+(r.part_id||0)+'" data-no="'+esc(r.part_no)+'" title="點一下開啟料號圖面">'+esc(r.part_no)+'</span><br><span class="cust">'+esc(r.customer||'（未填客戶）')+'</span></div>'
       + (r.gear_io?'<span class="ti-type ti-tag-'+(r.gear_io==='int'?'int':'ext')+'">'+(r.gear_io==='int'?'內齒':'外齒')+'</span>':'')
       + (r.tool_type?'<span class="ti-type ti-tag-'+r.tool_type+'">'+TYPE_LB[r.tool_type]+'</span>':'')
       + (r.qty?'<span style="font-size:12px;">×'+r.qty+' 支</span>':'')
@@ -463,6 +464,15 @@ function renderList(rows, total){
   });
 }
 function todayStr(){ var d=new Date(); return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2); }
+/* 點料號＝開料號圖面彈出視窗（同詢價單頁的做法：part_viewer.php；有綁主檔就用精確主鍵 pk，沒綁才用料號文字） */
+$('#tList').on('click', '.ti-part-link', function(){
+  var pid = parseInt($(this).attr('data-pid'),10) || 0, no = String($(this).attr('data-no')||'');
+  if (!pid && !no) return;
+  var w = Math.min(1100, Math.round(screen.availWidth * 0.8)), h = Math.min(900, Math.round(screen.availHeight * 0.88));
+  var l = Math.round((screen.availWidth - w) / 2), t = Math.round((screen.availHeight - h) / 2);
+  var url = '../pm/part_viewer.php?' + (pid ? 'pk=' + pid + '&d_id=' + encodeURIComponent(no) : 'd_id=' + encodeURIComponent(no));
+  window.open(url, 'ti_part_' + (pid || 'x'), 'width='+w+',height='+h+',left='+l+',top='+t+',resizable=yes,scrollbars=yes');
+});
 $('#tList').on('click', '[data-act]', function(){
   var id = parseInt($(this).data('id'),10), act = $(this).data('act');
   if (act==='edit') openEdit(id);
