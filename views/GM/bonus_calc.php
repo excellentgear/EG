@@ -534,7 +534,8 @@ function shareSum(kind,field){
 }
 function shareInfoHtml(){
   var as=autoShares(), h='';
-  function line(lbl,val,warn){ return '<span class="tag'+(warn?' warn':'')+'" style="margin-right:6px">'+lbl+' '+r1(val)+'%</span>'; }
+  var alerts=[];
+  function line(lbl,val,warn){ if(warn) alerts.push(lbl.replace(/（上限100%）/,'')+'目前 '+r1(val)+'%，超過 100%'); return '<span class="tag'+(warn?' warn':'')+'" style="margin-right:6px'+(warn?';font-size:13px;font-weight:800':'')+'">'+(warn?'⚠ ':'')+lbl+' '+r1(val)+'%</span>'; }
   if(UTAB==='direct'){
     var fsum=as.aFSum>0?as.aFSum+(as.mFSum>0?Math.max(0,100-as.aFSum):0):shareSum('direct','share_f');
     h+=line('全製 池占比合計（上限100%）',fsum,fsum>100.001);
@@ -544,6 +545,7 @@ function shareInfoHtml(){
   } else {
     h+=line('單一 池占比合計（上限100%）',shareSum('indirect','share_s'),shareSum('indirect','share_s')>100.001)+line('全製 池占比合計（上限100%）',shareSum('indirect','share_f'),shareSum('indirect','share_f')>100.001);
   }
+  if(alerts.length) h='<div style="background:#DD5138;color:#fff;border-radius:8px;padding:8px 14px;margin-bottom:8px;font-size:14px;font-weight:700">⚠ 池占比超過上限：'+alerts.map(esc).join('；')+'。超過 100% 的部分會讓獎金池分配失真，請調降各單位的占比。</div>'+h;
   return h;
 }
 function shareParts(i,u,field){
