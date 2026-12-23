@@ -459,7 +459,12 @@ function compute(){
   var S=c.rev_override.on?num(c.rev_override.single):rv.single, F=c.rev_override.on?num(c.rev_override.full):rv.full;
   var out=c.out_override.on?num(c.out_override.amount):DATA.out.amount;
   var totalRev=S+F, S1=S, F1=F;
-  if(c.deduct_out) F1=Math.max(0,F-out);
+  var ra=DATA.ra||{}, sr=(S+F)>0?S/(S+F):0.5;
+  function raPart(o){ o=o||{single:0,full:0,unk:0}; return {s:num(o.single)+num(o.unk)*sr, f:num(o.full)+num(o.unk)*(1-sr)}; }
+  var rp=raPart(ra.ret), ap=raPart(ra.allow);
+  if(c.deduct_ret){ S1=Math.max(0,S1-rp.s); F1=Math.max(0,F1-rp.f); }
+  if(c.deduct_allow){ S1=Math.max(0,S1-ap.s); F1=Math.max(0,F1-ap.f); }
+  if(c.deduct_out) F1=Math.max(0,F1-out);
   var Bs=S1, Bf=F1;
   if(c.deduct_cost){var r=(S1+F1)>0?S1/(S1+F1):0.5; Bs=Math.max(0,S1-num(c.cost)*r); Bf=Math.max(0,F1-num(c.cost)*(1-r));}
   var U={}; c.units.forEach(function(u){U[u.id]={u:u,heads:0,pts:0,rows:[]};});
@@ -535,7 +540,19 @@ function renderDed(){
    '<div class="row2"><label>全製先扣除外包</label><input type="checkbox" data-path="deduct_out" data-type="chk" '+(c.deduct_out?'checked':'')+'> <span class="muted">只從「全製程」營業額扣除</span></div>'+
    '<div class="row2"><label>廠內粗估成本</label><input type="number" min="0" step="10000" class="bc-in" style="width:140px" data-path="cost" data-type="num" value="'+num(c.cost)+'"> 元 <span class="muted">機台／人工／消耗／其他</span></div>'+
    '<div class="row2"><label>依比例扣除成本</label><input type="checkbox" data-path="deduct_cost" data-type="chk" '+(c.deduct_cost?'checked':'')+'> <span class="muted">兩者同時勾選時：先扣外包，再依單一／全製比例分攤</span></div>'+
+   '<hr style="margin:10px 0">'+raHtml()+
    '<div class="muted" id="dedInfo"></div>');
+}
+function raHtml(){
+  var ra=DATA.ra||{}, c=CFG, r=ra.ret||{}, a=ra.allow||{};
+  function line(o){ return '單一 '+money(o.single||0)+'／全製 '+money(o.full||0)+'／無法判斷 '+money(o.unk||0)+'（依單一／全製營業額比例分攤）'; }
+  return '<div class="row2"><label>區間退貨總金額</label><b>'+money(r.total||0)+'</b><span class="muted">'+(r.cnt||0)+' 筆退貨單（來源：退貨單 IR）</span></div>'+
+    '<div class="muted" style="margin:-4px 0 6px 126px;font-size:12px">'+line(r)+'</div>'+
+    '<div class="row2"><label>先扣除退貨</label><input type="checkbox" data-path="deduct_ret" data-type="chk" '+(c.deduct_ret?'checked':'')+'> <span class="muted">從營業額扣除後再計算獎金池；判斷得出單一／全製者直接扣該類</span></div>'+
+    '<div class="row2"><label>區間折讓總金額</label><b>'+money(a.total||0)+'</b><span class="muted">'+(a.cnt||0)+' 筆折讓明細（未稅，來源：折讓單）'+(ra.allow_dup>0?'；另有 '+money(ra.allow_dup)+' 的折讓來源為本期已計入的退貨單，不重複計算':'')+'</span></div>'+
+    '<div class="muted" style="margin:-4px 0 6px 126px;font-size:12px">'+line(a)+'</div>'+
+    '<div class="row2"><label>先扣除折讓</label><input type="checkbox" data-path="deduct_allow" data-type="chk" '+(c.deduct_allow?'checked':'')+'> <span class="muted">從營業額扣除後再計算獎金池</span></div>'+
+    (ra.error?'<div class="muted" style="color:#DD5138">退貨／折讓取數失敗：'+esc(ra.error)+'</div>':'');
 }
 function renderBoost(){
   var b=CFG.boost;
@@ -997,7 +1014,7 @@ function recalc(){
   $('#poolS').text('獎金池 '+money(R.Ps)); $('#poolF').text('獎金池 '+money(R.Pf));
   $('#splitS').text('直接 '+money(R.pool.dS)+'／間接 '+money(R.pool.iS)+'　（有效提撥率 '+r1(R.effS)+'%）');
   $('#splitF').text('直接 '+money(R.pool.dF)+'／間接 '+money(R.pool.iF)+'　（有效提撥率 '+r1(R.effF)+'%）');
-  var ded=[]; if(CFG.deduct_out) ded.push('全製扣除外包 '+money(R.out)+'（全製計提基準 '+money(R.Bf)+'）'); if(CFG.deduct_cost) ded.push('依比例扣除粗估成本 '+money(CFG.cost)+'（單一基準 '+money(R.Bs)+'、全製基準 '+money(R.Bf)+'）');
+  var ded=[]; if(CFG.deduct_ret) ded.push('已先扣除退貨'); if(CFG.deduct_allow) ded.push('已先扣除折讓'); if(CFG.deduct_out) ded.push('全製扣除外包 '+money(R.out)+'（全製計提基準 '+money(R.Bf)+'）'); if(CFG.deduct_cost) ded.push('依比例扣除粗估成本 '+money(CFG.cost)+'（單一基準 '+money(R.Bs)+'、全製基準 '+money(R.Bf)+'）');
   $('#dedInfo').text(ded.length?ded.join('；'):'未啟用任何扣除，提撥基準＝營業額。單一計提基準 '+money(R.Bs)+'、全製計提基準 '+money(R.Bf));
   $('#boostPill').text(R.plantHit?'已觸發 +'+CFG.boost.add_rate+'%':'未觸發（'+R.over+'/'+R.active+' 超標）').css({background:R.plantHit?'#DD5138':'',color:R.plantHit?'#fff':''});
   $('#boostInfo').text('超標單位 '+R.over+' / 有人員的單位 '+R.active+'；'+(R.scaled<1?'總提撥率已達上限，兩類獎金池等比例縮減為 '+r1(R.scaled*100)+'%。':'總獎金池 '+money(R.poolAll)+'，占總營業額 '+(R.totalRev>0?r1(R.poolAll/R.totalRev*100):0)+'%。'));

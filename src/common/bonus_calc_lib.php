@@ -110,7 +110,7 @@ function bc_default_config(): array
         'rate_s' => 3.0, 'rate_f' => 1.0,    // 提撥率 %
         'direct_s' => 70, 'direct_f' => 30,  // 直接人員分配比 %
         'cap_s' => 5.0, 'cap_f' => 3.0, 'cap_total' => 3.5,
-        'deduct_out' => 0, 'deduct_cost' => 0, 'cost' => 0,
+        'deduct_out' => 0, 'deduct_cost' => 0, 'cost' => 0, 'deduct_ret' => 0, 'deduct_allow' => 0,
         'boost' => ['over_pct' => 10, 'add_pool' => 2, 'plant_pct' => 50, 'add_rate' => 0.5],
         'qc_weaken' => 1,                    // 品管單位是否套用未檢驗削弱
         'weaken_direct' => 1,                // 直接製程是否套用報工率削弱
@@ -244,7 +244,7 @@ function bc_config_sanitize(array $in): array
         $o[$k] = $num($in[$k] ?? $def[$k], $r[0], $r[1], $def[$k]);
     }
     foreach (['direct_s', 'direct_f'] as $k) $o[$k] = $num($in[$k] ?? $def[$k], 0, 100, $def[$k]);
-    foreach (['deduct_out', 'deduct_cost', 'qc_weaken', 'weaken_direct'] as $k) $o[$k] = !empty($in[$k]) ? 1 : 0;
+    foreach (['deduct_out', 'deduct_cost', 'deduct_ret', 'deduct_allow', 'qc_weaken', 'weaken_direct'] as $k) $o[$k] = !empty($in[$k]) ? 1 : 0;
     $o['cost'] = $num($in['cost'] ?? 0, 0, 1e10, 0);
     $b = (array)($in['boost'] ?? []);
     $o['boost'] = ['over_pct' => $num($b['over_pct'] ?? 10, 0.1, 1000, 10), 'add_pool' => $num($b['add_pool'] ?? 2, 0, 100, 2),
@@ -868,6 +868,81 @@ function bc_qa_abnormal(PDO $db, array $cfg, string $from, string $to): array
     return $out;
 }
 
+/**
+ * 退貨單（ir_track）金額與折讓單（acc_allowance 有效單，未稅）：區間內總額，並盡量判斷屬單一／全製。
+ * 判得出（稽核製程標籤、自訂規則、訂單分析規則）→ 歸該類；判不出 → unk（前端依單一／全製營業額比例分攤）。
+ * 已被「稽核製程標籤＝不列入」的訂單不計。折讓若來源是本期已計入的退貨單，不重複計算（避免同一筆錢扣兩次）。
+ */
+function bc_returns_allow(PDO $db, array $cfg, string $from, string $to): array
+{
+    $mk = fn() => ['total' => 0.0, 'single' => 0.0, 'full' => 0.0, 'unk' => 0.0, 'cnt' => 0, 'skip' => 0.0];
+    $out = ['ret' => $mk(), 'allow' => $mk(), 'allow_dup' => 0.0];
+    try {
+        $oaRules = oa_proc_rules($db); $oaFb = oa_proc_fallback($db);
+        $amap = []; try { $amap = ot_astag_label_map($db); } catch (Throwable $e) {}
+        $acfg = (array)($cfg['astag_map'] ?? []);
+        $classify = function (string $text, $tid, $sc) use ($cfg, $oaRules, $oaFb, $amap, $acfg) {
+            $tid = (int)$tid; $def = $tid > 0 ? ($amap['def:' . $tid] ?? null) : null;
+            if ($def) { $ov = $acfg[$tid . ':' . $sc] ?? null; $cls = $ov['cls'] ?? bc_astag_default((string)$sc); return $cls; }   // single|full|skip
+            $c = bc_classify($text, $cfg, $oaRules, $oaFb);
+            return $c['by'] === 'default' ? 'unk' : $c['cls'];
+        };
+        $orderInfo = function (int $oid) use ($db) {
+            static $m = [];
+            if (!isset($m[$oid])) { $q = $db->prepare("SELECT Processing_items, as_tag_id, as_tag_scope FROM order_track WHERE Order_id = ?"); $q->execute([$oid]); $m[$oid] = $q->fetch(PDO::FETCH_ASSOC) ?: null; }
+            return $m[$oid];
+        };
+        // 退貨單沒綁訂單時：用料號（d_setting_id）找該料號在退貨日前最近的一張訂單來判斷
+        $orderByPart = function (int $did, string $date) use ($db) {
+            static $m = []; $k = $did . '|' . $date;
+            if (!isset($m[$k])) {
+                $q = $db->prepare("SELECT Processing_items, as_tag_id, as_tag_scope FROM order_track WHERE d_id_ID = ? ORDER BY (Order_date <= ?) DESC, ABS(DATEDIFF(Order_date, ?)) LIMIT 1");
+                $q->execute([$did, $date, $date]); $m[$k] = $q->fetch(PDO::FETCH_ASSOC) ?: null;
+            }
+            return $m[$k];
+        };
+        $add = function (string $k, float $amt, string $cls) use (&$out) {
+            $b = &$out[$k]; $b['cnt']++;
+            if ($cls === 'skip') { $b['skip'] += $amt; return; }
+            $b['total'] += $amt;
+            if ($cls === 'single') $b['single'] += $amt; elseif ($cls === 'full') $b['full'] += $amt; else $b['unk'] += $amt;
+        };
+        // 退貨單
+        $st = $db->prepare("SELECT t.IR_id, t.Qty, t.Unit_price, t.Processing_items, t.d_setting_id, t.IR_date, (SELECT MIN(m.Order_id) FROM return_order_map m WHERE m.IR_id = t.IR_id) oid
+                              FROM ir_track t WHERE t.IR_date BETWEEN ? AND ?");
+        $st->execute([$from, $to]);
+        $irIn = [];
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $amt = (float)$r['Qty'] * (float)$r['Unit_price']; if ($amt == 0) continue;
+            $irIn[(int)$r['IR_id']] = 1;
+            $oi = $r['oid'] ? $orderInfo((int)$r['oid']) : null;
+            if (!$oi && (int)$r['d_setting_id'] > 0) $oi = $orderByPart((int)$r['d_setting_id'], (string)$r['IR_date']);
+            $text = (string)($oi['Processing_items'] ?? $r['Processing_items'] ?? '');
+            $add('ret', $amt, $classify($text, $oi['as_tag_id'] ?? 0, $oi['as_tag_scope'] ?? ''));
+        }
+        // 折讓單明細
+        $st = $db->prepare("SELECT i.src_type, i.src_id, i.amount FROM acc_allowance_item i JOIN acc_allowance a ON a.allow_id = i.allow_id AND a.status = 'active' WHERE a.allow_date BETWEEN ? AND ?");
+        $st->execute([$from, $to]);
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $amt = (float)$r['amount']; if ($amt == 0) continue;
+            $oid = 0; $text = ''; $x = [];
+            if ($r['src_type'] === 'IR') {
+                if (isset($irIn[(int)$r['src_id']])) { $out['allow_dup'] += $amt; continue; }
+                $q = $db->prepare("SELECT t.Processing_items, t.d_setting_id, t.IR_date, (SELECT MIN(m.Order_id) FROM return_order_map m WHERE m.IR_id = t.IR_id) oid FROM ir_track t WHERE t.IR_id = ?");
+                $q->execute([(int)$r['src_id']]); $x = $q->fetch(PDO::FETCH_ASSOC) ?: []; $oid = (int)($x['oid'] ?? 0); $text = (string)($x['Processing_items'] ?? '');
+            } else {
+                $q = $db->prepare("SELECT COALESCE(NULLIF(l.Order_id,0), (SELECT MAX(m.Order_id) FROM shipment_order_map m WHERE m.IS_id = l.IS_id)) oid FROM is_list l WHERE l.IS_id = ?");
+                $q->execute([(int)$r['src_id']]); $oid = (int)$q->fetchColumn();
+            }
+            $oi = $oid ? $orderInfo($oid) : null;
+            if (!$oi && !empty($x['d_setting_id'])) $oi = $orderByPart((int)$x['d_setting_id'], (string)$x['IR_date']);
+            if ($oi) $text = (string)$oi['Processing_items'];
+            $add('allow', $amt, $classify($text, $oi['as_tag_id'] ?? 0, $oi['as_tag_scope'] ?? ''));
+        }
+    } catch (Throwable $e) { error_log('bc_returns_allow: ' . $e->getMessage()); $out['error'] = $e->getMessage(); }
+    return $out;
+}
+
 function bc_load(PDO $db, array $cfg, string $from, string $to): array
 {
     $rev = bc_revenue($db, $cfg, $from, $to);
@@ -878,5 +953,5 @@ function bc_load(PDO $db, array $cfg, string $from, string $to): array
     $ptypes = $db->query("SELECT process_type_id id, process_type name FROM process_type WHERE is_active=1 ORDER BY sort_order, process_type_id")->fetchAll(PDO::FETCH_ASSOC);
     $pnolist = [];
     try { $pnolist = $db->query("SELECT ProcessNo id, ProcessName name FROM process_no ORDER BY ProcessNo")->fetchAll(PDO::FETCH_ASSOC); } catch (Throwable $e) {}
-    return ['from' => $from, 'to' => $to, 'astag_defs' => bc_astag_variants($db, $cfg['units']), 'rev' => $rev, 'out' => $out, 'rates' => $rates, 'ppl' => $ppl, 'depts' => $depts, 'ptypes' => $ptypes, 'pnolist' => $pnolist, 'qa' => bc_qa_abnormal($db, $cfg, $from, $to)];
+    return ['from' => $from, 'to' => $to, 'astag_defs' => bc_astag_variants($db, $cfg['units']), 'rev' => $rev, 'out' => $out, 'rates' => $rates, 'ppl' => $ppl, 'depts' => $depts, 'ptypes' => $ptypes, 'pnolist' => $pnolist, 'qa' => bc_qa_abnormal($db, $cfg, $from, $to), 'ra' => bc_returns_allow($db, $cfg, $from, $to)];
 }
