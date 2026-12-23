@@ -660,7 +660,7 @@ function autoShares(){
   dirs.forEach(function(u){ base[u.id]=(fix[u.id]!=null)?fix[u.id]*fscale:((auto[u.id]!=null)?auto[u.id]*scale:(manSum>0?rem*num(u.share_s)/manSum:0)); });
   // 全製：依訂單綁定 BOM 的廠內製程自動計算（自動須先設定手動比例）
   var autoF={}, aFSum=0, mFSum=0, baseF={};
-  dirs.forEach(function(u){ var b=num(fb[u.id]); if(+u.auto_f===1&&num(u.share_f)>0&&b>0&&ftot>0){autoF[u.id]=b/ftot*100;aFSum+=autoF[u.id];} else mFSum+=num(u.share_f); });
+  dirs.forEach(function(u){ var b=num(fb[u.id]); if(!+u.man_f&&num(u.share_f)>0&&b>0&&ftot>0){autoF[u.id]=b/ftot*100;aFSum+=autoF[u.id];} else mFSum+=num(u.share_f); });
   var fsc=aFSum>100?100/aFSum:1, fRem=Math.max(0,100-aFSum*fsc);
   dirs.forEach(function(u){ baseF[u.id]=(autoF[u.id]!=null)?autoF[u.id]*fsc:(aFSum>0?(mFSum>0?fRem*num(u.share_f)/mFSum:0):num(u.share_f)); });
   return {auto:auto,base:base,autoSum:autoSum,manSum:manSum,rem:rem,fix:fix,fixSum:fixSum,autoF:autoF,baseF:baseF,aFSum:aFSum,mFSum:mFSum};
@@ -730,8 +730,9 @@ function chipSel(i,field,list,cur){
 }
 function fCell(i,u,AS){
   if(u.kind!=='direct') return shareCell(i,u,'share_f');
-  var hasF=num((DATA.rev.full_by_unit||{})[u.id])>0, canF=num(u.share_f)>0, on=+u.auto_f===1&&canF&&hasF;
+  var hasF=num((DATA.rev.full_by_unit||{})[u.id])>0, canF=num(u.share_f)>0, on=!+u.man_f&&canF&&hasF;
   var seg='<span class="seg sm"><button type="button" class="'+(on?'on':'')+'" data-ufauto="'+i+'" data-v="1"'+(canF?'':' disabled title="請先切到手動並設定比例，才能使用自動"')+'>自動</button><button type="button" class="'+(on?'':'on')+'" data-ufauto="'+i+'" data-v="0">手動</button></span> ';
+  if(!hasF){ var p0=shareParts(i,u,'share_f'); return shareLayout('',p0.slider,p0.num,'',''); }
   if(on) return shareLayout(seg,'','<b>'+r1(AS.baseF[u.id]||0)+'%</b>','依訂單BOM廠內製程','');
   var pt=shareParts(i,u,'share_f');
   return shareLayout(seg,pt.slider,pt.num,(AS.aFSum>0&&!u.excl?'<span data-shn="'+i+':f">手動權重；實際 '+r1(AS.baseF[u.id]||0)+'%'+(hasF?'':'（無自動資料）')+'</span>':''),'');
@@ -1334,7 +1335,7 @@ $(document).on('click','[data-uchip]',function(){
   u[f]=arr; $(this).toggleClass('on'); markDirty(); recalc();
 });
 $(document).on('click','[data-ufauto]',function(){
-  CFG.units[+$(this).data('ufauto')].auto_f=+$(this).data('v'); markDirty(); renderUnits(); recalc();
+  CFG.units[+$(this).data('ufauto')].man_f=+$(this).data('v')?0:1; markDirty(); renderUnits(); recalc();
 });
 $(document).on('change','[data-fx]',function(){
   var u=CFG.units[+$(this).data('fx')], v=Math.max(0,Math.min(100,num($(this).val())));
@@ -1342,7 +1343,7 @@ $(document).on('change','[data-fx]',function(){
 });
 $(document).on('input change','[data-sh]',function(ev){
   var pr=String($(this).data('sh')).split(':'), i=+pr[0], f=pr[1], u=CFG.units[i], v=Math.max(0,Math.min(100,num($(this).val())));
-  var others=0; CFG.units.forEach(function(x,k){ if(k!==i&&x.kind===u.kind&&!x.excl&&!(u.kind==='direct'&&f==='share_s'&&(num(x.fix_s)>0||(+x.auto_s!==0&&num(x.share_s)>0&&num((DATA.rev.by_unit||{})[x.id])>0)))&&!(u.kind==='direct'&&f==='share_f'&&+x.auto_f===1&&num(x.share_f)>0&&num((DATA.rev.full_by_unit||{})[x.id])>0)) others+=num(x[f]); });
+  var others=0; CFG.units.forEach(function(x,k){ if(k!==i&&x.kind===u.kind&&!x.excl&&!(u.kind==='direct'&&f==='share_s'&&(num(x.fix_s)>0||(+x.auto_s!==0&&num(x.share_s)>0&&num((DATA.rev.by_unit||{})[x.id])>0)))&&!(u.kind==='direct'&&f==='share_f'&&!+x.man_f&&num(x.share_f)>0&&num((DATA.rev.full_by_unit||{})[x.id])>0)) others+=num(x[f]); });
   var mx=Math.max(0,100-others); if(v>mx) v=mx;
   var prev=num(u[f]);
   u[f]=v; $('[data-sh="'+i+':'+f+'"]').not(this).val(v);

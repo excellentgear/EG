@@ -304,7 +304,7 @@ function bc_config_sanitize(array $in): array
         $x = ['id' => $id, 'kind' => $kind, 'name' => $name, 'share_s' => $num($u['share_s'] ?? 0, 0, 1000, 0),
               'share_f' => $num($u['share_f'] ?? 0, 0, 1000, 0), 'cap' => $num($u['cap'] ?? 150, 0, 100000, 150),
               'weaken' => array_key_exists('weaken', $u) ? (!empty($u['weaken']) ? 1 : 0) : 1,
-              'custom' => !empty($u['custom']) ? 1 : 0, 'excl' => !empty($u['excl']) ? 1 : 0, 'auto_s' => (array_key_exists('auto_s', $u) && empty($u['auto_s'])) ? 0 : 1, 'auto_f' => !empty($u['auto_f']) ? 1 : 0, 'fix_s' => $num($u['fix_s'] ?? 0, 0, 100, 0),
+              'custom' => !empty($u['custom']) ? 1 : 0, 'excl' => !empty($u['excl']) ? 1 : 0, 'auto_s' => (array_key_exists('auto_s', $u) && empty($u['auto_s'])) ? 0 : 1, 'man_f' => !empty($u['man_f']) ? 1 : 0, 'fix_s' => $num($u['fix_s'] ?? 0, 0, 100, 0),
               'rate' => (isset($u['rate']) && $u['rate'] !== '' && $u['rate'] !== null && is_numeric($u['rate'])) ? $num($u['rate'], 0, 100, 100) : null];
         if ($kind === 'direct') {
             $x += ['ptypes' => $ints($u['ptypes'] ?? []), 'pnos' => $ints($u['pnos'] ?? []), 'mtypes' => $ints($u['mtypes'] ?? []),
