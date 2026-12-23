@@ -681,6 +681,7 @@ function shareInfoHtml(){
   } else {
     h+=line('單一 池占比合計（上限100%）',shareSum('indirect','share_s'),shareSum('indirect','share_s')>100.001)+line('全製 池占比合計（上限100%）',shareSum('indirect','share_f'),shareSum('indirect','share_f')>100.001);
   }
+  if(!alerts.length) h='<div class="muted" style="font-size:12px;margin-bottom:4px">✔ 池占比合計均在 100% 以內</div>'+h;
   if(alerts.length) h='<div style="background:#DD5138;color:#fff;border-radius:8px;padding:8px 14px;margin-bottom:8px;font-size:14px;font-weight:700">⚠ 池占比超過上限：'+alerts.map(esc).join('；')+'。超過 100% 的部分會讓獎金池分配失真，請調降各單位的占比。</div>'+h;
   return h;
 }
@@ -725,7 +726,7 @@ function fCell(i,u,AS){
   var seg='<span class="seg sm"><button type="button" class="'+(on?'on':'')+'" data-ufauto="'+i+'" data-v="1"'+(canF?'':' disabled title="請先切到手動並設定比例，才能使用自動"')+'>自動</button><button type="button" class="'+(on?'':'on')+'" data-ufauto="'+i+'" data-v="0">手動</button></span> ';
   if(on) return shareLayout(seg,'','<b>'+r1(AS.baseF[u.id]||0)+'%</b>','依訂單BOM廠內製程','');
   var pt=shareParts(i,u,'share_f');
-  return shareLayout(seg,pt.slider,pt.num,(AS.aFSum>0&&!u.excl?'手動權重；實際 '+r1(AS.baseF[u.id]||0)+'%'+(hasF?'':'（無自動資料）'):''),'');
+  return shareLayout(seg,pt.slider,pt.num,(AS.aFSum>0&&!u.excl?'<span data-shn="'+i+':f">手動權重；實際 '+r1(AS.baseF[u.id]||0)+'%'+(hasF?'':'（無自動資料）')+'</span>':''),'');
 }
 function renderUnits(){
   UOPN={}; $('#bdUnits details[data-uu]').each(function(){ if(this.open) UOPN[$(this).attr('data-uu')]=1; });
@@ -736,7 +737,7 @@ function renderUnits(){
     '<div class="row2" style="background:var(--cream);border:1px solid var(--line);border-radius:10px;padding:8px 12px"><b>＋手動新增'+(UTAB==='direct'?'製程':'部門')+'</b><input type="text" id="nuName" maxlength="30" placeholder="單位名稱（例：磨銳、倉儲二組）" style="width:210px">'+
       '<select id="nuMap" style="min-width:180px"><option value="">（不對應'+(UTAB==='direct'?'製程大類':'部門')+'）</option>'+(UTAB==='direct'?DATA.ptypes:DATA.depts).map(function(p){return '<option value="'+p.id+'">'+esc(p.name)+'</option>';}).join('')+'</select>'+
       '<button type="button" class="bc-btn pri sm" data-act="addUnit2">新增單位</button><span class="muted">自訂單位與系統帶入的單位用法相同，方便細分。</span></div>'+
-    '<div id="shareInfo" style="margin:6px 0">'+shareInfoHtml()+'</div>'+
+    '<div id="shareInfo" style="margin:6px 0;min-height:46px">'+shareInfoHtml()+'</div>'+
     '<div style="overflow:auto"><table class="bt"><tr><th>使用／排除</th><th>單位</th><th>池占比　單一</th><th>池占比　全製</th><th>人均積分上限</th><th>報工率／檢驗率%</th><th>套用削弱</th><th>對應</th></tr>';
   var idx=[]; CFG.units.forEach(function(u,i){ if(u.kind===UTAB) idx.push(i); });
   idx.sort(function(a,b){return (CFG.units[a].excl?1:0)-(CFG.units[b].excl?1:0)||a-b;});
@@ -752,7 +753,7 @@ function renderUnits(){
       var fixH=u.excl?'':'<span class="muted">強制比</span> <input type="number" min="0" max="100" step="1" style="width:54px" data-fx="'+i+'" value="'+num(u.fix_s)+'"> %';
       if(fixOn) ssCell=shareLayout('','',fixH,'','');
       else if(hasAuto&&+u.auto_s!==0&&canAutoS) ssCell=shareLayout(segS,'','<b>'+r1(AS.base[u.id]||0)+'%</b>','依訂單金額',fixH);
-      else { var ps=shareParts(i,u,'share_s'); ssCell=shareLayout(segS,ps.slider,ps.num,u.excl?'':'手動權重；實際 '+r1(AS.base[u.id]||0)+'%',fixH); }
+      else { var ps=shareParts(i,u,'share_s'); ssCell=shareLayout(segS,ps.slider,ps.num,u.excl?'':'<span data-shn="'+i+':s">手動權重；實際 '+r1(AS.base[u.id]||0)+'%</span>',fixH); }
     } else ssCell=shareCell(i,u,'share_s');
     var map;
     if(u.kind==='direct'){
@@ -1335,11 +1336,22 @@ $(document).on('input change','[data-sh]',function(ev){
   var pr=String($(this).data('sh')).split(':'), i=+pr[0], f=pr[1], u=CFG.units[i], v=Math.max(0,Math.min(100,num($(this).val())));
   var others=0; CFG.units.forEach(function(x,k){ if(k!==i&&x.kind===u.kind&&!x.excl&&!(u.kind==='direct'&&f==='share_s'&&(num(x.fix_s)>0||(+x.auto_s!==0&&num(x.share_s)>0&&num((DATA.rev.by_unit||{})[x.id])>0)))&&!(u.kind==='direct'&&f==='share_f'&&+x.auto_f===1&&num(x.share_f)>0&&num((DATA.rev.full_by_unit||{})[x.id])>0)) others+=num(x[f]); });
   var mx=Math.max(0,100-others); if(v>mx) v=mx;
+  var prev=num(u[f]);
   u[f]=v; $('[data-sh="'+i+':'+f+'"]').not(this).val(v);
   if(ev.type==='change') $(this).val(v);
   $('#shareInfo').html(shareInfoHtml()); markDirty(); recalc();
-  if(ev.type==='change') renderUnits();
+  updateShareNotes();
+  // 只有「0 ⇄ 非0」會改變自動按鈕可不可按，這種情況才局部重畫；其餘只就地更新數字
+  if(ev.type==='change'&&((prev>0)!==(v>0))) renderUnits();
 });
+function updateShareNotes(){
+  var AS=autoShares(), fb=(DATA.rev.full_by_unit||{});
+  $('[data-shn]').each(function(){
+    var pr=String($(this).data('shn')).split(':'), i=+pr[0], u=CFG.units[i]; if(!u) return;
+    if(pr[1]==='s') $(this).text('手動權重；實際 '+r1(AS.base[u.id]||0)+'%');
+    else $(this).text('手動權重；實際 '+r1(AS.baseF[u.id]||0)+'%'+(num(fb[u.id])>0?'':'（無自動資料）'));
+  });
+}
 $(document).on('click','[data-ptab]',function(){ PSEL=String($(this).data('ptab')); renderPeople(); recalc(); });
 $(document).on('click','.acc > .hd',function(){ $(this).parent().toggleClass('open'); $(this).find('.arr').text($(this).parent().hasClass('open')?'收合 ▴':'展開 ▾'); });
 $(window).on('scroll',function(){ $('#toTop').toggleClass('show',(window.pageYOffset||document.documentElement.scrollTop)>300); });
