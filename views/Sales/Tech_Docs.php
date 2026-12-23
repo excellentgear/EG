@@ -247,9 +247,10 @@ table.td-tbl { width:100%; background:#fff; border-collapse:separate; border-spa
 .vis.public { background:var(--sand); color:var(--ink); }
 .vis.private { background:var(--coral); color:#fff; }
 .td-mask { display:none; position:fixed; inset:0; background:rgba(74,53,36,.45); z-index:10050; }
-.td-box { background:#fff; width:520px; max-width:94vw; margin:7vh auto 0; border-radius:8px; padding:16px 18px; max-height:86vh; overflow:auto; }
+.td-box { background:#fff; width:640px; max-width:96%; margin:2vh auto 0; border-radius:8px; padding:12px 18px; max-height:96vh; overflow:auto; }
+#tdNames { max-height:296px; overflow-y:auto; }   /* 約 8 筆，超過才出現捲軸 */
 .td-box h4 { margin:0 0 10px; color:var(--ink); }
-.td-box label { display:block; font-size:12px; color:var(--muted); margin:8px 0 2px; }
+.td-box label { display:block; font-size:12px; color:var(--muted); margin:6px 0 2px; }
 .td-pager { display:flex; justify-content:flex-end; gap:8px; align-items:center; margin:8px 0; }
 .right_col { padding-left:16px; padding-right:16px; }
 .right_col h3 small { display:block; margin-top:2px; }
@@ -270,9 +271,10 @@ table.td-tbl { width:100%; background:#fff; border-collapse:separate; border-spa
   .td-pager { flex-wrap:wrap; justify-content:center; }
   .td-box { margin-top:2vh; }
 }
-.td-nm { display:flex; gap:6px; align-items:center; margin-top:4px; }
+.td-nm { display:flex; gap:6px; align-items:center; margin-top:4px; height:32px; }
 .td-nm span { flex:0 0 auto; width:22px; color:var(--muted); font-size:12px; }
-.td-nm input { flex:1; }
+.td-nm input { flex:1; min-width:0; }
+.td-nm input.td-nm-tag { flex:0 0 38%; }
 .td-err { color:var(--coral); font-size:12px; margin-top:4px; min-height:16px; }
 <?php if ($embed): ?>.right_col{margin-left:0 !important;padding-top:6px !important;min-height:0 !important;} body{background:#F6F1EA;}<?php endif; ?>
 </style>
@@ -311,13 +313,12 @@ table.td-tbl { width:100%; background:#fff; border-collapse:separate; border-spa
     <h4 id="tdMTitle">上傳技術文件</h4>
     <div id="tdFileWrap"><label>檔案（可一次選多個；PDF、JPG、TIF、Word、Excel…皆可，單檔 100MB 內）</label>
       <input type="file" id="tdFile" class="form-control input-sm" multiple>
-      <div id="tdNames"></div></div>
-    <div id="tdTitleWrap"><label>名稱</label><input type="text" id="tdTitle" class="form-control input-sm" maxlength="200"></div>
+      </div>
+    <label id="tdRowsLbl">名稱與標籤（每個檔案各自設定；名稱預設為檔名，標籤不需輸入 #，空白或逗號分隔）</label>
+    <div id="tdNames"></div>
+    <div class="td-chips" id="tdTagSug" style="min-height:26px"></div>
     <label>大類分類（可多選；點按鈕選取／取消）<a href="#" id="tdCatMgrLink" style="margin-left:8px">管理大類</a></label>
     <div class="td-chips" id="tdCatPick"></div>
-    <label>標籤（可多組，空白或逗號分隔，不需輸入 #；輸入時會提示已存在的相似標籤）</label>
-    <input type="text" id="tdTagIn" class="form-control input-sm" autocomplete="off" placeholder="例：鍵槽 熱處理">
-    <div class="td-chips" id="tdTagSug"></div>
     <label>可見度</label>
     <div class="td-chips" id="tdVisBtns">
       <span class="td-chip on" data-v="public">共用（有權限者都看得到）</span><span class="td-chip" data-v="private">私人（只有我看得到）</span>
@@ -406,35 +407,43 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
   });
   function setVis(v){ st.vis=v; $('#tdVisBtns .td-chip').each(function(){ $(this).toggleClass('on', $(this).attr('data-v')===v); }); }
   $('#tdVisBtns').on('click','.td-chip', function(){ setVis($(this).attr('data-v')); });
-  // 標籤聯想：取游標所在（最後一個）片段，列出已存在、包含該片段的標籤；沒輸入時列出最常用的
+  // 標籤聯想：針對目前游標所在的那一列標籤欄；列出已存在、包含輸入片段的標籤，沒輸入時列最常用的
   function tagTokens(v){ return v.replace(/[#,，、]/g,' ').split(/\s+/).filter(Boolean); }
-  function renderTagSug(){
-    var v = $('#tdTagIn').val(), toks = tagTokens(v), endsSpace = /[\s,，、]$/.test(v);
+  function renderTagSug(inp){
+    st.focusIn = inp || null;
+    if (!inp) { $('#tdTagSug').html(''); return; }
+    var v = inp.value, toks = tagTokens(v), endsSpace = /[\s,，、]$/.test(v);
     var cur = (!endsSpace && toks.length) ? toks[toks.length-1] : '';
     var have = toks.slice(0, endsSpace ? toks.length : Math.max(0,toks.length-1));
     var list = st.allTags.filter(function(t){ return have.indexOf(t)<0 && (cur==='' || t.toLowerCase().indexOf(cur.toLowerCase())>=0) && t!==cur; }).slice(0, 14);
     $('#tdTagSug').html(list.length ? '<span class="td-lbl">'+(cur?'相似標籤：':'常用標籤：')+'</span>'+list.map(function(t){return '<span class="td-chip tag" data-t="'+esc(t)+'">'+esc(t)+'</span>';}).join('') : '');
   }
-  $('#tdTagIn').on('input focus', renderTagSug);
+  $('#tdNames').on('input focus', '.td-nm-tag', function(){ renderTagSug(this); });
+  $('#tdTagSug').on('mousedown', function(e){ e.preventDefault(); });   // 點建議時不要讓輸入欄失焦
   $('#tdTagSug').on('click','.td-chip', function(){
-    var v=$('#tdTagIn').val(), t=$(this).attr('data-t'), endsSpace=/[\s,，、]$/.test(v), toks=tagTokens(v);
+    var inp = st.focusIn; if (!inp) return;
+    var v=inp.value, t=$(this).attr('data-t'), endsSpace=/[\s,，、]$/.test(v), toks=tagTokens(v);
     if (!endsSpace && toks.length) toks.pop();
-    toks.push(t); $('#tdTagIn').val(toks.join(' ')+' ').focus(); renderTagSug();
+    toks.push(t); inp.value = toks.join(' ')+' '; inp.focus(); renderTagSug(inp);
   });
-  // 多檔：每個檔案一個名稱欄，自動帶入檔名（去副檔名），可逐一修改
+  // 每個檔案（或編輯中的文件）一列：名稱＋標籤，各自設定
+  function rowHtml(i, name, tags, hint){
+    return '<div class="td-nm"><span>'+(i+1)+'.</span><input type="text" class="form-control input-sm td-nm-in" maxlength="200" placeholder="名稱" value="'+esc(name)+'" title="'+esc(hint||name)+'">'
+      + '<input type="text" class="form-control input-sm td-nm-tag" placeholder="標籤，例：鍵槽 熱處理" autocomplete="off" value="'+esc(tags)+'"></div>';
+  }
   $('#tdFile').on('change', function(){
     var h='', fs=this.files;
-    if (fs.length>1) { for (var i=0;i<fs.length;i++) h += '<div class="td-nm"><span>'+(i+1)+'.</span><input type="text" class="form-control input-sm td-nm-in" maxlength="200" value="'+esc(fs[i].name.replace(/\.[^.\/\\]+$/,''))+'" title="'+esc(fs[i].name)+'"></div>'; }
-    $('#tdNames').html(h); $('#tdTitleWrap').toggle(fs.length<=1);
-    if (fs.length===1) $('#tdTitle').val(fs[0].name.replace(/\.[^.\/\\]+$/,''));
+    for (var i=0;i<fs.length;i++) h += rowHtml(i, fs[i].name.replace(/\.[^.\/\\]+$/,''), '', fs[i].name);
+    $('#tdNames').html(h); $('#tdRowsLbl').toggle(fs.length>0); renderTagSug(null);
   });
   function openM(d){
     st.editId = d ? d.id : 0;
     $('#tdMTitle').text(d ? '編輯技術文件' : '上傳技術文件');
-    $('#tdFileWrap').toggle(!d); $('#tdFile').val(''); $('#tdNames').html(''); $('#tdTitleWrap').show(); $('#tdSave').text('儲存').prop('disabled', false);
-    $('#tdTitle').val(d?d.title:''); st.selCats = d ? d.cats.slice() : [];
-    $('#tdTagIn').val(d? d.tags.join(' ')+' ' : ''); setVis(d?d.visibility:'public'); $('#tdErr').text('');
-    renderCatPick(); renderTagSug(); $('#tdMask').show();
+    $('#tdFileWrap').toggle(!d); $('#tdFile').val(''); $('#tdSave').text('儲存').prop('disabled', false);
+    $('#tdNames').html(d ? rowHtml(0, d.title, d.tags.join(' ')+(d.tags.length?' ':''), d.orig_name) : '');
+    $('#tdRowsLbl').toggle(!!d); st.selCats = d ? d.cats.slice() : [];
+    setVis(d?d.visibility:'public'); $('#tdErr').text(''); renderTagSug(null);
+    renderCatPick(); $('#tdMask').show();
   }
   $('#tdAdd').on('click', function(){ openM(null); });
   $('#tdCancel').on('click', function(){ $('#tdMask').hide(); });
@@ -446,16 +455,16 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
   });
   $('#tdSave').on('click', function(){
     $('#tdErr').text('');
-    var f = {category:st.selCats.join('|'), tags:$('#tdTagIn').val(), visibility:st.vis};
+    var f = {category:st.selCats.join('|'), visibility:st.vis};
+    var names = $('.td-nm-in').map(function(){return $(this).val().trim();}).get();
+    var tagv = $('.td-nm-tag').map(function(){return $(this).val();}).get();
     if (st.editId) {
-      f.title = $('#tdTitle').val();
-      if (!f.title.trim()) { $('#tdErr').text('名稱不可空白'); return; }
-      f.action='update'; f.id=st.editId;
+      if (!names[0]) { $('#tdErr').text('名稱不可空白'); return; }
+      f.title = names[0]; f.tags = tagv[0]; f.action='update'; f.id=st.editId;
       post(f, function(r){ if(!r.success){ $('#tdErr').text(r.message); return; } $('#tdMask').hide(); load(); });
     } else {
       var files = Array.prototype.slice.call($('#tdFile')[0].files);
       if (!files.length) { $('#tdErr').text('請先選擇要上傳的檔案'); return; }
-      var names = files.length>1 ? $('.td-nm-in').map(function(){return $(this).val().trim();}).get() : [$('#tdTitle').val().trim()];
       for (var k=0;k<files.length;k++) if (!names[k]) { $('#tdErr').text('第 '+(k+1)+' 個檔案的名稱不可空白'); return; }
       var i = 0, fails = [];
       $('#tdSave').prop('disabled', true);
@@ -468,7 +477,7 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
         }
         var idx = i++, file = files[idx];
         $('#tdSave').text('上傳中 '+i+' / '+files.length+'…');
-        var fd = new FormData(); fd.append('action','upload'); fd.append('file', file); fd.append('title', names[idx]);
+        var fd = new FormData(); fd.append('action','upload'); fd.append('file', file); fd.append('title', names[idx]); fd.append('tags', tagv[idx]);
         Object.keys(f).forEach(function(k2){ fd.append(k2, f[k2]); });
         post(null, function(r){ if(!r.success) fails.push(file.name+'（'+r.message+'）'); next(); }, fd);
       })();

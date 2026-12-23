@@ -6005,18 +6005,14 @@ $stats = [
                         <button type="button" id="btnTechDocs" class="page-help-btn" style="float:right;margin:10px 0 0 8px;"
                                 onclick="openTechDocsModal()" title="開啟技術文件跳窗：上傳／查詢（#標籤、大類分類、共用或私人）"><i class="fa fa-folder-open"></i> 技術文件</button>
                         <div id="techDocsMask" style="display:none;position:fixed;inset:0;pointer-events:none;z-index:10600;">
-                            <div id="techDocsBox" style="pointer-events:auto;position:fixed;left:200px;top:40px;width:800px;max-width:calc(100% - 16px);height:62vh;background:#F6F1EA;border-radius:8px;box-shadow:0 6px 28px rgba(74,53,36,.45);display:flex;flex-direction:column;overflow:hidden;border:1px solid #E4D3BC;">
+                            <div id="techDocsBox" style="pointer-events:auto;position:fixed;left:200px;top:40px;width:860px;max-width:calc(100% - 16px);height:88vh;background:#F6F1EA;border-radius:8px;box-shadow:0 6px 28px rgba(74,53,36,.45);display:flex;flex-direction:column;overflow:hidden;border:1px solid #E4D3BC;">
                                 <div id="techDocsBar" style="display:flex;align-items:center;gap:6px;padding:7px 12px;background:#F7E0BD;color:#4A3524;font-weight:600;cursor:move;user-select:none;"><span style="flex:1"><i class="fa fa-arrows"></i> 技術文件（拖曳標題列可移動）</span>
-                                    <button type="button" data-tdsz="full" style="border:1px solid #E4D3BC;background:#fff;color:#4A3524;border-radius:4px;padding:2px 9px;">大</button>
-                                    <button type="button" data-tdsz="two" style="border:1px solid #E4D3BC;background:#F0A24B;color:#fff;border-radius:4px;padding:2px 9px;">2/3</button>
-                                    <button type="button" data-tdsz="half" style="border:1px solid #E4D3BC;background:#fff;color:#4A3524;border-radius:4px;padding:2px 9px;">1/2</button>
                                     <button type="button" onclick="closeTechDocsModal()" style="border:0;background:#DD5138;color:#fff;border-radius:4px;padding:3px 12px;">關閉</button></div>
                                 <iframe id="techDocsFrame" style="flex:1;border:0;width:100%;background:#F6F1EA;"></iframe>
                             </div>
                         </div>
                         <script>
                         (function(){
-                            var SZ={full:[1200,92],two:[800,62],half:[600,46]};
                             function box(){return document.getElementById('techDocsBox');}
                             function clamp(){var b=box(),w=b.offsetWidth,h=b.offsetHeight;
                                 b.style.left=Math.max(0,Math.min(window.innerWidth-w,b.offsetLeft))+'px';
@@ -6025,10 +6021,6 @@ $stats = [
                                 document.getElementById('techDocsMask').style.display='block'; clamp();};
                             window.closeTechDocsModal=function(){document.getElementById('techDocsMask').style.display='none';};
                             document.addEventListener('keydown',function(e){ var m=document.getElementById('techDocsMask'); if(e.key==='Escape'&&m&&m.style.display==='block') closeTechDocsModal(); });
-                            document.querySelectorAll('#techDocsBar [data-tdsz]').forEach(function(btn){btn.addEventListener('click',function(){
-                                var z=SZ[this.getAttribute('data-tdsz')],b=box(); b.style.width=z[0]+'px'; b.style.height=z[1]+'vh';
-                                document.querySelectorAll('#techDocsBar [data-tdsz]').forEach(function(x){var on=x===btn; x.style.background=on?'#F0A24B':'#fff'; x.style.color=on?'#fff':'#4A3524';});
-                                clamp();});});
                             var drag=null,bar=document.getElementById('techDocsBar'),fr=document.getElementById('techDocsFrame');
                             bar.addEventListener('mousedown',function(e){ if(e.target.tagName==='BUTTON') return; var b=box(); drag={x:e.clientX-b.offsetLeft,y:e.clientY-b.offsetTop}; fr.style.pointerEvents='none'; e.preventDefault(); });
                             document.addEventListener('mousemove',function(e){ if(!drag) return; var b=box(); b.style.left=(e.clientX-drag.x)+'px'; b.style.top=(e.clientY-drag.y)+'px'; });
