@@ -644,7 +644,7 @@ function renderAbil(){
   });
   $('#bdAbil').html(h+'</table><div style="margin-top:8px"><button class="bc-btn sm" data-act="addAbil">＋新增能力等級</button></div>');
 }
-var UTAB='direct';
+var UTAB='direct', UOPN={};
 function autoShares(){
   var rv=DATA.rev, by=rv.by_unit||{}, tot=num(rv.single), fb=rv.full_by_unit||{}, ftot=num(rv.full_total);
   var dirs=CFG.units.filter(function(u){return u.kind==='direct'&&!u.excl;}), auto={}, autoSum=0, manSum=0, base={}, fix={}, fixSum=0;
@@ -728,6 +728,7 @@ function fCell(i,u,AS){
   return shareLayout(seg,pt.slider,pt.num,(AS.aFSum>0&&!u.excl?'手動權重；實際 '+r1(AS.baseF[u.id]||0)+'%'+(hasF?'':'（無自動資料）'):''),'');
 }
 function renderUnits(){
+  UOPN={}; $('#bdUnits details[data-uu]').each(function(){ if(this.open) UOPN[$(this).attr('data-uu')]=1; });
   var AS=autoShares();
   var h='<div class="tabs" style="margin-top:0"><button type="button" class="'+(UTAB==='direct'?'on':'')+'" data-utab="direct">直接單位（製程大類）</button><button type="button" class="'+(UTAB==='indirect'?'on':'')+'" data-utab="indirect">間接單位（部門）</button></div>'+
     '<p class="muted">單位固定帶入系統的「製程大類」（直接）與「部門」（間接），可設定排除，被排除的單位自動移到最下方且不列入計算。直接與間接各自的池占比總和上限為 100%。'+
@@ -755,13 +756,13 @@ function renderUnits(){
     } else ssCell=shareCell(i,u,'share_s');
     var map;
     if(u.kind==='direct'){
-      map='<details><summary class="adv-sum">⚙ 進階對應 ▾</summary>'+
+      map='<details data-uu="'+esc(u.id)+'"'+(UOPN[u.id]?' open':'')+'><summary class="adv-sum">⚙ 進階對應 ▾</summary>'+
           '<div class="muted" style="margin:4px 0 2px">製程大類（可多選，點按切換）</div>'+chipSel(i,'ptypes',DATA.ptypes,u.ptypes)+
           '<div class="muted" style="margin-top:6px">另含製程代號（輸入代號或中文名稱搜尋，可多選）</div>'+pnoPicker(i,u)+
           '<br><span class="muted">機台類型</span> <input type="text" style="width:80px" data-path="units.'+i+'.mtypes" data-type="ints" value="'+esc((u.mtypes||[]).join(','))+'">'+
           '<br><span class="muted">訂單關鍵字</span> <input type="text" style="width:100px" data-path="units.'+i+'.kw" data-type="str" value="'+esc(u.kw||'')+'"></details>';
     } else {
-      map='<details><summary class="adv-sum">⚙ 進階對應 ▾</summary><div class="muted" style="margin:4px 0 2px">對應部門（可多選，點按切換）</div>'+chipSel(i,'dept_ids',DATA.depts,u.dept_ids)+'</details>'+(u.dept_ids&&u.dept_ids.length?'':'<span class="muted">無對應部門，請手動加入人員</span>');
+      map='<details data-uu="'+esc(u.id)+'"'+(UOPN[u.id]?' open':'')+'><summary class="adv-sum">⚙ 進階對應 ▾</summary><div class="muted" style="margin:4px 0 2px">對應部門（可多選，點按切換）</div>'+chipSel(i,'dept_ids',DATA.depts,u.dept_ids)+'</details>'+(u.dept_ids&&u.dept_ids.length?'':'<span class="muted">無對應部門，請手動加入人員</span>');
     }
     h+='<tr'+(u.excl?' style="opacity:.55;background:#FBF6EC"':'')+'><td><span class="seg"><button type="button" class="'+(u.excl?'':'on')+'" data-uex="'+i+'" data-v="0">使用</button><button type="button" class="'+(u.excl?'on ex':'')+'" data-uex="'+i+'" data-v="1">排除</button></span></td>'+
       '<td><b>'+esc(u.name)+'</b>'+(u.qc?' <span class="tag">品管</span>':'')+'</td>'+
@@ -1057,6 +1058,23 @@ function recalc(){
   renderSummary(R);
   if($('#tp_qa').hasClass('on')||true) renderQaList();
 }
+/* ───────── 重畫時保留捲動位置與焦點，避免頁面跳動 ───────── */
+function keepView(fn){
+  return function(){
+    var sy=window.pageYOffset||document.documentElement.scrollTop||0, ae=document.activeElement, sel=null;
+    if(ae&&ae.tagName&&/INPUT|SELECT|TEXTAREA/.test(ae.tagName)){
+      var attrs=['data-path','data-sh','data-fx','data-a','data-qac','data-qao','data-pq','data-mgm','data-astk','data-tagi','id'];
+      for(var i=0;i<attrs.length;i++){ var v=ae.getAttribute(attrs[i]); if(v){ sel='['+attrs[i]+'="'+String(v).replace(/"/g,'\\"')+'"]'; break; } }
+    }
+    var r=fn.apply(this,arguments);
+    window.scrollTo(0,sy); requestAnimationFrame(function(){ window.scrollTo(0,sy); });
+    if(sel&&ae&&!document.body.contains(ae)){ var $n=$(sel).first(); if($n.length&&$n.is(':visible')){ try{ $n[0].focus({preventScroll:true}); }catch(e){ $n[0].focus(); } } }
+    return r;
+  };
+}
+renderUnits=keepView(renderUnits); renderPeople=keepView(renderPeople); renderSkills=keepView(renderSkills); renderAbil=keepView(renderAbil);
+renderRules=keepView(renderRules); renderTitles=keepView(renderTitles); renderClassCards=keepView(renderClassCards); renderDed=keepView(renderDed);
+renderBoost=keepView(renderBoost); renderSummary=keepView(renderSummary);
 /* ───────── 員工跨單位合計總表（區域內分頁） ───────── */
 var SUMTAB='all', SUMDIR='desc', WKDIR='desc';
 function renderSummary(R){
