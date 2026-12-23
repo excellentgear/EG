@@ -653,7 +653,7 @@ function renderRules(){
 var PSEL='';
 function activeUnits(){ return CFG.units.filter(function(u){return !u.excl;}); }
 function unassignedPeople(){
-  var have={}; A.forEach(function(a){have[a.uid]=1;});
+  var have={}; A.forEach(function(a){ if(!a.off) have[a.uid]=1; });
   var seen={}, out=[];
   (DATA.ppl.people||[]).forEach(function(p){ if(have[p.id]||seen[p.id]) return; seen[p.id]=1; out.push(p); });
   return out;
@@ -665,7 +665,7 @@ function renderPeople(){
   var un=unassignedPeople(), uh='';
   if(un.length){
     var opts=us.map(function(u){return '<option value="'+esc(u.id)+'">'+esc((u.kind==='direct'?'［製程］':'［部門］')+u.name)+'</option>';}).join('');
-    uh='<div class="notes"><b>尚有 '+un.length+' 位在職人員未設定在任何製程／部門</b>：'+un.map(function(p){return esc((p.dept||'')+' '+(p.pos||'')+' '+p.name);}).join('、')+'。請逐一指派到對應單位（已加入單位但勾「排除」者不算未設定）。'+
+    uh='<div class="notes"><b>尚有 '+un.length+' 位在職人員未設定在任何製程／部門</b>：'+un.map(function(p){return esc((p.dept||'')+' '+(p.pos||'')+' '+p.name);}).join('、')+'。請逐一指派到對應單位（僅被「排除」而未在其他單位有效的人員也會列在此處）。'+
        '<details open style="margin-top:4px"><summary style="cursor:pointer">名單與指派</summary><table class="bt" style="margin-top:6px"><tr><th>部門／職稱</th><th>姓名</th><th>指派到</th></tr>'+
        un.map(function(p){return '<tr><td>'+esc((p.dept||'')+' '+(p.pos||''))+'</td><td><b>'+esc(p.name)+'</b></td><td><select id="asg_'+p.id+'" data-eg-filter="輸入單位篩選…">'+opts+'</select> <button type="button" class="bc-btn sm" data-act="assignU" data-pid="'+p.id+'">指派</button></td></tr>';}).join('')+
        '</table></details></div>';
@@ -697,7 +697,7 @@ function renderPeople(){
         '<td>'+(a.manual?'<input type="checkbox" data-a="'+esc(k)+'" data-f="part" '+(a.part?'checked':'')+'> <span class="muted">×'+titleOf(a.title).part+'</span>':'<input type="checkbox" disabled '+(a.part?'checked':'')+' title="自動帶出的兼任不可更改"> <span class="muted">'+(a.part?'兼任 ×'+titleOf(a.title).part:'主職')+'</span>')+'</td>'+
         '<td data-pts="'+esc(k)+'"></td><td data-bon="'+esc(k)+'"></td>'+
         '<td style="white-space:nowrap"><button class="bc-btn sm" data-act="togg" data-k="'+esc(k)+'">'+(op?'收合':'技能／能力')+'</button> '+
-        '<button class="bc-btn sm" data-act="delA" data-k="'+esc(k)+'">移除</button></td></tr>';
+        (a.manual?'<button class="bc-btn sm" data-act="delA" data-k="'+esc(k)+'">移除</button>':'')+'</td></tr>';
       if(op) h+='<tr class="dtl"><td colspan="8">'+detailHtml(a,u)+'</td></tr>';
     });
     h+='</table>';
