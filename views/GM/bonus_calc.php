@@ -588,7 +588,7 @@ function renderUnits(){
     h+='<tr'+(u.excl?' style="opacity:.55;background:#FBF6EC"':'')+'><td><span class="seg"><button type="button" class="'+(u.excl?'':'on')+'" data-uex="'+i+'" data-v="0">使用</button><button type="button" class="'+(u.excl?'on ex':'')+'" data-uex="'+i+'" data-v="1">排除</button></span></td>'+
       '<td><b>'+esc(u.name)+'</b>'+(u.qc?' <span class="tag">品管</span>':'')+'</td>'+
       '<td style="min-width:200px">'+ssCell+'</td><td style="min-width:200px">'+fCell(i,u,AS)+'</td>'+
-      '<td><input type="number" min="0" step="5" data-path="units.'+i+'.cap" data-type="num" value="'+num(u.cap)+'"></td>'+
+      '<td><input type="number" min="0" step="5" data-path="units.'+i+'.cap" data-type="num" value="'+num(u.cap)+'"><div class="muted" style="font-size:12px;margin-top:4px;white-space:nowrap" data-capinfo="'+i+'"></div></td>'+
       '<td>'+(ar==null?'<span class="muted">—</span>':'<b>'+ar+'%</b>')+'<br><span class="muted">'+esc(nd||'系統自動帶入')+'</span></td>'+
       '<td>'+((u.kind==='direct')?'<input type="checkbox" data-path="units.'+i+'.weaken" data-type="chk" '+(+u.weaken===0?'':'checked')+'>':(u.qc?'<span class="muted">見「品管」開關</span>':''))+'</td>'+
       '<td>'+map+(u.custom?'<br><button class="bc-btn sm" data-act="delUnit2" data-i="'+i+'">刪除此自訂單位</button>':'')+'</td></tr>';
@@ -792,8 +792,36 @@ function detailHtml(a,u){
 /* 結果 */
 function paintRanges(){ $('input[type=range]').each(function(){var mn=+this.min||0,mx=(+this.max||100),pc=mx>mn?(+this.value-mn)/(mx-mn)*100:0; this.style.setProperty('--p',pc+'%');}); }
 $(document).on('input change','input[type=range]',paintRanges);
+function unitCapInfo(u){
+  var sk=CFG.skills, rows=A.filter(function(a){return a.unit===u.id&&!a.off;}), cur=0, mx=0;
+  rows.forEach(function(a){ cur+=personPts(a,u); });
+  var base=0; rows.forEach(function(a){ var t=titleOf(a.ref||a.title); if(num(t.score)>base) base=num(t.score); });
+  if(!base) CFG.titles.forEach(function(t){ if(num(t.score)>base) base=num(t.score); });
+  var mach=0;
+  if(u.kind==='direct'){
+    (DATA.ppl.machines[u.id]||[]).forEach(function(m){
+      var best=Math.max(num(sk.solo), num(sk.fault)+num(sk.minor)+num(sk.setup)+num(sk.load));
+      var mm=(CFG.machine_mult&&CFG.machine_mult[m.id]!=null)?num(CFG.machine_mult[m.id],1):1;
+      mach+=best*mm*num(u.proc_mult,1);
+    });
+  }
+  var ab=0;
+  CFG.abilities.forEach(function(x){
+    if(x.units.length&&x.units.indexOf(u.id)<0) return;
+    var r=x.ratios||{}; ABL.forEach(function(z){ ab+=num(x.score)*num(r[z[0]])/100; });
+  });
+  mx=base+mach+ab;
+  return {heads:rows.length, avg:rows.length?cur/rows.length:0, max:mx, base:base, mach:mach, ab:ab};
+}
+function paintCapInfo(){
+  CFG.units.forEach(function(u,i){
+    var $e=$('[data-capinfo="'+i+'"]'); if(!$e.length) return;
+    var c=unitCapInfo(u), over=num(u.cap)>c.max&&c.max>0;
+    $e.html('目前人均 <b>'+r1(c.avg)+'</b>'+(c.heads?'（'+c.heads+' 人）':'')+'<br>全機台＋全能力最高 <b>'+r1(c.max)+'</b><br><span title="最高職稱基準分＋所有機台最高技能＋所有能力等級全選">（職稱 '+r1(c.base)+'＋機台 '+r1(c.mach)+'＋能力 '+r1(c.ab)+'）</span>'+(over?'<br><span style="color:#DD5138;font-weight:700">上限高於理論最高，可能設定過高</span>':''));
+  });
+}
 function recalc(){
-  var R=compute(); LASTRES=R; paintRanges();
+  var R=compute(); LASTRES=R; paintRanges(); paintCapInfo();
   var d=DATA, rv=d.rev;
   $('#revShowS').text(money(R.S)); $('#revShowF').text(money(R.F));
   $('#poolS').text('獎金池 '+money(R.Ps)); $('#poolF').text('獎金池 '+money(R.Pf));
