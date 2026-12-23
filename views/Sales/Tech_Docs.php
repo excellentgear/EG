@@ -237,7 +237,10 @@ table.td-tbl { width:100%; background:#fff; border-collapse:separate; border-spa
 .td-tbl tbody tr:hover td { background:#FDEFD6; }
 .td-tbl tbody tr:last-child td { border-bottom:0; }
 .td-tbl td span, .td-tbl td a { line-height:20px; }
-.td-ico { display:inline-block; width:30px; height:30px; line-height:30px; text-align:center; border-radius:6px; background:var(--sand); color:var(--amber-d); margin-right:9px; float:left; font-size:15px; }
+.td-ico { display:inline-block; min-width:40px; height:26px; line-height:26px; padding:0 6px; text-align:center; border-radius:5px; background:#a08a6f; color:#fff; margin-right:10px; float:left; font-size:11px; font-weight:700; letter-spacing:.5px; text-decoration:none !important; cursor:pointer; margin-top:1px; }
+.td-ico:hover { filter:brightness(1.1); color:#fff; }
+.td-ico.pdf { background:#DD5138; } .td-ico.doc { background:#C77C1A; } .td-ico.xls { background:#8a6b2e; } .td-ico.img { background:#F0A24B; }
+#tdBody tr.td-row { cursor:pointer; }
 .td-ttl { overflow:hidden; }
 .td-ttl b { font-size:14px; }
 .td-act a { display:inline-block; padding:1px 9px; border:1px solid var(--line); border-radius:12px; background:#fff; color:var(--ink); font-size:12px; margin:1px 2px 1px 0; text-decoration:none; }
@@ -247,7 +250,7 @@ table.td-tbl { width:100%; background:#fff; border-collapse:separate; border-spa
 .vis.public { background:var(--sand); color:var(--ink); }
 .vis.private { background:var(--coral); color:#fff; }
 .td-mask { display:none; position:fixed; inset:0; background:rgba(74,53,36,.45); z-index:10050; }
-.td-box { background:#fff; width:640px; max-width:96%; margin:2vh auto 0; border-radius:8px; padding:12px 18px; max-height:96vh; overflow:auto; }
+.td-box { background:#fff; width:640px; max-width:96%; margin:2vh auto 0; border-radius:8px; padding:12px 18px; }
 #tdNames { max-height:296px; overflow-y:auto; }   /* 約 8 筆，超過才出現捲軸 */
 .td-box h4 { margin:0 0 10px; color:var(--ink); }
 .td-box label { display:block; font-size:12px; color:var(--muted); margin:6px 0 2px; }
@@ -371,14 +374,15 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
       var rows = '';
       r.rows.forEach(function(d){
         var prev = ['pdf','jpg','jpeg','png','gif'].indexOf(d.ext)>=0;
-        var ic = {pdf:'fa-file-pdf-o',jpg:'fa-file-image-o',jpeg:'fa-file-image-o',png:'fa-file-image-o',gif:'fa-file-image-o',tif:'fa-file-image-o',tiff:'fa-file-image-o',doc:'fa-file-word-o',docx:'fa-file-word-o',xls:'fa-file-excel-o',xlsx:'fa-file-excel-o',csv:'fa-file-excel-o',zip:'fa-file-archive-o',rar:'fa-file-archive-o',dwg:'fa-file-o',dxf:'fa-file-o'}[d.ext] || 'fa-file-o';
-        rows += '<tr><td data-l="名稱"><span class="td-ico"><i class="fa '+ic+'"></i></span><div class="td-ttl"><b>'+esc(d.title)+'</b><div class="td-lbl">'+esc(d.orig_name)+' · '+(d.size/1048576).toFixed(2)+' MB</div></div></td>'
+        var ek = {pdf:'pdf',doc:'doc',docx:'doc',xls:'xls',xlsx:'xls',csv:'xls',jpg:'img',jpeg:'img',png:'img',gif:'img',tif:'img',tiff:'img'}[d.ext] || '';
+        var url = 'Tech_Docs.php?action=file&id='+d.id;
+        rows += '<tr class="td-row" data-url="'+url+'"><td data-l="名稱"><a class="td-ico '+ek+'" href="'+url+'" target="_blank" title="開啟">'+esc((d.ext||'FILE').toUpperCase().slice(0,4))+'</a><div class="td-ttl"><b>'+esc(d.title)+'</b></div></td>'
           + '<td data-l="大類">'+(d.cats.length?d.cats.map(esc).join('、'):'—')+'</td>'
           + '<td data-l="#標籤">'+d.tags.map(function(x){return '<span class="td-chip tag" data-tag="'+esc(x)+'">#'+esc(x)+'</span>';}).join(' ')+'</td>'
           + '<td data-l="可見度"><span class="vis '+d.visibility+'">'+(d.visibility==='private'?'私人':'共用')+'</span></td>'
           + '<td data-l="上傳者／時間">'+esc(d.uploader)+'<div class="td-lbl">'+esc(d.uploaded_at)+(d.modified_at?'（修改 '+esc(d.modified_at)+'）':'')+'</div></td>'
-          + '<td data-l="操作" class="td-act"><a href="Tech_Docs.php?action=file&id='+d.id+'" target="_blank">'+(prev?'開啟':'下載')+'</a>'
-          + (d.can_edit ? ' <a href="#" class="td-edit" data-id="'+d.id+'">編輯</a> <a href="#" class="td-del dng" data-id="'+d.id+'">刪除</a>' : '') + '</td></tr>';
+          + '<td data-l="操作" class="td-act">'
+          + (d.can_edit ? '<a href="#" class="td-edit" data-id="'+d.id+'">編輯</a> <a href="#" class="td-del dng" data-id="'+d.id+'">刪除</a>' : '') + '</td></tr>';
         st['row'+d.id] = d;
       });
       $('#tdBody').html(rows || '<tr><td colspan="6">沒有符合的文件</td></tr>');
@@ -447,6 +451,11 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
   }
   $('#tdAdd').on('click', function(){ openM(null); });
   $('#tdCancel').on('click', function(){ $('#tdMask').hide(); });
+  // 點選資料列（名稱／圖示／空白處）＝另開新視窗開啟內容；標籤與操作按鈕不觸發
+  $('#tdBody').on('click','tr.td-row', function(e){
+    if ($(e.target).closest('a,.td-chip,button').length) return;
+    window.open($(this).attr('data-url'), '_blank');
+  });
   $('#tdBody').on('click','.td-edit', function(e){ e.preventDefault(); openM(st['row'+$(this).attr('data-id')]); });
   $('#tdBody').on('click','.td-del', function(e){ e.preventDefault();
     var d = st['row'+$(this).attr('data-id')];
