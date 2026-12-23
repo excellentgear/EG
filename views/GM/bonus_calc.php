@@ -77,7 +77,7 @@ $defTo   = date('Y-m-t', strtotime('first day of last month'));
 .row2 { display:flex; align-items:center; gap:8px; margin:8px 0; flex-wrap:wrap; }
 .row2 > label { min-width:118px; font-size:13px; font-weight:600; color:var(--amber-d); margin:0; }
 .row2 input[type=number] { width:100px; text-align:right; }
-.row2 input[type=range] { flex:1; min-width:120px; accent-color:var(--amber); }
+.row2 input[type=range] { flex:1; min-width:120px; }
 .muted { color:#8a7355; font-size:12px; }
 .tabs { display:flex; gap:4px; flex-wrap:wrap; margin:14px 0 10px; border-bottom:2px solid var(--line); }
 .tabs button { border:0; background:transparent; padding:9px 20px; font-weight:700; color:#8a7355; border-bottom:3px solid transparent; margin-bottom:-2px; cursor:pointer; font-size:14px; }
@@ -89,13 +89,21 @@ $defTo   = date('Y-m-t', strtotime('first day of last month'));
 .chip .n { opacity:.75; margin-left:5px; font-size:11px; }
 .acc { background:#fff; border:1px solid var(--line); border-radius:12px; margin:8px 0; }
 .acc > .hd { padding:11px 16px; cursor:pointer; display:flex; align-items:center; gap:10px; font-weight:700; }
-.seg { display:inline-flex; border:1px solid #D9A66A; border-radius:6px; overflow:hidden; }
-.seg button { border:0; background:#FFF8EC; color:#6B4A1F; padding:4px 11px; font-size:12px; cursor:pointer; border-right:1px solid #E8CFA6; }
-.seg button:last-child { border-right:0; background:#F6EAD2; color:#8a7355; }
-.seg button:hover:not(:disabled) { background:#F7E0BD; }
-.seg button.cur { background:#F2C98B; color:#5a3a10; font-weight:700; }
-.seg button.on { background:#C8741A; color:#fff; font-weight:700; }
-.seg button:disabled { opacity:.45; cursor:default; }
+.seg { display:inline-flex; background:#F4E6CB; border-radius:999px; padding:3px; gap:2px; }
+.seg button { border:0; background:transparent; color:#8a5a2b; padding:3px 14px; font-size:12px; border-radius:999px; cursor:pointer; line-height:1.5; white-space:nowrap; }
+.seg button:hover:not(:disabled) { background:#EBD3A6; }
+.seg button.cur { background:#fff; color:#8a5a2b; font-weight:700; }
+.seg button.on { background:#D98A33; color:#fff; font-weight:700; box-shadow:0 1px 2px rgba(0,0,0,.2); }
+.seg button.on.ex { background:#DD5138; }
+.seg button:disabled { opacity:.4; cursor:default; }
+.right_col input[type=text], .right_col input[type=number], .right_col input[type=date], .right_col select, .right_col textarea { border:1px solid #E3D3B5 !important; border-radius:10px !important; padding:5px 11px; background:#fff; color:var(--brown); min-height:32px; box-sizing:border-box; transition:border-color .15s, box-shadow .15s; }
+.right_col input[type=text]:focus, .right_col input[type=number]:focus, .right_col input[type=date]:focus, .right_col select:focus { outline:none; border-color:var(--amber) !important; box-shadow:0 0 0 3px rgba(217,138,51,.18); }
+.right_col select[multiple] { padding:4px; }
+.right_col input[type=range] { -webkit-appearance:none; appearance:none; height:6px; border-radius:3px; border:0 !important; padding:0; min-height:0; outline:none; cursor:pointer;
+  background:linear-gradient(to right,#D98A33 0,#D98A33 var(--p,50%),#EBDCC0 var(--p,50%),#EBDCC0 100%); }
+.right_col input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; width:18px; height:18px; border-radius:50%; background:#fff; border:3px solid #D98A33; box-shadow:0 1px 3px rgba(0,0,0,.3); }
+.right_col input[type=range]::-moz-range-thumb { width:12px; height:12px; border-radius:50%; background:#fff; border:3px solid #D98A33; }
+.right_col input[type=range]:disabled { opacity:.45; }
 .acc > .hd .sub { font-weight:400; font-size:12px; color:#8a7355; }
 .acc > .hd .arr { margin-left:auto; color:var(--amber-d); }
 .acc > .bd { display:none; padding:4px 16px 14px; border-top:1px solid var(--line); }
@@ -106,7 +114,7 @@ table.bt td { padding:5px 8px; border-bottom:1px solid #F1E3C8; vertical-align:m
 table.bt td input[type=number], table.bt td input[type=text] { width:90px; }
 table.bt td input.w-wide { width:150px; }
 table.bt td select { max-width:150px; }
-.tag { display:inline-block; width:auto !important; max-width:none !important; float:none !important; font-size:11px; line-height:1.5 !important; height:auto !important; padding:1px 8px !important; margin:0 2px 0 0 !important; border-radius:9px; background:var(--sand) !important; color:var(--brown) !important; }
+.tag { display:inline-block !important; width:auto !important; max-width:none !important; float:none !important; font-size:11px; line-height:1.5 !important; height:auto !important; padding:1px 8px !important; margin:0 2px 0 0 !important; border-radius:9px; background:var(--sand) !important; color:var(--brown) !important; }
 .tag:before, .tag:after { display:none !important; }
 .mchip { display:inline-block; background:var(--sand); border-radius:12px; padding:4px 10px; margin:3px; font-size:12px; line-height:1.6; }
 .mchip input { width:56px; }
@@ -275,8 +283,14 @@ function load(first){
     if(!CFG.astag_map||Array.isArray(CFG.astag_map)) CFG.astag_map={};
     A=(CFG.assigns||[]).map(normAssign);
     var have={},rem={};A.forEach(function(a){have[akey(a)]=1;});(CFG.removed||[]).forEach(function(k){rem[k]=1;});
-    DATA.ppl.suggest.forEach(function(s){var k=s.uid+'|'+s.unit;if(!have[k]&&!rem[k]){var n=normAssign(s);n.auto=1;A.push(n);}});
+    DATA.ppl.suggest.forEach(function(s){var k=s.uid+'|'+s.unit;if(!have[k]&&!rem[k]){var n=normAssign(s);n.auto=1;n.manual=0;A.push(n);}});
     if(first){$('#revSource').val(CFG.rev_source);$('#dateBasis').val(CFG.date_basis);}
+    var sg={}; DATA.ppl.suggest.forEach(function(x){sg[x.uid+'|'+x.unit]=x;});
+    A.forEach(function(a){
+      var k=akey(a);
+      if(a.manual===undefined) a.manual=sg[k]?0:1;
+      if(!a.manual&&sg[k]){ a.title=sg[k].title||a.title; a.ref=''; a.label=''; }
+    });
     DIRTY=keepDirty;
     renderAll();
   }).fail(function(x){var m='載入失敗';try{m=JSON.parse(x.responseText).error||m;}catch(e){}alert(m);})
@@ -284,9 +298,9 @@ function load(first){
 }
 function normAssign(s){
   var m=s.machines; if(!m||Array.isArray(m)) m={};
-  return {uid:s.uid,name:s.name,unit:s.unit,title:s.title||'組員',ref:s.ref||'',label:s.label||'',part:+s.part?1:0,machines:m,abilities:s.abilities||[],adj:num(s.adj),off:+s.off?1:0,auto:s.auto?1:0};
+  return {uid:s.uid,name:s.name,unit:s.unit,title:s.title||'組員',ref:s.ref||'',label:s.label||'',part:+s.part?1:0,machines:m,abil:(s.abil&&!Array.isArray(s.abil))?s.abil:{},manual:s.manual===undefined?undefined:(+s.manual?1:0),adj:num(s.adj),off:+s.off?1:0,auto:s.auto?1:0};
 }
-function cleanAssign(a){return {uid:a.uid,name:a.name,unit:a.unit,title:a.title,ref:a.ref,label:a.label,part:a.part,machines:a.machines,abilities:a.abilities,adj:a.adj,off:a.off};}
+function cleanAssign(a){return {uid:a.uid,name:a.name,unit:a.unit,title:a.title,ref:a.ref,label:a.label,part:a.part,machines:a.machines,abil:a.abil,manual:a.manual?1:0,adj:a.adj,off:a.off};}
 
 /* ───────── 公式（對應規格書） ───────── */
 function personPts(a,u){
@@ -299,8 +313,10 @@ function personPts(a,u){
       mach+=sum*mm*num(u.proc_mult,1);
     }
   }
-  (a.abilities||[]).forEach(function(id){
-    CFG.abilities.forEach(function(x){ if(x.id===id&&(!x.units.length||x.units.indexOf(u.id)>=0)) ab+=num(x.score); });
+  CFG.abilities.forEach(function(x){
+    if(x.units.length&&x.units.indexOf(u.id)<0) return;
+    var lv=(a.abil||{})[x.id]||[], r=x.ratios||{};
+    lv.forEach(function(k){ ab+=num(x.score)*num(r[k])/100; });
   });
   return Math.max(0,base+mach+ab+num(a.adj));
 }
@@ -396,10 +412,11 @@ function renderBoost(){
    '<div class="muted" id="boostInfo"></div>');
 }
 function renderTitles(){
-  var h='<p class="muted">職稱清單自動取自「部門與職稱設定」（已排除 ID 99），要增減職稱請到該頁調整。職稱順序越上面，基本積分不可低於下面的職稱（職稱序號／ID ≥ 90 者不受此限）；超出範圍會自動修正為上下限。</p><div id="titleMsg" class="muted" style="color:#DD5138;min-height:16px"></div><table class="bt"><tr><th>職稱</th><th>預設職務基本積分</th><th>兼任預設倍數</th></tr>';
+  var h='<p class="muted">職稱清單自動取自「部門與職稱設定」（已排除 ID 99），要增減職稱請到該頁調整。職稱順序越上面，基本積分不可低於下面的職稱（職稱序號／ID ≥ 90 者不受此限）；超出範圍會自動修正為上下限。</p><div id="titleMsg" class="muted" style="color:#DD5138;min-height:16px"></div><table class="bt"><tr><th>職稱</th><th>預設職務基本積分</th><th>不受防呆限制</th><th>兼任預設倍數</th></tr>';
   CFG.titles.forEach(function(t,i){
-    h+='<tr><td><b>'+esc(t.name)+'</b>'+(t.free?' <span class="tag">不受順序限制</span>':'')+'</td>'+
+    h+='<tr><td><b>'+esc(t.name)+'</b>'+(t.free_base?' <span class="tag">序號≥90 預設不受限</span>':'')+'</td>'+
        '<td><input type="number" min="0" step="5" data-tscore="'+i+'" value="'+t.score+'"></td>'+
+       '<td>'+(t.free_base?'<span class="muted">—</span>':'<label style="margin:0;font-weight:400"><input type="checkbox" data-tfree="'+i+'" '+(t.free_ov?'checked':'')+'> 不受限</label>')+'</td>'+
        '<td><span class="seg">'+[0.75,0.5,0.25].map(function(v){return '<button type="button" class="'+(num(t.part)===v?'on':'')+'" data-tpart="'+i+'" data-v="'+v+'">×'+v+'</button>';}).join('')+'</span></td></tr>';
   });
   $('#bdTitles').html(h+'</table>');
@@ -434,14 +451,18 @@ function renderSkills(){
   });
   $('#bdSkills').html(h+'</table>');
 }
+var ABL=[['guide','指導'],['operate','實際操作'],['cert','證照'],['can','會操作']];
 function renderAbil(){
-  var h='<table class="bt"><tr><th>能力名稱</th><th>積分</th><th>可選單位（不選＝全部單位；可複選、可直接＋間接混合）</th><th></th></tr>';
+  var h='<p class="muted">每個能力等級有「滿分」與四種認定方式的分數比例（指導／實際操作／證照／會操作）。人員配置時可複選認定方式，個人能力分＝Σ（滿分 × 該認定方式比例%）。</p>'+
+    '<table class="bt"><tr><th>能力名稱</th><th>滿分</th>'+ABL.map(function(x){return '<th>'+x[1]+' 比例%</th>';}).join('')+'<th>可選單位（不選＝全部單位；可複選、直接＋間接混合）</th><th></th></tr>';
   CFG.abilities.forEach(function(a,i){
+    a.ratios=a.ratios||{guide:100,operate:70,cert:50,can:30};
     function chips(kind){
       return CFG.units.filter(function(u){return u.kind===kind&&!u.excl;}).map(function(u){return '<button type="button" class="chip'+(a.units.indexOf(u.id)>=0?' on':'')+'" data-abu="'+i+'" data-u="'+esc(u.id)+'">'+esc(u.name)+'</button>';}).join('');
     }
     h+='<tr><td><input type="text" class="w-wide" data-path="abilities.'+i+'.name" data-type="str" value="'+esc(a.name)+'"></td>'+
        '<td><input type="number" min="0" data-path="abilities.'+i+'.score" data-type="num" value="'+num(a.score)+'"></td>'+
+       ABL.map(function(x){return '<td><input type="number" min="0" max="1000" step="5" style="width:70px" data-path="abilities.'+i+'.ratios.'+x[0]+'" data-type="num" value="'+num(a.ratios[x[0]])+'"></td>';}).join('')+
        '<td><div><span class="muted">直接（製程）</span> '+chips('direct')+'</div><div style="margin-top:3px"><span class="muted">間接（部門）</span> '+chips('indirect')+'</div>'+(a.units.length?'':'<div class="muted">目前未選＝全部單位皆可用</div>')+'</td>'+
        '<td><button class="bc-btn sm" data-act="delAbil" data-i="'+i+'">刪除</button></td></tr>';
   });
@@ -480,6 +501,9 @@ function renderUnits(){
   var h='<div class="tabs" style="margin-top:0"><button type="button" class="'+(UTAB==='direct'?'on':'')+'" data-utab="direct">直接單位（製程大類）</button><button type="button" class="'+(UTAB==='indirect'?'on':'')+'" data-utab="indirect">間接單位（部門）</button></div>'+
     '<p class="muted">單位固定帶入系統的「製程大類」（直接）與「部門」（間接），可設定排除，被排除的單位自動移到最下方且不列入計算。直接與間接各自的池占比總和上限為 100%。'+
     (UTAB==='direct'?'直接單位的「單一」池占比：有訂單金額可自動歸屬的製程自動計算占比，其餘製程依手動權重分配「100% − 自動占比」。':'')+'「報工率」留空＝使用系統抓到的實際值。</p>'+
+    '<div class="row2" style="background:var(--cream);border:1px solid var(--line);border-radius:10px;padding:8px 12px"><b>＋手動新增'+(UTAB==='direct'?'製程':'部門')+'</b><input type="text" id="nuName" maxlength="30" placeholder="單位名稱（例：磨銳、倉儲二組）" style="width:210px">'+
+      '<select id="nuMap" style="min-width:180px"><option value="">（不對應'+(UTAB==='direct'?'製程大類':'部門')+'）</option>'+(UTAB==='direct'?DATA.ptypes:DATA.depts).map(function(p){return '<option value="'+p.id+'">'+esc(p.name)+'</option>';}).join('')+'</select>'+
+      '<button type="button" class="bc-btn pri sm" data-act="addUnit2">新增單位</button><span class="muted">自訂單位與系統帶入的單位用法相同，方便細分。</span></div>'+
     '<div id="shareInfo" style="margin:6px 0">'+shareInfoHtml()+'</div>'+
     '<div style="overflow:auto"><table class="bt"><tr><th>使用／排除</th><th>單位</th><th>池占比　單一</th><th>池占比　全製</th><th>人均積分上限</th><th>報工率／檢驗率%</th><th>套用削弱</th><th>對應</th></tr>';
   var idx=[]; CFG.units.forEach(function(u,i){ if(u.kind===UTAB) idx.push(i); });
@@ -504,13 +528,13 @@ function renderUnits(){
     } else {
       map='<details><summary class="muted" style="cursor:pointer">進階對應</summary><select multiple size="4" data-path="units.'+i+'.dept_ids" data-type="multiint" title="對應部門">'+DATA.depts.map(function(p){return '<option value="'+p.id+'"'+((u.dept_ids||[]).map(Number).indexOf(+p.id)>=0?' selected':'')+'>'+esc(p.name)+'</option>';}).join('')+'</select></details>'+(u.dept_ids&&u.dept_ids.length?'':'<span class="muted">無對應部門，請手動加入人員</span>');
     }
-    h+='<tr'+(u.excl?' style="opacity:.55;background:#FBF6EC"':'')+'><td><span class="seg"><button type="button" class="'+(u.excl?'':'on')+'" data-uex="'+i+'" data-v="0">使用</button><button type="button" class="'+(u.excl?'on':'')+'" data-uex="'+i+'" data-v="1">排除</button></span></td>'+
+    h+='<tr'+(u.excl?' style="opacity:.55;background:#FBF6EC"':'')+'><td><span class="seg"><button type="button" class="'+(u.excl?'':'on')+'" data-uex="'+i+'" data-v="0">使用</button><button type="button" class="'+(u.excl?'on ex':'')+'" data-uex="'+i+'" data-v="1">排除</button></span></td>'+
       '<td><b>'+esc(u.name)+'</b>'+(u.qc?' <span class="tag">品管</span>':'')+'</td>'+
       '<td style="min-width:200px">'+ssCell+'</td><td style="min-width:200px">'+shareCell(i,u,'share_f')+'</td>'+
       '<td><input type="number" min="0" step="5" data-path="units.'+i+'.cap" data-type="num" value="'+num(u.cap)+'"></td>'+
-      '<td><input type="number" min="0" max="100" step="0.1" data-path="units.'+i+'.rate" data-type="numnull" value="'+(u.rate==null?'':u.rate)+'" placeholder="'+(ar==null?'—':ar)+'"><br><span class="muted">'+esc(nd)+'</span></td>'+
+      '<td>'+(ar==null?'<span class="muted">—</span>':'<b>'+ar+'%</b>')+'<br><span class="muted">'+esc(nd||'系統自動帶入')+'</span></td>'+
       '<td>'+((u.kind==='direct')?'<input type="checkbox" data-path="units.'+i+'.weaken" data-type="chk" '+(+u.weaken===0?'':'checked')+'>':(u.qc?'<span class="muted">見「品管」開關</span>':''))+'</td>'+
-      '<td>'+map+'</td></tr>';
+      '<td>'+map+(u.custom?'<br><button class="bc-btn sm" data-act="delUnit2" data-i="'+i+'">刪除此自訂單位</button>':'')+'</td></tr>';
   });
   h+='</table></div>';
   $('#bdUnits').html(h);
@@ -614,8 +638,8 @@ function renderPeople(){
   var un=unassignedPeople(), uh='';
   if(un.length){
     var opts=us.map(function(u){return '<option value="'+esc(u.id)+'">'+esc((u.kind==='direct'?'［製程］':'［部門］')+u.name)+'</option>';}).join('');
-    uh='<div class="notes"><b>尚有 '+un.length+' 位在職人員未設定在任何製程／部門</b>（請逐一指派，或到上方使用者設定確認；已加入單位但勾「排除」者不算未設定）。'+
-       '<details style="margin-top:4px"><summary style="cursor:pointer">展開名單並指派</summary><table class="bt" style="margin-top:6px"><tr><th>部門／職稱</th><th>姓名</th><th>指派到</th></tr>'+
+    uh='<div class="notes"><b>尚有 '+un.length+' 位在職人員未設定在任何製程／部門</b>：'+un.map(function(p){return esc((p.dept||'')+' '+(p.pos||'')+' '+p.name);}).join('、')+'。請逐一指派到對應單位（已加入單位但勾「排除」者不算未設定）。'+
+       '<details open style="margin-top:4px"><summary style="cursor:pointer">名單與指派</summary><table class="bt" style="margin-top:6px"><tr><th>部門／職稱</th><th>姓名</th><th>指派到</th></tr>'+
        un.map(function(p){return '<tr><td>'+esc((p.dept||'')+' '+(p.pos||''))+'</td><td><b>'+esc(p.name)+'</b></td><td><select id="asg_'+p.id+'" data-eg-filter="輸入單位篩選…">'+opts+'</select> <button type="button" class="bc-btn sm" data-act="assignU" data-pid="'+p.id+'">指派</button></td></tr>';}).join('')+
        '</table></details></div>';
   } else uh='<div class="muted" style="margin:6px 0">✔ 所有在職人員都已設定在某個製程或部門。</div>';
@@ -637,8 +661,10 @@ function renderPeople(){
       var k=akey(a), op=OPEN[k];
       h+='<tr data-k="'+esc(k)+'"'+(a.off?' style="opacity:.5"':'')+'><td><input type="checkbox" title="勾選＝不列入此單位的人數與相關計算" data-a="'+esc(k)+'" data-f="off" '+(a.off?'checked':'')+'></td>'+
         '<td><b>'+esc(a.name)+'</b> '+(a.auto?'<span class="tag auto">自動</span>':'')+(a.off?' <span class="tag">已排除</span>':'')+'</td>'+
-        '<td><select data-a="'+esc(k)+'" data-f="title">'+CFG.titles.map(function(t){return '<option'+(a.title===t.name?' selected':'')+'>'+esc(t.name)+'</option>';}).join('')+'</select><br><input type="text" class="bc-in" style="width:170px;margin-top:3px" maxlength="20" placeholder="自訂顯示名稱（選填）" data-a="'+esc(k)+'" data-f="label" value="'+esc(a.label||'')+'"></td>'+
-        '<td><select style="min-width:210px" data-a="'+esc(k)+'" data-f="ref"><option value="">（同職稱：'+esc(a.title)+' '+titleOf(a.title).score+' 分）</option>'+CFG.titles.map(function(t){return '<option value="'+esc(t.name)+'"'+(a.ref===t.name?' selected':'')+'>比照 '+esc(t.name)+'（'+t.score+' 分）</option>';}).join('')+'</select></td>'+
+        (a.manual?
+        '<td><select data-a="'+esc(k)+'" data-f="title">'+CFG.titles.map(function(t){return '<option'+(a.title===t.name?' selected':'')+'>'+esc(t.name)+'</option>';}).join('')+'</select><br><input type="text" class="bc-in" style="width:170px;margin-top:3px" maxlength="20" placeholder="自訂顯示名稱（選填）" data-a="'+esc(k)+'" data-f="label" value="'+esc(a.label||'')+'"></td>'
+        :'<td><b>'+esc(a.title)+'</b> <span class="muted" title="自動帶出的人員，職稱依系統資料，不可更改">🔒系統帶出</span></td>')+
+        (a.manual?'<td><select style="min-width:210px" data-a="'+esc(k)+'" data-f="ref"><option value="">（同職稱：'+esc(a.title)+' '+titleOf(a.title).score+' 分）</option>'+CFG.titles.map(function(t){return '<option value="'+esc(t.name)+'"'+(a.ref===t.name?' selected':'')+'>比照 '+esc(t.name)+'（'+t.score+' 分）</option>';}).join('')+'</select></td>':'<td class="muted">—</td>')+
         '<td><input type="checkbox" data-a="'+esc(k)+'" data-f="part" '+(a.part?'checked':'')+'> <span class="muted">×'+titleOf(a.ref||a.title).part+'</span></td>'+
         '<td data-pts="'+esc(k)+'"></td><td data-bon="'+esc(k)+'"></td>'+
         '<td style="white-space:nowrap"><button class="bc-btn sm" data-act="togg" data-k="'+esc(k)+'">'+(op?'收合':'技能／能力')+'</button> '+
@@ -668,21 +694,25 @@ function detailHtml(a,u){
     });
     h+='</div>';
   }
-  h+='<div style="margin-top:8px"><b>能力等級</b>：';
+  h+='<div style="margin-top:8px"><b>能力等級</b>（可複選認定方式）：</div>';
   var shown=0;
   CFG.abilities.forEach(function(x){
     if(x.units.length&&x.units.indexOf(u.id)<0) return; shown++;
-    h+='<label style="margin-right:12px;font-weight:400"><input type="checkbox" data-a="'+esc(k)+'" data-ab="'+esc(x.id)+'" '+(a.abilities.indexOf(x.id)>=0?'checked':'')+'> '+esc(x.name)+'（+'+x.score+'）</label>';
+    var lv=(a.abil||{})[x.id]||[], r=x.ratios||{};
+    h+='<div style="margin:3px 0"><b>'+esc(x.name)+'</b>（滿分 '+x.score+'）　'+ABL.map(function(z){
+      return '<label style="margin-right:12px;font-weight:400"><input type="checkbox" data-abl="'+esc(k)+'|'+esc(x.id)+'|'+z[0]+'" '+(lv.indexOf(z[0])>=0?'checked':'')+'> '+z[1]+'（+'+r1(num(x.score)*num(r[z[0]])/100)+'）</label>';}).join('')+'</div>';
   });
   if(!shown) h+='<span class="muted">此單位沒有可選的能力等級</span>';
-  h+='</div><div style="margin-top:8px"><label style="font-weight:600">手動加減積分 <input type="number" step="1" style="width:90px" data-a="'+esc(k)+'" data-f="adj" value="'+num(a.adj)+'"></label>　'+
+  h+='<div style="margin-top:8px"><label style="font-weight:600">手動加減積分 <input type="number" step="1" style="width:90px" data-a="'+esc(k)+'" data-f="adj" value="'+num(a.adj)+'"></label>　'+
      '<span class="muted">要排除此人請勾選列首的「排除」</span></div>';
   return h;
 }
 
 /* 結果 */
+function paintRanges(){ $('input[type=range]').each(function(){var mn=+this.min||0,mx=(+this.max||100),pc=mx>mn?(+this.value-mn)/(mx-mn)*100:0; this.style.setProperty('--p',pc+'%');}); }
+$(document).on('input change','input[type=range]',paintRanges);
 function recalc(){
-  var R=compute(); LASTRES=R;
+  var R=compute(); LASTRES=R; paintRanges();
   var d=DATA, rv=d.rev;
   $('#revShowS').text(money(R.S)); $('#revShowF').text(money(R.F));
   $('#poolS').text('獎金池 '+money(R.Ps)); $('#poolF').text('獎金池 '+money(R.Pf));
@@ -711,7 +741,7 @@ function recalc(){
   if(d.rates.qc.need&&d.rates.qc.rate<80) n.push('品管未檢驗：'+d.rates.qc.missing+'／'+d.rates.qc.need+' 站有移轉單卻沒有 QC 檢驗（檢驗率 '+d.rates.qc.rate+'%）。');
   var noppl=CFG.units.filter(function(u){return !u.excl&&!R.U[u.id].heads;}).map(function(u){return u.name;});
   if(noppl.length) n.push('尚無人員的單位（其池占比不參與分配）：'+esc(noppl.join('、'))+'。');
-  var unp=unassignedPeople(); if(unp.length) n.push('<b>'+unp.length+'</b> 位在職人員尚未設定在任何製程／部門（請到「人員配置」分頁指派）。');
+  var unp=unassignedPeople(); if(unp.length) n.push('<b>'+unp.length+'</b> 位在職人員尚未設定在任何製程／部門：'+esc(unp.map(function(p){return (p.dept||'')+' '+(p.pos||'')+' '+p.name;}).join('、'))+'（請到「人員配置」分頁指派）。');
   $('#notes').html(n.length?'<div class="notes">資料提醒<ul><li>'+n.join('</li><li>')+'</li></ul></div>':'');
   // 單位標題、人員數值
   CFG.units.forEach(function(u){
@@ -768,6 +798,13 @@ $(document).on('input change','[data-path]',function(ev){
   markDirty(); recalc();
   if(ev.type==='change' && /^(units\.\d+\.name|titles\.\d+\.name|abilities\.\d+\.(name|units))/.test(p)) { renderPeople(); recalc(); }
 });
+$(document).on('change','[data-abl]',function(){
+  var p=String($(this).data('abl')).split('|'), k=p[0]+'|'+p[1], a=A.filter(function(x){return akey(x)===k;})[0], aid=p[2], lv=p[3]; if(!a) return;
+  a.abil=a.abil||{}; var arr=a.abil[aid]=a.abil[aid]||[], ix=arr.indexOf(lv);
+  if($(this).prop('checked')){ if(ix<0) arr.push(lv); } else if(ix>=0) arr.splice(ix,1);
+  if(!arr.length) delete a.abil[aid];
+  markDirty(); recalc();
+});
 $(document).on('change','[data-a]',function(){
   var $e=$(this), k=$e.data('a'), a=A.filter(function(x){return akey(x)===k;})[0]; if(!a) return;
   if($e.data('f')==='title') a.title=$e.val();
@@ -782,8 +819,7 @@ $(document).on('change','[data-a]',function(){
     if(s==='solo'&&a.machines[m].solo){['fault','minor','setup','load'].forEach(function(z){a.machines[m][z]=0;});}
     else if(s!=='solo'&&a.machines[m][s]){a.machines[m].solo=0;}
   }
-  else if($e.data('ab')!=null){var id=String($e.data('ab')),i=a.abilities.indexOf(id); if($e.prop('checked')){if(i<0)a.abilities.push(id);}else if(i>=0)a.abilities.splice(i,1);}
-  a.auto=0; markDirty();
+  markDirty();
   if($e.data('m')!=null||$e.data('f')==='off'||$e.data('f')==='part'||$e.data('f')==='title'||$e.data('f')==='ref'){ renderPeople(); }
   recalc();
 });
@@ -792,7 +828,7 @@ $(document).on('click','[data-act]',function(){
   switch(act){
     case 'addTitle': CFG.titles.push({name:'新職稱',score:60,part:0.5}); renderTitles(); break;
     case 'delTitle': CFG.titles.splice(i,1); renderTitles(); renderPeople(); break;
-    case 'addAbil': var mx=0; CFG.abilities.forEach(function(x){mx=Math.max(mx,parseInt(String(x.id).replace(/\D/g,''))||0);}); CFG.abilities.push({id:'a'+(mx+1),name:'新能力',score:5,units:[]}); renderAbil(); renderPeople(); break;
+    case 'addAbil': var mx=0; CFG.abilities.forEach(function(x){mx=Math.max(mx,parseInt(String(x.id).replace(/\D/g,''))||0);}); CFG.abilities.push({id:'a'+(mx+1),name:'新能力',score:5,units:[],ratios:{guide:100,operate:70,cert:50,can:30}}); renderAbil(); renderPeople(); break;
     case 'delAbil': CFG.abilities.splice(i,1); renderAbil(); renderPeople(); break;
     case 'addRule': CFG.class_rules.push({kw:'',cls:'single',unit:''}); renderRules(); break;
     case 'delRule': CFG.class_rules.splice(i,1); renderRules(); break;
@@ -801,6 +837,15 @@ $(document).on('click','[data-act]',function(){
       var k=$e.data('k'), id=(k==='direct'?'d_':'i_')+Date.now().toString(36);
       CFG.units.push(k==='direct'?{id:id,kind:'direct',name:'新製程',ptypes:[],pnos:[],mtypes:[],kw:'',share_s:10,share_f:10,cap:150,proc_mult:1,rate:null,weaken:1}:{id:id,kind:'indirect',name:'新部門',dept_ids:[],share_s:10,share_f:10,cap:150,qc:0,rate:null});
       renderUnits(); renderRules(); renderSkills(); renderPeople(); break;
+    case 'addUnit2':
+      var nm=$.trim($('#nuName').val()), mp=+$('#nuMap').val()||0; if(!nm){alert('請輸入單位名稱');return;}
+      var nid='c_'+Date.now().toString(36);
+      CFG.units.push(UTAB==='direct'?{id:nid,kind:'direct',name:nm,custom:1,ptypes:mp?[mp]:[],pnos:[],mtypes:mp?[mp]:[],kw:'',share_s:0,share_f:0,cap:150,proc_mult:1,rate:null,weaken:1,excl:0,auto_s:1}
+        :{id:nid,kind:'indirect',name:nm,custom:1,dept_ids:mp?[mp]:[],share_s:0,share_f:0,cap:150,qc:0,rate:null,excl:0});
+      markDirty(); load(false); return;
+    case 'delUnit2':
+      if(!confirm('確定刪除自訂單位「'+CFG.units[i].name+'」？該單位的人員配置也會一併移除。')) return;
+      var du=CFG.units[i].id; CFG.units.splice(i,1); A=A.filter(function(a){return a.unit!==du;}); markDirty(); load(false); return;
     case 'delUnit':
       if(!confirm('確定刪除單位「'+CFG.units[i].name+'」？該單位的人員配置也會一併移除。')) return;
       var uid=CFG.units[i].id; CFG.units.splice(i,1); A=A.filter(function(a){return a.unit!==uid;}); renderUnits(); renderRules(); renderSkills(); renderPeople(); break;
@@ -813,7 +858,7 @@ $(document).on('click','[data-act]',function(){
       var pid2=+$e.data('pid'), us2=String($('#asg_'+pid2).val()), pp=DATA.ppl.people.filter(function(x){return x.id===pid2;})[0], tn2='組員';
       if(!pp||!us2) return;
       CFG.titles.forEach(function(t){if(pp.pos===t.name||(pp.pos&&pp.pos.indexOf(t.name)>=0&&t.name.length>tn2.length))tn2=t.name;});
-      A.push({uid:pid2,name:pp.name,unit:us2,title:tn2,ref:'',label:'',part:0,machines:{},abilities:[],adj:0,off:0,auto:0});
+      A.push({uid:pid2,name:pp.name,unit:us2,title:tn2,ref:'',label:'',part:0,machines:{},abil:{},manual:1,adj:0,off:0,auto:0});
       PSEL=us2; renderPeople(); break;
     case 'togg': var kk=String($e.data('k')); OPEN[kk]=!OPEN[kk]; renderPeople(); recalc(); return;
     case 'delA':
@@ -825,7 +870,7 @@ $(document).on('click','[data-act]',function(){
       if(A.some(function(x){return x.uid===pid&&x.unit===u2;})){alert('此人已在該單位');return;}
       var p=DATA.ppl.people.filter(function(x){return x.id===pid;})[0], uu=unitOf(u2), tn='組員';
       CFG.titles.forEach(function(t){if(p.pos===t.name||(p.pos&&p.pos.indexOf(t.name)>=0&&t.name.length>tn.length))tn=t.name;});
-      A.push({uid:pid,name:p.name,unit:u2,title:tn,part:0,machines:{},abilities:[],adj:0,off:0,auto:0});
+      A.push({uid:pid,name:p.name,unit:u2,title:tn,ref:'',label:'',part:0,machines:{},abil:{},manual:1,adj:0,off:0,auto:0});
       CFG.removed=(CFG.removed||[]).filter(function(x){return x!==pid+'|'+u2;}); renderPeople(); break;
   }
   markDirty(); recalc();
@@ -839,6 +884,9 @@ $(document).on('change','[data-tscore]',function(){
   CFG.titles[i].score=nv; markDirty();
   renderTitles(); renderPeople(); recalc();
   if(nv!==v) $('#titleMsg').text('「'+CFG.titles[i].name+'」積分已自動修正為 '+nv+'（越上面的職稱不可低於下面的，範圍 '+b[0]+'～'+(b[1]>=1e9?'無上限':b[1])+'）。');
+});
+$(document).on('change','[data-tfree]',function(){
+  var t=CFG.titles[+$(this).data('tfree')]; t.free_ov=$(this).prop('checked')?1:0; t.free=(t.free_base||t.free_ov)?1:0; markDirty(); renderTitles(); recalc();
 });
 $(document).on('click','[data-tpart]',function(){
   CFG.titles[+$(this).data('tpart')].part=num($(this).data('v'),0.5); markDirty(); renderTitles(); renderPeople(); recalc();

@@ -117,7 +117,7 @@ function bc_default_config(): array
         'titles' => array_map(fn($t) => ['name' => $t[0], 'score' => $t[1], 'part' => 0.5], $titles),
         'skills' => ['solo' => 20, 'fault' => 5, 'minor' => 3, 'setup' => 5, 'load' => 2],
         'machine_mult' => new stdClass(),    // {machine_id: 倍數}
-        'abilities' => [['id' => 'a1', 'name' => '堆高機證照', 'score' => 5, 'units' => []]],
+        'abilities' => [['id' => 'a1', 'name' => '堆高機', 'score' => 5, 'units' => [], 'ratios' => ['guide' => 100, 'operate' => 70, 'cert' => 50, 'can' => 30]]],
         'units'  => bc_default_units(),
         'assigns' => [],                     // 人員配置（含自動建議後被使用者確認的）
         'removed' => [],                     // 使用者移除的自動建議 key
@@ -141,7 +141,8 @@ function bc_sync_titles(PDO $db, array $cfg): array
         if ($n === '' || isset($seen[$n])) continue;
         $seen[$n] = 1;
         $b = $old[$n] ?? ($defs[$n] ?? ['score' => 60, 'part' => 0.5]);
-        $new[] = ['name' => $n, 'score' => (int)$b['score'], 'part' => (float)$b['part'], 'pos_id' => (int)$r['id'], 'free' => ((int)$r['sort_order'] >= 90 || (int)$r['id'] >= 90) ? 1 : 0];
+        $fov = !empty($old[$n]['free_ov']) ? 1 : 0;
+        $new[] = ['name' => $n, 'score' => (int)$b['score'], 'part' => (float)$b['part'], 'pos_id' => (int)$r['id'], 'free_ov' => $fov, 'free_base' => ((int)$r['sort_order'] >= 90 || (int)$r['id'] >= 90) ? 1 : 0, 'free' => ((int)$r['sort_order'] >= 90 || (int)$r['id'] >= 90 || $fov) ? 1 : 0];
     }
     // 防呆：職稱順序越上面，基本積分不可低於下面的（職稱序號／ID ≥ 90 不受此限）
     $prev = null;
@@ -249,7 +250,7 @@ function bc_config_sanitize(array $in): array
     foreach ((array)($in['titles'] ?? []) as $t) {
         $n = $str($t['name'] ?? '', 20);
         if ($n === '') continue;
-        $titles[] = ['name' => $n, 'score' => (int)$num($t['score'] ?? 0, 0, 100000, 0), 'part' => $num($t['part'] ?? 0.5, 0, 1, 0.5)];
+        $titles[] = ['name' => $n, 'score' => (int)$num($t['score'] ?? 0, 0, 100000, 0), 'part' => $num($t['part'] ?? 0.5, 0, 1, 0.5), 'free_ov' => !empty($t['free_ov']) ? 1 : 0];
     }
     $o['titles'] = $titles ?: $def['titles'];
     $sk = (array)($in['skills'] ?? []);
@@ -266,7 +267,9 @@ function bc_config_sanitize(array $in): array
         if (!preg_match('/^a\d{1,6}$/', $aid) || isset($usedId[$aid])) $aid = 'a' . (1000 + $i);
         $usedId[$aid] = 1;
         $ab[] = ['id' => $aid, 'name' => $n, 'score' => $num($a['score'] ?? 0, 0, 100000, 0),
-                 'units' => array_values(array_filter(array_map(fn($x) => $str($x, 20), (array)($a['units'] ?? []))))];
+                 'units' => array_values(array_filter(array_map(fn($x) => $str($x, 20), (array)($a['units'] ?? [])))),
+                 'ratios' => ['guide' => $num($a['ratios']['guide'] ?? 100, 0, 1000, 100), 'operate' => $num($a['ratios']['operate'] ?? 70, 0, 1000, 70),
+                              'cert' => $num($a['ratios']['cert'] ?? 50, 0, 1000, 50), 'can' => $num($a['ratios']['can'] ?? 30, 0, 1000, 30)]];
     }
     $o['abilities'] = $ab;
     $units = [];
@@ -279,7 +282,7 @@ function bc_config_sanitize(array $in): array
         $x = ['id' => $id, 'kind' => $kind, 'name' => $name, 'share_s' => $num($u['share_s'] ?? 0, 0, 1000, 0),
               'share_f' => $num($u['share_f'] ?? 0, 0, 1000, 0), 'cap' => $num($u['cap'] ?? 150, 0, 100000, 150),
               'weaken' => array_key_exists('weaken', $u) ? (!empty($u['weaken']) ? 1 : 0) : 1,
-              'excl' => !empty($u['excl']) ? 1 : 0, 'auto_s' => (array_key_exists('auto_s', $u) && empty($u['auto_s'])) ? 0 : 1,
+              'custom' => !empty($u['custom']) ? 1 : 0, 'excl' => !empty($u['excl']) ? 1 : 0, 'auto_s' => (array_key_exists('auto_s', $u) && empty($u['auto_s'])) ? 0 : 1,
               'rate' => (isset($u['rate']) && $u['rate'] !== '' && $u['rate'] !== null && is_numeric($u['rate'])) ? $num($u['rate'], 0, 100, 100) : null];
         if ($kind === 'direct') {
             $x += ['ptypes' => $ints($u['ptypes'] ?? []), 'pnos' => $ints($u['pnos'] ?? []), 'mtypes' => $ints($u['mtypes'] ?? []),
@@ -301,10 +304,17 @@ function bc_config_sanitize(array $in): array
             $mach[(string)$mid] = ['solo' => !empty($s['solo']) ? 1 : 0, 'fault' => !empty($s['fault']) ? 1 : 0, 'minor' => !empty($s['minor']) ? 1 : 0,
                                    'setup' => !empty($s['setup']) ? 1 : 0, 'load' => !empty($s['load']) ? 1 : 0];
         }
+        $abil = [];
+        foreach ((array)($a['abil'] ?? []) as $aid => $lv) {
+            if (!preg_match('/^a\d{1,6}$/', (string)$aid)) continue;
+            $lv = array_values(array_intersect(['guide', 'operate', 'cert', 'can'], array_map('strval', (array)$lv)));
+            if ($lv) $abil[(string)$aid] = $lv;
+        }
         $assign[$uid . '|' . $unit] = ['uid' => $uid, 'name' => $str($a['name'] ?? '', 30), 'unit' => $unit,
             'title' => $str($a['title'] ?? '組員', 20), 'ref' => $str($a['ref'] ?? '', 20), 'label' => $str($a['label'] ?? '', 20), 'part' => !empty($a['part']) ? 1 : 0,
             'machines' => $mach ?: new stdClass(),
-            'abilities' => array_values(array_filter(array_map(fn($x) => $str($x, 10), (array)($a['abilities'] ?? [])))),
+            'abil' => $abil ?: new stdClass(), 'manual' => !empty($a['manual']) ? 1 : 0,
+            'abilities' => [],
             'adj' => $num($a['adj'] ?? 0, -100000, 100000, 0), 'off' => !empty($a['off']) ? 1 : 0];
     }
     $o['assigns'] = array_values($assign);
