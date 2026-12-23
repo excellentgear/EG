@@ -32,6 +32,10 @@ function td_ensure(PDO $db): void {
         $len = (int)$db->query("SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='tech_doc' AND COLUMN_NAME='category'")->fetchColumn();
         if ($len > 0 && $len < 300) $db->exec("ALTER TABLE tech_doc MODIFY category VARCHAR(300) NOT NULL DEFAULT ''");
     }
+    // 資料群組（資料夾）：群組本身是 is_group=1 的一列（沒有檔案），群組內的檔案以 parent_id 指向它
+    if (!$db->query("SHOW COLUMNS FROM tech_doc LIKE 'parent_id'")->fetchColumn()) {
+        $db->exec("ALTER TABLE tech_doc ADD COLUMN parent_id INT NULL DEFAULT NULL COMMENT '所屬資料群組（tech_doc.id）', ADD COLUMN is_group TINYINT NOT NULL DEFAULT 0 COMMENT '1＝資料群組（資料夾）', ADD KEY k_parent (parent_id)");
+    }
     if (!$db->query("SHOW TABLES LIKE 'tech_doc_user'")->fetchColumn()) {
         // 個人自訂分類／標籤（疊加在別人上傳的共用文件上，只有本人看得到）
         $db->exec("CREATE TABLE IF NOT EXISTS tech_doc_user (
@@ -122,6 +126,21 @@ function td_dir(PDO $db): string {
     $d = eg_attach_dir($db, 'tech_doc_dir', '技術文件');
     eg_attach_ensure_dir($d);
     return $d;
+}
+
+/** 3D 檔：瀏覽器內建檢視器（o3dv）可直接讀的格式 */
+function td_3d_native(): array { return ['stp','step','stl','obj','igs','iges']; }
+/** 3D 檔：要先在伺服器轉成 STEP 才能檢視（沿用 inventor_preview_lib） */
+function td_3d_convert(): array { return ['ipt','x_t']; }
+function td_is_3d(string $ext): bool { $e = strtolower($ext); return in_array($e, td_3d_native(), true) || in_array($e, td_3d_convert(), true); }
+
+/** 取一筆「這個人看得到」的文件（含資料群組）；看不到或不存在回 null */
+function td_fetch_visible(PDO $db, int $uid, int $id): ?array {
+    $st = $db->prepare("SELECT * FROM tech_doc WHERE id=? AND deleted_at IS NULL");
+    $st->execute([$id]);
+    $r = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$r || ($r['visibility'] === 'private' && (int)$r['uploaded_by'] !== $uid)) return null;
+    return $r;
 }
 
 /** 不可上傳的可執行／腳本副檔名 */

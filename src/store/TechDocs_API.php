@@ -27,20 +27,55 @@ function tdOut($a) { header('Content-Type: application/json; charset=utf-8'); ec
 function tdDt($s) { return $s ? str_replace('-', '.', substr($s, 0, 10)) . ' ' . substr($s, 11, 5) : ''; }
 
 /* ── 下載／預覽（GET）──────────────────────────────────────────── */
-if (($_GET['action'] ?? '') === 'file') {
+$getAct = (string)($_GET['action'] ?? '');
+if (in_array($getAct, ['file', 'preview_dwg', 'model'], true)) {
     if (!$canUse) { http_response_code(403); exit('無權限'); }
     td_ensure($db);
-    $st = $db->prepare("SELECT * FROM tech_doc WHERE id=? AND deleted_at IS NULL");
-    $st->execute([(int)($_GET['id'] ?? 0)]);
-    $r = $st->fetch(PDO::FETCH_ASSOC);
-    if (!$r || ($r['visibility'] === 'private' && (int)$r['uploaded_by'] !== $uid)) { http_response_code(404); exit('找不到檔案'); }
+    $r = td_fetch_visible($db, $uid, (int)($_GET['id'] ?? 0));
+    if (!$r || (int)$r['is_group'] === 1) { http_response_code(404); exit('找不到檔案'); }
     $path = td_dir($db) . $r['stored_name'];
     if (!is_file($path)) { http_response_code(404); exit('檔案不存在'); }
     $ext = strtolower(pathinfo($r['orig_name'], PATHINFO_EXTENSION));
-    $mime = ['pdf'=>'application/pdf','jpg'=>'image/jpeg','jpeg'=>'image/jpeg','png'=>'image/png','gif'=>'image/gif'][$ext] ?? 'application/octet-stream';
-    if (!in_array($ext, ['pdf','jpg','jpeg','png','gif'], true)) $_GET['dl'] = 1;   // 只有 PDF／圖片可直接預覽，其餘一律下載
-    header('Content-Type: ' . $mime);
     header('X-Content-Type-Options: nosniff');
+
+    if ($getAct === 'preview_dwg') {
+        // DWG → PDF 預覽（唯一轉檔實作 dwg_preview_lib；沒有安裝 CAD 軟體的人用這個看，原檔仍保持 DWG）
+        if ($ext !== 'dwg') { http_response_code(404); exit; }
+        require_once __DIR__ . '/../common/dwg_preview_lib.php';
+        if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
+        $pdf = eg_dwg_preview_pdf($db, $path);
+        if (!$pdf) { http_response_code(503); echo 'DWG 轉檔失敗或暫時無法使用'; exit; }
+        header('Content-Type: application/pdf');
+        header('Cache-Control: private, max-age=300');
+        eg_attach_send_disposition(pathinfo($r['orig_name'], PATHINFO_FILENAME) . '.pdf');
+        header('Content-Length: ' . filesize($pdf));
+        readfile($pdf);
+        exit;
+    }
+    if ($getAct === 'model') {
+        // 3D 模型：stp/step/stl/obj/igs/iges 原檔直給檢視器；ipt/x_t 先轉成 STEP（唯一轉檔實作 inventor_preview_lib）
+        $send = $path; $sendName = $r['orig_name'];
+        if (in_array($ext, td_3d_convert(), true)) {
+            require_once __DIR__ . '/../common/inventor_preview_lib.php';
+            if (session_status() === PHP_SESSION_ACTIVE) session_write_close();   // 轉檔要好幾秒，先放掉 session 鎖
+            $send = eg_inventor_preview_step($db, $path, [], (string)$r['orig_name']);
+            if (!$send) { http_response_code(503); echo 'IPT/X_T 轉檔失敗或暫時無法使用'; exit; }
+            $sendName = pathinfo($r['orig_name'], PATHINFO_FILENAME) . '.stp';
+        } elseif (!in_array($ext, td_3d_native(), true)) { http_response_code(404); exit; }
+        header('Content-Type: application/octet-stream');
+        header('Cache-Control: private, max-age=300');
+        eg_attach_send_disposition($sendName);
+        header('Content-Length: ' . filesize($send));
+        @ini_set('zlib.output_compression', '0');
+        while (ob_get_level() > 0) { @ob_end_clean(); }
+        readfile($send);
+        exit;
+    }
+
+    // 一般檔案：PDF／圖片直接預覽；DWG、3D、其他一律下載（DWG 下載後由使用者電腦上的 CAD 程式開啟）
+    $mime = ['pdf'=>'application/pdf','jpg'=>'image/jpeg','jpeg'=>'image/jpeg','png'=>'image/png','gif'=>'image/gif'][$ext] ?? 'application/octet-stream';
+    if (!in_array($ext, ['pdf','jpg','jpeg','png','gif'], true)) $_GET['dl'] = 1;
+    header('Content-Type: ' . $mime);
     header('Content-Length: ' . filesize($path));
     eg_attach_send_disposition($r['orig_name']);
     readfile($path);
@@ -65,15 +100,16 @@ if (($_POST['action'] ?? '') !== '') {
             $J = " LEFT JOIN tech_doc_user mu ON mu.doc_id=d.id AND mu.user_id=" . (int)$uid;
             $EC = "CONCAT_WS('|',NULLIF(d.category,''),NULLIF(mu.category,''))";
             $ET = "CONCAT_WS('|',NULLIF(d.tags,''),NULLIF(mu.tags,''))";
-            $base = "d.deleted_at IS NULL AND (d.visibility='public' OR d.uploaded_by=?)";
+            $base = "d.deleted_at IS NULL AND d.parent_id IS NULL AND (d.visibility='public' OR d.uploaded_by=?)";
             $bp = [$uid];
             if ($scope === 'mine') { $base .= " AND d.uploaded_by=?"; $bp[] = $uid; }
             if ($scope === 'private') { $base .= " AND d.visibility='private' AND d.uploaded_by=?"; $bp[] = $uid; }
             // 大類按鈕與標籤清單依「目前範圍＋關鍵字」統計（不受自己的篩選影響才有意義，故只套範圍）
             $w = $base; $p = $bp;
             foreach (preg_split('/\s+/u', $kw, -1, PREG_SPLIT_NO_EMPTY) as $k) {
-                $w .= " AND (d.title LIKE ? OR d.orig_name LIKE ? OR $ET LIKE ?)";
-                $like = '%' . $k . '%'; array_push($p, $like, $like, $like);
+                // 資料群組：群組自己符合，或群組裡任一檔案的名稱／標籤符合，都算命中
+                $w .= " AND (d.title LIKE ? OR d.orig_name LIKE ? OR $ET LIKE ? OR EXISTS (SELECT 1 FROM tech_doc c WHERE c.parent_id=d.id AND c.deleted_at IS NULL AND (c.title LIKE ? OR c.orig_name LIKE ? OR c.tags LIKE ?)))";
+                $like = '%' . $k . '%'; array_push($p, $like, $like, $like, $like, $like, $like);
             }
             // 大類按鈕：清單內全部大類（含 0 筆）＋各自在目前範圍／關鍵字下的筆數；文件可屬多個大類
             $catSt = $db->prepare("SELECT $EC FROM tech_doc d $J WHERE $w");
@@ -95,8 +131,12 @@ if (($_POST['action'] ?? '') !== '') {
             $tagSt->execute($p2);
             $tagCnt = [];
             foreach ($tagSt->fetchAll(PDO::FETCH_COLUMN) as $s) foreach (td_tags_parse(str_replace('|', ' ', $s)) as $t) $tagCnt[$t] = ($tagCnt[$t] ?? 0) + 1;
+            // 資料群組裡檔案的標籤也列入標籤清單
+            $ctSt = $db->prepare("SELECT c.tags FROM tech_doc c JOIN tech_doc d ON d.id=c.parent_id $J WHERE c.deleted_at IS NULL AND c.tags<>'' AND $w2" . ($scope === 'private' ? '' : " AND d.visibility='public'"));
+            $ctSt->execute($p2);
+            foreach ($ctSt->fetchAll(PDO::FETCH_COLUMN) as $s) foreach (td_tags_parse(str_replace('|', ' ', $s)) as $t) $tagCnt[$t] = ($tagCnt[$t] ?? 0) + 1;
             arsort($tagCnt);
-            if ($tag !== '') { $w2 .= " AND CONCAT('|',$ET,'|') LIKE ?"; $p2[] = '%|' . $tag . '|%'; }
+            if ($tag !== '') { $w2 .= " AND (CONCAT('|',$ET,'|') LIKE ? OR EXISTS (SELECT 1 FROM tech_doc c WHERE c.parent_id=d.id AND c.deleted_at IS NULL AND CONCAT('|',c.tags,'|') LIKE ?))"; array_push($p2, '%|' . $tag . '|%', '%|' . $tag . '|%'); }
             $cnt = $db->prepare("SELECT COUNT(*) FROM tech_doc d $J WHERE $w2"); $cnt->execute($p2);
             $total = (int)$cnt->fetchColumn();
             $off = ($page - 1) * $per;
@@ -106,7 +146,15 @@ if (($_POST['action'] ?? '') !== '') {
             $rows = [];
             foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
                 $ext = strtolower(pathinfo($r['orig_name'], PATHINFO_EXTENSION));
-                $rows[] = ['id'=>(int)$r['id'], 'title'=>$r['title'], 'cats'=>$r['category'] === '' ? [] : array_values(array_filter(explode('|', $r['category']), function($x) use ($visCats, $r, $uid) { return in_array($x, $visCats, true) || (int)$r['uploaded_by'] === $uid; })),
+                $items = []; $isG = (int)$r['is_group'] === 1;
+                if ($isG) {
+                    $iq = $db->prepare("SELECT c.*, u.user_cname uname FROM tech_doc c LEFT JOIN user u ON u.id=c.uploaded_by WHERE c.parent_id=? AND c.deleted_at IS NULL ORDER BY c.uploaded_at, c.id");
+                    $iq->execute([$r['id']]);
+                    foreach ($iq->fetchAll(PDO::FETCH_ASSOC) as $c) $items[] = ['id'=>(int)$c['id'], 'title'=>$c['title'], 'tags'=>$c['tags'] === '' ? [] : explode('|', $c['tags']),
+                        'visibility'=>$c['visibility'], 'orig_name'=>$c['orig_name'], 'size'=>(int)$c['file_size'], 'ext'=>strtolower(pathinfo($c['orig_name'], PATHINFO_EXTENSION)),
+                        'uploader'=>$c['uname'] ?: ('#' . $c['uploaded_by']), 'uploaded_at'=>tdDt($c['uploaded_at']), 'can_edit'=>($isAdmin || (int)$c['uploaded_by'] === $uid) ? 1 : 0, 'mine'=>(int)$c['uploaded_by'] === $uid ? 1 : 0, 'parent_id'=>(int)$r['id']];
+                }
+                $rows[] = ['is_group'=>$isG ? 1 : 0, 'items'=>$items, 'id'=>(int)$r['id'], 'title'=>$r['title'], 'cats'=>$r['category'] === '' ? [] : array_values(array_filter(explode('|', $r['category']), function($x) use ($visCats, $r, $uid) { return in_array($x, $visCats, true) || (int)$r['uploaded_by'] === $uid; })),
                     'my_cats'=>(string)$r['my_cat'] === '' ? [] : explode('|', $r['my_cat']), 'my_tags'=>(string)$r['my_tag'] === '' ? [] : explode('|', $r['my_tag']),
                     'tags'=>$r['tags'] === '' ? [] : explode('|', $r['tags']), 'visibility'=>$r['visibility'],
                     'orig_name'=>$r['orig_name'], 'size'=>(int)$r['file_size'], 'ext'=>$ext,
@@ -132,7 +180,7 @@ if (($_POST['action'] ?? '') !== '') {
         if ($act === 'my_set') {
             // 我自己的分類／標籤（疊加在別人的共用文件上，不改動文件本身）
             $did = (int)($_POST['id'] ?? 0);
-            $st = $db->prepare("SELECT id FROM tech_doc WHERE id=? AND deleted_at IS NULL AND (visibility='public' OR uploaded_by=?)");
+            $st = $db->prepare("SELECT id FROM tech_doc WHERE id=? AND deleted_at IS NULL AND parent_id IS NULL AND (visibility='public' OR uploaded_by=?)");   // 群組裡的檔案沒有大類，只在最上層文件／資料群組做個人分類
             $st->execute([$did, $uid]);
             if (!$st->fetchColumn()) tdOut(['success'=>false, 'message'=>'找不到這筆文件（請重新整理）']);
             $mc = td_cats_clean($db, $_POST['category'] ?? '', $uid);
@@ -205,13 +253,13 @@ if (($_POST['action'] ?? '') !== '') {
             $J = " LEFT JOIN tech_doc_user mu ON mu.doc_id=d.id AND mu.user_id=" . (int)$uid;
             $EC = "CONCAT_WS('|',NULLIF(d.category,''),NULLIF(mu.category,''))";
             if ($act === 'cat_candidates') {
-                $w = "d.deleted_at IS NULL AND (d.visibility='public' OR d.uploaded_by=?) AND CONCAT('|',$EC,'|') NOT LIKE ?";
+                $w = "d.deleted_at IS NULL AND d.parent_id IS NULL AND (d.visibility='public' OR d.uploaded_by=?) AND CONCAT('|',$EC,'|') NOT LIKE ?";
                 $p = [$uid, '%|' . $catName . '|%'];
                 foreach (preg_split('/\s+/u', trim((string)($_POST['kw'] ?? '')), -1, PREG_SPLIT_NO_EMPTY) as $k) {
                     $w .= " AND (d.title LIKE ? OR d.orig_name LIKE ? OR d.tags LIKE ?)";
                     $like = '%' . $k . '%'; array_push($p, $like, $like, $like);
                 }
-                $q = $db->prepare("SELECT d.id, d.title, d.tags, d.orig_name, d.visibility, d.category, mu.category my_cat FROM tech_doc d $J WHERE $w ORDER BY d.uploaded_at DESC, d.id DESC LIMIT 51");
+                $q = $db->prepare("SELECT d.id, d.title, d.tags, d.orig_name, d.is_group, d.visibility, d.category, mu.category my_cat FROM tech_doc d $J WHERE $w ORDER BY d.uploaded_at DESC, d.id DESC LIMIT 51");
                 $q->execute($p);
                 $all = $q->fetchAll(PDO::FETCH_ASSOC);
                 $rows = [];
@@ -219,7 +267,7 @@ if (($_POST['action'] ?? '') !== '') {
                 foreach (array_slice($all, 0, 50) as $r) {
                     $ec = array_filter(array_merge($r['category'] === '' ? [] : explode('|', $r['category']), (string)$r['my_cat'] === '' ? [] : explode('|', $r['my_cat'])), function($x) use ($visCats) { return in_array($x, $visCats, true); });
                     $rows[] = ['id'=>(int)$r['id'], 'title'=>$r['title'], 'tags'=>$r['tags'] === '' ? [] : explode('|', $r['tags']),
-                        'ext'=>strtolower(pathinfo($r['orig_name'], PATHINFO_EXTENSION)), 'cats'=>array_values(array_unique($ec)), 'private'=>$r['visibility'] === 'private' ? 1 : 0];
+                        'ext'=>(int)$r['is_group'] === 1 ? 'DIR' : strtolower(pathinfo($r['orig_name'], PATHINFO_EXTENSION)), 'cats'=>array_values(array_unique($ec)), 'private'=>$r['visibility'] === 'private' ? 1 : 0];
                 }
                 tdOut(['success'=>true, 'rows'=>$rows, 'more'=>count($all) > 50]);
             }
@@ -229,7 +277,7 @@ if (($_POST['action'] ?? '') !== '') {
             $db->beginTransaction();
             try {
                 $n = 0;
-                $sel = $db->prepare("SELECT d.id, d.category, d.uploaded_by, mu.category my_cat FROM tech_doc d $J WHERE d.id=? AND d.deleted_at IS NULL AND (d.visibility='public' OR d.uploaded_by=?)");
+                $sel = $db->prepare("SELECT d.id, d.category, d.uploaded_by, mu.category my_cat FROM tech_doc d $J WHERE d.id=? AND d.deleted_at IS NULL AND d.parent_id IS NULL AND (d.visibility='public' OR d.uploaded_by=?)");
                 $upOwn = $db->prepare("UPDATE tech_doc SET category=?, modified_at=NOW() WHERE id=?");
                 $upMy = $db->prepare("INSERT INTO tech_doc_user (doc_id,user_id,category,tags) VALUES (?,?,?, '') ON DUPLICATE KEY UPDATE category=VALUES(category)");
                 foreach ($ids as $id) {
@@ -248,11 +296,29 @@ if (($_POST['action'] ?? '') !== '') {
             } catch (Throwable $e) { $db->rollBack(); throw $e; }
             tdOut(['success'=>true, 'added'=>$n]);
         }
+        if ($act === 'group_create') {
+            // 資料群組（資料夾）：只有群組本身有大類；群組內的檔案各自可設標籤
+            $title = mb_substr(trim((string)($_POST['title'] ?? '')), 0, 200);
+            if ($title === '') tdOut(['success'=>false, 'message'=>'資料群組名稱不可空白']);
+            $vis = ($_POST['visibility'] ?? 'public') === 'private' ? 'private' : 'public';
+            $db->prepare("INSERT INTO tech_doc (title,category,tags,visibility,orig_name,stored_name,file_size,uploaded_by,uploaded_at,is_group) VALUES (?,?,?,?,'','',0,?,NOW(),1)")
+               ->execute([$title, td_cats_clean($db, $_POST['category'] ?? '', $uid), implode('|', td_tags_parse($_POST['tags'] ?? '')), $vis, $uid]);
+            tdOut(['success'=>true, 'id'=>(int)$db->lastInsertId()]);
+        }
         if ($act === 'upload') {
             $title = trim((string)($_POST['title'] ?? ''));
             $cat = td_cats_clean($db, $_POST['category'] ?? '', $uid);
             $vis = ($_POST['visibility'] ?? 'public') === 'private' ? 'private' : 'public';
             $tags = td_tags_parse($_POST['tags'] ?? '');
+            $parent = null;
+            if ((int)($_POST['group_id'] ?? 0) > 0) {
+                // 上傳到資料群組：只能傳進自己的群組；可見度跟著群組，檔案本身沒有大類
+                $gq = $db->prepare("SELECT id, visibility, uploaded_by FROM tech_doc WHERE id=? AND is_group=1 AND deleted_at IS NULL");
+                $gq->execute([(int)$_POST['group_id']]);
+                $grp = $gq->fetch(PDO::FETCH_ASSOC);
+                if (!$grp || (int)$grp['uploaded_by'] !== $uid) tdOut(['success'=>false, 'message'=>'找不到這個資料群組，或不是你建立的']);
+                $parent = (int)$grp['id']; $vis = $grp['visibility']; $cat = '';
+            }
             $f = $_FILES['file'] ?? null;
             if (!$f || $f['error'] !== UPLOAD_ERR_OK) tdOut(['success'=>false, 'message'=>'請選擇要上傳的檔案（單檔上限依伺服器設定）']);
             if ($f['size'] > 100 * 1024 * 1024) tdOut(['success'=>false, 'message'=>'檔案超過 100MB']);
@@ -265,8 +331,8 @@ if (($_POST['action'] ?? '') !== '') {
             $dir = td_dir($db);
             if (!move_uploaded_file($f['tmp_name'], $dir . $stored)) tdOut(['success'=>false, 'message'=>'檔案存放失敗，請確認 NAS 資料夾可寫入']);
             try {
-                $db->prepare("INSERT INTO tech_doc (title,category,tags,visibility,orig_name,stored_name,file_size,uploaded_by,uploaded_at) VALUES (?,?,?,?,?,?,?,?,NOW())")
-                   ->execute([$title, $cat, implode('|', $tags), $vis, $orig, $stored, (int)$f['size'], $uid]);
+                $db->prepare("INSERT INTO tech_doc (title,category,tags,visibility,orig_name,stored_name,file_size,uploaded_by,uploaded_at,parent_id) VALUES (?,?,?,?,?,?,?,?,NOW(),?)")
+                   ->execute([$title, $cat, implode('|', $tags), $vis, $orig, $stored, (int)$f['size'], $uid, $parent]);
             } catch (Throwable $e) { @unlink($dir . $stored); throw $e; }
             tdOut(['success'=>true]);
         }
@@ -278,15 +344,31 @@ if (($_POST['action'] ?? '') !== '') {
             if (!$isAdmin && (int)$r['uploaded_by'] !== $uid) tdOut(['success'=>false, 'message'=>'只有上傳者本人可以修改或刪除']);
             if ($r['visibility'] === 'private' && (int)$r['uploaded_by'] !== $uid) tdOut(['success'=>false, 'message'=>'私人文件只有上傳者本人可以操作']);
             if ($act === 'delete') {
+                if ((int)$r['is_group'] === 1) {
+                    // 刪資料群組＝連同裡面的檔案一起刪
+                    $cq = $db->prepare("SELECT id, stored_name FROM tech_doc WHERE parent_id=? AND deleted_at IS NULL");
+                    $cq->execute([$r['id']]);
+                    foreach ($cq->fetchAll(PDO::FETCH_ASSOC) as $c) {
+                        $db->prepare("UPDATE tech_doc SET deleted_at=NOW() WHERE id=?")->execute([$c['id']]);
+                        @unlink(td_dir($db) . $c['stored_name']);
+                    }
+                }
                 $db->prepare("UPDATE tech_doc SET deleted_at=NOW() WHERE id=?")->execute([$r['id']]);
-                @unlink(td_dir($db) . $r['stored_name']);
+                if ($r['stored_name'] !== '') @unlink(td_dir($db) . $r['stored_name']);
                 tdOut(['success'=>true]);
             }
             $title = trim((string)($_POST['title'] ?? ''));
             if ($title === '') tdOut(['success'=>false, 'message'=>'名稱不可空白']);
+            if ($r['parent_id'] !== null) {
+                // 群組裡的檔案：只能改名稱與標籤；大類與可見度跟著群組
+                $db->prepare("UPDATE tech_doc SET title=?, tags=?, modified_at=NOW() WHERE id=?")
+                   ->execute([mb_substr($title, 0, 200), implode('|', td_tags_parse($_POST['tags'] ?? '')), $r['id']]);
+                tdOut(['success'=>true]);
+            }
             $vis = ($_POST['visibility'] ?? 'public') === 'private' ? 'private' : 'public';
             $db->prepare("UPDATE tech_doc SET title=?, category=?, tags=?, visibility=?, modified_at=NOW() WHERE id=?")
                ->execute([mb_substr($title, 0, 200), td_cats_clean($db, $_POST['category'] ?? '', $uid), implode('|', td_tags_parse($_POST['tags'] ?? '')), $vis, $r['id']]);
+            if ((int)$r['is_group'] === 1) $db->prepare("UPDATE tech_doc SET visibility=? WHERE parent_id=?")->execute([$vis, $r['id']]);   // 群組可見度套用到裡面所有檔案
             tdOut(['success'=>true]);
         }
         tdOut(['success'=>false, 'message'=>'未知的操作']);

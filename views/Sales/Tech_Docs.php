@@ -67,6 +67,11 @@ table.td-tbl { width:100%; background:#fff; border-collapse:separate; border-spa
 .td-tbl td a.td-ico { display:inline-flex; align-items:center; justify-content:center; line-height:1; }
 .td-ext { display:inline-flex; align-items:center; justify-content:center; min-width:32px; height:18px; padding:0 5px; border-radius:4px; background:#a08a6f; color:#fff; font-size:10px; font-weight:700; vertical-align:middle; }
 .td-ico:hover { filter:brightness(1.1); color:#fff; }
+.td-ico.dir { background:#C77C1A; min-width:34px; }
+.td-ico.d3 { background:#6b4a1f; } .td-ico.cad { background:#8a5a2b; }
+.td-child td:first-child { padding-left:34px; }
+.td-child td { background:#FFFBF3; }
+.td-grp { cursor:pointer; }
 .td-ico.pdf { background:#DD5138; } .td-ico.doc { background:#C77C1A; } .td-ico.xls { background:#8a6b2e; } .td-ico.img { background:#F0A24B; }
 #tdBody tr.td-row { cursor:pointer; }
 .td-ttl { overflow:hidden; }
@@ -145,6 +150,8 @@ table.td-tbl { width:100%; background:#fff; border-collapse:separate; border-spa
       <option value="all">全部（共用＋我的私人）</option><option value="mine">只看我上傳的</option><option value="private">只看我的私人</option>
     </select>
     <button class="td-btn" id="tdAdd"><i class="fa fa-upload"></i> 上傳文件</button>
+    <button class="td-btn" id="tdAddDir" title="選一個資料夾，資料夾名稱自動成為資料群組，裡面的檔案全部上傳"><i class="fa fa-folder-open"></i> 上傳資料夾</button>
+    <input type="file" id="tdDirIn" webkitdirectory multiple style="display:none">
     <button class="td-btn ghost" id="tdCatMgr"><i class="fa fa-th-list"></i> 管理大類</button>
   </div>
   <div class="td-chips" id="tdCats"></div>
@@ -162,6 +169,15 @@ table.td-tbl { width:100%; background:#fff; border-collapse:separate; border-spa
     <div id="tdFileWrap"><label>檔案（可一次選多個；PDF、JPG、TIF、Word、Excel…皆可，單檔 100MB 內）</label>
       <input type="file" id="tdFile" class="form-control input-sm" multiple>
       </div>
+    <div id="tdGrp" style="display:none;border:1px solid var(--line);border-radius:6px;padding:4px 10px 8px;margin:4px 0;background:#FCF8F1">
+      <label>資料群組名稱（預設為資料夾名稱，可修改）</label>
+      <input type="text" id="tdGrpName" class="form-control input-sm" maxlength="200">
+      <label>群組標籤（不需輸入 #）</label>
+      <input type="text" id="tdGrpTags" class="form-control input-sm" autocomplete="off" placeholder="例：模具 熱處理">
+      <label>群組大類（只能設在群組；可多選）<a href="#" class="tdCatMgrOpen" style="margin-left:8px">管理大類</a></label>
+      <div class="td-chips" id="tdGrpCats"></div>
+      <div class="td-chips" id="tdGrpVis"><span class="td-lbl">群組可見度（裡面檔案跟著群組）：</span><span class="td-chip on" data-v="public">共用</span><span class="td-chip" data-v="private">私人</span></div>
+    </div>
     <label id="tdRowsLbl">每個檔案各自設定：名稱（預設為檔名）、標籤（不需輸入 #）、大類、可見度（共用／私人，點一下切換）</label>
     <div id="tdNames"></div>
     <div class="td-chips td-sugbox" id="tdTagSug" style="min-height:26px"></div>
