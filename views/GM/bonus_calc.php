@@ -783,7 +783,7 @@ function renderUnits(){
       '<td>'+map+(u.custom?'<br><button class="bc-btn sm" data-act="delUnit2" data-i="'+i+'">刪除此自訂單位</button>':'')+'</td></tr>';
   });
   h+='</table></div>';
-  $('#bdUnits').html(h); updateShareHdr();
+  $('#bdUnits').html(h); updateShareHdr(); paintCapInfo();
 }
 function astagTableHtml(){
   var defs=DATA.astag_defs||[], st={}, rv=DATA.rev, dirs=CFG.units.filter(function(u){return u.kind==='direct'&&!u.excl;}), un={};
