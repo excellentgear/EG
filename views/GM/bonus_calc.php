@@ -416,6 +416,8 @@ function personPts(a,u){
   });
   return Math.max(0,base+mach+ab+num(a.adj));
 }
+function capTotalMax(){ return Math.min(num(CFG.cap_total),Math.max(num(CFG.cap_s),num(CFG.cap_f))); }
+function capTotalLimit(){ return Math.max(num(CFG.cap_s),num(CFG.cap_f)); }
 function compute(){
   var c=CFG, rv=DATA.rev;
   var S=c.rev_override.on?num(c.rev_override.single):rv.single, F=c.rev_override.on?num(c.rev_override.full):rv.full;
@@ -442,7 +444,7 @@ function compute(){
   var add=plantHit?num(c.boost.add_rate):0;
   var effS=Math.min(num(c.rate_s)+add,num(c.cap_s)), effF=Math.min(num(c.rate_f)+add,num(c.cap_f));
   var Ps=Bs*effS/100, Pf=Bf*effF/100, scaled=1;
-  if(totalRev>0&&(Ps+Pf)/totalRev*100>num(c.cap_total)&&(Ps+Pf)>0){scaled=num(c.cap_total)*totalRev/100/(Ps+Pf);Ps*=scaled;Pf*=scaled;}
+  if(totalRev>0&&(Ps+Pf)/totalRev*100>capTotalMax()&&(Ps+Pf)>0){scaled=capTotalMax()*totalRev/100/(Ps+Pf);Ps*=scaled;Pf*=scaled;}
   var dS=num(c.direct_s)/100, dF=num(c.direct_f)/100;
   var pool={dS:Ps*dS,dF:Pf*dF,iS:Ps*(1-dS),iF:Pf*(1-dF)};
   var sums={dS:0,dF:0,iS:0,iF:0};
@@ -504,7 +506,7 @@ function renderBoost(){
   $('#cardBoost').html(
    '<div class="row2"><label>超標每</label><input type="number" class="bc-in" step="1" data-path="boost.over_pct" data-type="num" value="'+b.over_pct+'"> % → 提高池占比 <input type="number" class="bc-in" step="0.5" data-path="boost.add_pool" data-type="num" value="'+b.add_pool+'"> 個百分點</div>'+
    '<div class="row2"><label>全廠超標達</label><input type="number" class="bc-in" step="5" data-path="boost.plant_pct" data-type="num" value="'+b.plant_pct+'"> % 單位 → 強制提高提撥率 <input type="number" class="bc-in" step="0.1" data-path="boost.add_rate" data-type="num" value="'+b.add_rate+'"> %</div>'+
-   '<div class="row2"><label>總提撥率上限</label><input type="number" class="bc-in" step="0.1" data-path="cap_total" data-type="num" value="'+num(CFG.cap_total)+'"> % <span class="muted">（占總營業額，超過時兩類獎金池等比例縮減）</span></div>'+
+   '<div class="row2"><label>總提撥率上限</label><input type="number" class="bc-in" step="0.1" data-path="cap_total" data-type="num" max="'+capTotalLimit()+'" value="'+Math.min(num(CFG.cap_total),capTotalLimit())+'"> % <span class="muted" id="capTotalHint">（占總營業額，超過時兩類獎金池等比例縮減；最高不得超過單一／全製提撥率上限中較高者 '+capTotalLimit()+'%）</span></div>'+
    '<div class="row2"><label>報工削弱</label><label style="min-width:0;font-weight:400"><input type="checkbox" data-path="weaken_direct" data-type="chk" '+(CFG.weaken_direct?'checked':'')+'> 直接製程套用報工率</label> <label style="min-width:0;font-weight:400"><input type="checkbox" data-path="qc_weaken" data-type="chk" '+(CFG.qc_weaken?'checked':'')+'> 品管套用未檢驗削弱</label></div>'+
    '<div class="muted" id="boostInfo"></div>');
 }
@@ -1029,6 +1031,12 @@ $(document).on('input change','[data-path]',function(ev){
   if(p==='rev_source'||p==='date_basis'){ if(CFG){CFG[p]=v;markDirty();load(false);} return; }
   if(p.indexOf('machine_mult.')===0){CFG.machine_mult[p.split('.')[1]]=v; markDirty(); recalc(); return;}
   setPath(CFG,p,v);
+  if(p==='cap_s'||p==='cap_f'||p==='cap_total'){
+    var lim=capTotalLimit();
+    if(num(CFG.cap_total)>lim){ CFG.cap_total=lim; }
+    $('[data-path="cap_total"]').attr('max',lim); if(ev.type==='change') $('[data-path="cap_total"]').val(CFG.cap_total);
+    $('#capTotalHint').text('（占總營業額，超過時兩類獎金池等比例縮減；最高不得超過單一／全製提撥率上限中較高者 '+lim+'%）');
+  }
   // range 與 number 同步
   $('[data-path="'+p+'"]').not(this).each(function(){ if($(this).is('[type=range],[type=number]')) $(this).val(v); });
   if(p==='rev_override.on'||p==='out_override.on'){ renderClassCards(); renderDed(); }
