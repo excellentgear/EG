@@ -63,7 +63,7 @@ if (($_POST['action'] ?? '') !== '') {
             $tag = trim((string)($_POST['tag'] ?? ''));
             $scope = (string)($_POST['scope'] ?? 'all');   // all／mine／private
             $page = max(1, (int)($_POST['page'] ?? 1));
-            $per = in_array((int)($_POST['per'] ?? 5), [5,10,20,50], true) ? (int)$_POST['per'] : 5;
+            $per = in_array((int)($_POST['per'] ?? 8), [5,8], true) ? (int)$_POST['per'] : 8;
             // 個人自訂疊加：每個人看到的分類／標籤 = 上傳者設定 ＋ 自己另外加的（tech_doc_user）
             $J = " LEFT JOIN tech_doc_user mu ON mu.doc_id=d.id AND mu.user_id=" . (int)$uid;
             $EC = "CONCAT_WS('|',NULLIF(d.category,''),NULLIF(mu.category,''))";
@@ -357,7 +357,7 @@ table.td-tbl { width:100%; background:#fff; border-collapse:separate; border-spa
     <tbody id="tdBody"><tr><td colspan="5">載入中…</td></tr></tbody>
   </table>
   <div class="td-pager"><span id="tdOpenMode" style="margin-right:auto;display:flex;align-items:center;gap:6px"><span class="td-lbl">開啟方式：</span><span class="td-chip" data-m="window">新視窗</span><span class="td-chip" data-m="modal">跳窗</span></span><span id="tdInfo" style="color:var(--muted)"></span>
-    <select id="tdPer" class="form-control input-sm" style="width:auto"><option selected>5</option><option>10</option><option>20</option><option>50</option></select>
+    <select id="tdPer" class="form-control input-sm" style="width:auto"><option>5</option><option selected>8</option></select>
     <button class="td-btn ghost" id="tdPrev">上一頁</button><button class="td-btn ghost" id="tdNext">下一頁</button></div>
 
   <div class="td-mask" id="tdMask"><div class="td-box">
