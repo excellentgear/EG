@@ -230,7 +230,7 @@ table.bt td select { max-width:150px; }
   <h5>系統自動帶入的資料</h5>
   <ul>
     <li><b>營業額</b>：可選「訂單金額」或「出貨金額」。訂單金額再選日期基準＝接單日或出貨日（出貨日依「最早一筆已綁定該訂單的出貨日期」，出貨尚未綁定訂單的筆數會在上方提醒）。已暫停／取消訂單（狀態 6）自動排除，可在「分類規則與資料來源」增加其他排除狀態。</li>
-    <li><b>單一／全製</b>：第一優先是訂單追蹤的「稽核製程標籤（AS 認定）」，認定為單一或全製可在「分類規則與資料來源」修改（含「不列入」）；單一製程預設依標籤的製程歸屬單位。沒有設定標籤的訂單，才依加工項目文字：逐項指定、您設定的關鍵字、「訂單分析」既有關鍵字，都判不出來才用預設類別。</li>
+    <li><b>單一／全製</b>：第一優先是訂單追蹤的「稽核製程標籤（AS 認定）」，認定為單一或全製可在「分類規則與資料來源」修改（含「不列入」）；單一製程預設依標籤的製程歸屬單位。沒有設定標籤的訂單，才依製程文字：逐項指定、您設定的關鍵字、「訂單分析」既有關鍵字，都判不出來才用預設類別。</li>
     <li><b>外包金額</b>：製程移轉單中，移出方不是廠內加工廠商的加工金額合計（同「製程移轉一覽表」）。</li>
     <li><b>報工率</b>：與「機台與人員效率分析」同一套判定——期間內有移轉單或有 QC 檢驗的廠內站別，沒有任何報工者算缺報工；報工率＝1－缺報工站數÷應報工站數。品管另以「有移轉單卻沒有 QC 檢驗」的比例做未檢驗削弱。報工率可在單位設定手動覆寫，不想套用削弱的單位（例如包裝不走報工系統）可取消勾選。</li>
     <li><b>頁內分頁</b>：下方分成「試算結果／積分設定／單位設定／訂單分類／人員配置」五個分頁。單位固定帶入系統的製程大類（直接）與部門（間接），可設定排除；直接與間接的池占比總和上限各 100%，直接單位的單一池占比會依訂單金額自動計算、其餘製程依手動權重分配剩餘比例。人員配置可逐位勾「排除」，尚未設定在任何製程／部門的人員會提示。職稱清單取自「部門與職稱設定」，職稱順序越上面基本積分不可低於下面（序號／ID ≥ 90 不受限）。</li>
@@ -314,8 +314,9 @@ function load(first){
     var sg={}; DATA.ppl.suggest.forEach(function(x){sg[x.uid+'|'+x.unit]=x;});
     A.forEach(function(a){
       var k=akey(a);
+      a.ref=''; a.label='';
       if(a.manual===undefined) a.manual=sg[k]?0:1;
-      if(!a.manual&&sg[k]){ a.title=sg[k].title||a.title; a.ref=''; a.label=''; }
+      if(!a.manual&&sg[k]){ a.title=sg[k].title||a.title; a.part=+sg[k].part?1:0; }
     });
     DIRTY=keepDirty;
     renderAll();
@@ -678,24 +679,27 @@ function renderPeople(){
   }
   $('#pTabs').html(tabs('direct','直接（製程）')+tabs('indirect','間接（部門）'));
   var u=unitOf(PSEL), rows=A.filter(function(a){return a.unit===u.id;});
+  var tix={}; CFG.titles.forEach(function(t,i){tix[t.name]=i;});
+  rows.sort(function(x,y){ var a=(tix[x.title]!=null?tix[x.title]:999), b=(tix[y.title]!=null?tix[y.title]:999); return a-b||num(x.uid)-num(y.uid); });
   var h='<div class="ucard '+u.kind+'"><div class="uh"><span class="nm">'+esc(u.name)+'</span><span class="tag">'+(u.kind==='direct'?'直接':'間接')+'</span><span id="uhead_'+esc(u.id)+'" class="muted"></span>'+
      '<span style="margin-left:auto"></span>'+addMemberHtml(u)+'</div><div class="ub">';
   if(!rows.length) h+='<span class="muted">尚無人員。'+(u.kind==='direct'?'期間內沒有報工紀錄':'此部門沒有成員或尚未對應部門')+'，請由右上角「加入人員」設定。</span>';
   else{
-    h+='<table class="bt"><tr><th>排除</th><th>姓名</th><th>職稱名稱</th><th>基準分參照職稱</th><th>兼任</th><th>有效積分</th><th>預估獎金</th><th></th></tr>';
+    h+='<table class="bt"><tr><th>排除</th><th>員工編號</th><th>姓名</th><th>職稱</th><th>職稱基準分</th><th>兼任</th><th>有效積分</th><th>預估獎金</th><th></th></tr>';
     rows.forEach(function(a){
       var k=akey(a), op=OPEN[k];
       h+='<tr data-k="'+esc(k)+'"'+(a.off?' style="opacity:.5"':'')+'><td><input type="checkbox" title="勾選＝不列入此單位的人數與相關計算" data-a="'+esc(k)+'" data-f="off" '+(a.off?'checked':'')+'></td>'+
+        '<td class="muted">'+esc(a.uid)+'</td>'+
         '<td><b>'+esc(a.name)+'</b> '+(a.auto?'<span class="tag auto">自動</span>':'')+(a.off?' <span class="tag">已排除</span>':'')+'</td>'+
         (a.manual?
-        '<td><select data-a="'+esc(k)+'" data-f="title">'+CFG.titles.map(function(t){return '<option'+(a.title===t.name?' selected':'')+'>'+esc(t.name)+'</option>';}).join('')+'</select><br><input type="text" class="bc-in" style="width:170px;margin-top:3px" maxlength="20" placeholder="自訂顯示名稱（選填）" data-a="'+esc(k)+'" data-f="label" value="'+esc(a.label||'')+'"></td>'
-        :'<td><b>'+esc(a.title)+'</b> <span class="muted" title="自動帶出的人員，職稱依系統資料，不可更改">🔒系統帶出</span></td>')+
-        (a.manual?'<td><select style="min-width:210px" data-a="'+esc(k)+'" data-f="ref"><option value="">（同職稱：'+esc(a.title)+' '+titleOf(a.title).score+' 分）</option>'+CFG.titles.map(function(t){return '<option value="'+esc(t.name)+'"'+(a.ref===t.name?' selected':'')+'>比照 '+esc(t.name)+'（'+t.score+' 分）</option>';}).join('')+'</select></td>':'<td class="muted">—</td>')+
-        '<td><input type="checkbox" data-a="'+esc(k)+'" data-f="part" '+(a.part?'checked':'')+'> <span class="muted">×'+titleOf(a.ref||a.title).part+'</span></td>'+
+        '<td><select data-a="'+esc(k)+'" data-f="title">'+CFG.titles.map(function(t){return '<option'+(a.title===t.name?' selected':'')+'>'+esc(t.name)+'</option>';}).join('')+'</select></td>'
+        :'<td><b>'+esc(a.title)+'</b> <span class="muted" title="自動帶出的人員，職稱與兼任依系統資料，不可更改">🔒系統帶出</span></td>')+
+        '<td><b>'+titleOf(a.title).score+'</b> <span class="muted">分'+(a.part?'（兼任×'+titleOf(a.title).part+'＝'+r1(titleOf(a.title).score*num(titleOf(a.title).part,0.5))+'）':'')+'</span></td>'+
+        '<td>'+(a.manual?'<input type="checkbox" data-a="'+esc(k)+'" data-f="part" '+(a.part?'checked':'')+'> <span class="muted">×'+titleOf(a.title).part+'</span>':'<input type="checkbox" disabled '+(a.part?'checked':'')+' title="自動帶出的兼任不可更改"> <span class="muted">'+(a.part?'兼任 ×'+titleOf(a.title).part:'主職')+'</span>')+'</td>'+
         '<td data-pts="'+esc(k)+'"></td><td data-bon="'+esc(k)+'"></td>'+
         '<td style="white-space:nowrap"><button class="bc-btn sm" data-act="togg" data-k="'+esc(k)+'">'+(op?'收合':'技能／能力')+'</button> '+
         '<button class="bc-btn sm" data-act="delA" data-k="'+esc(k)+'">移除</button></td></tr>';
-      if(op) h+='<tr class="dtl"><td colspan="8">'+detailHtml(a,u)+'</td></tr>';
+      if(op) h+='<tr class="dtl"><td colspan="9">'+detailHtml(a,u)+'</td></tr>';
     });
     h+='</table>';
   }

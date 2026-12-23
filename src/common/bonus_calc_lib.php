@@ -691,6 +691,10 @@ function bc_people(PDO $db, array $cfg, string $from, string $to): array
         $first = true;
         foreach ($per as $unit => $c) { $sugg[$uid . '|' . $unit]['part'] = $first ? 0 : 1; $first = false; }
     }
+    // 主職在某個間接部門的人，到直接製程幫忙＝兼任
+    $mainInd = [];
+    foreach ($sugg as $sg) { $uu = null; foreach ($cfg['units'] as $cu) if ($cu['id'] === $sg['unit']) { $uu = $cu; break; } if ($uu && $uu['kind'] === 'indirect' && empty($sg['part'])) $mainInd[$sg['uid']] = 1; }
+    foreach ($sugg as $k => $sg) { $uu = null; foreach ($cfg['units'] as $cu) if ($cu['id'] === $sg['unit']) { $uu = $cu; break; } if ($uu && $uu['kind'] === 'direct' && isset($mainInd[$sg['uid']])) $sugg[$k]['part'] = 1; }
     foreach ($sugg as &$s) if (is_array($s['machines']) && !$s['machines']) $s['machines'] = new stdClass();
     unset($s);
     // 機台清單（依單位）
