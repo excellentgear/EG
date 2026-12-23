@@ -134,6 +134,10 @@ table.bt td select { max-width:150px; }
 .barrow .lb { display:flex; justify-content:space-between; font-size:13px; gap:8px; }
 .barrow .bar { height:11px; background:#F4E6CB; border-radius:6px; overflow:hidden; display:flex; }
 .barrow .bar i { display:block; height:100%; } .barrow .bar i.a { background:var(--amber); } .barrow .bar i.w { background:var(--coral); }
+.to-top { position:fixed; right:22px; bottom:26px; width:44px; height:44px; border:0; border-radius:50%; background:var(--amber); color:#fff; font-size:18px; box-shadow:0 3px 10px rgba(90,58,16,.35); cursor:pointer; z-index:10050; display:none; align-items:center; justify-content:center; }
+.to-top:hover { background:var(--amber-d); }
+.to-top.show { display:flex !important; }
+@media print { .to-top { display:none !important; } }
 .mask { position:fixed; inset:0; background:rgba(60,40,20,.45); z-index:10060; display:none; align-items:center; justify-content:center; }
 .mask.show { display:flex; }
 .mask .box { background:#fff; border-radius:12px; width:860px; max-width:94vw; max-height:88vh; overflow:auto; padding:18px 22px; }
@@ -216,6 +220,8 @@ table.bt td select { max-width:150px; }
 <?php endif; ?>
 </div><!-- /right_col -->
 </div></div>
+
+<button type="button" class="to-top" id="toTop" title="回頂端" aria-label="回頂端"><i class="fa fa-arrow-up"></i></button>
 
 <div class="mask" id="helpMask"><div class="box help-doc">
   <h4>獎金制度試算 使用說明</h4>
@@ -937,6 +943,8 @@ $(document).on('input change','[data-sh]',function(ev){
 });
 $(document).on('click','[data-ptab]',function(){ PSEL=String($(this).data('ptab')); renderPeople(); recalc(); });
 $(document).on('click','.acc > .hd',function(){ $(this).parent().toggleClass('open'); $(this).find('.arr').text($(this).parent().hasClass('open')?'收合 ▴':'展開 ▾'); });
+$(window).on('scroll',function(){ $('#toTop').toggleClass('show',(window.pageYOffset||document.documentElement.scrollTop)>300); });
+$('#toTop').on('click',function(){ $('html,body').animate({scrollTop:0},250); });
 $('#btnHelp').on('click',function(){$('#helpMask').addClass('show');});
 $('#helpMask').on('click',function(e){if(e.target===this)$(this).removeClass('show');});
 $('[data-q]').on('click',function(){
