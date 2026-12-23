@@ -37,18 +37,22 @@ function td_ensure(PDO $db): void {
             id INT AUTO_INCREMENT PRIMARY KEY,
             name VARCHAR(60) NOT NULL,
             sort_order INT NOT NULL DEFAULT 0,
-            UNIQUE KEY u_name (name)
+            owner_id INT NOT NULL DEFAULT 0 COMMENT '0＝共用；>0＝私人（建立者 user id，只有本人看得到）',
+            UNIQUE KEY u_name_owner (name, owner_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         // 既有文件用過的大類自動收進清單
         $db->exec("INSERT IGNORE INTO tech_doc_cat (name) SELECT DISTINCT category FROM tech_doc WHERE category<>'' AND category NOT LIKE '%|%' AND deleted_at IS NULL");
+    } else if (!$db->query("SHOW COLUMNS FROM tech_doc_cat LIKE 'owner_id'")->fetchColumn()) {
+        $db->exec("ALTER TABLE tech_doc_cat ADD COLUMN owner_id INT NOT NULL DEFAULT 0 COMMENT '0＝共用；>0＝私人（建立者 user id）'");
+        $db->exec("ALTER TABLE tech_doc_cat DROP INDEX u_name, ADD UNIQUE KEY u_name_owner (name, owner_id)");
     }
 }
 
-/** 大類字串（| 分隔）→ 只保留大類清單內存在的名稱（去重），回傳 | 分隔字串 */
-function td_cats_clean(PDO $db, $s): string {
+/** 大類字串（| 分隔）→ 只保留「共用或本人私人」大類清單內存在的名稱（去重），回傳 | 分隔字串 */
+function td_cats_clean(PDO $db, $s, int $uid): string {
     $want = array_filter(array_map('trim', explode('|', str_replace(['，', ',', '、'], '|', (string)$s))), 'strlen');
     if (!$want) return '';
-    $ok = $db->query("SELECT name FROM tech_doc_cat")->fetchAll(PDO::FETCH_COLUMN);
+    $st = $db->prepare("SELECT name FROM tech_doc_cat WHERE owner_id IN (0,?)"); $st->execute([$uid]); $ok = $st->fetchAll(PDO::FETCH_COLUMN);
     $out = [];
     foreach ($want as $w) if (in_array($w, $ok, true) && !in_array($w, $out, true)) $out[] = $w;
     return implode('|', $out);

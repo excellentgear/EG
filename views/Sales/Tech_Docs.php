@@ -83,7 +83,8 @@ if (($_POST['action'] ?? '') !== '') {
                 foreach (explode('|', $cs) as $c1) $catN[$c1] = ($catN[$c1] ?? 0) + 1;
             }
             $cats = [];
-            foreach ($db->query("SELECT name FROM tech_doc_cat ORDER BY sort_order, name")->fetchAll(PDO::FETCH_COLUMN) as $cn) $cats[] = ['c'=>$cn, 'n'=>$catN[$cn] ?? 0];
+            $cq = $db->prepare("SELECT name, owner_id FROM tech_doc_cat WHERE owner_id IN (0,?) ORDER BY owner_id, sort_order, name"); $cq->execute([$uid]);
+            foreach ($cq->fetchAll(PDO::FETCH_ASSOC) as $cr) $cats[] = ['c'=>$cr['name'], 'n'=>$catN[$cr['name']] ?? 0, 'p'=>(int)$cr['owner_id'] > 0 ? 1 : 0];
             if ($noneN > 0) $cats[] = ['c'=>'__none', 'n'=>$noneN];
             $w2 = $w; $p2 = $p;
             if ($cat === '__none') { $w2 .= " AND d.category=''"; }
@@ -99,17 +100,19 @@ if (($_POST['action'] ?? '') !== '') {
             $off = ($page - 1) * $per;
             $q = $db->prepare("SELECT d.*, u.user_cname uname FROM tech_doc d LEFT JOIN user u ON u.id=d.uploaded_by WHERE $w2 ORDER BY d.uploaded_at DESC, d.id DESC LIMIT $per OFFSET $off");
             $q->execute($p2);
+            $vq = $db->prepare("SELECT name FROM tech_doc_cat WHERE owner_id IN (0,?)"); $vq->execute([$uid]); $visCats = $vq->fetchAll(PDO::FETCH_COLUMN);   // 他人的私人大類名稱不外洩
             $rows = [];
             foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
                 $ext = strtolower(pathinfo($r['orig_name'], PATHINFO_EXTENSION));
-                $rows[] = ['id'=>(int)$r['id'], 'title'=>$r['title'], 'category'=>$r['category'], 'cats'=>$r['category'] === '' ? [] : explode('|', $r['category']),
+                $rows[] = ['id'=>(int)$r['id'], 'title'=>$r['title'], 'cats'=>$r['category'] === '' ? [] : array_values(array_filter(explode('|', $r['category']), function($x) use ($visCats, $r, $uid) { return in_array($x, $visCats, true) || (int)$r['uploaded_by'] === $uid; })),
                     'tags'=>$r['tags'] === '' ? [] : explode('|', $r['tags']), 'visibility'=>$r['visibility'],
                     'orig_name'=>$r['orig_name'], 'size'=>(int)$r['file_size'], 'ext'=>$ext,
                     'uploader'=>$r['uname'] ?: ('#' . $r['uploaded_by']), 'uploaded_at'=>tdDt($r['uploaded_at']),
                     'modified_at'=>tdDt($r['modified_at']), 'can_edit'=>($isAdmin || (int)$r['uploaded_by'] === $uid) ? 1 : 0,
                     'mine'=>(int)$r['uploaded_by'] === $uid ? 1 : 0];
             }
-            $allCats = $db->query("SELECT name FROM tech_doc_cat ORDER BY sort_order, name")->fetchAll(PDO::FETCH_COLUMN);
+            $acq = $db->prepare("SELECT name, owner_id FROM tech_doc_cat WHERE owner_id IN (0,?) ORDER BY owner_id, sort_order, name"); $acq->execute([$uid]);
+            $allCats = array_map(function($r) { return ['n'=>$r['name'], 'p'=>(int)$r['owner_id'] > 0 ? 1 : 0]; }, $acq->fetchAll(PDO::FETCH_ASSOC));
             // 全部可見文件的標籤（供輸入時聯想；不受目前篩選影響）
             $atSt = $db->prepare("SELECT d.tags FROM tech_doc d WHERE d.deleted_at IS NULL AND d.tags<>'' AND (d.visibility='public' OR d.uploaded_by=?)");
             $atSt->execute([$uid]);
@@ -121,21 +124,28 @@ if (($_POST['action'] ?? '') !== '') {
         if ($act === 'cat_add') {
             $n = mb_substr(trim((string)($_POST['name'] ?? '')), 0, 60);
             if ($n === '' || strpbrk($n, '|,，、') !== false) tdOut(['success'=>false, 'message'=>'大類名稱不可空白，且不可含 | , ， 、']);
-            $db->prepare("INSERT IGNORE INTO tech_doc_cat (name, sort_order) SELECT ?, COALESCE(MAX(sort_order),0)+1 FROM tech_doc_cat")->execute([$n]);
+            $owner = ($_POST['visibility'] ?? 'public') === 'private' ? $uid : 0;
+            $dup = $db->prepare("SELECT COUNT(*) FROM tech_doc_cat WHERE name=? AND owner_id IN (0,?)"); $dup->execute([$n, $uid]);
+            if ($dup->fetchColumn()) tdOut(['success'=>false, 'message'=>'已有同名的大類（共用或你的私人大類）']);
+            $db->prepare("INSERT INTO tech_doc_cat (name, sort_order, owner_id) SELECT ?, COALESCE(MAX(sort_order),0)+1, ? FROM tech_doc_cat")->execute([$n, $owner]);
             tdOut(['success'=>true]);
         }
         if ($act === 'cat_rename' || $act === 'cat_delete') {
-            if (!$isAdmin) tdOut(['success'=>false, 'message'=>'只有管理員可以改名或刪除大類']);
             $old = trim((string)($_POST['name'] ?? ''));
-            $ex = $db->prepare("SELECT COUNT(*) FROM tech_doc_cat WHERE name=?"); $ex->execute([$old]);
+            $priv = ($_POST['scope'] ?? 'public') === 'private';
+            // 共用大類：只有管理員可改名／刪除；私人大類：只有建立者本人
+            if (!$priv && !$isAdmin) tdOut(['success'=>false, 'message'=>'共用大類只有管理員可以改名或刪除']);
+            $owner = $priv ? $uid : 0;
+            $ex = $db->prepare("SELECT COUNT(*) FROM tech_doc_cat WHERE name=? AND owner_id=?"); $ex->execute([$old, $owner]);
             if (!$ex->fetchColumn()) tdOut(['success'=>false, 'message'=>'找不到這個大類（請重新整理）']);
-            $docs = $db->prepare("SELECT id, category FROM tech_doc WHERE deleted_at IS NULL AND CONCAT('|',category,'|') LIKE ?");
+            $dsql = "SELECT id, category FROM tech_doc WHERE deleted_at IS NULL AND CONCAT('|',category,'|') LIKE ?" . ($priv ? " AND uploaded_by=" . (int)$uid : '');
+            $docs = $db->prepare($dsql);
             $docs->execute(['%|' . $old . '|%']);
             $new = '';
             if ($act === 'cat_rename') {
                 $new = mb_substr(trim((string)($_POST['new_name'] ?? '')), 0, 60);
                 if ($new === '' || strpbrk($new, '|,，、') !== false) tdOut(['success'=>false, 'message'=>'新名稱不可空白，且不可含 | , ， 、']);
-                $dup = $db->prepare("SELECT COUNT(*) FROM tech_doc_cat WHERE name=?"); $dup->execute([$new]);
+                $dup = $db->prepare("SELECT COUNT(*) FROM tech_doc_cat WHERE name=? AND owner_id IN (0,?)"); $dup->execute([$new, $uid]);
                 if ($dup->fetchColumn() && $new !== $old) tdOut(['success'=>false, 'message'=>'已有同名的大類']);
             }
             $db->beginTransaction();
@@ -146,15 +156,15 @@ if (($_POST['action'] ?? '') !== '') {
                     if ($act === 'cat_rename' && !in_array($new, $parts, true)) $parts[] = $new;
                     $up->execute([implode('|', $parts), $d['id']]);
                 }
-                if ($act === 'cat_rename') $db->prepare("UPDATE tech_doc_cat SET name=? WHERE name=?")->execute([$new, $old]);
-                else $db->prepare("DELETE FROM tech_doc_cat WHERE name=?")->execute([$old]);
+                if ($act === 'cat_rename') $db->prepare("UPDATE tech_doc_cat SET name=? WHERE name=? AND owner_id=?")->execute([$new, $old, $owner]);
+                else $db->prepare("DELETE FROM tech_doc_cat WHERE name=? AND owner_id=?")->execute([$old, $owner]);
                 $db->commit();
             } catch (Throwable $e) { $db->rollBack(); throw $e; }
             tdOut(['success'=>true]);
         }
         if ($act === 'upload') {
             $title = trim((string)($_POST['title'] ?? ''));
-            $cat = td_cats_clean($db, $_POST['category'] ?? '');
+            $cat = td_cats_clean($db, $_POST['category'] ?? '', $uid);
             $vis = ($_POST['visibility'] ?? 'public') === 'private' ? 'private' : 'public';
             $tags = td_tags_parse($_POST['tags'] ?? '');
             $f = $_FILES['file'] ?? null;
@@ -190,7 +200,7 @@ if (($_POST['action'] ?? '') !== '') {
             if ($title === '') tdOut(['success'=>false, 'message'=>'名稱不可空白']);
             $vis = ($_POST['visibility'] ?? 'public') === 'private' ? 'private' : 'public';
             $db->prepare("UPDATE tech_doc SET title=?, category=?, tags=?, visibility=?, modified_at=NOW() WHERE id=?")
-               ->execute([mb_substr($title, 0, 200), td_cats_clean($db, $_POST['category'] ?? ''), implode('|', td_tags_parse($_POST['tags'] ?? '')), $vis, $r['id']]);
+               ->execute([mb_substr($title, 0, 200), td_cats_clean($db, $_POST['category'] ?? '', $uid), implode('|', td_tags_parse($_POST['tags'] ?? '')), $vis, $r['id']]);
             tdOut(['success'=>true]);
         }
         tdOut(['success'=>false, 'message'=>'未知的操作']);
@@ -335,9 +345,10 @@ table.td-tbl { width:100%; background:#fff; border-collapse:separate; border-spa
   </div></div>
   <div class="td-mask" id="tdCatMask" style="z-index:10060"><div class="td-box" style="width:460px">
     <h4>管理大類</h4>
-    <div class="td-lbl" style="margin-bottom:6px">新增人人可用；改名／刪除限管理員（改名或刪除會同步更新已歸類的文件）。</div>
+    <div class="td-lbl" style="margin-bottom:6px">共用大類：人人可新增，改名／刪除限管理員；私人大類只有建立者本人看得到，也只有本人能改名／刪除。改名或刪除會同步更新已歸類的文件。</div>
     <div id="tdCatList"></div>
-    <div style="display:flex;gap:6px;margin-top:8px"><input type="text" id="tdCatNew" class="form-control input-sm" maxlength="60" placeholder="新大類名稱"><button class="td-btn" id="tdCatAdd">新增</button></div>
+    <div class="td-chips" id="tdCatVis" style="margin-top:8px"><span class="td-lbl">新增為：</span><span class="td-chip on" data-v="public">共用</span><span class="td-chip" data-v="private">私人（只有我看得到）</span></div>
+    <div style="display:flex;gap:6px;margin-top:4px"><input type="text" id="tdCatNew" class="form-control input-sm" maxlength="60" placeholder="新大類名稱"><button class="td-btn" id="tdCatAdd">新增</button></div>
     <div class="td-err" id="tdCatErr"></div>
     <div style="text-align:right;margin-top:8px"><button class="td-btn ghost" id="tdCatClose">關閉</button></div>
   </div></div>
@@ -369,7 +380,7 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
       if (!r.success) { $('#tdBody').html('<tr><td colspan="5">'+esc(r.message)+'</td></tr>'); return; }
       st.allCats = r.all_cats; st.tags = r.tags; st.allTags = r.all_tags;
       var h = '<span class="td-lbl">大類：</span><span class="td-chip'+(st.cat===''?' on':'')+'" data-cat="">全部</span>';
-      r.cats.forEach(function(c){ h += '<span class="td-chip'+(st.cat===c.c?' on':'')+'" data-cat="'+esc(c.c)+'">'+esc(catLabel(c.c))+' '+c.n+'</span>'; });
+      r.cats.forEach(function(c){ h += '<span class="td-chip'+(st.cat===c.c?' on':'')+'" data-cat="'+esc(c.c)+'">'+esc(catLabel(c.c))+(c.p?' <small>🔒</small>':'')+' '+c.n+'</span>'; });
       $('#tdCats').html(h);
       var t = '<span class="td-lbl">#標籤：</span>';
       Object.keys(r.tags).forEach(function(k){ t += '<span class="td-tg'+(st.tag===k?' on':'')+'" data-tag="'+esc(k)+'">#'+esc(k)+' <span style="color:#a08a6f">'+r.tags[k]+'</span></span>'; });
@@ -406,7 +417,7 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
   /* ── 上傳／編輯視窗 ── */
   function renderCatPick(){
     $('#tdCatPick').html(st.allCats.length ? st.allCats.map(function(c){
-      return '<span class="td-chip'+(st.selCats.indexOf(c)>=0?' on':'')+'" data-c="'+esc(c)+'">'+esc(c)+'</span>';
+      return '<span class="td-chip'+(st.selCats.indexOf(c.n)>=0?' on':'')+'" data-c="'+esc(c.n)+'">'+esc(c.n)+(c.p?' <small>🔒私人</small>':'')+'</span>';
     }).join('') : '<span class="td-lbl">尚無大類，請先「管理大類」新增</span>');
   }
   $('#tdCatPick').on('click','.td-chip', function(){
@@ -500,8 +511,10 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
   /* ── 管理大類 ── */
   function renderCatMgr(){
     var h = st.allCats.map(function(c){
-      return '<div class="td-nm"><input type="text" class="form-control input-sm cm-in" data-old="'+esc(c)+'" value="'+esc(c)+'" maxlength="60"'+(IS_ADMIN?'':' readonly')+'>'
-        + (IS_ADMIN ? '<button class="td-btn ghost cm-ren" style="padding:3px 9px">改名</button><button class="td-btn danger cm-del" style="padding:3px 9px">刪除</button>' : '') + '</div>';
+      var can = c.p || IS_ADMIN;
+      return '<div class="td-nm"><input type="text" class="form-control input-sm cm-in" data-old="'+esc(c.n)+'" data-scope="'+(c.p?'private':'public')+'" value="'+esc(c.n)+'" maxlength="60"'+(can?'':' readonly')+'>'
+        + '<span style="width:auto;flex:0 0 auto;color:'+(c.p?'#DD5138':'#a08a6f')+'">'+(c.p?'私人':'共用')+'</span>'
+        + (can ? '<button class="td-btn ghost cm-ren" style="padding:3px 9px">改名</button><button class="td-btn danger cm-del" style="padding:3px 9px">刪除</button>' : '') + '</div>';
     }).join('');
     $('#tdCatList').html(h || '<div class="td-lbl">尚無大類</div>');
   }
@@ -510,13 +523,14 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
   $('#tdCatClose').on('click', function(){ $('#tdCatMask').hide(); load(function(){ if ($('#tdMask').is(':visible')) renderCatPick(); }); });
   function catDone(r){ if(!r.success){ $('#tdCatErr').text(r.message); return; } $('#tdCatErr').text(''); load(renderCatMgr); }
   $('#tdCatAdd').on('click', function(){ var n=$('#tdCatNew').val().trim(); if(!n){ $('#tdCatErr').text('請輸入大類名稱'); return; }
-    post({action:'cat_add', name:n}, function(r){ if(r.success) $('#tdCatNew').val(''); catDone(r); }); });
+    post({action:'cat_add', name:n, visibility:st.catVis||'public'}, function(r){ if(r.success) $('#tdCatNew').val(''); catDone(r); }); });
+  $('#tdCatVis').on('click','.td-chip', function(){ st.catVis=$(this).attr('data-v'); $('#tdCatVis .td-chip').each(function(){ $(this).toggleClass('on', $(this).attr('data-v')===st.catVis); }); });
   $('#tdCatNew').on('keydown', function(e){ if(e.key==='Enter'){ e.preventDefault(); $('#tdCatAdd').click(); } });
   $('#tdCatList').on('click','.cm-ren', function(){ var inp=$(this).siblings('.cm-in'); var nn=inp.val().trim();
-    if (nn===inp.attr('data-old')) return; post({action:'cat_rename', name:inp.attr('data-old'), new_name:nn}, catDone); });
-  $('#tdCatList').on('click','.cm-del', function(){ var o=$(this).siblings('.cm-in').attr('data-old');
+    if (nn===inp.attr('data-old')) return; post({action:'cat_rename', name:inp.attr('data-old'), scope:inp.attr('data-scope'), new_name:nn}, catDone); });
+  $('#tdCatList').on('click','.cm-del', function(){ var inp=$(this).siblings('.cm-in'), o=inp.attr('data-old');
     if (!confirm('刪除大類「'+o+'」？已歸入此大類的文件會移除這個大類（文件本身不會刪除）。')) return;
-    post({action:'cat_delete', name:o}, catDone); });
+    post({action:'cat_delete', name:o, scope:inp.attr('data-scope')}, catDone); });
   load();
 })();
 <?php endif; ?>
