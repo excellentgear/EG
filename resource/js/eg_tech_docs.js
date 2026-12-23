@@ -11,6 +11,7 @@
   }
   var tmr = null;
   var EXT_KIND = {pdf:'pdf',doc:'doc',docx:'doc',xls:'xls',xlsx:'xls',csv:'xls',jpg:'img',jpeg:'img',png:'img',gif:'img',tif:'img',tiff:'img'};
+  var EXT_2D = ['dwg','idw'];
   var EXT_3D = ['stp','step','stl','obj','igs','iges','ipt','x_t'];
   function tagsHtml(d){
     var mt = d.my_tags || [];
@@ -32,7 +33,7 @@
       + '<td data-l="可見度" class="c-vis">'+(d.visibility==='private'?'<span class="vis private">私人</span>':'')+'</td>'
       + '<td data-l="上傳者／時間">'+esc(d.uploader)+'<div class="td-lbl">'+esc(d.uploaded_at)+'</div></td>'
       + '<td data-l="操作" class="td-act">'
-      + (d.ext==='dwg' ? '<a href="#" class="td-pdf" data-id="'+d.id+'" title="轉成 PDF 預覽（沒有 CAD 程式的人用）">PDF預覽</a> ' : '')
+      + (EXT_2D.indexOf(d.ext)>=0 ? '<a href="#" class="td-dlo" data-id="'+d.id+'" title="下載原檔（DWG／IDW 原格式），用電腦上的 CAD 程式開啟">下載</a> ' : '')
       + (!d.mine && !child ? '<a href="#" class="td-mine" data-id="'+d.id+'" title="用我自己的大類與標籤整理這份文件（只有我看得到）">我的分類</a> ' : '')
       + (d.can_edit ? '<a href="#" class="td-edit" data-id="'+d.id+'">編輯</a> <a href="#" class="td-del dng" data-id="'+d.id+'">刪除</a>' : '') + '</td></tr>';
   }
@@ -166,9 +167,7 @@
     var id=$tr.attr('data-id'), ext=$tr.attr('data-ext')||'';
     if ($tr.hasClass('td-grp')) { st.exp[id] = !st.exp[id]; load(); return; }   // 資料群組：展開／收合
     if (EXT_3D.indexOf(ext)>=0) { openUrl('Tech_Docs_3d.php?id='+id); return; }   // 3D：用跟料號主檔相同的檢視器
-    if (ext==='dwg') {   // DWG 保留原檔：下載後由使用者電腦上的 CAD 程式開啟（沒有程式的人用該列的「PDF預覽」）
-      var a=document.createElement('a'); a.href=API+'?action=file&id='+id+'&dl=1'; a.download=''; document.body.appendChild(a); a.click(); a.remove(); return;
-    }
+    if (EXT_2D.indexOf(ext)>=0) { openUrl(API+'?action=preview_dwg&id='+id); return; }   // DWG／IDW：點開先看轉好的 PDF 預覽（原檔保留，要原檔用該列的「下載」）
     openUrl($tr.attr('data-url'));
   }
   function openUrl(url){
@@ -183,7 +182,8 @@
       if (!win) window.open(url, '_blank');   // 被瀏覽器擋下彈出視窗時退回新分頁
     } else window.open(url, '_blank');
   }
-  $('#tdBody').on('click','.td-pdf', function(e){ e.preventDefault(); e.stopPropagation(); openUrl(API+'?action=preview_dwg&id='+$(this).attr('data-id')); });
+  $('#tdBody').on('click','.td-dlo', function(e){ e.preventDefault(); e.stopPropagation();
+    var a=document.createElement('a'); a.href=API+'?action=file&id='+$(this).attr('data-id')+'&dl=1'; a.download=''; document.body.appendChild(a); a.click(); a.remove(); });
   $('#tdBody').on('click','.td-edit', function(e){ e.preventDefault(); openM(st['row'+$(this).attr('data-id')]); });
   $('#tdBody').on('click','.td-del', function(e){ e.preventDefault();
     var d = st['row'+$(this).attr('data-id')];

@@ -40,7 +40,7 @@ html,body { height:100%; margin:0; background:#F6F1EA; font-family:"Microsoft Jh
 .bar { height:38px; line-height:38px; padding:0 14px; background:#F7E0BD; font-weight:600; display:flex; gap:10px; align-items:center; }
 .bar a { color:#4A3524; font-weight:normal; font-size:12px; border:1px solid #E4D3BC; background:#fff; border-radius:12px; padding:0 10px; line-height:22px; text-decoration:none; }
 #v { position:absolute; top:38px; left:0; right:0; bottom:0; }
-.msg { position:absolute; top:38px; left:0; right:0; bottom:0; display:flex; align-items:center; justify-content:center; color:#a08a6f; font-size:14px; }
+.msg { position:absolute; z-index:5; top:38px; left:0; right:0; bottom:0; display:flex; align-items:center; justify-content:center; color:#a08a6f; font-size:14px; }
 </style>
 </head>
 <body>
@@ -59,16 +59,21 @@ html,body { height:100%; margin:0; background:#F6F1EA; font-family:"Microsoft Jh
   var box = document.getElementById('v'), ld = document.getElementById('loading');
   function fail(m){ ld.style.display='flex'; ld.textContent = m; }
   if (typeof OV === 'undefined') { fail('3D 檢視器尚未載入，請稍後再試'); return; }
-  var viewer = new OV.EmbeddedViewer(box, {
-    backgroundColor: new OV.RGBAColor(248, 249, 250, 255),
-    defaultColor: new OV.RGBColor(180, 180, 180),
-    edgeSettings: new OV.EdgeSettings(false, new OV.RGBColor(0,0,0), 1)
-  });
-  setTimeout(function(){ if (viewer.Resize) viewer.Resize(); }, 150);
-  window.addEventListener('resize', function(){ if (viewer.Resize) viewer.Resize(); });
+  var viewer = null;
+  window.addEventListener('resize', function(){ if (viewer && viewer.Resize) viewer.Resize(); });
   fetch(url, {credentials:'same-origin'})
     .then(function(r){ if (!r.ok) throw new Error('HTTP '+r.status); return r.blob(); })
-    .then(function(b){ ld.style.display='none'; viewer.LoadModelFromFileList([new File([b], name)]); setTimeout(function(){ if (viewer.Resize) viewer.Resize(); }, 300); })
+    .then(function(b){
+      ld.style.display='none';
+      viewer = new OV.EmbeddedViewer(box, {
+        backgroundColor: new OV.RGBAColor(248, 249, 250, 255),
+        defaultColor: new OV.RGBColor(180, 180, 180),
+        edgeSettings: new OV.EdgeSettings(false, new OV.RGBColor(0,0,0), 1)
+      });
+      viewer.LoadModelFromFileList([new File([b], name)]);
+      setTimeout(function(){ if (viewer.Resize) viewer.Resize(); }, 150);
+      setTimeout(function(){ if (viewer.Resize) viewer.Resize(); }, 600);
+    })
     .catch(function(e){ fail('3D 模型載入失敗（' + e.message + '）' + <?= $conv ? "'；轉檔暫時無法使用時請改下載原檔'" : "''" ?>); });
 })();
 </script>

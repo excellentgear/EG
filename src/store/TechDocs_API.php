@@ -39,12 +39,26 @@ if (in_array($getAct, ['file', 'preview_dwg', 'model'], true)) {
     header('X-Content-Type-Options: nosniff');
 
     if ($getAct === 'preview_dwg') {
-        // DWG → PDF 預覽（唯一轉檔實作 dwg_preview_lib；沒有安裝 CAD 軟體的人用這個看，原檔仍保持 DWG）
-        if ($ext !== 'dwg') { http_response_code(404); exit; }
-        require_once __DIR__ . '/../common/dwg_preview_lib.php';
+        // 2D 工程圖 → PDF 預覽（原檔保持原格式）：DWG 用 AutoCAD（dwg_preview_lib）、IDW 用 Inventor（inventor_preview_lib）
+        if (!in_array($ext, td_2d_cad(), true)) { http_response_code(404); exit; }
         if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
-        $pdf = eg_dwg_preview_pdf($db, $path);
-        if (!$pdf) { http_response_code(503); echo 'DWG 轉檔失敗或暫時無法使用'; exit; }
+        if ($ext === 'dwg') {
+            require_once __DIR__ . '/../common/dwg_preview_lib.php';
+            $pdf = eg_dwg_preview_pdf($db, $path);
+        } else {
+            // IDW 要看得到內容，同一資料群組內的 ipt/iam（以原始檔名）要一起給 Inventor
+            require_once __DIR__ . '/../common/inventor_preview_lib.php';
+            $comp = [];
+            if ($r['parent_id'] !== null) {
+                $cq = $db->prepare("SELECT orig_name, stored_name FROM tech_doc WHERE parent_id=? AND deleted_at IS NULL AND id<>?");
+                $cq->execute([$r['parent_id'], $r['id']]);
+                $rowsC = [];
+                foreach ($cq->fetchAll(PDO::FETCH_ASSOC) as $c) $rowsC[] = ['original_name'=>$c['orig_name'], 'fs_path'=>td_dir($db) . $c['stored_name']];
+                $comp = eg_inventor_companion_map($rowsC, $path);
+            }
+            $pdf = eg_inventor_drawing_pdf($db, $path, $comp, (string)$r['orig_name']);
+        }
+        if (!$pdf) { http_response_code(503); echo '工程圖轉 PDF 失敗或暫時無法使用，請改下載原檔'; exit; }
         header('Content-Type: application/pdf');
         header('Cache-Control: private, max-age=300');
         eg_attach_send_disposition(pathinfo($r['orig_name'], PATHINFO_FILENAME) . '.pdf');

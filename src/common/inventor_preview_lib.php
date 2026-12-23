@@ -343,4 +343,101 @@ function eg_inventor_preview_trigger_async(PDO $db, string $srcFsPath, array $co
     } catch (Throwable $e) {}
 }
 
+
+
+/**
+ * IDW（Inventor 工程圖）→ PDF（技術文件的 2D 預覽用；與上面 IPT→STEP 完全獨立，不動既有函式）。
+ * 工程圖要有內容，參照的 .ipt/.iam 必須在同一資料夾：$companions＝['原始檔名.ipt'=>'實體路徑']，
+ * 轉檔前連同 .idw 以原始檔名複製到暫存資料夾。快取鍵＝來源路徑＋mtime＋零件檔簽章；失敗回 null。
+ * 排隊／逾時／Inventor 行程安全沿用 eg_inventor_preview_run（全站同時只跑一個 Inventor）。
+ */
+function eg_inventor_drawing_pdf(PDO $db, string $srcFsPath, array $companions = [], string $srcOriginalName = ''): ?string {
+    if (!is_file($srcFsPath)) return null;
+    $interop = eg_inventor_preview_interop_dll($db);
+    $pwsh    = eg_inventor_preview_powershell_exe($db);
+    $script  = __DIR__ . DIRECTORY_SEPARATOR . 'inventor_drawing_pdf.ps1';
+    if (!is_file($interop) || !is_file($pwsh) || !is_file($script)) return null;
+
+    $compSig = '';
+    if ($companions) {
+        ksort($companions);
+        $parts = [];
+        foreach ($companions as $nm => $p) { $parts[] = $nm . '|' . (@filemtime($p) ?: 0) . '|' . (@filesize($p) ?: 0); }
+        $compSig = '_c' . substr(sha1(implode("\n", $parts)), 0, 12);
+    }
+    $sig = sha1($srcFsPath);
+    $dir = eg_inventor_preview_cache_dir();
+    $pdf = $dir . DIRECTORY_SEPARATOR . 'dwgpdf_' . $sig . '_' . (@filemtime($srcFsPath) ?: 0) . $compSig . '_v1.pdf';
+    if (is_file($pdf) && filesize($pdf) > 0) return $pdf;
+
+    $lh = @fopen($dir . DIRECTORY_SEPARATOR . 'dwgpdf_' . $sig . '.lock', 'c');
+    if (!$lh) return null;
+    $stage = '';
+    try {
+        if (!flock($lh, LOCK_EX)) return null;
+        if (is_file($pdf) && filesize($pdf) > 0) return $pdf;
+        foreach (@glob($dir . DIRECTORY_SEPARATOR . 'dwgpdf_' . $sig . '_*.pdf') ?: [] as $old) { if ($old !== $pdf) @unlink($old); }
+        $stage = $dir . DIRECTORY_SEPARATOR . 'stage_' . bin2hex(random_bytes(6));
+        if (!@mkdir($stage, 0777, true) && !is_dir($stage)) return null;
+        $srcName = eg_inventor_safe_basename($srcOriginalName !== '' ? $srcOriginalName : basename($srcFsPath));
+        $stageSrc = $stage . DIRECTORY_SEPARATOR . $srcName;
+        if (!@copy($srcFsPath, $stageSrc)) return null;
+        foreach ($companions as $nm => $p) {
+            $nm2 = eg_inventor_safe_basename((string)$nm);
+            if ($nm2 === '' || $nm2 === $srcName || !is_file($p)) continue;
+            @copy($p, $stage . DIRECTORY_SEPARATOR . $nm2);
+        }
+        @set_time_limit(600);
+        $gl = @fopen($dir . DIRECTORY_SEPARATOR . 'inventor_global.lock', 'c');
+        if ($gl && !flock($gl, LOCK_EX)) { fclose($gl); $gl = null; }
+        $ok = false;
+        try {
+            for ($try = 1; $try <= 2 && !$ok; $try++) {
+                $ok = eg_inventor_drawing_run_once($pwsh, $interop, $script, $stageSrc, $pdf);
+                if (!$ok) sleep(3);
+            }
+        } finally { if ($gl) { flock($gl, LOCK_UN); fclose($gl); } }
+        return ($ok && is_file($pdf) && filesize($pdf) > 0) ? $pdf : null;
+    } finally {
+        if ($stage !== '') { foreach (@glob($stage . DIRECTORY_SEPARATOR . '*') ?: [] as $f) { @unlink($f); } @rmdir($stage); }
+        flock($lh, LOCK_UN); fclose($lh);
+    }
+}
+
+/** 單次呼叫 PowerShell + Inventor COM 轉 PDF（行程安全防護同 eg_inventor_preview_run_once：只收這次新長出來的 Inventor.exe） */
+function eg_inventor_drawing_run_once(string $pwsh, string $interop, string $script, string $src, string $outPdf): bool {
+    $dir = eg_inventor_preview_cache_dir();
+    $outLog = $dir . DIRECTORY_SEPARATOR . 'd_' . bin2hex(random_bytes(4)) . '.out.log';
+    $errLog = $outLog . '.err';
+    $before = eg_inventor_preview_running_pids();
+    @unlink($outPdf);
+    $cmd = [$pwsh, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $script, '-InPath', $src, '-OutPath', $outPdf, '-InteropDll', $interop];
+    $pipes = [];
+    $proc = @proc_open($cmd, [0 => ['file', 'NUL', 'r'], 1 => ['file', $outLog, 'w'], 2 => ['file', $errLog, 'w']], $pipes, $dir, null, ['bypass_shell' => true]);
+    $ok = false;
+    if (is_resource($proc)) {
+        $start = time(); $pid = 0;
+        while (true) {
+            $stt = proc_get_status($proc);
+            if (!$pid && !empty($stt['pid'])) $pid = (int)$stt['pid'];
+            if (!$stt['running']) { $ok = true; break; }
+            if (time() - $start > 60) {
+                if ($pid) @exec('taskkill /F /T /PID ' . $pid . ' 2>&1');
+                $k = time();
+                while (time() - $k < 3) { $s2 = @proc_get_status($proc); if (empty($s2['running'])) { $proc = null; break; } usleep(200000); }
+                break;
+            }
+            usleep(300000);
+        }
+        if ($proc) @proc_close($proc);
+    }
+    foreach (eg_inventor_preview_running_pids() as $p) { if (!in_array($p, $before, true)) @exec('taskkill /F /T /PID ' . $p . ' 2>&1'); }
+    $res = is_file($outLog) ? trim((string)@file_get_contents($outLog)) : '';
+    $last = '';
+    foreach (preg_split('/\R+/', $res) as $ln) { if (trim($ln) !== '') $last = trim($ln); }
+    $success = ($ok && $last === 'OK' && is_file($outPdf) && filesize($outPdf) > 0);
+    if ($success) { @unlink($outLog); @unlink($errLog); }
+    return $success;
+}
+
 }

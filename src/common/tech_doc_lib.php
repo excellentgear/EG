@@ -132,6 +132,8 @@ function td_dir(PDO $db): string {
 function td_3d_native(): array { return ['stp','step','stl','obj','igs','iges']; }
 /** 3D 檔：要先在伺服器轉成 STEP 才能檢視（沿用 inventor_preview_lib） */
 function td_3d_convert(): array { return ['ipt','x_t']; }
+/** 2D 工程圖：原檔保留，另轉 PDF 給預覽用（DWG＝AutoCAD、IDW＝Inventor） */
+function td_2d_cad(): array { return ['dwg','idw']; }
 function td_is_3d(string $ext): bool { $e = strtolower($ext); return in_array($e, td_3d_native(), true) || in_array($e, td_3d_convert(), true); }
 
 /** 取一筆「這個人看得到」的文件（含資料群組）；看不到或不存在回 null */
