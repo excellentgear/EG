@@ -465,13 +465,13 @@ function renderList(rows, total){
   });
 }
 function todayStr(){ var d=new Date(); return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2); }
-/* 點料號＝開料號圖面彈出視窗（同詢價單頁的做法：part_viewer.php；有綁主檔就用精確主鍵 pk，沒綁才用料號文字） */
+/* 點料號＝開圖面查閱彈出視窗（bom_viewer.php，含報價單附件；有綁主檔就用精確主鍵 pk，沒綁才用料號文字） */
 $('#tList').on('click', '.ti-part-link', function(){
   var pid = parseInt($(this).attr('data-pid'),10) || 0, no = String($(this).attr('data-no')||'');
   if (!pid && !no) return;
   var w = Math.min(1100, Math.round(screen.availWidth * 0.8)), h = Math.min(900, Math.round(screen.availHeight * 0.88));
   var l = Math.round((screen.availWidth - w) / 2), t = Math.round((screen.availHeight - h) / 2);
-  var url = '../pm/part_viewer.php?' + (pid ? 'pk=' + pid + '&d_id=' + encodeURIComponent(no) : 'd_id=' + encodeURIComponent(no)) + '&auto_first=1';
+  var url = '../pm/bom_viewer.php?' + (pid ? 'pk=' + pid : 'd_id=' + encodeURIComponent(no));   // 圖面查閱：圖面／訂單報價／其他附件三分頁，自動挑第一個有資料的分頁並預選第一個檔
   window.open(url, 'ti_part_' + (pid || 'x'), 'width='+w+',height='+h+',left='+l+',top='+t+',resizable=yes,scrollbars=yes');
 });
 $('#tList').on('click', '[data-act]', function(){
