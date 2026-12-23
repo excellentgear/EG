@@ -434,6 +434,21 @@ function of_cost(PDO $db, array $opt = []): array
         foreach ($g['boms'] as $bm) $g['bom_info'][] = ['bom' => $bm, 'qty' => (int)($bomQty[$bm] ?? 0), 'alloc' => $alloc[$bm]];
         $steps = []; $missing = 0; $inh = 0.0; $inhNo = 0; $mat = 0.0; $out = 0.0;
         foreach ($g['boms'] as $bm) {
+            // 連續同廠商的製程分成一組：通常整組只有第一道或最後一道有金額（一個價格包含後面接續的製程）
+            $runOk = []; $cur = []; $curMk = null;
+            $flush = function () use (&$cur, &$runOk, &$stepAmt, $bm) {
+                if (!$cur) return;
+                $has = false;
+                foreach ([reset($cur), end($cur)] as $x) { $a = $stepAmt[$bm . '|' . $x] ?? null; if ($a !== null && abs($a) > 0.0001) $has = true; }
+                foreach ($cur as $x) $runOk[$x] = $has;
+                $cur = [];
+            };
+            foreach (($stepRows[$bm] ?? []) as $sr0) {
+                $mk = (string)$sr0['maker_id_no'];
+                if ($mk === '' || $mk !== $curMk) { $flush(); $curMk = $mk === '' ? null : $mk; }
+                if ($mk !== '') $cur[] = $sr0['bom_sn'];
+            }
+            $flush();
             foreach (($stepRows[$bm] ?? []) as $sr) {
                 $pn = (int)$sr['process_no']; $sk = $bm . '|' . $sr['bom_sn'];
                 $amtS = $stepAmt[$sk] ?? null;
@@ -451,6 +466,17 @@ function of_cost(PDO $db, array $opt = []): array
                         if ($o['qty'] >= $alloc[$bm] * 0.5 && $o['qty'] <= $alloc[$bm] * 2) { $autoOld = $o; break; }
                     }
                 }
+                // 同廠商連續製程中，第一道或最後一道有金額＝整組一個價，其餘沒金額的標「忽略」不算缺金額
+                $merged = ($kind === 'out' && !$ok && !empty($runOk[$sr['bom_sn']]));
+                if ($merged) $ok = true;
+                if (!$merged && $kind === 'out' && !$ok && (int)$alloc[$bm] > 0 && !empty($iOld[$g['part'] . '|' . $pn])) {
+                    foreach ($iOld[$g['part'] . '|' . $pn] as $o) {     // 有指定廠商但沒金額：優先同廠商、數量相近的舊價
+                        if ($o['qty'] >= $alloc[$bm] * 0.5 && $o['qty'] <= $alloc[$bm] * 2 && $o['maker'] === (string)$sr['mname']) { $autoOld = $o; break; }
+                    }
+                    if (!$autoOld) foreach ($iOld[$g['part'] . '|' . $pn] as $o) {
+                        if ($o['qty'] >= $alloc[$bm] * 0.5 && $o['qty'] <= $alloc[$bm] * 2) { $autoOld = $o; break; }
+                    }
+                }
                 if ($need && !$ok && !$autoOld) $missing++;
                 $unitS = ($need && $amtS !== null && ($stepQty[$sk] ?? 0) > 0) ? round($amtS / $stepQty[$sk], 4) : null;
                 // 本單金額：憑單數量與 BOM 數量相近(0.1～3 倍，含分批只轉出一部分)＝依「單價 × 分配數量」（BOM 比訂單多＝多做庫存或合併多批，只算本單那份）；
@@ -464,9 +490,10 @@ function of_cost(PDO $db, array $opt = []): array
                 $st = ['bom' => $bm, 'sn' => (int)$sr['bom_sn'], 'process' => (string)$sr['pname'], 'pno' => $pn, 'maker' => (string)$sr['mname'], 'mid' => (string)$sr['maker_id_no'],
                        'kind' => $kind, 'amt' => $mine !== null ? round($mine) : null, 'amt_actual' => ($need && $amtS !== null) ? round($amtS) : null, 'ok' => $ok,
                        'unit' => $uShow !== null ? round($uShow, 2) : null, 'alloc' => $al];
+                if ($merged) { $st['merged'] = true; $st['amt'] = null; $st['unit'] = null; }
                 if ($autoOld) {
                     $mine = $autoOld['unit'] * $al; $st['amt'] = round($mine); $st['unit'] = round($autoOld['unit'], 2);
-                    $st['auto_old'] = true; $st['srcnote'] = '未指定廠商，自動帶入舊價：' . $autoOld['bom'] . '　' . $autoOld['date'] . '　數量 ' . $autoOld['qty'] . '　' . $autoOld['maker'];
+                    $st['auto_old'] = true; $st['srcnote'] = '自動帶入舊價：' . $autoOld['bom'] . '　' . $autoOld['date'] . '　數量 ' . $autoOld['qty'] . '　' . $autoOld['maker'];
                 }
                 if ($mine !== null) { if ($kind === 'mat') $mat += $mine; else $out += $mine; }
                 if ($kind === 'inhouse') {     // 廠內製程：估價（設定／舊價自動代入／預設），估不出來就標未計價，不當 0 元

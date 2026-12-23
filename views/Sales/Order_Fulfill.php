@@ -332,8 +332,12 @@ function bomHtml(g){
         h += '<span class="chip inh'+(s.est?'':' dim')+'" data-pno="'+s.pno+'" data-part="'+esc(g.part)+'" data-pid="'+(g.part_id||0)+'" data-qty="'+g.qty+'"'+tip+'>'+s.sn+' '+esc(s.process)+(s.maker?'・'+esc(s.maker):'')+' <i>'+tail+'</i> ⚙</span>';
         return;
       }
+      if(s.merged){
+        h += '<span class="chip dim" title="同廠商連續製程，第一道或最後一道已有金額，通常一個價格包含這些接續製程，所以不算缺金額">'+s.sn+' '+esc(s.process)+(s.maker?'・'+esc(s.maker):'')+' <i>忽略?（含在同廠商報價內）</i></span>';
+        return;
+      }
       if(s.auto_old){
-        h += '<span class="chip" title="'+esc(s.srcnote+'；本單金額 '+Math.round(s.amt))+'">'+s.sn+' '+esc(s.process)+' <i>未指定廠商 單價 '+money(s.unit)+' <u>自動(舊價)</u></i></span>';
+        h += '<span class="chip" title="'+esc(s.srcnote+'；本單金額 '+Math.round(s.amt))+'">'+s.sn+' '+esc(s.process)+(s.maker?'・'+esc(s.maker):'')+' <i>'+(KIND[s.kind]||'')+' 單價 '+money(s.unit)+' <u>自動(舊價)</u></i></span>';
         return;
       }
       h += '<span class="chip'+(need&&!s.ok?' lack':'')+(s.kind==='free'?' dim':'')+'"'+tip+'>'+s.sn+' '+esc(s.process)+(s.maker?'・'+esc(s.maker):'')+

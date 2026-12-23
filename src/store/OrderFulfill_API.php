@@ -109,6 +109,10 @@ function ofSlice(array $rows, int $page, int $per): array {
 function ofCache(string $name, string $since, callable $fn) {
     // 程式碼一改（計算邏輯變了）快取就自動失效
     $ver = (string)@filemtime(__DIR__ . '/../common/order_fulfill_lib.php') . '.' . (string)@filemtime(__DIR__ . '/../common/order_fulfill_inhouse_lib.php');
+    // 訂單被新增／刪除／改狀態時也要即時反映：把訂單表的簡單指紋納入快取鍵
+    $fp = '';
+    try { $dbx = $GLOBALS['db'] ?? $GLOBALS['pdo'] ?? null; if ($dbx) $fp = implode(',', $dbx->query("SELECT COUNT(*), COALESCE(SUM(Order_id),0), COALESCE(SUM(COALESCE(Order_status,0)),0), COALESCE(SUM(Qty),0), COALESCE(SUM(unit_price),0), COALESCE(MAX(Modified_At),'') FROM order_track")->fetch(PDO::FETCH_NUM)); } catch (Throwable $e) {}
+    $ver .= '|' . $fp;
     $f = sys_get_temp_dir() . '/of_cache_' . $name . '_' . md5($since . '|' . $ver) . '.ser';
     if (empty($_GET['nocache']) && is_file($f) && time() - filemtime($f) < 120) {
         $d = @unserialize((string)file_get_contents($f));
