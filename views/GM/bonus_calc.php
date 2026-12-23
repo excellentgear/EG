@@ -546,10 +546,17 @@ function shareInfoHtml(){
   }
   return h;
 }
-function shareCell(i,u,field){
+function shareParts(i,u,field){
   var v=num(u[field]), dis=u.excl?' disabled':'';
-  return '<span style="display:inline-block;margin:6px 0 2px;white-space:nowrap"><input type="range" min="0" max="100" step="1" value="'+v+'" data-sh="'+i+':'+field+'"'+dis+' style="width:70px;accent-color:#D98A33;vertical-align:middle"> <input type="number" min="0" max="100" step="1" value="'+v+'" data-sh="'+i+':'+field+'"'+dis+' style="width:50px"> %</span>';
+  return {slider:'<input type="range" min="0" max="100" step="1" value="'+v+'" data-sh="'+i+':'+field+'"'+dis+' style="width:96px;accent-color:#D98A33;display:block">',
+          num:'<input type="number" min="0" max="100" step="1" value="'+v+'" data-sh="'+i+':'+field+'"'+dis+' style="width:54px"> %'};
 }
+/* 左：按鈕＋拉桿＋說明；右：輸入框＋（強制占比） */
+function shareLayout(seg,slider,numHtml,note,fix){
+  return '<div style="display:flex;gap:14px;align-items:flex-start;white-space:nowrap"><div>'+(seg||'')+(slider?'<div style="margin-top:8px">'+slider+'</div>':'')+(note?'<div class="muted" style="font-size:11px;margin-top:4px">'+note+'</div>':'')+'</div>'+
+         '<div>'+(numHtml||'')+(fix?'<div style="margin-top:8px">'+fix+'</div>':'')+'</div></div>';
+}
+function shareCell(i,u,field){ var p=shareParts(i,u,field); return shareLayout('',p.slider,p.num,'',''); }
 function chipSel(i,field,list,cur){
   var c=(cur||[]).map(Number);
   return '<div style="max-width:300px;line-height:1.9">'+list.map(function(p){
@@ -559,8 +566,9 @@ function fCell(i,u,AS){
   if(u.kind!=='direct') return shareCell(i,u,'share_f');
   var hasF=num((DATA.rev.full_by_unit||{})[u.id])>0, canF=num(u.share_f)>0, on=+u.auto_f===1&&canF&&hasF;
   var seg='<span class="seg sm"><button type="button" class="'+(on?'on':'')+'" data-ufauto="'+i+'" data-v="1"'+(canF?'':' disabled title="請先切到手動並設定比例，才能使用自動"')+'>自動</button><button type="button" class="'+(on?'':'on')+'" data-ufauto="'+i+'" data-v="0">手動</button></span> ';
-  if(on) return seg+'<b>'+r1(AS.baseF[u.id]||0)+'%</b> <span class="muted">（依訂單BOM廠內製程）</span>';
-  return seg+shareCell(i,u,'share_f')+(AS.aFSum>0&&!u.excl?'<div class="muted">手動權重；實際 '+r1(AS.baseF[u.id]||0)+'%'+(hasF?'':'（無自動資料）')+'</div>':'');
+  if(on) return shareLayout(seg,'','<b>'+r1(AS.baseF[u.id]||0)+'%</b>','依訂單BOM廠內製程','');
+  var pt=shareParts(i,u,'share_f');
+  return shareLayout(seg,pt.slider,pt.num,(AS.aFSum>0&&!u.excl?'手動權重；實際 '+r1(AS.baseF[u.id]||0)+'%'+(hasF?'':'（無自動資料）'):''),'');
 }
 function renderUnits(){
   var AS=autoShares();
@@ -582,9 +590,11 @@ function renderUnits(){
     if(u.kind==='direct'){
       var hasAuto=num((DATA.rev.by_unit||{})[u.id])>0;
       var fixOn=num(u.fix_s)>0, canAutoS=num(u.share_s)>0&&!fixOn;
-      ssCell=(hasAuto&&!fixOn?'<span class="seg sm"><button type="button" class="'+(+u.auto_s!==0&&canAutoS?'on':'')+'" data-uauto="'+i+'" data-v="1"'+(canAutoS?'':' disabled title="請先切到手動並設定比例，才能使用自動（避免無自動資料時比例是未設定的值）"')+'>自動</button><button type="button" class="'+(+u.auto_s===0||!canAutoS?'on':'')+'" data-uauto="'+i+'" data-v="0">手動</button></span> ':'')+
-        (fixOn?'<b>'+r1(AS.base[u.id]||0)+'%</b> <span class="muted">（強制）</span>':((hasAuto&&+u.auto_s!==0&&canAutoS)?'<b>'+r1(AS.base[u.id]||0)+'%</b> <span class="muted">（依訂單金額）</span>':shareCell(i,u,'share_s')+(u.excl?'':'<div class="muted">手動權重；實際 '+r1(AS.base[u.id]||0)+'%</div>')))+
-        (u.excl?'':'<div style="margin-top:3px"><span class="muted">強制占比</span> <input type="number" min="0" max="100" step="1" style="width:56px" data-fx="'+i+'" value="'+num(u.fix_s)+'"> %</div>');
+      var segS=(hasAuto&&!fixOn?'<span class="seg sm"><button type="button" class="'+(+u.auto_s!==0&&canAutoS?'on':'')+'" data-uauto="'+i+'" data-v="1"'+(canAutoS?'':' disabled title="請先切到手動並設定比例，才能使用自動（避免無自動資料時比例是未設定的值）"')+'>自動</button><button type="button" class="'+(+u.auto_s===0||!canAutoS?'on':'')+'" data-uauto="'+i+'" data-v="0">手動</button></span>':'');
+      var fixH=u.excl?'':'<span class="muted">強制占比</span> <input type="number" min="0" max="100" step="1" style="width:54px" data-fx="'+i+'" value="'+num(u.fix_s)+'"> %';
+      if(fixOn) ssCell=shareLayout(segS,'','<b>'+r1(AS.base[u.id]||0)+'%</b>','強制',fixH);
+      else if(hasAuto&&+u.auto_s!==0&&canAutoS) ssCell=shareLayout(segS,'','<b>'+r1(AS.base[u.id]||0)+'%</b>','依訂單金額',fixH);
+      else { var ps=shareParts(i,u,'share_s'); ssCell=shareLayout(segS,ps.slider,ps.num,u.excl?'':'手動權重；實際 '+r1(AS.base[u.id]||0)+'%',fixH); }
     } else ssCell=shareCell(i,u,'share_s');
     var map;
     if(u.kind==='direct'){
