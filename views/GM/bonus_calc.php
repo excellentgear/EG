@@ -635,23 +635,29 @@ $(document).on('change','[data-tagi]',function(){
   if(!v) delete CFG.tag_over[t.text]; else {var p=v.split(':'); CFG.tag_over[t.text]={cls:p[0],unit:p[1]||''};}
   markDirty(); load(false);
 });
+function unassignedListHtml(rv){
+  var l=rv.unassigned_list||[]; if(!l.length) return '';
+  return '<div class="notes" style="margin-top:6px"><b>無法歸屬到特定製程的製程文字（'+l.length+' 種）</b>：請在上方新增規則（指定製程），或到「單位設定」補該製程的關鍵字。<table class="bt" style="margin-top:6px"><tr><th>製程文字</th><th>筆數</th><th>金額</th></tr>'+
+    l.map(function(x){return '<tr><td>'+esc(x.text)+'</td><td>'+x.cnt+'</td><td>'+money(x.amt)+'</td></tr>';}).join('')+'</table></div>';
+}
 function renderRules(){
   var rv=DATA.rev, c=CFG;
   var h=astagTableHtml()+'<h4 style="margin:6px 0">未設定訂單標籤：依製程文字歸類</h4><div class="row2"><label>判不出來時歸類</label><select data-path="default_class" data-type="str"><option value="single"'+(c.default_class==='single'?' selected':'')+'>單一製程</option><option value="full"'+(c.default_class==='full'?' selected':'')+'>全製程</option></select>'+
     '<label style="min-width:0;font-weight:400"><input type="checkbox" data-path="use_oa_rules" data-type="chk" '+(c.use_oa_rules?'checked':'')+'> 沿用「訂單分析」的全製／單製關鍵字規則</label></div>'+
     '<div class="row2"><label>排除訂單狀態</label><label style="min-width:0;font-weight:400"><input type="checkbox" data-act="exclSt" data-st="6" '+(c.excl_status.indexOf(6)>=0?'checked':'')+'> 暫停／取消（6）</label>'+
     '<label style="min-width:0;font-weight:400"><input type="checkbox" data-act="exclSt" data-st="9" '+(c.excl_status.indexOf(9)>=0?'checked':'')+'> 已結案（9）</label></div>'+
-    '<p class="muted">自訂規則優先於訂單分析的規則；關鍵字比對訂單「製程文字」，逗號＝全部都要含、「|」＝任一即可。「指定製程」只對單一製程的訂單有意義（金額歸到該製程）。</p>'+
-    '<table class="bt"><tr><th>關鍵字</th><th>分類</th><th>指定製程</th><th></th></tr>';
+    '<p class="muted">自訂規則優先於訂單分析的規則；關鍵字比對訂單「製程文字」，用「,」或「|」分隔多個，含任一個即符合；「不可包含」欄同樣可填多個，只要出現其中任一個就不列入此分類（必須符合關鍵字且不含排除字才歸入）。「指定製程」只對單一製程的訂單有意義（金額歸到該製程）。</p>'+
+    '<table class="bt"><tr><th>關鍵字（任一即可）</th><th>不可包含（任一出現即不列入）</th><th>分類</th><th>指定製程</th><th></th></tr>';
   c.class_rules.forEach(function(r,i){
-    h+='<tr><td><input type="text" class="w-wide" data-path="class_rules.'+i+'.kw" data-type="str" value="'+esc(r.kw)+'"></td>'+
+    h+='<tr><td><input type="text" class="w-wide" data-path="class_rules.'+i+'.kw" data-type="str" value="'+esc(r.kw)+'" placeholder="例：滾齒,插齒"></td>'+
+       '<td><input type="text" class="w-wide" data-path="class_rules.'+i+'.ex" data-type="str" value="'+esc(r.ex||'')+'" placeholder="例：外包,治具"></td>'+
        '<td><select data-path="class_rules.'+i+'.cls" data-type="str"><option value="single"'+(r.cls==='single'?' selected':'')+'>單一</option><option value="full"'+(r.cls==='full'?' selected':'')+'>全製</option></select></td>'+
        '<td><select data-path="class_rules.'+i+'.unit" data-type="str"><option value="">（自動判斷）</option>'+CFG.units.filter(function(u){return u.kind==='direct'&&!u.excl;}).map(function(u){return '<option value="'+esc(u.id)+'"'+(r.unit===u.id?' selected':'')+'>'+esc(u.name)+'</option>';}).join('')+'</select></td>'+
        '<td><button class="bc-btn sm" data-act="delRule" data-i="'+i+'">刪除</button></td></tr>';
   });
   h+='</table><div style="margin-top:8px"><button class="bc-btn sm" data-act="addRule">＋新增規則</button></div>'+
      tagTableHtml(rv)+
-     '<p class="muted" style="margin-top:10px">本期分類結果：依稽核製程標籤 '+(rv.by_astag||0)+' 筆、自訂規則命中 '+rv.by_rule+' 筆、訂單分析規則 '+rv.by_oa+' 筆、依預設類別 '+rv.by_default+' 筆；單一製程訂單金額中有 '+money(rv.unassigned)+' 無法歸屬到特定製程。</p>';
+     '<p class="muted" style="margin-top:10px">本期分類結果：依稽核製程標籤 '+(rv.by_astag||0)+' 筆、自訂規則命中 '+rv.by_rule+' 筆、訂單分析規則 '+rv.by_oa+' 筆、依預設類別 '+rv.by_default+' 筆；單一製程訂單金額中有 '+money(rv.unassigned)+' 無法歸屬到特定製程。</p>'+unassignedListHtml(rv);
   $('#bdRules').html(h);
 }
 
@@ -870,7 +876,7 @@ $(document).on('click','[data-act]',function(){
     case 'delTitle': CFG.titles.splice(i,1); renderTitles(); renderPeople(); break;
     case 'addAbil': var mx=0; CFG.abilities.forEach(function(x){mx=Math.max(mx,parseInt(String(x.id).replace(/\D/g,''))||0);}); CFG.abilities.push({id:'a'+(mx+1),name:'新能力',score:5,units:[],ratios:{guide:100,operate:70,cert:50,can:30}}); renderAbil(); renderPeople(); break;
     case 'delAbil': CFG.abilities.splice(i,1); renderAbil(); renderPeople(); break;
-    case 'addRule': CFG.class_rules.push({kw:'',cls:'single',unit:''}); renderRules(); break;
+    case 'addRule': CFG.class_rules.push({kw:'',ex:'',cls:'single',unit:''}); renderRules(); break;
     case 'delRule': CFG.class_rules.splice(i,1); renderRules(); break;
     case 'exclSt': var st=+$e.data('st'),ix=CFG.excl_status.indexOf(st); if($e.prop('checked')){if(ix<0)CFG.excl_status.push(st);}else if(ix>=0)CFG.excl_status.splice(ix,1); markDirty(); $e.closest('.acc').find('.muted:last').text('已變更排除狀態，請按「重新抓取資料」套用。'); return;
     case 'addUnit':

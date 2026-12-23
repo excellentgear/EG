@@ -216,7 +216,7 @@ function bc_config_sanitize(array $in): array
     foreach ((array)($in['class_rules'] ?? []) as $r) {
         $kw = $str($r['kw'] ?? '', 120);
         if ($kw === '') continue;
-        $rules[] = ['kw' => $kw, 'cls' => (($r['cls'] ?? '') === 'full') ? 'full' : 'single', 'unit' => $str($r['unit'] ?? '', 20)];
+        $rules[] = ['kw' => $kw, 'ex' => $str($r['ex'] ?? '', 120), 'cls' => (($r['cls'] ?? '') === 'full') ? 'full' : 'single', 'unit' => $str($r['unit'] ?? '', 20)];
     }
     $o['class_rules'] = array_slice($rules, 0, 60);
     $am = [];
@@ -340,6 +340,23 @@ function bc_kw_match(string $text, string $kw): bool
     return true;
 }
 
+/** 自訂分類規則比對：關鍵字以「,」或「|」分隔皆為「任一即可」；「不含」欄任一命中則不列入此分類 */
+function bc_rule_match(string $text, string $kw, string $ex): bool
+{
+    $t = trim($text);
+    if ($t === '') return false;
+    $any = function (string $list) use ($t): bool {
+        foreach (preg_split('/[,，|]/u', $list) as $one) {
+            $one = trim($one);
+            if ($one !== '' && mb_stripos($t, $one, 0, 'UTF-8') !== false) return true;
+        }
+        return false;
+    };
+    if (!$any($kw)) return false;
+    if (trim($ex) !== '' && $any($ex)) return false;
+    return true;
+}
+
 /** 判一筆訂單屬單一或全製，並（單一時）判斷歸屬哪個直接製程單位。 */
 function bc_classify(string $text, array $cfg, array $oaRules, string $oaFb): array
 {
@@ -347,7 +364,7 @@ function bc_classify(string $text, array $cfg, array $oaRules, string $oaFb): ar
     $tk = trim($text);
     if ($tk !== '' && isset($tov[$tk])) return ['cls' => $tov[$tk]['cls'], 'unit' => $tov[$tk]['unit'] ?: null, 'by' => 'rule', 'src' => '逐項指定'];
     foreach ($cfg['class_rules'] as $r) {
-        if (bc_kw_match($text, $r['kw'])) return ['cls' => $r['cls'], 'unit' => $r['unit'] ?: null, 'by' => 'rule', 'src' => '自訂規則「' . $r['kw'] . '」'];
+        if (bc_rule_match($text, $r['kw'], (string)($r['ex'] ?? ''))) return ['cls' => $r['cls'], 'unit' => $r['unit'] ?: null, 'by' => 'rule', 'src' => '自訂規則「' . $r['kw'] . '」'];
     }
     $cls = 'unknown'; $src = '';
     if ($cfg['use_oa_rules']) {
@@ -404,7 +421,7 @@ function bc_revenue(PDO $db, array $cfg, string $from, string $to): array
     $oaFb    = oa_proc_fallback($db);
     $excl    = array_values(array_filter(array_map('intval', $cfg['excl_status'])));
     $out = ['single' => 0.0, 'full' => 0.0, 'cnt' => 0, 'cnt_single' => 0, 'cnt_full' => 0, 'noprice' => 0, 'excluded' => 0,
-            'by_unit' => [], 'unassigned' => 0.0, 'by_rule' => 0, 'by_oa' => 0, 'by_default' => 0,
+            'by_unit' => [], 'unassigned' => 0.0, 'unassigned_list' => [], 'by_rule' => 0, 'by_oa' => 0, 'by_default' => 0,
             'tags' => [], 'unbound_cnt' => 0, 'unbound_amt' => 0.0, 'source' => $cfg['rev_source'], 'basis' => $cfg['date_basis']];
     $amap = []; try { $amap = ot_astag_label_map($db); } catch (Throwable $e) {}
     $acfg = (array)($cfg['astag_map'] ?? []);
@@ -435,7 +452,7 @@ function bc_revenue(PDO $db, array $cfg, string $from, string $to): array
             $us = $c['unit'] ? [$c['unit']] : bc_units_by_text($text, $cfg['units']);
             if (!$def) foreach ($us as $uid0) $out['tags'][$tk]['units'][$uid0] = 1;
             else foreach ($us as $uid0) $out['astags'][$tid . ':' . $sc]['units'][$uid0] = 1;
-            if (!$us) $out['unassigned'] += $amount;
+            if (!$us) { $out['unassigned'] += $amount; $ut = $tk === '' ? '（未填製程文字）' : $tk; if (!isset($out['unassigned_list'][$ut])) $out['unassigned_list'][$ut] = ['text' => $ut, 'cnt' => 0, 'amt' => 0.0]; $out['unassigned_list'][$ut]['cnt']++; $out['unassigned_list'][$ut]['amt'] += $amount; }
             else foreach ($us as $uid) $out['by_unit'][$uid] = ($out['by_unit'][$uid] ?? 0) + $amount / count($us);
         }
     };
@@ -536,6 +553,7 @@ function bc_tags_finish(array $out): array
     foreach ($at as &$y) $y['units'] = array_keys($y['units']);
     unset($y);
     $out['astags'] = $at;
+    $ul = array_values($out['unassigned_list']); usort($ul, fn($a, $b) => $b['amt'] <=> $a['amt']); $out['unassigned_list'] = $ul;
     $out['tags_total'] = count($t);
     $out['tags'] = array_slice($t, 0, 300);
     return $out;
