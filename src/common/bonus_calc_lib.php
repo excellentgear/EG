@@ -282,7 +282,7 @@ function bc_config_sanitize(array $in): array
         $x = ['id' => $id, 'kind' => $kind, 'name' => $name, 'share_s' => $num($u['share_s'] ?? 0, 0, 1000, 0),
               'share_f' => $num($u['share_f'] ?? 0, 0, 1000, 0), 'cap' => $num($u['cap'] ?? 150, 0, 100000, 150),
               'weaken' => array_key_exists('weaken', $u) ? (!empty($u['weaken']) ? 1 : 0) : 1,
-              'custom' => !empty($u['custom']) ? 1 : 0, 'excl' => !empty($u['excl']) ? 1 : 0, 'auto_s' => (array_key_exists('auto_s', $u) && empty($u['auto_s'])) ? 0 : 1,
+              'custom' => !empty($u['custom']) ? 1 : 0, 'excl' => !empty($u['excl']) ? 1 : 0, 'auto_s' => (array_key_exists('auto_s', $u) && empty($u['auto_s'])) ? 0 : 1, 'auto_f' => !empty($u['auto_f']) ? 1 : 0, 'fix_s' => $num($u['fix_s'] ?? 0, 0, 100, 0),
               'rate' => (isset($u['rate']) && $u['rate'] !== '' && $u['rate'] !== null && is_numeric($u['rate'])) ? $num($u['rate'], 0, 100, 100) : null];
         if ($kind === 'direct') {
             $x += ['ptypes' => $ints($u['ptypes'] ?? []), 'pnos' => $ints($u['pnos'] ?? []), 'mtypes' => $ints($u['mtypes'] ?? []),
@@ -425,8 +425,8 @@ function bc_revenue(PDO $db, array $cfg, string $from, string $to): array
             'tags' => [], 'unbound_cnt' => 0, 'unbound_amt' => 0.0, 'source' => $cfg['rev_source'], 'basis' => $cfg['date_basis']];
     $amap = []; try { $amap = ot_astag_label_map($db); } catch (Throwable $e) {}
     $acfg = (array)($cfg['astag_map'] ?? []);
-    $out['astags'] = []; $out['skip_cnt'] = 0; $out['skip_amt'] = 0.0; $out['by_astag'] = 0;
-    $add = function (string $text, float $amount, bool $noprice, $tg = null) use (&$out, $cfg, $oaRules, $oaFb, $amap, $acfg) {
+    $out['full_orders'] = []; $out['astags'] = []; $out['skip_cnt'] = 0; $out['skip_amt'] = 0.0; $out['by_astag'] = 0;
+    $add = function (string $text, float $amount, bool $noprice, $tg = null, int $oid = 0) use (&$out, $cfg, $oaRules, $oaFb, $amap, $acfg) {
         $tid = $tg ? (int)($tg['id'] ?? 0) : 0; $sc = $tg ? (string)($tg['scope'] ?? '') : '';
         $def = $tid > 0 ? ($amap['def:' . $tid] ?? null) : null;
         $tk = trim($text);
@@ -450,6 +450,7 @@ function bc_revenue(PDO $db, array $cfg, string $from, string $to): array
             $out['tags'][$tk]['cnt']++; $out['tags'][$tk]['amt'] += $amount;
         }
         $out[$c['cls']] += $amount;
+        if ($c['cls'] === 'full' && $amount > 0 && $oid > 0) $out['full_orders'][$oid] = ($out['full_orders'][$oid] ?? 0) + $amount;
         $out['cnt']++; $out['cnt_' . $c['cls']]++;
         $out['by_' . $c['by']] = ($out['by_' . $c['by']] ?? 0) + 1;
         if ($noprice) $out['noprice']++;
@@ -504,9 +505,9 @@ function bc_revenue(PDO $db, array $cfg, string $from, string $to): array
             if ($oid && isset($orderText[$oid]) && $excl && in_array((int)$orderText[$oid]['Order_status'], $excl, true)) { $out['excluded']++; continue; }
             if ($oid && isset($orderText[$oid])) $text = (string)$orderText[$oid]['Processing_items'];
             else { $text = (string)($partText[(int)$r['d_setting_id']] ?? ''); $out['unbound_cnt']++; $out['unbound_amt'] += $amt; }
-            $add($text, $amt, (float)$r['Unit_price'] <= 0, ($oid && isset($orderText[$oid])) ? ['id' => $orderText[$oid]['as_tag_id'], 'scope' => $orderText[$oid]['as_tag_scope']] : null);
+            $add($text, $amt, (float)$r['Unit_price'] <= 0, ($oid && isset($orderText[$oid])) ? ['id' => $orderText[$oid]['as_tag_id'], 'scope' => $orderText[$oid]['as_tag_scope']] : null, (int)$oid);
         }
-        return bc_tags_finish($out);
+        return bc_tags_finish(bc_full_attach($db, $cfg, $out));
     }
 
     // 訂單金額
@@ -523,7 +524,7 @@ function bc_revenue(PDO $db, array $cfg, string $from, string $to): array
         $rows = [];
         foreach (array_chunk($ids, 800) as $ch) {
             $ph = implode(',', array_fill(0, count($ch), '?'));
-            $q = $db->prepare("SELECT ot.Qty, ot.unit_price, ot.Processing_items, ot.Order_status, ot.as_tag_id, ot.as_tag_scope FROM order_track ot WHERE ot.Order_id IN ($ph)");
+            $q = $db->prepare("SELECT ot.Order_id, ot.Qty, ot.unit_price, ot.Processing_items, ot.Order_status, ot.as_tag_id, ot.as_tag_scope FROM order_track ot WHERE ot.Order_id IN ($ph)");
             $q->execute($ch);
             $rows = array_merge($rows, $q->fetchAll(PDO::FETCH_ASSOC));
         }
@@ -535,16 +536,60 @@ function bc_revenue(PDO $db, array $cfg, string $from, string $to): array
         $u = $q->fetch(PDO::FETCH_ASSOC);
         $out['unbound_cnt'] = (int)$u['c']; $out['unbound_amt'] = (float)$u['a'];
     } else {
-        $q = $db->prepare("SELECT ot.Qty, ot.unit_price, ot.Processing_items, ot.Order_status, ot.as_tag_id, ot.as_tag_scope FROM order_track ot WHERE ot.Order_date BETWEEN ? AND ?" . $exclSql);
+        $q = $db->prepare("SELECT ot.Order_id, ot.Qty, ot.unit_price, ot.Processing_items, ot.Order_status, ot.as_tag_id, ot.as_tag_scope FROM order_track ot WHERE ot.Order_date BETWEEN ? AND ?" . $exclSql);
         $q->execute([$from, $to]);
         $rows = $q->fetchAll(PDO::FETCH_ASSOC);
     }
     foreach ($rows as $r) {
         if ($excl && in_array((int)$r['Order_status'], $excl, true)) { $out['excluded']++; continue; }
         $price = (float)($r['unit_price'] ?? 0);
-        $add((string)$r['Processing_items'], $price > 0 ? (float)$r['Qty'] * $price : 0.0, $price <= 0, ['id' => $r['as_tag_id'], 'scope' => $r['as_tag_scope']]);
+        $add((string)$r['Processing_items'], $price > 0 ? (float)$r['Qty'] * $price : 0.0, $price <= 0, ['id' => $r['as_tag_id'], 'scope' => $r['as_tag_scope']], (int)$r['Order_id']);
     }
-    return bc_tags_finish($out);
+    return bc_tags_finish(bc_full_attach($db, $cfg, $out));
+}
+
+/** 全製程訂單：依訂單綁定的製令（BOM）中「廠內廠商」的製程，把訂單金額按站數分配到直接製程單位（供全製池占比自動計算） */
+function bc_full_attach(PDO $db, array $cfg, array $out): array
+{
+    $fo = (array)($out['full_orders'] ?? []);
+    unset($out['full_orders']);
+    $out['full_by_unit'] = []; $out['full_total'] = 0.0; $out['full_unalloc'] = 0.0;
+    if (!$fo) return $out;
+    try {
+        $o2b = [];
+        foreach (array_chunk(array_keys($fo), 800) as $ch) {
+            $ph = implode(',', array_fill(0, count($ch), '?'));
+            $q = $db->prepare("SELECT o_order_id oid, bom FROM bom WHERE o_order_id IN ($ph) UNION SELECT order_id, bom FROM bom_order_process_map WHERE order_id IN ($ph)");
+            $q->execute(array_merge($ch, $ch));
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $o2b[(int)$r['oid']][(string)$r['bom']] = 1;
+        }
+        $boms = [];
+        foreach ($o2b as $bs) foreach ($bs as $b => $_) $boms[$b] = 1;
+        $steps = [];
+        foreach (array_chunk(array_keys($boms), 800) as $ch) {
+            $ph = implode(',', array_fill(0, count($ch), '?'));
+            $q = $db->prepare("SELECT bi.bom, bi.process_no pno, pn.process_type_id pt
+                                 FROM bom_ing bi
+                                 JOIN maker_list ml ON ml.maker_id_no = bi.maker_id_no AND ml.internal = 1
+                                 LEFT JOIN process_no pn ON pn.ProcessNo = bi.process_no
+                                WHERE bi.bom IN ($ph)");
+            $q->execute($ch);
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                foreach ($cfg['units'] as $u) {
+                    if (bc_unit_match($u, $r['pt'], $r['pno'])) { $steps[(string)$r['bom']][$u['id']] = ($steps[(string)$r['bom']][$u['id']] ?? 0) + 1; break; }
+                }
+            }
+        }
+        foreach ($fo as $oid => $amt) {
+            $cnt = [];
+            foreach (array_keys($o2b[$oid] ?? []) as $b) foreach (($steps[$b] ?? []) as $uid => $n) $cnt[$uid] = ($cnt[$uid] ?? 0) + $n;
+            $t = array_sum($cnt);
+            if ($t <= 0) { $out['full_unalloc'] += $amt; continue; }
+            foreach ($cnt as $uid => $n) $out['full_by_unit'][$uid] = ($out['full_by_unit'][$uid] ?? 0) + $amt * $n / $t;
+            $out['full_total'] += $amt;
+        }
+    } catch (Throwable $e) { error_log('bc_full_attach: ' . $e->getMessage()); }
+    return $out;
 }
 
 /** 加工項目一覽：依金額排序、僅留前 300 項，製程集合轉成陣列 */

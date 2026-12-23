@@ -371,7 +371,8 @@ function compute(){
     x.steps=Math.floor(x.overPct/Math.max(0.1,num(c.boost.over_pct,10)));
     var bS=(u.kind==='direct')?num(AS.base[u.id]):num(u.share_s);
     x.adjS=bS>0?bS+x.steps*num(c.boost.add_pool):0;
-    x.adjF=num(u.share_f)>0?num(u.share_f)+x.steps*num(c.boost.add_pool):0;
+    var bF=(u.kind==='direct')?num(AS.baseF[u.id]):num(u.share_f);
+    x.adjF=bF>0?bF+x.steps*num(c.boost.add_pool):0;
     if(x.heads>0){active++; if(x.overPct>0) over++;}
   });
   var plantHit=active>0&&(over/active*100>=num(c.boost.plant_pct,50))&&over>0;
@@ -503,12 +504,24 @@ function renderAbil(){
 }
 var UTAB='direct';
 function autoShares(){
-  var rv=DATA.rev, by=rv.by_unit||{}, tot=num(rv.single);
-  var dirs=CFG.units.filter(function(u){return u.kind==='direct'&&!u.excl;}), auto={}, autoSum=0, manSum=0, base={};
-  dirs.forEach(function(u){var b=num(by[u.id]); if(+u.auto_s!==0&&b>0&&tot>0){auto[u.id]=b/tot*100;autoSum+=auto[u.id];} else manSum+=num(u.share_s);});
-  var scale=autoSum>100?100/autoSum:1, rem=Math.max(0,100-autoSum*scale);
-  dirs.forEach(function(u){ base[u.id]=(auto[u.id]!=null)?auto[u.id]*scale:(manSum>0?rem*num(u.share_s)/manSum:0); });
-  return {auto:auto,base:base,autoSum:autoSum,manSum:manSum,rem:rem};
+  var rv=DATA.rev, by=rv.by_unit||{}, tot=num(rv.single), fb=rv.full_by_unit||{}, ftot=num(rv.full_total);
+  var dirs=CFG.units.filter(function(u){return u.kind==='direct'&&!u.excl;}), auto={}, autoSum=0, manSum=0, base={}, fix={}, fixSum=0;
+  // 強制池占比：先扣除，再把剩餘比例分給其他製程
+  dirs.forEach(function(u){ if(num(u.fix_s)>0){ fix[u.id]=num(u.fix_s); fixSum+=fix[u.id]; } });
+  var fscale=fixSum>100?100/fixSum:1, R=Math.max(0,100-fixSum*fscale);
+  dirs.forEach(function(u){
+    if(fix[u.id]!=null) return;
+    var b=num(by[u.id]);
+    if(+u.auto_s!==0&&num(u.share_s)>0&&b>0&&tot>0){auto[u.id]=b/tot*R;autoSum+=auto[u.id];} else manSum+=num(u.share_s);
+  });
+  var scale=autoSum>R?R/autoSum:1, rem=Math.max(0,R-autoSum*scale);
+  dirs.forEach(function(u){ base[u.id]=(fix[u.id]!=null)?fix[u.id]*fscale:((auto[u.id]!=null)?auto[u.id]*scale:(manSum>0?rem*num(u.share_s)/manSum:0)); });
+  // 全製：依訂單綁定 BOM 的廠內製程自動計算（自動須先設定手動比例）
+  var autoF={}, aFSum=0, mFSum=0, baseF={};
+  dirs.forEach(function(u){ var b=num(fb[u.id]); if(+u.auto_f===1&&num(u.share_f)>0&&b>0&&ftot>0){autoF[u.id]=b/ftot*100;aFSum+=autoF[u.id];} else mFSum+=num(u.share_f); });
+  var fsc=aFSum>100?100/aFSum:1, fRem=Math.max(0,100-aFSum*fsc);
+  dirs.forEach(function(u){ baseF[u.id]=(autoF[u.id]!=null)?autoF[u.id]*fsc:(aFSum>0?(mFSum>0?fRem*num(u.share_f)/mFSum:0):num(u.share_f)); });
+  return {auto:auto,base:base,autoSum:autoSum,manSum:manSum,rem:rem,fix:fix,fixSum:fixSum,autoF:autoF,baseF:baseF,aFSum:aFSum,mFSum:mFSum};
 }
 function shareSum(kind,field){
   var s=0; CFG.units.forEach(function(u){ if(u.kind===kind&&!u.excl) s+=num(u[field]); }); return s;
@@ -517,7 +530,9 @@ function shareInfoHtml(){
   var as=autoShares(), h='';
   function line(lbl,val,warn){ return '<span class="tag'+(warn?' warn':'')+'" style="margin-right:6px">'+lbl+' '+r1(val)+'%</span>'; }
   if(UTAB==='direct'){
-    h+=line('全製 池占比合計（上限100%）',shareSum('direct','share_f'),shareSum('direct','share_f')>100.001);
+    var fsum=as.aFSum>0?as.aFSum+(as.mFSum>0?Math.max(0,100-as.aFSum):0):shareSum('direct','share_f');
+    h+=line('全製 池占比合計（上限100%）',fsum,fsum>100.001);
+    if(as.fixSum>0) h+=line('單一：強制占比合計',as.fixSum,as.fixSum>100.001);
     h+=line('單一：自動帶出合計',as.autoSum,false)+line('單一：手動權重合計（上限100%）',as.manSum,as.manSum>100.001);
     if(as.manSum>0) h+='<span class="muted">未被自動帶出的比例 '+r1(as.rem)+'% 依手動權重分配</span>';
   } else {
@@ -528,6 +543,13 @@ function shareInfoHtml(){
 function shareCell(i,u,field){
   var v=num(u[field]), dis=u.excl?' disabled':'';
   return '<input type="range" min="0" max="100" step="1" value="'+v+'" data-sh="'+i+':'+field+'"'+dis+' style="width:110px;accent-color:#D98A33"> <input type="number" min="0" max="100" step="1" value="'+v+'" data-sh="'+i+':'+field+'"'+dis+' style="width:60px"> %';
+}
+function fCell(i,u,AS){
+  if(u.kind!=='direct') return shareCell(i,u,'share_f');
+  var hasF=num((DATA.rev.full_by_unit||{})[u.id])>0, canF=num(u.share_f)>0, on=+u.auto_f===1&&canF&&hasF;
+  var seg='<span class="seg"><button type="button" class="'+(on?'on':'')+'" data-ufauto="'+i+'" data-v="1"'+(canF?'':' disabled title="請先切到手動並設定比例，才能使用自動"')+'>自動</button><button type="button" class="'+(on?'':'on')+'" data-ufauto="'+i+'" data-v="0">手動</button></span> ';
+  if(on) return seg+'<b>'+r1(AS.baseF[u.id]||0)+'%</b> <span class="muted">（依訂單BOM廠內製程）</span>';
+  return seg+shareCell(i,u,'share_f')+(AS.aFSum>0&&!u.excl?'<div class="muted">手動權重；實際 '+r1(AS.baseF[u.id]||0)+'%'+(hasF?'':'（無自動資料）')+'</div>':'');
 }
 function renderUnits(){
   var AS=autoShares();
@@ -548,8 +570,10 @@ function renderUnits(){
     var ssCell;
     if(u.kind==='direct'){
       var hasAuto=num((DATA.rev.by_unit||{})[u.id])>0;
-      ssCell=(hasAuto?'<span class="seg"><button type="button" class="'+(+u.auto_s!==0?'on':'')+'" data-uauto="'+i+'" data-v="1">自動</button><button type="button" class="'+(+u.auto_s===0?'on':'')+'" data-uauto="'+i+'" data-v="0">手動</button></span> ':'')+
-        ((hasAuto&&+u.auto_s!==0)?'<b>'+r1(AS.base[u.id]||0)+'%</b> <span class="muted">（依訂單金額）</span>':shareCell(i,u,'share_s')+(u.excl?'':'<div class="muted">手動權重；實際 '+r1(AS.base[u.id]||0)+'%</div>'));
+      var fixOn=num(u.fix_s)>0, canAutoS=num(u.share_s)>0&&!fixOn;
+      ssCell=(hasAuto&&!fixOn?'<span class="seg"><button type="button" class="'+(+u.auto_s!==0&&canAutoS?'on':'')+'" data-uauto="'+i+'" data-v="1"'+(canAutoS?'':' disabled title="請先切到手動並設定比例，才能使用自動（避免無自動資料時比例是未設定的值）"')+'>自動</button><button type="button" class="'+(+u.auto_s===0||!canAutoS?'on':'')+'" data-uauto="'+i+'" data-v="0">手動</button></span> ':'')+
+        (fixOn?'<b>'+r1(AS.base[u.id]||0)+'%</b> <span class="muted">（強制）</span>':((hasAuto&&+u.auto_s!==0&&canAutoS)?'<b>'+r1(AS.base[u.id]||0)+'%</b> <span class="muted">（依訂單金額）</span>':shareCell(i,u,'share_s')+(u.excl?'':'<div class="muted">手動權重；實際 '+r1(AS.base[u.id]||0)+'%</div>')))+
+        (u.excl?'':'<div style="margin-top:3px"><span class="muted">強制占比</span> <input type="number" min="0" max="100" step="1" style="width:56px" data-fx="'+i+'" value="'+(fixOn?num(u.fix_s):'')+'" placeholder="無"> %</div>');
     } else ssCell=shareCell(i,u,'share_s');
     var map;
     if(u.kind==='direct'){
@@ -563,7 +587,7 @@ function renderUnits(){
     }
     h+='<tr'+(u.excl?' style="opacity:.55;background:#FBF6EC"':'')+'><td><span class="seg"><button type="button" class="'+(u.excl?'':'on')+'" data-uex="'+i+'" data-v="0">使用</button><button type="button" class="'+(u.excl?'on ex':'')+'" data-uex="'+i+'" data-v="1">排除</button></span></td>'+
       '<td><b>'+esc(u.name)+'</b>'+(u.qc?' <span class="tag">品管</span>':'')+'</td>'+
-      '<td style="min-width:200px">'+ssCell+'</td><td style="min-width:200px">'+shareCell(i,u,'share_f')+'</td>'+
+      '<td style="min-width:200px">'+ssCell+'</td><td style="min-width:200px">'+fCell(i,u,AS)+'</td>'+
       '<td><input type="number" min="0" step="5" data-path="units.'+i+'.cap" data-type="num" value="'+num(u.cap)+'"></td>'+
       '<td>'+(ar==null?'<span class="muted">—</span>':'<b>'+ar+'%</b>')+'<br><span class="muted">'+esc(nd||'系統自動帶入')+'</span></td>'+
       '<td>'+((u.kind==='direct')?'<input type="checkbox" data-path="units.'+i+'.weaken" data-type="chk" '+(+u.weaken===0?'':'checked')+'>':(u.qc?'<span class="muted">見「品管」開關</span>':''))+'</td>'+
@@ -968,9 +992,16 @@ $(document).on('click','[data-uex]',function(){
 $(document).on('click','[data-uauto]',function(){
   CFG.units[+$(this).data('uauto')].auto_s=+$(this).data('v'); markDirty(); renderUnits(); recalc();
 });
+$(document).on('click','[data-ufauto]',function(){
+  CFG.units[+$(this).data('ufauto')].auto_f=+$(this).data('v'); markDirty(); renderUnits(); recalc();
+});
+$(document).on('change','[data-fx]',function(){
+  var u=CFG.units[+$(this).data('fx')], v=Math.max(0,Math.min(100,num($(this).val())));
+  u.fix_s=v; markDirty(); renderUnits(); recalc();
+});
 $(document).on('input change','[data-sh]',function(ev){
   var pr=String($(this).data('sh')).split(':'), i=+pr[0], f=pr[1], u=CFG.units[i], v=Math.max(0,Math.min(100,num($(this).val())));
-  var others=0; CFG.units.forEach(function(x,k){ if(k!==i&&x.kind===u.kind&&!x.excl&&!(u.kind==='direct'&&f==='share_s'&&+x.auto_s!==0&&num((DATA.rev.by_unit||{})[x.id])>0)) others+=num(x[f]); });
+  var others=0; CFG.units.forEach(function(x,k){ if(k!==i&&x.kind===u.kind&&!x.excl&&!(u.kind==='direct'&&f==='share_s'&&(num(x.fix_s)>0||(+x.auto_s!==0&&num(x.share_s)>0&&num((DATA.rev.by_unit||{})[x.id])>0)))&&!(u.kind==='direct'&&f==='share_f'&&+x.auto_f===1&&num(x.share_f)>0&&num((DATA.rev.full_by_unit||{})[x.id])>0)) others+=num(x[f]); });
   var mx=Math.max(0,100-others); if(v>mx) v=mx;
   u[f]=v; $('[data-sh="'+i+':'+f+'"]').not(this).val(v);
   if(ev.type==='change') $(this).val(v);
