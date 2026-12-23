@@ -193,6 +193,25 @@ table.td-tbl { width:100%; background:#fff; border:1px solid var(--line); border
 .td-box h4 { margin:0 0 10px; color:var(--ink); }
 .td-box label { display:block; font-size:12px; color:var(--muted); margin:8px 0 2px; }
 .td-pager { display:flex; justify-content:flex-end; gap:8px; align-items:center; margin:8px 0; }
+.right_col { padding-left:16px; padding-right:16px; }
+.right_col h3 small { display:block; margin-top:2px; }
+.td-bar input[type=text] { flex:1 1 220px; }
+@media (max-width: 900px) {
+  .td-tbl th:nth-child(2), .td-tbl td:nth-child(2) { display:none; }
+  .td-tbl th:nth-child(3), .td-tbl td:nth-child(3) { display:none; }
+}
+@media (max-width: 640px) {
+  table.td-tbl, .td-tbl tbody, .td-tbl tr, .td-tbl td { display:block; width:100% !important; }
+  .td-tbl thead { display:none; }
+  .td-tbl tr { border-bottom:6px solid #F6F1EA; padding:4px 0; }
+  .td-tbl td { border:0; padding:3px 10px; }
+  .td-tbl td:nth-child(2), .td-tbl td:nth-child(3) { display:block; }
+  .td-tbl td:before { content:attr(data-l); display:inline-block; min-width:80px; color:var(--muted); font-size:12px; }
+  .td-tbl td:first-child:before { display:none; }
+  .td-bar select, .td-bar .td-btn { flex:1 1 100%; width:100% !important; }
+  .td-pager { flex-wrap:wrap; justify-content:center; }
+  .td-box { margin-top:2vh; }
+}
 .td-err { color:var(--coral); font-size:12px; margin-top:4px; min-height:16px; }
 <?php if ($embed): ?>.right_col{margin-left:0 !important;padding-top:6px !important;min-height:0 !important;} body{background:#F6F1EA;}<?php endif; ?>
 </style>
@@ -276,12 +295,12 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
       var rows = '';
       r.rows.forEach(function(d){
         var prev = ['pdf','jpg','jpeg','png','gif'].indexOf(d.ext)>=0;
-        rows += '<tr><td><b>'+esc(d.title)+'</b><div class="td-lbl">'+esc(d.orig_name)+' · '+(d.size/1048576).toFixed(2)+' MB</div></td>'
-          + '<td>'+esc(d.category||'—')+'</td>'
-          + '<td>'+d.tags.map(function(x){return '<span class="td-chip tag" data-tag="'+esc(x)+'">#'+esc(x)+'</span>';}).join(' ')+'</td>'
-          + '<td><span class="vis '+d.visibility+'">'+(d.visibility==='private'?'私人':'共用')+'</span></td>'
-          + '<td>'+esc(d.uploader)+'<div class="td-lbl">'+esc(d.uploaded_at)+(d.modified_at?'（修改 '+esc(d.modified_at)+'）':'')+'</div></td>'
-          + '<td><a href="Tech_Docs.php?action=file&id='+d.id+'" target="_blank">'+(prev?'開啟':'下載')+'</a>'
+        rows += '<tr><td data-l="名稱"><b>'+esc(d.title)+'</b><div class="td-lbl">'+esc(d.orig_name)+' · '+(d.size/1048576).toFixed(2)+' MB</div></td>'
+          + '<td data-l="大類">'+esc(d.category||'—')+'</td>'
+          + '<td data-l="#標籤">'+d.tags.map(function(x){return '<span class="td-chip tag" data-tag="'+esc(x)+'">#'+esc(x)+'</span>';}).join(' ')+'</td>'
+          + '<td data-l="可見度"><span class="vis '+d.visibility+'">'+(d.visibility==='private'?'私人':'共用')+'</span></td>'
+          + '<td data-l="上傳者／時間">'+esc(d.uploader)+'<div class="td-lbl">'+esc(d.uploaded_at)+(d.modified_at?'（修改 '+esc(d.modified_at)+'）':'')+'</div></td>'
+          + '<td data-l="操作"><a href="Tech_Docs.php?action=file&id='+d.id+'" target="_blank">'+(prev?'開啟':'下載')+'</a>'
           + (d.can_edit ? ' ｜ <a href="#" class="td-edit" data-id="'+d.id+'">編輯</a> ｜ <a href="#" class="td-del" data-id="'+d.id+'" style="color:#DD5138">刪除</a>' : '') + '</td></tr>';
         st['row'+d.id] = d;
       });
