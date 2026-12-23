@@ -64,6 +64,10 @@ if (($_POST['action'] ?? '') !== '') {
             $scope = (string)($_POST['scope'] ?? 'all');   // all／mine／private
             $page = max(1, (int)($_POST['page'] ?? 1));
             $per = in_array((int)($_POST['per'] ?? 5), [5,10,20,50], true) ? (int)$_POST['per'] : 5;
+            // 個人自訂疊加：每個人看到的分類／標籤 = 上傳者設定 ＋ 自己另外加的（tech_doc_user）
+            $J = " LEFT JOIN tech_doc_user mu ON mu.doc_id=d.id AND mu.user_id=" . (int)$uid;
+            $EC = "CONCAT_WS('|',NULLIF(d.category,''),NULLIF(mu.category,''))";
+            $ET = "CONCAT_WS('|',NULLIF(d.tags,''),NULLIF(mu.tags,''))";
             $base = "d.deleted_at IS NULL AND (d.visibility='public' OR d.uploaded_by=?)";
             $bp = [$uid];
             if ($scope === 'mine') { $base .= " AND d.uploaded_by=?"; $bp[] = $uid; }
@@ -71,11 +75,11 @@ if (($_POST['action'] ?? '') !== '') {
             // 大類按鈕與標籤清單依「目前範圍＋關鍵字」統計（不受自己的篩選影響才有意義，故只套範圍）
             $w = $base; $p = $bp;
             foreach (preg_split('/\s+/u', $kw, -1, PREG_SPLIT_NO_EMPTY) as $k) {
-                $w .= " AND (d.title LIKE ? OR d.orig_name LIKE ? OR d.tags LIKE ?)";
+                $w .= " AND (d.title LIKE ? OR d.orig_name LIKE ? OR $ET LIKE ?)";
                 $like = '%' . $k . '%'; array_push($p, $like, $like, $like);
             }
             // 大類按鈕：清單內全部大類（含 0 筆）＋各自在目前範圍／關鍵字下的筆數；文件可屬多個大類
-            $catSt = $db->prepare("SELECT d.category FROM tech_doc d WHERE $w");
+            $catSt = $db->prepare("SELECT $EC FROM tech_doc d $J WHERE $w");
             $catSt->execute($p);
             $catN = []; $noneN = 0;
             foreach ($catSt->fetchAll(PDO::FETCH_COLUMN) as $cs) {
@@ -87,25 +91,26 @@ if (($_POST['action'] ?? '') !== '') {
             foreach ($cq->fetchAll(PDO::FETCH_ASSOC) as $cr) $cats[] = ['c'=>$cr['name'], 'n'=>$catN[$cr['name']] ?? 0, 'p'=>(int)$cr['owner_id'] > 0 ? 1 : 0];
             if ($noneN > 0) $cats[] = ['c'=>'__none', 'n'=>$noneN];
             $w2 = $w; $p2 = $p;
-            if ($cat === '__none') { $w2 .= " AND d.category=''"; }
-            elseif ($cat !== '') { $w2 .= " AND CONCAT('|',d.category,'|') LIKE ?"; $p2[] = '%|' . $cat . '|%'; }
+            if ($cat === '__none') { $w2 .= " AND $EC=''"; }
+            elseif ($cat !== '') { $w2 .= " AND CONCAT('|',$EC,'|') LIKE ?"; $p2[] = '%|' . $cat . '|%'; }
             // 私人文件的標籤不混進共用標籤清單；只有切到「只看我的私人」才列出
-            $tagSt = $db->prepare("SELECT d.tags FROM tech_doc d WHERE $w2" . ($scope === 'private' ? '' : " AND d.visibility='public'"));
+            $tagSt = $db->prepare("SELECT $ET FROM tech_doc d $J WHERE $w2" . ($scope === 'private' ? '' : " AND d.visibility='public'"));
             $tagSt->execute($p2);
             $tagCnt = [];
             foreach ($tagSt->fetchAll(PDO::FETCH_COLUMN) as $s) foreach (td_tags_parse(str_replace('|', ' ', $s)) as $t) $tagCnt[$t] = ($tagCnt[$t] ?? 0) + 1;
             arsort($tagCnt);
-            if ($tag !== '') { $w2 .= " AND CONCAT('|',d.tags,'|') LIKE ?"; $p2[] = '%|' . $tag . '|%'; }
-            $cnt = $db->prepare("SELECT COUNT(*) FROM tech_doc d WHERE $w2"); $cnt->execute($p2);
+            if ($tag !== '') { $w2 .= " AND CONCAT('|',$ET,'|') LIKE ?"; $p2[] = '%|' . $tag . '|%'; }
+            $cnt = $db->prepare("SELECT COUNT(*) FROM tech_doc d $J WHERE $w2"); $cnt->execute($p2);
             $total = (int)$cnt->fetchColumn();
             $off = ($page - 1) * $per;
-            $q = $db->prepare("SELECT d.*, u.user_cname uname FROM tech_doc d LEFT JOIN user u ON u.id=d.uploaded_by WHERE $w2 ORDER BY d.uploaded_at DESC, d.id DESC LIMIT $per OFFSET $off");
+            $q = $db->prepare("SELECT d.*, mu.category my_cat, mu.tags my_tag, u.user_cname uname FROM tech_doc d LEFT JOIN user u ON u.id=d.uploaded_by $J WHERE $w2 ORDER BY d.uploaded_at DESC, d.id DESC LIMIT $per OFFSET $off");
             $q->execute($p2);
             $vq = $db->prepare("SELECT name FROM tech_doc_cat WHERE owner_id IN (0,?)"); $vq->execute([$uid]); $visCats = $vq->fetchAll(PDO::FETCH_COLUMN);   // 他人的私人大類名稱不外洩
             $rows = [];
             foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
                 $ext = strtolower(pathinfo($r['orig_name'], PATHINFO_EXTENSION));
                 $rows[] = ['id'=>(int)$r['id'], 'title'=>$r['title'], 'cats'=>$r['category'] === '' ? [] : array_values(array_filter(explode('|', $r['category']), function($x) use ($visCats, $r, $uid) { return in_array($x, $visCats, true) || (int)$r['uploaded_by'] === $uid; })),
+                    'my_cats'=>(string)$r['my_cat'] === '' ? [] : explode('|', $r['my_cat']), 'my_tags'=>(string)$r['my_tag'] === '' ? [] : explode('|', $r['my_tag']),
                     'tags'=>$r['tags'] === '' ? [] : explode('|', $r['tags']), 'visibility'=>$r['visibility'],
                     'orig_name'=>$r['orig_name'], 'size'=>(int)$r['file_size'], 'ext'=>$ext,
                     'uploader'=>$r['uname'] ?: ('#' . $r['uploaded_by']), 'uploaded_at'=>tdDt($r['uploaded_at']),
@@ -125,7 +130,19 @@ if (($_POST['action'] ?? '') !== '') {
             $privTags = [];
             foreach ($apSt->fetchAll(PDO::FETCH_COLUMN) as $s2) foreach (explode('|', $s2) as $t2) if (!isset($allTagsPub[$t2])) $privTags[$t2] = 1;
             arsort($allTags);
-            tdOut(['success'=>true, 'rows'=>$rows, 'total'=>$total, 'cats'=>$cats, 'all_cats'=>$allCats, 'tags'=>array_slice($tagCnt, 0, 60, true), 'all_tags'=>array_slice(array_keys($allTags), 0, 300), 'priv_tags'=>array_keys($privTags), 'open_mode'=>td_pref_get($db, $uid)]);
+            tdOut(['success'=>true, 'rows'=>$rows, 'total'=>$total, 'cats'=>$cats, 'all_cats'=>$allCats, 'tags'=>array_slice($tagCnt, 0, 60, true), 'all_tags'=>array_slice(array_keys($allTags), 0, 300), 'priv_tags'=>array_keys($privTags), 'my_tags'=>td_my_tags($db, $uid), 'open_mode'=>td_pref_get($db, $uid)]);
+        }
+        if ($act === 'my_set') {
+            // 我自己的分類／標籤（疊加在別人的共用文件上，不改動文件本身）
+            $did = (int)($_POST['id'] ?? 0);
+            $st = $db->prepare("SELECT id FROM tech_doc WHERE id=? AND deleted_at IS NULL AND (visibility='public' OR uploaded_by=?)");
+            $st->execute([$did, $uid]);
+            if (!$st->fetchColumn()) tdOut(['success'=>false, 'message'=>'找不到這筆文件（請重新整理）']);
+            $mc = td_cats_clean($db, $_POST['category'] ?? '', $uid);
+            $mt = implode('|', td_tags_parse($_POST['tags'] ?? ''));
+            if ($mc === '' && $mt === '') $db->prepare("DELETE FROM tech_doc_user WHERE doc_id=? AND user_id=?")->execute([$did, $uid]);
+            else $db->prepare("INSERT INTO tech_doc_user (doc_id,user_id,category,tags) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE category=VALUES(category), tags=VALUES(tags)")->execute([$did, $uid, $mc, $mt]);
+            tdOut(['success'=>true]);
         }
         if ($act === 'pref_set') {
             td_pref_set($db, $uid, (string)($_POST['mode'] ?? ''));
@@ -266,6 +283,8 @@ table.td-tbl { width:100%; background:#fff; border-collapse:separate; border-spa
 .td-act a { display:inline-block; padding:0 8px; border:1px solid var(--line); border-radius:10px; background:#fff; color:var(--ink); font-size:11px; margin:1px 2px 1px 0; text-decoration:none; }
 .td-act a:hover { background:var(--amber); color:#fff; border-color:var(--amber); }
 .td-act a.dng { color:var(--coral); } .td-act a.dng:hover { background:var(--coral); color:#fff; border-color:var(--coral); }
+.td-pv { display:inline-block; width:14px; height:14px; line-height:12px; border:1px solid currentColor; border-radius:50%; font-size:9px; font-style:normal; text-align:center; margin:0 2px; vertical-align:middle; }
+.td-tg.my, .td-my-c { border-bottom:1px dashed currentColor; }
 .td-tg { color:#1565C0; cursor:pointer; font-size:11px; margin-right:8px; white-space:nowrap; background:none; border:0; padding:0; }
 .td-tg:hover { text-decoration:underline; }
 .td-tg.on { background:#1565C0; color:#fff !important; border-radius:11px; padding:0 8px; line-height:19px; display:inline-block; text-decoration:none; }
@@ -343,7 +362,7 @@ table.td-tbl { width:100%; background:#fff; border-collapse:separate; border-spa
       </div>
     <label id="tdRowsLbl">名稱與標籤（每個檔案各自設定；名稱預設為檔名，標籤不需輸入 #，空白或逗號分隔）</label>
     <div id="tdNames"></div>
-    <div class="td-chips" id="tdTagSug" style="min-height:26px"></div>
+    <div class="td-chips td-sugbox" id="tdTagSug" style="min-height:26px"></div>
     <label>大類分類（可多選；點按鈕選取／取消）<a href="#" id="tdCatMgrLink" style="margin-left:8px">管理大類</a></label>
     <div class="td-chips" id="tdCatPick"></div>
     <label>可見度</label>
@@ -353,10 +372,22 @@ table.td-tbl { width:100%; background:#fff; border-collapse:separate; border-spa
     <div class="td-err" id="tdErr"></div>
     <div style="text-align:right;margin-top:8px"><button class="td-btn ghost" id="tdCancel">取消</button> <button class="td-btn" id="tdSave">儲存</button></div>
   </div></div>
+  <div class="td-mask" id="tdMy" style="z-index:10070"><div class="td-box" style="width:520px">
+    <h4>我的分類</h4>
+    <div class="td-lbl" id="tdMyTtl" style="margin-bottom:4px"></div>
+    <div class="td-lbl">在不改動文件的前提下，用「我自己的」大類與標籤整理它；只有我看得到，其他人不受影響。</div>
+    <label>我的大類（可多選）<a href="#" class="tdCatMgrOpen" style="margin-left:8px">管理大類</a></label>
+    <div class="td-chips" id="tdMyCatPick"></div>
+    <label>我的標籤（空白或逗號分隔，不需輸入 #）</label>
+    <input type="text" id="tdMyTag" class="form-control input-sm td-my-tag" autocomplete="off" placeholder="例：待確認 常用">
+    <div class="td-chips td-sugbox" id="tdMyTagSug" style="min-height:26px"></div>
+    <div class="td-err" id="tdMyErr"></div>
+    <div style="text-align:right;margin-top:8px"><button class="td-btn ghost" id="tdMyCancel">取消</button> <button class="td-btn" id="tdMySave">儲存</button></div>
+  </div></div>
   <div class="td-mask" id="tdView" style="z-index:10080;background:rgba(74,53,36,.6)"><div style="position:absolute;inset:10px;background:#fff;border-radius:8px;display:flex;flex-direction:column;overflow:hidden">
     <div style="display:flex;align-items:center;gap:8px;padding:6px 12px;background:var(--sand);color:var(--ink);font-weight:600"><span id="tdViewTtl" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span><a id="tdViewNew" href="#" target="_blank" class="td-btn ghost" style="padding:2px 10px;text-decoration:none">另開新視窗</a><button class="td-btn danger" id="tdViewClose" style="padding:2px 12px">關閉</button></div>
     <iframe id="tdViewFrame" style="flex:1;border:0;width:100%;background:#fff"></iframe></div></div>
-  <div class="td-mask" id="tdCatMask" style="z-index:10060"><div class="td-box" style="width:460px">
+  <div class="td-mask" id="tdCatMask" style="z-index:10090"><div class="td-box" style="width:460px">
     <h4>管理大類</h4>
     <div class="td-lbl" style="margin-bottom:6px">共用大類：人人可新增，改名／刪除限管理員；私人大類只有建立者本人看得到，也只有本人能改名／刪除。改名或刪除會同步更新已歸類的文件。</div>
     <div id="tdCatList"></div>
@@ -379,7 +410,7 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
 (function(){
   var CSRF = <?= json_encode($_SESSION['td_csrf']) ?>;
   var IS_ADMIN = <?= $isAdmin ? 'true' : 'false' ?>;
-  var st = {openMode:'window', privTags:[], cat:'', tag:'', page:1, editId:0, allCats:[], allTags:[], tags:{}, selCats:[], vis:'public'};
+  var st = {openMode:'window', privTags:[], myTags:[], mySel:[], myId:0, cat:'', tag:'', page:1, editId:0, allCats:[], allTags:[], tags:{}, selCats:[], vis:'public'};
   function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
   function post(d, cb, fd){
     if (fd) fd.append('csrf', CSRF); else d.csrf = CSRF;
@@ -391,9 +422,9 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
   function load(cb){
     post({action:'list', kw:$('#tdKw').val(), cat:st.cat, tag:st.tag, scope:$('#tdScope').val(), page:st.page, per:$('#tdPer').val()}, function(r){
       if (!r.success) { $('#tdBody').html('<tr><td colspan="5">'+esc(r.message)+'</td></tr>'); return; }
-      st.allCats = r.all_cats; st.tags = r.tags; st.allTags = r.all_tags; st.privTags = r.priv_tags || []; setOpenMode(r.open_mode, true);
+      st.allCats = r.all_cats; st.tags = r.tags; st.allTags = r.all_tags; st.privTags = r.priv_tags || []; st.myTags = r.my_tags || []; setOpenMode(r.open_mode, true);
       var h = '<span class="td-lbl">大類：</span><span class="td-chip'+(st.cat===''?' on':'')+'" data-cat="">全部</span>';
-      r.cats.forEach(function(c){ h += '<span class="td-chip'+(st.cat===c.c?' on':'')+'" data-cat="'+esc(c.c)+'">'+esc(catLabel(c.c))+(c.p?' <small>🔒</small>':'')+' '+c.n+'</span>'; });
+      r.cats.forEach(function(c){ h += '<span class="td-chip'+(st.cat===c.c?' on':'')+'" data-cat="'+esc(c.c)+'">'+esc(catLabel(c.c))+(c.p?'<i class="td-pv" title="私人大類">私</i>':'')+' '+c.n+'</span>'; });
       $('#tdCats').html(h);
       var t = '<span class="td-lbl">#標籤：</span>';
       Object.keys(r.tags).forEach(function(k){ t += '<span class="td-tg'+(st.tag===k?' on':'')+'" data-tag="'+esc(k)+'">#'+esc(k)+' <span style="color:#a08a6f">'+r.tags[k]+'</span></span>'; });
@@ -404,11 +435,12 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
         var prev = ['pdf','jpg','jpeg','png','gif'].indexOf(d.ext)>=0;
         var ek = {pdf:'pdf',doc:'doc',docx:'doc',xls:'xls',xlsx:'xls',csv:'xls',jpg:'img',jpeg:'img',png:'img',gif:'img',tif:'img',tiff:'img'}[d.ext] || '';
         var url = 'Tech_Docs.php?action=file&id='+d.id;
-        rows += '<tr class="td-row" data-url="'+url+'" data-ext="'+esc(d.ext)+'" data-ttl="'+esc(d.title)+'"><td data-l="名稱"><a class="td-ico '+ek+'" href="'+url+'" target="_blank" title="開啟">'+esc((d.ext||'FILE').toUpperCase().slice(0,4))+'</a><div class="td-ttl"><b>'+esc(d.title)+'</b>'+(d.tags.length?'<div>'+d.tags.map(function(x){return '<span class="td-tg" data-tag="'+esc(x)+'">#'+esc(x)+'</span>';}).join('')+'</div>':'')+'</div></td>'
-          + '<td data-l="大類">'+(d.cats.length?d.cats.map(esc).join('、'):'—')+'</td>'
+        rows += '<tr class="td-row" data-url="'+url+'" data-ext="'+esc(d.ext)+'" data-ttl="'+esc(d.title)+'"><td data-l="名稱"><a class="td-ico '+ek+'" href="'+url+'" target="_blank" title="開啟">'+esc((d.ext||'FILE').toUpperCase().slice(0,4))+'</a><div class="td-ttl"><b>'+esc(d.title)+'</b>'+((d.tags.length||d.my_tags.length)?'<div>'+d.tags.map(function(x){return '<span class="td-tg" data-tag="'+esc(x)+'">#'+esc(x)+'</span>';}).join('')+d.my_tags.map(function(x){return '<span class="td-tg my" data-tag="'+esc(x)+'" title="我自己加的標籤">#'+esc(x)+'</span>';}).join('')+'</div>':'')+'</div></td>'
+          + '<td data-l="大類">'+((d.cats.length||d.my_cats.length)?d.cats.map(esc).concat(d.my_cats.map(function(x){return '<span class="td-my-c" title="我自己的分類">'+esc(x)+'</span>';})).join('、'):'—')+'</td>'
           + '<td data-l="可見度" class="c-vis">'+(d.visibility==='private'?'<span class="vis private">私人</span>':'')+'</td>'
           + '<td data-l="上傳者／時間">'+esc(d.uploader)+'<div class="td-lbl">'+esc(d.uploaded_at)+'</div></td>'
           + '<td data-l="操作" class="td-act">'
+          + (!d.mine ? '<a href="#" class="td-mine" data-id="'+d.id+'" title="用我自己的大類與標籤整理這份文件（只有我看得到）">我的分類</a> ' : '')
           + (d.can_edit ? '<a href="#" class="td-edit" data-id="'+d.id+'">編輯</a> <a href="#" class="td-del dng" data-id="'+d.id+'">刪除</a>' : '') + '</td></tr>';
         st['row'+d.id] = d;
       });
@@ -430,7 +462,7 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
   /* ── 上傳／編輯視窗 ── */
   function renderCatPick(){
     $('#tdCatPick').html(st.allCats.length ? st.allCats.map(function(c){
-      return '<span class="td-chip'+(st.selCats.indexOf(c.n)>=0?' on':'')+'" data-c="'+esc(c.n)+'">'+esc(c.n)+(c.p?' <small>🔒私人</small>':'')+'</span>';
+      return '<span class="td-chip'+(st.selCats.indexOf(c.n)>=0?' on':'')+'" data-c="'+esc(c.n)+'">'+esc(c.n)+(c.p?'<i class="td-pv" title="私人大類">私</i>':'')+'</span>';
     }).join('') : '<span class="td-lbl">尚無大類，請先「管理大類」新增</span>');
   }
   $('#tdCatPick').on('click','.td-chip', function(){
@@ -444,16 +476,19 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
   function renderTagSug(inp){
     st.focusIn = inp || null;
     if (!inp) { $('#tdTagSug').html(''); return; }
+    var $box = $(inp).closest('.td-box').find('.td-sugbox'), isMy = $(inp).hasClass('td-my-tag');
     var v = inp.value, toks = tagTokens(v), endsSpace = /[\s,，、]$/.test(v);
     var cur = (!endsSpace && toks.length) ? toks[toks.length-1] : '';
     var have = toks.slice(0, endsSpace ? toks.length : Math.max(0,toks.length-1));
-    var pool = st.vis==='private' ? st.allTags.concat(st.privTags) : st.allTags;   // 私人文件的標籤只在「私人」時才提示
+    var pool = isMy ? st.allTags.concat(st.myTags) : (st.vis==='private' ? st.allTags.concat(st.privTags, st.myTags) : st.allTags.concat(st.myTags));
+    pool = pool.filter(function(t,i){ return pool.indexOf(t)===i; });   // 私人文件的標籤只在「私人」時才提示
     var list = pool.filter(function(t){ return have.indexOf(t)<0 && (cur==='' || t.toLowerCase().indexOf(cur.toLowerCase())>=0) && t!==cur; }).slice(0, 14);
-    $('#tdTagSug').html(list.length ? '<span class="td-lbl">'+(cur?'相似標籤：':'常用標籤：')+'</span>'+list.map(function(t){return '<span class="td-tg" data-t="'+esc(t)+'">#'+esc(t)+'</span>';}).join('') : '');
+    $box.html(list.length ? '<span class="td-lbl">'+(cur?'相似標籤：':'常用標籤：')+'</span>'+list.map(function(t){return '<span class="td-tg" data-t="'+esc(t)+'">#'+esc(t)+'</span>';}).join('') : '');
   }
   $('#tdNames').on('input focus', '.td-nm-tag', function(){ renderTagSug(this); });
-  $('#tdTagSug').on('mousedown', function(e){ e.preventDefault(); });   // 點建議時不要讓輸入欄失焦
-  $('#tdTagSug').on('click','.td-tg', function(){
+  $('#tdMyTag').on('input focus', function(){ renderTagSug(this); });
+  $('.td-sugbox').on('mousedown', function(e){ e.preventDefault(); });   // 點建議時不要讓輸入欄失焦
+  $('.td-sugbox').on('click','.td-tg', function(){
     var inp = st.focusIn; if (!inp) return;
     var v=inp.value, t=$(this).attr('data-t'), endsSpace=/[\s,，、]$/.test(v), toks=tagTokens(v);
     if (!endsSpace && toks.length) toks.pop();
@@ -539,19 +574,36 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
     }
   });
 
+  /* ── 我的分類（個人疊加，存資料庫）── */
+  function renderMyCats(){
+    $('#tdMyCatPick').html(st.allCats.length ? st.allCats.map(function(c){
+      return '<span class="td-chip'+(st.mySel.indexOf(c.n)>=0?' on':'')+'" data-c="'+esc(c.n)+'">'+esc(c.n)+(c.p?'<i class="td-pv" title="私人大類">私</i>':'')+'</span>';
+    }).join('') : '<span class="td-lbl">尚無大類，請先「管理大類」新增</span>');
+  }
+  $('#tdMyCatPick').on('click','.td-chip', function(){ var c=$(this).attr('data-c'), i=st.mySel.indexOf(c); if(i>=0) st.mySel.splice(i,1); else st.mySel.push(c); renderMyCats(); });
+  $('#tdBody').on('click','.td-mine', function(e){ e.preventDefault();
+    var d = st['row'+$(this).attr('data-id')]; st.myId = d.id; st.mySel = d.my_cats.slice();
+    $('#tdMyTtl').text(d.title); $('#tdMyTag').val(d.my_tags.join(' ')+(d.my_tags.length?' ':'')); $('#tdMyErr').text(''); $('#tdMyTagSug').html('');
+    renderMyCats(); $('#tdMy').show(); });
+  $('#tdMyCancel').on('click', function(){ $('#tdMy').hide(); });
+  $('#tdMySave').on('click', function(){
+    post({action:'my_set', id:st.myId, category:st.mySel.join('|'), tags:$('#tdMyTag').val()}, function(r){
+      if(!r.success){ $('#tdMyErr').text(r.message); return; } $('#tdMy').hide(); load(); });
+  });
+
   /* ── 管理大類 ── */
   function renderCatMgr(){
     var h = st.allCats.map(function(c){
       var can = c.p || IS_ADMIN;
       return '<div class="td-nm"><input type="text" class="form-control input-sm cm-in" data-old="'+esc(c.n)+'" data-scope="'+(c.p?'private':'public')+'" value="'+esc(c.n)+'" maxlength="60"'+(can?'':' readonly')+'>'
-        + '<span style="width:auto;flex:0 0 auto;color:'+(c.p?'#DD5138':'#a08a6f')+'">'+(c.p?'私人':'共用')+'</span>'
+        + '<span style="width:auto;flex:0 0 auto;color:'+(c.p?'#DD5138':'#a08a6f')+'">'+(c.p?'<i class="td-pv">私</i>':'共用')+'</span>'
         + (can ? '<button class="td-btn ghost cm-ren" style="padding:3px 9px">改名</button><button class="td-btn danger cm-del" style="padding:3px 9px">刪除</button>' : '') + '</div>';
     }).join('');
     $('#tdCatList').html(h || '<div class="td-lbl">尚無大類</div>');
   }
   function openCatMgr(){ $('#tdCatErr').text(''); renderCatMgr(); $('#tdCatMask').show(); }
-  $('#tdCatMgr,#tdCatMgrLink').on('click', function(e){ e.preventDefault(); openCatMgr(); });
-  $('#tdCatClose').on('click', function(){ $('#tdCatMask').hide(); load(function(){ if ($('#tdMask').is(':visible')) renderCatPick(); }); });
+  $('#tdCatMgr,#tdCatMgrLink,.tdCatMgrOpen').on('click', function(e){ e.preventDefault(); openCatMgr(); });
+  $('#tdCatClose').on('click', function(){ $('#tdCatMask').hide(); load(function(){ if ($('#tdMask').is(':visible')) renderCatPick(); if ($('#tdMy').is(':visible')) renderMyCats(); }); });
   function catDone(r){ if(!r.success){ $('#tdCatErr').text(r.message); return; } $('#tdCatErr').text(''); load(renderCatMgr); }
   $('#tdCatAdd').on('click', function(){ var n=$('#tdCatNew').val().trim(); if(!n){ $('#tdCatErr').text('請輸入大類名稱'); return; }
     post({action:'cat_add', name:n, visibility:st.catVis||'public'}, function(r){ if(r.success) $('#tdCatNew').val(''); catDone(r); }); });

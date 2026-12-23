@@ -32,6 +32,14 @@ function td_ensure(PDO $db): void {
         $len = (int)$db->query("SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='tech_doc' AND COLUMN_NAME='category'")->fetchColumn();
         if ($len > 0 && $len < 300) $db->exec("ALTER TABLE tech_doc MODIFY category VARCHAR(300) NOT NULL DEFAULT ''");
     }
+    if (!$db->query("SHOW TABLES LIKE 'tech_doc_user'")->fetchColumn()) {
+        // 個人自訂分類／標籤（疊加在別人上傳的共用文件上，只有本人看得到）
+        $db->exec("CREATE TABLE IF NOT EXISTS tech_doc_user (
+            doc_id INT NOT NULL, user_id INT NOT NULL,
+            category VARCHAR(300) NOT NULL DEFAULT '', tags VARCHAR(500) NOT NULL DEFAULT '',
+            PRIMARY KEY (doc_id, user_id), KEY k_user (user_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    }
     if (!$db->query("SHOW TABLES LIKE 'tech_doc_pref'")->fetchColumn()) {
         $db->exec("CREATE TABLE IF NOT EXISTS tech_doc_pref (user_id INT NOT NULL PRIMARY KEY, open_mode VARCHAR(10) NOT NULL DEFAULT 'window') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
     }
@@ -51,6 +59,14 @@ function td_ensure(PDO $db): void {
     }
 }
 
+/** 我自己加在別人文件上的標籤（供輸入提示） */
+function td_my_tags(PDO $db, int $uid): array {
+    $st = $db->prepare("SELECT tags FROM tech_doc_user WHERE user_id=? AND tags<>''");
+    $st->execute([$uid]);
+    $o = [];
+    foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $s) foreach (explode('|', $s) as $t) $o[$t] = 1;
+    return array_keys($o);
+}
 function td_pref_get(PDO $db, int $uid): string {
     try {
         $st = $db->prepare("SELECT open_mode FROM tech_doc_pref WHERE user_id=?");
