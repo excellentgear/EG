@@ -309,7 +309,7 @@ function load(first){
   $.ajax({url:API,method:'POST',data:body,dataType:'json'}).done(function(r){
     if(!r.ok){alert(r.error||'載入失敗');return;}
     var keepDirty=DIRTY;
-    CFG=r.cfg; DATA=r.data; CSRF=r.csrf;
+    CFG=r.cfg; DATA=r.data; CSRF=r.csrf; MKC=null;
     if(CFG.machine_mult&&Array.isArray(CFG.machine_mult)) CFG.machine_mult={};
     if(!CFG.machine_ov||Array.isArray(CFG.machine_ov)) CFG.machine_ov={};
     if(!CFG.machine_skill||Array.isArray(CFG.machine_skill)) CFG.machine_skill={};
@@ -382,17 +382,32 @@ function mergePeople(){
   });
 }
 function mskOk(mid,k){ var a=(CFG.machine_skill||{})[mid]; return !a||a.indexOf(k)>=0; }
+var MKC=null;
+function mgKeyOf(mid){
+  if(!MKC){ MKC={}; for(var uid in (DATA.ppl.machines||{})) (DATA.ppl.machines[uid]||[]).forEach(function(m){ MKC[String(m.id)]=uid+'|'+(m.model||m.name); }); }
+  return MKC[String(mid)]||('m|'+mid);
+}
+function mgIds(unitId,mid){
+  var l=(DATA.ppl.machines[unitId]||[]).filter(function(m){return !m.excl;}), me=null;
+  l.forEach(function(m){ if(String(m.id)===String(mid)) me=m; });
+  if(!me) return [String(mid)];
+  var k=me.model||me.name; return l.filter(function(m){return (m.model||m.name)===k;}).map(function(m){return String(m.id);});
+}
 function personPts(a,u){
   var t=titleOf(a.ref||a.title), base=t.score*(a.part?num(t.part,0.5):1), mach=0, ab=0, sk=CFG.skills;
   if(u.kind==='direct'){
+    var seenG={};
     for(var mid in a.machines){
       var s=a.machines[mid]; if(!s) continue;
       var mov=(CFG.machine_ov||{})[mid]; if(mov&&mov.excl) continue;
       var sum=(s.solo&&mskOk(mid,'solo'))?num(sk.solo):((s.fault&&mskOk(mid,'fault'))?num(sk.fault):0)+((s.minor&&mskOk(mid,'minor'))?num(sk.minor):0)+((s.setup&&mskOk(mid,'setup'))?num(sk.setup):0)+((s.load&&mskOk(mid,'load'))?num(sk.load):0);
       var mm=(CFG.machine_mult&&CFG.machine_mult[mid]!=null)?num(CFG.machine_mult[mid],1):1;
       var tu=(mov&&mov.unit&&unitOf(mov.unit))||u;
-      mach+=sum*mm*num(tu.proc_mult,1);
+      var gv=sum*mm*num(tu.proc_mult,1), gk=mgKeyOf(mid);
+      // 同型號只計一次（取最高）
+      if(seenG[gk]==null){ seenG[gk]=gv; } else if(gv>seenG[gk]) seenG[gk]=gv;
     }
+    for(var g0 in seenG) mach+=seenG[g0];
   }
   CFG.abilities.forEach(function(x){
     if(x.units.length&&x.units.indexOf(u.id)<0) return;
@@ -875,9 +890,12 @@ function detailHtml(a,u){
     var ms=DATA.ppl.machines[u.id]||[];
     h+='<div style="margin-bottom:6px"><b>機台技能</b>（依機台勾選本人會的項目；系統預設：架機人員＝架機、生產人員＝上下料/操作）</div><div class="mach-grid">';
     if(!ms.length) h+='<span class="muted">此製程沒有機台資料</span>';
-    ms.filter(function(m){return !m.excl;}).forEach(function(m){
-      var s=a.machines[m.id]||{};
-      h+='<div class="mach"><div class="mn">'+esc(m.name)+'</div>'+
+    var gm={}, gord=[];
+    ms.filter(function(m){return !m.excl;}).forEach(function(m){ var kk=m.model||m.name; if(!gm[kk]){gm[kk]=[];gord.push(kk);} gm[kk].push(m); });
+    gord.forEach(function(kk){
+      var gl=gm[kk], m=gl[0], s={};
+      gl.forEach(function(x){ var q=a.machines[x.id]; if(q) ['solo','fault','minor','setup','load'].forEach(function(z){ if(q[z]) s[z]=1; }); });
+      h+='<div class="mach"><div class="mn">'+esc(kk)+(gl.length>1?' <span class="muted">'+gl.length+' 台</span>':'')+'</div>'+
         [['solo','全獨立'],['fault','故障排除'],['minor','簡易異常'],['setup','架機'],['load','上下料/操作']].map(function(x){
           var okk=mskOk(m.id,x[0]);
           return '<label'+(okk?'':' style="opacity:.4" title="此機台型號未開放此技能"')+'><input type="checkbox" data-a="'+esc(k)+'" data-m="'+m.id+'" data-s="'+x[0]+'" '+(s[x[0]]&&okk?'checked':'')+(okk?'':' disabled')+'> '+x[1]+'</label>';}).join('')+'</div>';
@@ -1039,10 +1057,13 @@ $(document).on('change','[data-a]',function(){
   else if($e.data('f')==='off') a.off=$e.prop('checked')?1:0;
   else if($e.data('f')==='adj') a.adj=num($e.val());
   else if($e.data('m')!=null){
-    var m=String($e.data('m')), s=$e.data('s'); a.machines[m]=a.machines[m]||{};
-    a.machines[m][s]=$e.prop('checked')?1:0;
-    if(s==='solo'&&a.machines[m].solo){['fault','minor','setup','load'].forEach(function(z){a.machines[m][z]=0;});}
-    else if(s!=='solo'&&a.machines[m][s]){a.machines[m].solo=0;}
+    var m0=String($e.data('m')), s=$e.data('s'), on=$e.prop('checked')?1:0;
+    mgIds(a.unit,m0).forEach(function(m){
+      a.machines[m]=a.machines[m]||{};
+      a.machines[m][s]=on;
+      if(s==='solo'&&a.machines[m].solo){['fault','minor','setup','load'].forEach(function(z){a.machines[m][z]=0;});}
+      else if(s!=='solo'&&a.machines[m][s]){a.machines[m].solo=0;}
+    });
     syncPerson(a);
   }
   markDirty();
