@@ -470,7 +470,7 @@ $('#tList').on('click', '.ti-part-link', function(){
   if (!pid && !no) return;
   var w = Math.min(1100, Math.round(screen.availWidth * 0.8)), h = Math.min(900, Math.round(screen.availHeight * 0.88));
   var l = Math.round((screen.availWidth - w) / 2), t = Math.round((screen.availHeight - h) / 2);
-  var url = '../pm/part_viewer.php?' + (pid ? 'pk=' + pid + '&d_id=' + encodeURIComponent(no) : 'd_id=' + encodeURIComponent(no));
+  var url = '../pm/part_viewer.php?' + (pid ? 'pk=' + pid + '&d_id=' + encodeURIComponent(no) : 'd_id=' + encodeURIComponent(no)) + '&auto_first=1';
   window.open(url, 'ti_part_' + (pid || 'x'), 'width='+w+',height='+h+',left='+l+',top='+t+',resizable=yes,scrollbars=yes');
 });
 $('#tList').on('click', '[data-act]', function(){

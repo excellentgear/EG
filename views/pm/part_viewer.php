@@ -1040,6 +1040,14 @@ $.post('', { action: 'get_files_by_did', d_id: _d_id, bom: _bom }, function(res)
                     + '</p></a>';
             });
             $('#bom-file-list').append(attHtml);
+            // 深連結 ?auto_first=1（刀具詢價單點料號）：沒有任何檔被選中時，自動開啟排在第一個的料號附件（優先圖片／PDF、略過作廢）。
+            // 沒帶參數的既有呼叫端完全不受影響。
+            if (/[?&]auto_first=1(&|$)/.test(location.search) && !$('.bom-file-item.active').length) {
+                var $c = $('#bom-file-list .att-file-item').filter(function(){ return $(this).attr('data-obsolete') !== '1'; });
+                var $pick = $c.filter(function(){ return /^(jpe?g|png|gif|bmp|webp|tiff?|pdf)$/i.test($(this).attr('data-type') || ''); }).first();
+                if (!$pick.length) $pick = $c.first();
+                if ($pick.length) $pick.trigger('click');
+            }
         }, 'json');
     }
 }, 'json').fail(function() {
