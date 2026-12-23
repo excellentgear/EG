@@ -248,7 +248,8 @@ table.td-tbl { width:100%; background:#fff; border-collapse:separate; border-spa
 .td-act a.dng { color:var(--coral); } .td-act a.dng:hover { background:var(--coral); color:#fff; border-color:var(--coral); }
 .td-tg { color:#1565C0; cursor:pointer; font-size:11px; margin-right:8px; white-space:nowrap; background:none; border:0; padding:0; }
 .td-tg:hover { text-decoration:underline; }
-.td-tg.on { font-weight:700; text-decoration:underline; }
+.td-tg.on { background:#1565C0; color:#fff !important; border-radius:11px; padding:0 8px; line-height:19px; display:inline-block; text-decoration:none; }
+.td-tg.on span { color:#fff !important; }
 .no-vis .c-vis { display:none; }
 .vis { display:inline-block; font-size:11px; line-height:16px; padding:0 7px; border-radius:9px; }
 .vis.public { background:var(--sand); color:var(--ink); }
@@ -423,11 +424,11 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
     var cur = (!endsSpace && toks.length) ? toks[toks.length-1] : '';
     var have = toks.slice(0, endsSpace ? toks.length : Math.max(0,toks.length-1));
     var list = st.allTags.filter(function(t){ return have.indexOf(t)<0 && (cur==='' || t.toLowerCase().indexOf(cur.toLowerCase())>=0) && t!==cur; }).slice(0, 14);
-    $('#tdTagSug').html(list.length ? '<span class="td-lbl">'+(cur?'相似標籤：':'常用標籤：')+'</span>'+list.map(function(t){return '<span class="td-chip tag" data-t="'+esc(t)+'">'+esc(t)+'</span>';}).join('') : '');
+    $('#tdTagSug').html(list.length ? '<span class="td-lbl">'+(cur?'相似標籤：':'常用標籤：')+'</span>'+list.map(function(t){return '<span class="td-tg" data-t="'+esc(t)+'">#'+esc(t)+'</span>';}).join('') : '');
   }
   $('#tdNames').on('input focus', '.td-nm-tag', function(){ renderTagSug(this); });
   $('#tdTagSug').on('mousedown', function(e){ e.preventDefault(); });   // 點建議時不要讓輸入欄失焦
-  $('#tdTagSug').on('click','.td-chip', function(){
+  $('#tdTagSug').on('click','.td-tg', function(){
     var inp = st.focusIn; if (!inp) return;
     var v=inp.value, t=$(this).attr('data-t'), endsSpace=/[\s,，、]$/.test(v), toks=tagTokens(v);
     if (!endsSpace && toks.length) toks.pop();
