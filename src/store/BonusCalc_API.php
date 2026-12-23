@@ -54,6 +54,7 @@ switch ($action) {
             $in = json_decode((string)$_REQUEST['cfg'], true);
             if (is_array($in)) $cfg = bc_config_sanitize($in);
         }
+        $cfg = bc_sync_titles($db, $cfg);
         $data = bc_load($db, $cfg, $from, $to);
         bcOut(['cfg' => $cfg, 'data' => $data, 'canAdmin' => $canAdmin ? 1 : 0, 'csrf' => $_SESSION['bc_csrf']]);
     }
@@ -61,7 +62,7 @@ switch ($action) {
         $in = json_decode((string)($_POST['cfg'] ?? ''), true);
         if (!is_array($in)) bcErr('設定內容格式錯誤');
         if (strlen((string)$_POST['cfg']) > 600000) bcErr('設定內容過大');
-        $cfg = bc_config_sanitize($in);
+        $cfg = bc_sync_titles($db, bc_config_sanitize($in));
         bc_param_save($db, 'config', $cfg, (string)($_SESSION['userName'] ?? ''));
         bcOut(['cfg' => $cfg]);
     }

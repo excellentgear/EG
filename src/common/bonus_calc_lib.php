@@ -122,11 +122,34 @@ function bc_default_config(): array
     ];
 }
 
+/** 職稱清單一律取自「部門與職稱設定」(position 表，排除 id 99)；已設定過的積分／兼任倍數依名稱保留，新職稱用預設分或 60 分 */
+function bc_sync_titles(PDO $db, array $cfg): array
+{
+    try {
+        $rows = $db->query("SELECT id, name FROM position WHERE id <> 99 ORDER BY sort_order, id")->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Throwable $e) { return $cfg; }
+    if (!$rows) return $cfg;
+    $old = [];
+    foreach ((array)($cfg['titles'] ?? []) as $t) $old[$t['name']] = $t;
+    $defs = [];
+    foreach (bc_default_config()['titles'] as $t) $defs[$t['name']] = $t;
+    $new = []; $seen = [];
+    foreach ($rows as $r) {
+        $n = trim((string)$r['name']);
+        if ($n === '' || isset($seen[$n])) continue;
+        $seen[$n] = 1;
+        $b = $old[$n] ?? ($defs[$n] ?? ['score' => 60, 'part' => 0.5]);
+        $new[] = ['name' => $n, 'score' => (int)$b['score'], 'part' => (float)$b['part'], 'pos_id' => (int)$r['id']];
+    }
+    $cfg['titles'] = $new;
+    return $cfg;
+}
+
 function bc_config(PDO $db): array
 {
     $def = bc_default_config();
     $saved = bc_param_get($db, 'config', null);
-    if (!is_array($saved)) return $def;
+    if (!is_array($saved)) return bc_sync_titles($db, $def);
     foreach ($def as $k => $v) {
         if (!array_key_exists($k, $saved)) $saved[$k] = $v;
     }
@@ -134,7 +157,7 @@ function bc_config(PDO $db): array
     $have = [];
     foreach ($saved['units'] as $u) $have[$u['id']] = 1;
     foreach ($def['units'] as $u) if (!isset($have[$u['id']])) $saved['units'][] = $u;
-    return $saved;
+    return bc_sync_titles($db, $saved);
 }
 
 /** 把前端送來的設定正規化（型別、範圍、長度），不信任前端。 */

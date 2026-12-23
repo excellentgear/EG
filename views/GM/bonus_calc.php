@@ -357,14 +357,13 @@ function renderBoost(){
    '<div class="muted" id="boostInfo"></div>');
 }
 function renderTitles(){
-  var h='<table class="bt"><tr><th>職稱</th><th>預設職務基本積分</th><th>兼任預設倍數</th><th></th></tr>';
+  var h='<p class="muted">職稱清單自動取自「部門與職稱設定」（已排除 ID 99），要增減職稱請到該頁調整；這裡只設定各職稱的基本積分與兼任倍數。</p><table class="bt"><tr><th>職稱</th><th>預設職務基本積分</th><th>兼任預設倍數</th></tr>';
   CFG.titles.forEach(function(t,i){
-    h+='<tr><td><input type="text" class="w-wide" data-path="titles.'+i+'.name" data-type="str" value="'+esc(t.name)+'"></td>'+
+    h+='<tr><td><b>'+esc(t.name)+'</b></td>'+
        '<td><input type="number" min="0" step="5" data-path="titles.'+i+'.score" data-type="num" value="'+t.score+'"></td>'+
-       '<td><select data-path="titles.'+i+'.part" data-type="num">'+[0.75,0.5,0.25].map(function(v){return '<option value="'+v+'"'+(num(t.part)===v?' selected':'')+'>×'+v+'</option>';}).join('')+'</select></td>'+
-       '<td><button class="bc-btn sm" data-act="delTitle" data-i="'+i+'">刪除</button></td></tr>';
+       '<td><select data-path="titles.'+i+'.part" data-type="num">'+[0.75,0.5,0.25].map(function(v){return '<option value="'+v+'"'+(num(t.part)===v?' selected':'')+'>×'+v+'</option>';}).join('')+'</select></td></tr>';
   });
-  $('#bdTitles').html(h+'</table><div style="margin-top:8px"><button class="bc-btn sm" data-act="addTitle">＋新增職稱</button></div>');
+  $('#bdTitles').html(h+'</table>');
 }
 function renderSkills(){
   var sk=CFG.skills, lab={solo:'全獨立作業（單選，勾選後取消其餘四項）',fault:'故障排除',minor:'簡易異常排除',setup:'架機',load:'上下料'};
