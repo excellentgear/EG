@@ -481,7 +481,7 @@ function renderClassCards(){
   var rv=DATA.rev, c=CFG;
   function card(k,label,cnt,amt,cls){
     var ov=c.rev_override.on;
-    return '<div class="row2"><label>營業額</label><b style="font-size:20px" id="revShow'+k+'"></b><span class="muted">'+cnt+' 筆'+(rv.noprice?'（全部訂單中 '+rv.noprice+' 筆未填單價）':'')+'</span></div>'+
+    return '<div class="row2"><label>營業額</label><b style="font-size:20px" id="revShow'+k+'"></b><span id="revAdj'+k+'" style="margin-left:6px"></span><span class="muted">'+cnt+' 筆'+(rv.noprice?'（全部訂單中 '+rv.noprice+' 筆未填單價）':'')+'</span></div>'+
       '<div class="row2"><label>手動覆寫</label><input type="checkbox" data-path="rev_override.on" data-type="chk" '+(ov?'checked':'')+'> <input type="number" min="0" step="10000" data-path="rev_override.'+cls+'" data-type="num" class="bc-in" style="width:140px" value="'+num(c.rev_override[cls])+'"'+(ov?'':' disabled')+'><span class="muted">元（勾選才套用）</span></div>'+
       '<div class="row2"><label>提撥率（0~10%）</label>'+rng('rate_'+(k==='S'?'s':'f'),0,10,0.1,num(c['rate_'+(k==='S'?'s':'f')]))+' <span>%</span></div>'+
       '<div class="row2"><label>提撥率上限</label><input type="number" min="0" max="10" step="0.1" data-path="cap_'+(k==='S'?'s':'f')+'" data-type="num" class="bc-in" value="'+num(c['cap_'+(k==='S'?'s':'f')])+'"> <span>%</span></div>'+
@@ -954,6 +954,10 @@ function recalc(){
   var R=compute(); LASTRES=R; paintRanges(); paintCapInfo();
   var d=DATA, rv=d.rev;
   $('#revShowS').text(money(R.S)); $('#revShowF').text(money(R.F));
+  [['S',R.S,R.Bs],['F',R.F,R.Bf]].forEach(function(x){
+    var ch=Math.abs(num(x[2])-num(x[1]))>0.5;
+    $('#revAdj'+x[0]).html(ch?'<span style="color:#C8741A;font-weight:700">→ 扣除後計提基準 '+money(x[2])+'</span> <span class="muted">（'+(x[2]-x[1]>=0?'+':'−')+money(Math.abs(x[2]-x[1]))+'）</span>':'');
+  });
   $('#poolS').text('獎金池 '+money(R.Ps)); $('#poolF').text('獎金池 '+money(R.Pf));
   $('#splitS').text('直接 '+money(R.pool.dS)+'／間接 '+money(R.pool.iS)+'　（有效提撥率 '+r1(R.effS)+'%）');
   $('#splitF').text('直接 '+money(R.pool.dF)+'／間接 '+money(R.pool.iF)+'　（有效提撥率 '+r1(R.effF)+'%）');
