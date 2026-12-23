@@ -166,7 +166,7 @@ table.bt td select { max-width:150px; }
     <select id="dateBasis" data-path="date_basis"><option value="order_date">接單日</option><option value="ship_date">出貨日（需已綁定訂單）</option></select></div>
   <div><button class="bc-btn pri" id="btnLoad"><i class="fa fa-refresh"></i> 重新抓取資料</button></div>
   <div style="margin-left:auto"><span id="saveState" class="muted"></span>
-    <?php if ($canAdmin): ?><button class="bc-btn pri" id="btnSave"><i class="fa fa-save"></i> 儲存設定</button><?php endif; ?></div>
+    <?php if ($canAdmin): ?><button class="bc-btn pri" id="btnSave"><i class="fa fa-save"></i> 立即儲存</button><?php endif; ?></div>
 </div>
 
 <div id="notes"></div>
@@ -220,7 +220,7 @@ table.bt td select { max-width:150px; }
 <div class="mask" id="helpMask"><div class="box help-doc">
   <h4>獎金制度試算 使用說明</h4>
   <h5>這頁在做什麼</h5>
-  <p>依「訂單分類＋營業額提撥」試算每位員工的獎金：先算兩類獎金池（單一製程／全製程），再分給直接製程與間接部門，最後依個人有效積分分配。所有拉桿與設定改了立刻重算，按「儲存設定」才會留存。</p>
+  <p>依「訂單分類＋營業額提撥」試算每位員工的獎金：先算兩類獎金池（單一製程／全製程），再分給直接製程與間接部門，最後依個人有效積分分配。所有拉桿與設定改了立刻重算，並在停止操作約 1.5 秒後自動儲存（右上角會顯示儲存狀態；「立即儲存」鈕可手動立刻存）。</p>
   <h5>系統自動帶入的資料</h5>
   <ul>
     <li><b>營業額</b>：可選「訂單金額」或「出貨金額」。訂單金額再選日期基準＝接單日或出貨日（出貨日依「最早一筆已綁定該訂單的出貨日期」，出貨尚未綁定訂單的筆數會在上方提醒）。已暫停／取消訂單（狀態 6）自動排除，可在「分類規則與資料來源」增加其他排除狀態。</li>
@@ -266,11 +266,31 @@ function unitOf(id){for(var i=0;i<CFG.units.length;i++) if(CFG.units[i].id===id)
 function titleOf(n){for(var i=0;i<CFG.titles.length;i++) if(CFG.titles[i].name===n) return CFG.titles[i]; return {name:n,score:0,part:0.5};}
 function setPath(o,path,val){var p=path.split('.'),c=o;for(var i=0;i<p.length-1;i++){c=c[p[i]];}c[p[p.length-1]]=val;}
 function getPath(o,path){var p=path.split('.'),c=o;for(var i=0;i<p.length;i++){if(c==null)return null;c=c[p[i]];}return c;}
-function markDirty(){DIRTY=true;$('#saveState').text('有尚未儲存的變更').css('color','#DD5138');}
+var DV=0, SAVING=false, LOADING=false, ATIMER=null;
+function markDirty(){
+  DIRTY=true; DV++;
+  if(!CAN){ $('#saveState').text('有變更（僅試算，無儲存權限）').css('color','#DD5138'); return; }
+  $('#saveState').text('變更將自動儲存…').css('color','#DD5138');
+  clearTimeout(ATIMER); ATIMER=setTimeout(doSave,1500);
+}
+function doSave(manual){
+  if(!CAN||!CFG) return;
+  if(SAVING||LOADING){ clearTimeout(ATIMER); ATIMER=setTimeout(doSave,800); return; }
+  clearTimeout(ATIMER);
+  var v=DV; SAVING=true;
+  CFG.assigns=A.map(cleanAssign);
+  $('#saveState').text('儲存中…').css('color','#8a7355');
+  $.ajax({url:API,method:'POST',dataType:'json',data:{action:'save',csrf:CSRF,cfg:JSON.stringify(CFG)}}).done(function(r){
+    if(!r.ok){ $('#saveState').text('自動儲存失敗：'+(r.error||'')).css('color','#DD5138'); return; }
+    if(DV===v){ DIRTY=false; var d=new Date(); $('#saveState').text('已自動儲存 '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')+':'+String(d.getSeconds()).padStart(2,'0')).css('color','#8A6A1E'); }
+    else { clearTimeout(ATIMER); ATIMER=setTimeout(doSave,500); }
+  }).fail(function(x){var m='自動儲存失敗';try{var j=JSON.parse(x.responseText);m=j.error||m; if(j.code==='CSRF')m+='（請重新整理頁面）';}catch(e){} $('#saveState').text(m).css('color','#DD5138');})
+  .always(function(){SAVING=false;});
+}
 
 /* ───────── 取資料 ───────── */
 function load(first){
-  NProgress.start();
+  NProgress.start(); LOADING=true;
   var body={action:'load',from:$('#from').val(),to:$('#to').val()};
   if(CFG){CFG.assigns=A.map(cleanAssign);body.cfg=JSON.stringify(CFG);}
   $('#btnLoad').prop('disabled',true);
@@ -294,7 +314,7 @@ function load(first){
     DIRTY=keepDirty;
     renderAll();
   }).fail(function(x){var m='載入失敗';try{m=JSON.parse(x.responseText).error||m;}catch(e){}alert(m);})
-  .always(function(){NProgress.done();$('#btnLoad').prop('disabled',false);});
+  .always(function(){LOADING=false;NProgress.done();$('#btnLoad').prop('disabled',false);});
 }
 function normAssign(s){
   var m=s.machines; if(!m||Array.isArray(m)) m={};
@@ -928,15 +948,7 @@ $('[data-q]').on('click',function(){
 });
 $('#btnLoad').on('click',function(){load(false);});
 $('#from,#to').on('change',function(){ if($('#from').val()&&$('#to').val()) load(false); });
-$('#btnSave').on('click',function(){
-  CFG.assigns=A.map(cleanAssign);
-  $('#btnSave').prop('disabled',true);
-  $.ajax({url:API,method:'POST',dataType:'json',data:{action:'save',csrf:CSRF,cfg:JSON.stringify(CFG)}}).done(function(r){
-    if(!r.ok){alert(r.error||'儲存失敗');return;}
-    DIRTY=false; $('#saveState').text('已儲存').css('color','#8A6A1E'); setTimeout(function(){if(!DIRTY)$('#saveState').text('');},2500);
-  }).fail(function(x){var m='儲存失敗';try{var j=JSON.parse(x.responseText);m=j.error||m; if(j.code==='CSRF')m+='\n請重新整理頁面';}catch(e){}alert(m);})
-  .always(function(){$('#btnSave').prop('disabled',false);});
-});
+$('#btnSave').on('click',function(){ doSave(true); });
 window.addEventListener('beforeunload',function(e){ if(DIRTY){e.preventDefault();e.returnValue='';} });
 load(true);
 })();
