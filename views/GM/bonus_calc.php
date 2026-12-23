@@ -81,6 +81,13 @@ $defTo   = date('Y-m-t', strtotime('first day of last month'));
 .muted { color:#8a7355; font-size:12px; }
 .acc { background:#fff; border:1px solid var(--line); border-radius:12px; margin:8px 0; }
 .acc > .hd { padding:11px 16px; cursor:pointer; display:flex; align-items:center; gap:10px; font-weight:700; }
+.seg { display:inline-flex; border:1px solid #D9A66A; border-radius:6px; overflow:hidden; }
+.seg button { border:0; background:#FFF8EC; color:#6B4A1F; padding:4px 11px; font-size:12px; cursor:pointer; border-right:1px solid #E8CFA6; }
+.seg button:last-child { border-right:0; background:#F6EAD2; color:#8a7355; }
+.seg button:hover:not(:disabled) { background:#F7E0BD; }
+.seg button.cur { background:#F2C98B; color:#5a3a10; font-weight:700; }
+.seg button.on { background:#C8741A; color:#fff; font-weight:700; }
+.seg button:disabled { opacity:.45; cursor:default; }
 .acc > .hd .sub { font-weight:400; font-size:12px; color:#8a7355; }
 .acc > .hd .arr { margin-left:auto; color:var(--amber-d); }
 .acc > .bd { display:none; padding:4px 16px 14px; border-top:1px solid var(--line); }
@@ -430,19 +437,24 @@ function astagTableHtml(){
   var seen={}, rows=defs.map(function(d){seen[d.key]=1;return d;});
   (rv.astags||[]).forEach(function(a){ if(!seen[a.key]) rows.push({key:a.key,label:a.label+'（已停用）',defcls:a.cls,defunit:''}); });
   var cn={single:'單一',full:'全製',skip:'不列入'};
-  var h='<h4 style="margin:6px 0 6px">稽核製程標籤（AS 認定）的歸類　<span class="tag auto" style="font-size:11px">第一優先</span></h4>'+
-    '<p class="muted">資料來自訂單追蹤的「稽核製程標籤」。訂單有設定標籤的，一律先依這裡的認定歸類為單一／全製（可修改；「不列入」＝不計入獎金營業額，例如廠內治具）；單一製程的歸屬單位預設依標籤的製程對應，也可改指定。沒有設定標籤的訂單，才依下方的加工項目文字規則歸類。修改後會自動重新抓取。</p>'+
-    '<div style="max-height:380px;overflow:auto"><table class="bt"><tr><th>稽核製程標籤</th><th>本期筆數</th><th>本期金額</th><th>預設認定</th><th>目前歸類</th><th>修改認定</th><th>單一製程歸屬單位</th></tr>';
+  var h='<h4 style="margin:6px 0 6px">訂單標籤歸類　<span class="tag auto" style="font-size:11px">第一優先</span></h4>'+
+    '<p class="muted">資料來自訂單追蹤的「稽核製程標籤（AS 認定）」。訂單有設定標籤的，一律先依這裡的認定歸類為單一／全製（點按鈕即可修改；「不列入」＝不計入獎金營業額，例如廠內治具；按「預設」還原）；單一製程的歸屬單位預設依標籤的製程對應，也可改指定。沒有設定標籤的訂單，才依下方的製程文字規則歸類。修改後會自動重新抓取。</p>'+
+    '<div style="max-height:380px;overflow:auto"><table class="bt"><tr><th>稽核製程標籤</th><th>本期筆數</th><th>本期金額</th><th>預設認定</th><th>目前歸類</th><th>修改認定（點選）</th><th>單一製程歸屬單位</th></tr>';
   rows.forEach(function(d,i){
     var ov=CFG.astag_map[d.key]||null, a=st[d.key]||null, cls=ov?ov.cls:d.defcls;
     var uopt='<option value="">（依標籤製程'+(d.defunit?'：'+esc(un[d.defunit]||d.defunit):'／文字判斷')+'）</option>'+dirs.map(function(u){return '<option value="'+esc(u.id)+'"'+(ov&&ov.unit===u.id?' selected':'')+'>'+esc(u.name)+'</option>';}).join('');
     h+='<tr><td><b>'+esc(d.label)+'</b></td><td>'+(a?a.cnt:0)+'</td><td>'+(a?money(a.amt):'-')+'</td><td class="muted">'+cn[d.defcls]+'</td>'+
       '<td><b>'+cn[cls]+'</b>'+(a&&cls==='single'&&a.units&&a.units.length?' <span class="muted">→ '+esc(a.units.map(function(x){return un[x]||x;}).join('、'))+'</span>':'')+(ov?' <span class="tag">已修改</span>':'')+'</td>'+
-      '<td><select data-astk="'+esc(d.key)+'" data-asf="cls"><option value="">（預設：'+cn[d.defcls]+'）</option>'+['single','full','skip'].map(function(k){return '<option value="'+k+'"'+(ov&&ov.cls===k?' selected':'')+'>'+cn[k]+'</option>';}).join('')+'</select></td>'+
+      '<td><span class="seg">'+['single','full','skip'].map(function(k){return '<button type="button" class="'+((ov?ov.cls:'')===k?'on':(!ov&&d.defcls===k?'cur':''))+'" data-astb="'+esc(d.key)+'" data-v="'+k+'">'+cn[k]+'</button>';}).join('')+'<button type="button" class="rst" data-astb="'+esc(d.key)+'" data-v="" title="還原為預設（'+cn[d.defcls]+'）"'+(ov?'':' disabled')+'>預設</button></span></td>'+
       '<td>'+(cls==='single'?'<select data-astk="'+esc(d.key)+'" data-asf="unit">'+uopt+'</select>':'<span class="muted">—</span>')+'</td></tr>';
   });
   return h+'</table></div>'+(rv.skip_cnt?'<p class="muted">不列入獎金營業額：'+rv.skip_cnt+' 筆、'+money(rv.skip_amt)+'。</p>':'')+'<hr style="margin:14px 0">';
 }
+$(document).on('click','[data-astb]',function(){
+  var k=$(this).data('astb'), v=String($(this).data('v')||''), ov=CFG.astag_map[k];
+  if(!v) delete CFG.astag_map[k]; else CFG.astag_map[k]={cls:v,unit:(ov&&ov.cls==='single'&&v==='single')?ov.unit:''};
+  markDirty(); load(false);
+});
 $(document).on('change','[data-astk]',function(){
   var k=$(this).data('astk'), f=$(this).data('asf'), v=$(this).val(), ov=CFG.astag_map[k];
   if(f==='cls'){ if(!v) delete CFG.astag_map[k]; else CFG.astag_map[k]={cls:v,unit:(ov&&ov.cls==='single'&&v==='single')?ov.unit:''}; }
@@ -452,16 +464,16 @@ $(document).on('change','[data-astk]',function(){
 function tagTableHtml(rv){
   var tags=rv.tags||[], dirs=CFG.units.filter(function(u){return u.kind==='direct';}), un={};
   CFG.units.forEach(function(u){un[u.id]=u.name;});
-  var h='<h4 style="margin:16px 0 6px">本期「未設定稽核製程標籤」訂單的加工項目一覽與歸類（可逐項修改）</h4>'+
-    '<p class="muted">列出本期實際出現的加工項目（依金額由大到小，共 '+(rv.tags_total||tags.length)+' 種'+(rv.tags_total>tags.length?'，僅顯示前 '+tags.length+' 種':'')+'）。「目前歸類」是套用上方規則後的結果；在「指定歸類」選了就以逐項指定為準（優先於所有規則），選「（依規則）」即取消指定。修改後會自動重新抓取。</p>'+
-    '<div style="display:flex;gap:8px;margin-bottom:6px;flex-wrap:wrap"><input type="text" id="tagQ" class="w-wide" placeholder="輸入加工項目關鍵字篩選…" style="max-width:260px"> <select id="tagF"><option value="">全部歸類</option><option value="single">只看單一</option><option value="full">只看全製</option><option value="over">只看已逐項指定</option></select></div>'+
-    '<div style="max-height:420px;overflow:auto"><table class="bt" id="tagTbl"><tr><th>加工項目（訂單標籤）</th><th>筆數</th><th>金額</th><th>目前歸類</th><th>歸類依據</th><th>指定歸類</th></tr>';
+  var h='<h4 style="margin:16px 0 6px">本期「未設定訂單標籤」訂單的製程文字一覽與歸類（可逐項修改）</h4>'+
+    '<p class="muted">列出本期實際出現的製程文字（依金額由大到小，共 '+(rv.tags_total||tags.length)+' 種'+(rv.tags_total>tags.length?'，僅顯示前 '+tags.length+' 種':'')+'）。「目前歸類」是套用上方規則後的結果；在「指定歸類」選了就以逐項指定為準（優先於所有規則），選「（依規則）」即取消指定。修改後會自動重新抓取。</p>'+
+    '<div style="display:flex;gap:8px;margin-bottom:6px;flex-wrap:wrap"><input type="text" id="tagQ" class="w-wide" placeholder="輸入製程文字關鍵字篩選…" style="max-width:260px"> <select id="tagF"><option value="">全部歸類</option><option value="single">只看單一</option><option value="full">只看全製</option><option value="over">只看已逐項指定</option></select></div>'+
+    '<div style="max-height:420px;overflow:auto"><table class="bt" id="tagTbl"><tr><th>製程文字</th><th>筆數</th><th>金額</th><th>目前歸類</th><th>歸類依據</th><th>指定歸類</th></tr>';
   tags.forEach(function(t,i){
     var ov=CFG.tag_over[t.text], cur=ov?(ov.cls+':'+(ov.unit||'')):'';
     var opts='<option value="">（依規則）</option><option value="full:"'+(cur==='full:'?' selected':'')+'>全製</option><option value="single:"'+(cur==='single:'?' selected':'')+'>單一（自動判斷製程）</option>'+
       dirs.map(function(u){var v='single:'+u.id;return '<option value="'+esc(v)+'"'+(cur===v?' selected':'')+'>單一 → '+esc(u.name)+'</option>';}).join('');
     var us=(t.units||[]).map(function(x){return un[x]||x;}).join('、');
-    h+='<tr data-tc="'+t.cls+'" data-ov="'+(ov?1:0)+'" data-tx="'+esc(t.text.toLowerCase())+'"><td>'+(t.text===''?'<span class="muted">（未填加工項目）</span>':esc(t.text))+'</td><td>'+t.cnt+'</td><td>'+money(t.amt)+'</td>'+
+    h+='<tr data-tc="'+t.cls+'" data-ov="'+(ov?1:0)+'" data-tx="'+esc(t.text.toLowerCase())+'"><td>'+(t.text===''?'<span class="muted">（未填製程文字）</span>':esc(t.text))+'</td><td>'+t.cnt+'</td><td>'+money(t.amt)+'</td>'+
       '<td><b>'+(t.cls==='full'?'全製':'單一')+'</b>'+(t.cls==='single'&&us?' <span class="muted">→ '+esc(us)+'</span>':'')+'</td><td class="muted">'+esc(t.src||'')+'</td>'+
       '<td>'+(t.text===''?'':'<select data-tagi="'+i+'">'+opts+'</select>')+'</td></tr>';
   });
@@ -483,11 +495,11 @@ $(document).on('change','[data-tagi]',function(){
 });
 function renderRules(){
   var rv=DATA.rev, c=CFG;
-  var h=astagTableHtml()+'<h4 style="margin:6px 0">未設定稽核製程標籤的訂單：依加工項目文字歸類</h4><div class="row2"><label>判不出來時歸類</label><select data-path="default_class" data-type="str"><option value="single"'+(c.default_class==='single'?' selected':'')+'>單一製程</option><option value="full"'+(c.default_class==='full'?' selected':'')+'>全製程</option></select>'+
+  var h=astagTableHtml()+'<h4 style="margin:6px 0">未設定訂單標籤：依製程文字歸類</h4><div class="row2"><label>判不出來時歸類</label><select data-path="default_class" data-type="str"><option value="single"'+(c.default_class==='single'?' selected':'')+'>單一製程</option><option value="full"'+(c.default_class==='full'?' selected':'')+'>全製程</option></select>'+
     '<label style="min-width:0;font-weight:400"><input type="checkbox" data-path="use_oa_rules" data-type="chk" '+(c.use_oa_rules?'checked':'')+'> 沿用「訂單分析」的全製／單製關鍵字規則</label></div>'+
     '<div class="row2"><label>排除訂單狀態</label><label style="min-width:0;font-weight:400"><input type="checkbox" data-act="exclSt" data-st="6" '+(c.excl_status.indexOf(6)>=0?'checked':'')+'> 暫停／取消（6）</label>'+
     '<label style="min-width:0;font-weight:400"><input type="checkbox" data-act="exclSt" data-st="9" '+(c.excl_status.indexOf(9)>=0?'checked':'')+'> 已結案（9）</label></div>'+
-    '<p class="muted">自訂規則優先於訂單分析的規則；關鍵字比對訂單「加工項目」，逗號＝全部都要含、「|」＝任一即可。「指定製程」只對單一製程的訂單有意義（金額歸到該製程）。</p>'+
+    '<p class="muted">自訂規則優先於訂單分析的規則；關鍵字比對訂單「製程文字」，逗號＝全部都要含、「|」＝任一即可。「指定製程」只對單一製程的訂單有意義（金額歸到該製程）。</p>'+
     '<table class="bt"><tr><th>關鍵字</th><th>分類</th><th>指定製程</th><th></th></tr>';
   c.class_rules.forEach(function(r,i){
     h+='<tr><td><input type="text" class="w-wide" data-path="class_rules.'+i+'.kw" data-type="str" value="'+esc(r.kw)+'"></td>'+
