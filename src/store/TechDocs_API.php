@@ -1,0 +1,237 @@
+<?php
+/**
+ * TechDocs_API.php — 技術文件 API（2026-12-23 由 views/Sales/Tech_Docs.php 拆出，行為不變）
+ *   GET  ?action=file&id=       下載／預覽（PDF 與圖片直接顯示，其餘下載）
+ *   POST action=list|upload|update|delete|cat_add|cat_rename|cat_delete|my_set|pref_set
+ * 權限、資料表、標籤／大類處理的唯一實作見 src/common/tech_doc_lib.php。
+ */
+ini_set('session.gc_maxlifetime', 43200);
+session_start();
+require_once __DIR__ . '/../common/api_guard.php';   // 在職狀態守門（離職/留停者一律 403）
+if (!isset($_SESSION['userName'])) {
+    http_response_code(403);
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode(['success' => false, 'message' => '未登入，請重新登入'], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+require_once __DIR__ . '/../common/DBConnection.php';
+require_once __DIR__ . '/../common/tech_doc_lib.php';
+
+$db  = (new DBConnection())->getPDO();
+$uid = (int)($_SESSION['id'] ?? 0);
+$feat = rf_load_user_features_all($db, $uid);
+$isAdmin = td_is_admin($feat);
+$canUse  = td_can_use($db, $uid, $feat);
+
+function tdOut($a) { header('Content-Type: application/json; charset=utf-8'); echo json_encode($a, JSON_UNESCAPED_UNICODE); exit; }
+function tdDt($s) { return $s ? str_replace('-', '.', substr($s, 0, 10)) . ' ' . substr($s, 11, 5) : ''; }
+
+/* ── 下載／預覽（GET）──────────────────────────────────────────── */
+if (($_GET['action'] ?? '') === 'file') {
+    if (!$canUse) { http_response_code(403); exit('無權限'); }
+    td_ensure($db);
+    $st = $db->prepare("SELECT * FROM tech_doc WHERE id=? AND deleted_at IS NULL");
+    $st->execute([(int)($_GET['id'] ?? 0)]);
+    $r = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$r || ($r['visibility'] === 'private' && (int)$r['uploaded_by'] !== $uid)) { http_response_code(404); exit('找不到檔案'); }
+    $path = td_dir($db) . $r['stored_name'];
+    if (!is_file($path)) { http_response_code(404); exit('檔案不存在'); }
+    $ext = strtolower(pathinfo($r['orig_name'], PATHINFO_EXTENSION));
+    $mime = ['pdf'=>'application/pdf','jpg'=>'image/jpeg','jpeg'=>'image/jpeg','png'=>'image/png','gif'=>'image/gif'][$ext] ?? 'application/octet-stream';
+    if (!in_array($ext, ['pdf','jpg','jpeg','png','gif'], true)) $_GET['dl'] = 1;   // 只有 PDF／圖片可直接預覽，其餘一律下載
+    header('Content-Type: ' . $mime);
+    header('X-Content-Type-Options: nosniff');
+    header('Content-Length: ' . filesize($path));
+    eg_attach_send_disposition($r['orig_name']);
+    readfile($path);
+    exit;
+}
+
+/* ── API（POST）──────────────────────────────────────────────── */
+if (($_POST['action'] ?? '') !== '') {
+    $act = (string)$_POST['action'];
+    if (!$canUse) tdOut(['success' => false, 'message' => '沒有使用技術文件的權限']);
+    if (!hash_equals((string)$_SESSION['td_csrf'], (string)($_POST['csrf'] ?? ''))) tdOut(['success' => false, 'message' => '連線憑證失效，請重新整理頁面', 'code' => 'CSRF']);
+    try {
+        td_ensure($db);
+        if ($act === 'list') {
+            $kw = trim((string)($_POST['kw'] ?? ''));
+            $cat = trim((string)($_POST['cat'] ?? ''));
+            $tag = trim((string)($_POST['tag'] ?? ''));
+            $scope = (string)($_POST['scope'] ?? 'all');   // all／mine／private
+            $page = max(1, (int)($_POST['page'] ?? 1));
+            $per = in_array((int)($_POST['per'] ?? 8), [5,8], true) ? (int)$_POST['per'] : 8;
+            // 個人自訂疊加：每個人看到的分類／標籤 = 上傳者設定 ＋ 自己另外加的（tech_doc_user）
+            $J = " LEFT JOIN tech_doc_user mu ON mu.doc_id=d.id AND mu.user_id=" . (int)$uid;
+            $EC = "CONCAT_WS('|',NULLIF(d.category,''),NULLIF(mu.category,''))";
+            $ET = "CONCAT_WS('|',NULLIF(d.tags,''),NULLIF(mu.tags,''))";
+            $base = "d.deleted_at IS NULL AND (d.visibility='public' OR d.uploaded_by=?)";
+            $bp = [$uid];
+            if ($scope === 'mine') { $base .= " AND d.uploaded_by=?"; $bp[] = $uid; }
+            if ($scope === 'private') { $base .= " AND d.visibility='private' AND d.uploaded_by=?"; $bp[] = $uid; }
+            // 大類按鈕與標籤清單依「目前範圍＋關鍵字」統計（不受自己的篩選影響才有意義，故只套範圍）
+            $w = $base; $p = $bp;
+            foreach (preg_split('/\s+/u', $kw, -1, PREG_SPLIT_NO_EMPTY) as $k) {
+                $w .= " AND (d.title LIKE ? OR d.orig_name LIKE ? OR $ET LIKE ?)";
+                $like = '%' . $k . '%'; array_push($p, $like, $like, $like);
+            }
+            // 大類按鈕：清單內全部大類（含 0 筆）＋各自在目前範圍／關鍵字下的筆數；文件可屬多個大類
+            $catSt = $db->prepare("SELECT $EC FROM tech_doc d $J WHERE $w");
+            $catSt->execute($p);
+            $catN = []; $noneN = 0;
+            foreach ($catSt->fetchAll(PDO::FETCH_COLUMN) as $cs) {
+                if ($cs === '') { $noneN++; continue; }
+                foreach (explode('|', $cs) as $c1) $catN[$c1] = ($catN[$c1] ?? 0) + 1;
+            }
+            $cats = [];
+            $cq = $db->prepare("SELECT name, owner_id FROM tech_doc_cat WHERE owner_id IN (0,?) ORDER BY owner_id, sort_order, name"); $cq->execute([$uid]);
+            foreach ($cq->fetchAll(PDO::FETCH_ASSOC) as $cr) $cats[] = ['c'=>$cr['name'], 'n'=>$catN[$cr['name']] ?? 0, 'p'=>(int)$cr['owner_id'] > 0 ? 1 : 0];
+            if ($noneN > 0) $cats[] = ['c'=>'__none', 'n'=>$noneN];
+            $w2 = $w; $p2 = $p;
+            if ($cat === '__none') { $w2 .= " AND $EC=''"; }
+            elseif ($cat !== '') { $w2 .= " AND CONCAT('|',$EC,'|') LIKE ?"; $p2[] = '%|' . $cat . '|%'; }
+            // 私人文件的標籤不混進共用標籤清單；只有切到「只看我的私人」才列出
+            $tagSt = $db->prepare("SELECT $ET FROM tech_doc d $J WHERE $w2" . ($scope === 'private' ? '' : " AND d.visibility='public'"));
+            $tagSt->execute($p2);
+            $tagCnt = [];
+            foreach ($tagSt->fetchAll(PDO::FETCH_COLUMN) as $s) foreach (td_tags_parse(str_replace('|', ' ', $s)) as $t) $tagCnt[$t] = ($tagCnt[$t] ?? 0) + 1;
+            arsort($tagCnt);
+            if ($tag !== '') { $w2 .= " AND CONCAT('|',$ET,'|') LIKE ?"; $p2[] = '%|' . $tag . '|%'; }
+            $cnt = $db->prepare("SELECT COUNT(*) FROM tech_doc d $J WHERE $w2"); $cnt->execute($p2);
+            $total = (int)$cnt->fetchColumn();
+            $off = ($page - 1) * $per;
+            $q = $db->prepare("SELECT d.*, mu.category my_cat, mu.tags my_tag, u.user_cname uname FROM tech_doc d LEFT JOIN user u ON u.id=d.uploaded_by $J WHERE $w2 ORDER BY d.uploaded_at DESC, d.id DESC LIMIT $per OFFSET $off");
+            $q->execute($p2);
+            $vq = $db->prepare("SELECT name FROM tech_doc_cat WHERE owner_id IN (0,?)"); $vq->execute([$uid]); $visCats = $vq->fetchAll(PDO::FETCH_COLUMN);   // 他人的私人大類名稱不外洩
+            $rows = [];
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $ext = strtolower(pathinfo($r['orig_name'], PATHINFO_EXTENSION));
+                $rows[] = ['id'=>(int)$r['id'], 'title'=>$r['title'], 'cats'=>$r['category'] === '' ? [] : array_values(array_filter(explode('|', $r['category']), function($x) use ($visCats, $r, $uid) { return in_array($x, $visCats, true) || (int)$r['uploaded_by'] === $uid; })),
+                    'my_cats'=>(string)$r['my_cat'] === '' ? [] : explode('|', $r['my_cat']), 'my_tags'=>(string)$r['my_tag'] === '' ? [] : explode('|', $r['my_tag']),
+                    'tags'=>$r['tags'] === '' ? [] : explode('|', $r['tags']), 'visibility'=>$r['visibility'],
+                    'orig_name'=>$r['orig_name'], 'size'=>(int)$r['file_size'], 'ext'=>$ext,
+                    'uploader'=>$r['uname'] ?: ('#' . $r['uploaded_by']), 'uploaded_at'=>tdDt($r['uploaded_at']),
+                    'modified_at'=>tdDt($r['modified_at']), 'can_edit'=>($isAdmin || (int)$r['uploaded_by'] === $uid) ? 1 : 0,
+                    'mine'=>(int)$r['uploaded_by'] === $uid ? 1 : 0];
+            }
+            $acq = $db->prepare("SELECT name, owner_id FROM tech_doc_cat WHERE owner_id IN (0,?) ORDER BY owner_id, sort_order, name"); $acq->execute([$uid]);
+            $allCats = array_map(function($r) { return ['n'=>$r['name'], 'p'=>(int)$r['owner_id'] > 0 ? 1 : 0]; }, $acq->fetchAll(PDO::FETCH_ASSOC));
+            // 全部可見文件的標籤（供輸入時聯想；不受目前篩選影響）
+            $atSt = $db->prepare("SELECT d.tags FROM tech_doc d WHERE d.deleted_at IS NULL AND d.tags<>'' AND d.visibility='public'");
+            $atSt->execute();
+            $apSt = $db->prepare("SELECT d.tags FROM tech_doc d WHERE d.deleted_at IS NULL AND d.tags<>'' AND d.visibility='private' AND d.uploaded_by=?");
+            $apSt->execute([$uid]);
+            $allTags = []; $allTagsPub = [];
+            foreach ($atSt->fetchAll(PDO::FETCH_COLUMN) as $s1) foreach (explode('|', $s1) as $t1) $allTags[$t1] = ($allTags[$t1] ?? 0) + 1;
+            foreach ($allTags as $k3 => $v3) $allTagsPub[$k3] = 1;
+            $privTags = [];
+            foreach ($apSt->fetchAll(PDO::FETCH_COLUMN) as $s2) foreach (explode('|', $s2) as $t2) if (!isset($allTagsPub[$t2])) $privTags[$t2] = 1;
+            arsort($allTags);
+            tdOut(['success'=>true, 'rows'=>$rows, 'total'=>$total, 'cats'=>$cats, 'all_cats'=>$allCats, 'tags'=>array_slice($tagCnt, 0, 60, true), 'all_tags'=>array_slice(array_keys($allTags), 0, 300), 'priv_tags'=>array_keys($privTags), 'my_tags'=>td_my_tags($db, $uid), 'open_mode'=>td_pref_get($db, $uid)]);
+        }
+        if ($act === 'my_set') {
+            // 我自己的分類／標籤（疊加在別人的共用文件上，不改動文件本身）
+            $did = (int)($_POST['id'] ?? 0);
+            $st = $db->prepare("SELECT id FROM tech_doc WHERE id=? AND deleted_at IS NULL AND (visibility='public' OR uploaded_by=?)");
+            $st->execute([$did, $uid]);
+            if (!$st->fetchColumn()) tdOut(['success'=>false, 'message'=>'找不到這筆文件（請重新整理）']);
+            $mc = td_cats_clean($db, $_POST['category'] ?? '', $uid);
+            $mt = implode('|', td_tags_parse($_POST['tags'] ?? ''));
+            if ($mc === '' && $mt === '') $db->prepare("DELETE FROM tech_doc_user WHERE doc_id=? AND user_id=?")->execute([$did, $uid]);
+            else $db->prepare("INSERT INTO tech_doc_user (doc_id,user_id,category,tags) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE category=VALUES(category), tags=VALUES(tags)")->execute([$did, $uid, $mc, $mt]);
+            tdOut(['success'=>true]);
+        }
+        if ($act === 'pref_set') {
+            td_pref_set($db, $uid, (string)($_POST['mode'] ?? ''));
+            tdOut(['success'=>true]);
+        }
+        if ($act === 'cat_add') {
+            $n = mb_substr(trim((string)($_POST['name'] ?? '')), 0, 60);
+            if ($n === '' || strpbrk($n, '|,，、') !== false) tdOut(['success'=>false, 'message'=>'大類名稱不可空白，且不可含 | , ， 、']);
+            $owner = ($_POST['visibility'] ?? 'public') === 'private' ? $uid : 0;
+            $dup = $db->prepare("SELECT COUNT(*) FROM tech_doc_cat WHERE name=? AND owner_id IN (0,?)"); $dup->execute([$n, $uid]);
+            if ($dup->fetchColumn()) tdOut(['success'=>false, 'message'=>'已有同名的大類（共用或你的私人大類）']);
+            $db->prepare("INSERT INTO tech_doc_cat (name, sort_order, owner_id) SELECT ?, COALESCE(MAX(sort_order),0)+1, ? FROM tech_doc_cat")->execute([$n, $owner]);
+            tdOut(['success'=>true]);
+        }
+        if ($act === 'cat_rename' || $act === 'cat_delete') {
+            $old = trim((string)($_POST['name'] ?? ''));
+            $priv = ($_POST['scope'] ?? 'public') === 'private';
+            // 共用大類：只有管理員可改名／刪除；私人大類：只有建立者本人
+            if (!$priv && !$isAdmin) tdOut(['success'=>false, 'message'=>'共用大類只有管理員可以改名或刪除']);
+            $owner = $priv ? $uid : 0;
+            $ex = $db->prepare("SELECT COUNT(*) FROM tech_doc_cat WHERE name=? AND owner_id=?"); $ex->execute([$old, $owner]);
+            if (!$ex->fetchColumn()) tdOut(['success'=>false, 'message'=>'找不到這個大類（請重新整理）']);
+            $dsql = "SELECT id, category FROM tech_doc WHERE deleted_at IS NULL AND CONCAT('|',category,'|') LIKE ?" . ($priv ? " AND uploaded_by=" . (int)$uid : '');
+            $docs = $db->prepare($dsql);
+            $docs->execute(['%|' . $old . '|%']);
+            $new = '';
+            if ($act === 'cat_rename') {
+                $new = mb_substr(trim((string)($_POST['new_name'] ?? '')), 0, 60);
+                if ($new === '' || strpbrk($new, '|,，、') !== false) tdOut(['success'=>false, 'message'=>'新名稱不可空白，且不可含 | , ， 、']);
+                $dup = $db->prepare("SELECT COUNT(*) FROM tech_doc_cat WHERE name=? AND owner_id IN (0,?)"); $dup->execute([$new, $uid]);
+                if ($dup->fetchColumn() && $new !== $old) tdOut(['success'=>false, 'message'=>'已有同名的大類']);
+            }
+            $db->beginTransaction();
+            try {
+                $up = $db->prepare("UPDATE tech_doc SET category=? WHERE id=?");
+                foreach ($docs->fetchAll(PDO::FETCH_ASSOC) as $d) {
+                    $parts = array_values(array_filter(explode('|', $d['category']), function($x) use ($old) { return $x !== $old; }));
+                    if ($act === 'cat_rename' && !in_array($new, $parts, true)) $parts[] = $new;
+                    $up->execute([implode('|', $parts), $d['id']]);
+                }
+                if ($act === 'cat_rename') $db->prepare("UPDATE tech_doc_cat SET name=? WHERE name=? AND owner_id=?")->execute([$new, $old, $owner]);
+                else $db->prepare("DELETE FROM tech_doc_cat WHERE name=? AND owner_id=?")->execute([$old, $owner]);
+                $db->commit();
+            } catch (Throwable $e) { $db->rollBack(); throw $e; }
+            tdOut(['success'=>true]);
+        }
+        if ($act === 'upload') {
+            $title = trim((string)($_POST['title'] ?? ''));
+            $cat = td_cats_clean($db, $_POST['category'] ?? '', $uid);
+            $vis = ($_POST['visibility'] ?? 'public') === 'private' ? 'private' : 'public';
+            $tags = td_tags_parse($_POST['tags'] ?? '');
+            $f = $_FILES['file'] ?? null;
+            if (!$f || $f['error'] !== UPLOAD_ERR_OK) tdOut(['success'=>false, 'message'=>'請選擇要上傳的檔案（單檔上限依伺服器設定）']);
+            if ($f['size'] > 100 * 1024 * 1024) tdOut(['success'=>false, 'message'=>'檔案超過 100MB']);
+            $orig = preg_replace('/[\\\\\/:\*\?"<>\|\x00-\x1f]/u', '_', basename((string)$f['name']));
+            $ext = strtolower(pathinfo($orig, PATHINFO_EXTENSION));
+            if ($ext === '' || td_ext_blocked($ext)) tdOut(['success'=>false, 'message'=>'此檔案類型不允許上傳（' . ($ext ?: '無副檔名') . '）']);
+            if ($title === '') $title = pathinfo($orig, PATHINFO_FILENAME);
+            $title = mb_substr($title, 0, 200);
+            $stored = bin2hex(random_bytes(10)) . '.' . $ext;
+            $dir = td_dir($db);
+            if (!move_uploaded_file($f['tmp_name'], $dir . $stored)) tdOut(['success'=>false, 'message'=>'檔案存放失敗，請確認 NAS 資料夾可寫入']);
+            try {
+                $db->prepare("INSERT INTO tech_doc (title,category,tags,visibility,orig_name,stored_name,file_size,uploaded_by,uploaded_at) VALUES (?,?,?,?,?,?,?,?,NOW())")
+                   ->execute([$title, $cat, implode('|', $tags), $vis, $orig, $stored, (int)$f['size'], $uid]);
+            } catch (Throwable $e) { @unlink($dir . $stored); throw $e; }
+            tdOut(['success'=>true]);
+        }
+        if ($act === 'update' || $act === 'delete') {
+            $st = $db->prepare("SELECT * FROM tech_doc WHERE id=? AND deleted_at IS NULL");
+            $st->execute([(int)($_POST['id'] ?? 0)]);
+            $r = $st->fetch(PDO::FETCH_ASSOC);
+            if (!$r) tdOut(['success'=>false, 'message'=>'找不到這筆文件（可能已被刪除，請重新整理）']);
+            if (!$isAdmin && (int)$r['uploaded_by'] !== $uid) tdOut(['success'=>false, 'message'=>'只有上傳者本人可以修改或刪除']);
+            if ($r['visibility'] === 'private' && (int)$r['uploaded_by'] !== $uid) tdOut(['success'=>false, 'message'=>'私人文件只有上傳者本人可以操作']);
+            if ($act === 'delete') {
+                $db->prepare("UPDATE tech_doc SET deleted_at=NOW() WHERE id=?")->execute([$r['id']]);
+                @unlink(td_dir($db) . $r['stored_name']);
+                tdOut(['success'=>true]);
+            }
+            $title = trim((string)($_POST['title'] ?? ''));
+            if ($title === '') tdOut(['success'=>false, 'message'=>'名稱不可空白']);
+            $vis = ($_POST['visibility'] ?? 'public') === 'private' ? 'private' : 'public';
+            $db->prepare("UPDATE tech_doc SET title=?, category=?, tags=?, visibility=?, modified_at=NOW() WHERE id=?")
+               ->execute([mb_substr($title, 0, 200), td_cats_clean($db, $_POST['category'] ?? '', $uid), implode('|', td_tags_parse($_POST['tags'] ?? '')), $vis, $r['id']]);
+            tdOut(['success'=>true]);
+        }
+        tdOut(['success'=>false, 'message'=>'未知的操作']);
+    } catch (Throwable $e) {
+        error_log('Tech_Docs: ' . $e->getMessage());
+        tdOut(['success'=>false, 'message'=>'處理失敗：' . $e->getMessage()]);
+    }
+}
+
+tdOut(['success'=>false, 'message'=>'未知的操作']);
