@@ -544,7 +544,7 @@ function shareInfoHtml(){
 }
 function shareCell(i,u,field){
   var v=num(u[field]), dis=u.excl?' disabled':'';
-  return '<input type="range" min="0" max="100" step="1" value="'+v+'" data-sh="'+i+':'+field+'"'+dis+' style="width:70px;accent-color:#D98A33;vertical-align:middle"> <input type="number" min="0" max="100" step="1" value="'+v+'" data-sh="'+i+':'+field+'"'+dis+' style="width:50px"> %';
+  return '<span style="display:inline-block;margin:6px 0 2px;white-space:nowrap"><input type="range" min="0" max="100" step="1" value="'+v+'" data-sh="'+i+':'+field+'"'+dis+' style="width:70px;accent-color:#D98A33;vertical-align:middle"> <input type="number" min="0" max="100" step="1" value="'+v+'" data-sh="'+i+':'+field+'"'+dis+' style="width:50px"> %</span>';
 }
 function fCell(i,u,AS){
   if(u.kind!=='direct') return shareCell(i,u,'share_f');
@@ -575,7 +575,7 @@ function renderUnits(){
       var fixOn=num(u.fix_s)>0, canAutoS=num(u.share_s)>0&&!fixOn;
       ssCell=(hasAuto&&!fixOn?'<span class="seg sm"><button type="button" class="'+(+u.auto_s!==0&&canAutoS?'on':'')+'" data-uauto="'+i+'" data-v="1"'+(canAutoS?'':' disabled title="請先切到手動並設定比例，才能使用自動（避免無自動資料時比例是未設定的值）"')+'>自動</button><button type="button" class="'+(+u.auto_s===0||!canAutoS?'on':'')+'" data-uauto="'+i+'" data-v="0">手動</button></span> ':'')+
         (fixOn?'<b>'+r1(AS.base[u.id]||0)+'%</b> <span class="muted">（強制）</span>':((hasAuto&&+u.auto_s!==0&&canAutoS)?'<b>'+r1(AS.base[u.id]||0)+'%</b> <span class="muted">（依訂單金額）</span>':shareCell(i,u,'share_s')+(u.excl?'':'<div class="muted">手動權重；實際 '+r1(AS.base[u.id]||0)+'%</div>')))+
-        (u.excl?'':'<div style="margin-top:3px"><span class="muted">強制占比</span> <input type="number" min="0" max="100" step="1" style="width:56px" data-fx="'+i+'" value="'+(fixOn?num(u.fix_s):'')+'" placeholder="無"> %</div>');
+        (u.excl?'':'<div style="margin-top:3px"><span class="muted">強制占比</span> <input type="number" min="0" max="100" step="1" style="width:56px" data-fx="'+i+'" value="'+num(u.fix_s)+'"> %</div>');
     } else ssCell=shareCell(i,u,'share_s');
     var map;
     if(u.kind==='direct'){
@@ -590,7 +590,7 @@ function renderUnits(){
     h+='<tr'+(u.excl?' style="opacity:.55;background:#FBF6EC"':'')+'><td><span class="seg"><button type="button" class="'+(u.excl?'':'on')+'" data-uex="'+i+'" data-v="0">使用</button><button type="button" class="'+(u.excl?'on ex':'')+'" data-uex="'+i+'" data-v="1">排除</button></span></td>'+
       '<td><b>'+esc(u.name)+'</b>'+(u.qc?' <span class="tag">品管</span>':'')+'</td>'+
       '<td style="min-width:200px;white-space:nowrap">'+ssCell+'</td><td style="min-width:200px;white-space:nowrap">'+fCell(i,u,AS)+'</td>'+
-      '<td><input type="number" min="0" step="5" data-path="units.'+i+'.cap" data-type="num" value="'+num(u.cap)+'"><div class="muted" style="font-size:12px;margin-top:4px;white-space:nowrap" data-capinfo="'+i+'"></div></td>'+
+      '<td><input type="number" min="0" step="5" data-path="units.'+i+'.cap" data-type="num" value="'+num(u.cap)+'" style="vertical-align:middle"> <span class="muted" style="display:inline-block;vertical-align:middle;font-size:12px;line-height:1.35;white-space:nowrap" data-capinfo="'+i+'"></span><div class="muted" style="font-size:11px;line-height:1.2;margin-top:2px;white-space:nowrap" data-capinfo2="'+i+'"></div></td>'+
       '<td>'+(ar==null?'<span class="muted">—</span>':'<b>'+ar+'%</b>')+'<br><span class="muted">'+esc(nd||'系統自動帶入')+'</span></td>'+
       '<td>'+((u.kind==='direct')?'<input type="checkbox" data-path="units.'+i+'.weaken" data-type="chk" '+(+u.weaken===0?'':'checked')+'>':(u.qc?'<span class="muted">見「品管」開關</span>':''))+'</td>'+
       '<td>'+map+(u.custom?'<br><button class="bc-btn sm" data-act="delUnit2" data-i="'+i+'">刪除此自訂單位</button>':'')+'</td></tr>';
@@ -819,7 +819,8 @@ function paintCapInfo(){
   CFG.units.forEach(function(u,i){
     var $e=$('[data-capinfo="'+i+'"]'); if(!$e.length) return;
     var c=unitCapInfo(u), over=num(u.cap)>c.max&&c.max>0;
-    $e.html('目前人均 <b>'+r1(c.avg)+'</b>'+(c.heads?'（'+c.heads+' 人）':'')+'<br>全機台＋全能力最高 <b>'+r1(c.max)+'</b><br><span title="最高職稱基準分＋所有機台最高技能＋所有能力等級全選">（職稱「'+esc(c.bt)+'」 '+r1(c.base)+'＋機台 '+r1(c.mach)+'＋能力 '+r1(c.ab)+'）</span>'+(over?'<br><span style="color:#DD5138;font-weight:700">上限高於理論最高，可能設定過高</span>':''));
+    $e.html('目前 <b>'+r1(c.avg)+'</b> 人均'+(c.heads?'（'+c.heads+' 人）':'')+'<br>可得最高積分 <b>'+r1(c.max)+'</b>');
+    $('[data-capinfo2="'+i+'"]').html('（職稱「'+esc(c.bt)+'」 '+r1(c.base)+'＋機台 '+r1(c.mach)+'＋能力 '+r1(c.ab)+'）'+(over?'<br><span style="color:#DD5138;font-weight:700">上限高於理論最高，可能設定過高</span>':''));
   });
 }
 function recalc(){
