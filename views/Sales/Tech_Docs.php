@@ -384,9 +384,6 @@ table.td-tbl { width:100%; background:#fff; border-collapse:separate; border-spa
     <div class="td-err" id="tdMyErr"></div>
     <div style="text-align:right;margin-top:8px"><button class="td-btn ghost" id="tdMyCancel">取消</button> <button class="td-btn" id="tdMySave">儲存</button></div>
   </div></div>
-  <div class="td-mask" id="tdView" style="z-index:10080;background:rgba(74,53,36,.6)"><div style="position:absolute;inset:10px;background:#fff;border-radius:8px;display:flex;flex-direction:column;overflow:hidden">
-    <div style="display:flex;align-items:center;gap:8px;padding:6px 12px;background:var(--sand);color:var(--ink);font-weight:600"><span id="tdViewTtl" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span><a id="tdViewNew" href="#" target="_blank" class="td-btn ghost" style="padding:2px 10px;text-decoration:none">另開新視窗</a><button class="td-btn danger" id="tdViewClose" style="padding:2px 12px">關閉</button></div>
-    <iframe id="tdViewFrame" style="flex:1;border:0;width:100%;background:#fff"></iframe></div></div>
   <div class="td-mask" id="tdCatMask" style="z-index:10090"><div class="td-box" style="width:460px">
     <h4>管理大類</h4>
     <div class="td-lbl" style="margin-bottom:6px">共用大類：人人可新增，改名／刪除限管理員；私人大類只有建立者本人看得到，也只有本人能改名／刪除。改名或刪除會同步更新已歸類的文件。</div>
@@ -529,14 +526,20 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
   $('#tdOpenMode').on('click','.td-chip', function(){
     var m=$(this).attr('data-m'); if (m===st.openMode) return; setOpenMode(m); post({action:'pref_set', mode:m}, function(){});
   });
+  // 「跳窗」＝獨立的瀏覽器彈出視窗（不是頁內遮罩）：大小與位置比照技術文件跳窗；沒有跳窗可比照時用螢幕中央
   function openDoc($tr){
-    var url=$tr.attr('data-url'), ext=$tr.attr('data-ext');
-    var prev = ['pdf','jpg','jpeg','png','gif'].indexOf(ext)>=0;
-    if (st.openMode==='modal' && prev) {
-      $('#tdViewTtl').text($tr.attr('data-ttl')); $('#tdViewNew').attr('href', url); $('#tdViewFrame').attr('src', url); $('#tdView').show();
+    var url=$tr.attr('data-url');
+    if (st.openMode==='modal') {
+      var w=860, h=Math.round(window.screen.availHeight*0.8), l=Math.round((window.screen.availWidth-w)/2), t=Math.round((window.screen.availHeight-h)/2);
+      try {
+        var T=window.top, bx=T.document.getElementById('techDocsBox');
+        if (bx) { var r=bx.getBoundingClientRect(); w=Math.round(r.width); h=Math.round(r.height);
+          l=Math.round((T.screenX||0)+r.left); t=Math.round((T.screenY||0)+(T.outerHeight-T.innerHeight)+r.top); }
+      } catch(e) {}
+      var win = window.open(url, 'tdViewWin', 'popup=yes,width='+w+',height='+h+',left='+l+',top='+t+',resizable=yes,scrollbars=yes');
+      if (!win) window.open(url, '_blank');   // 被瀏覽器擋下彈出視窗時退回新分頁
     } else window.open(url, '_blank');
   }
-  $('#tdViewClose').on('click', function(){ $('#tdView').hide(); $('#tdViewFrame').attr('src','about:blank'); });
   $('#tdBody').on('click','.td-edit', function(e){ e.preventDefault(); openM(st['row'+$(this).attr('data-id')]); });
   $('#tdBody').on('click','.td-del', function(e){ e.preventDefault();
     var d = st['row'+$(this).attr('data-id')];
