@@ -1507,8 +1507,16 @@ function ti_nobuy_list(PDO $db, array $perm, int $page, int $per): array {
                         FROM tool_inq_nobuy n JOIN tool_inq i ON i.id=n.inq_id
                         LEFT JOIN d_setting d ON d.d_id=i.part_id LEFT JOIN customer_list c ON c.customer_id=d.Customer_Id
                         ORDER BY n.marked_at DESC, n.inq_id DESC LIMIT " . (($page - 1) * $per) . "," . $per)->fetchAll(PDO::FETCH_ASSOC);
-    foreach ($rows as &$r) $r['can_edit'] = ti_can_edit($perm, $r);
-    return ['rows' => $rows, 'total' => $total, 'page' => $page, 'pages' => $pages];
+    foreach ($rows as &$r) {
+        $r['can_edit'] = ti_can_edit($perm, $r);
+        $y = $db->prepare("SELECT YEAR(quote_date) FROM quotation_list WHERE quote_no=? LIMIT 1"); $y->execute([(string)$r['quote_no']]);
+        $r['quote_year'] = (int)$y->fetchColumn();
+    }
+    unset($r);
+    // 報價單頁面的開啟權限（比照左側選單判定）：沒權限就只顯示單號、不給連結
+    $canQuote = false;
+    try { require_once __DIR__ . '/home_dash_lib.php'; $canQuote = hd_menu_ok($db, (int)($perm['uid'] ?? 0), '/EGsystem/views/Sales/quotation_list_NEW.php'); } catch (Throwable $e) {}
+    return ['rows' => $rows, 'total' => $total, 'page' => $page, 'pages' => $pages, 'can_quote' => $canQuote];
 }
 /** 某料號是否已在客戶未下訂清單內（新增詢價單選到料號時提醒用） */
 function ti_nobuy_by_part(PDO $db, int $partId): array {

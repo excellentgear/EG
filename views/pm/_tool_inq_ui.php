@@ -359,7 +359,7 @@ function showTab(tab){
   $('.ti-tabs button').removeClass('on').filter('[data-tab="'+tab+'"]').addClass('on');
   $('#paneGen').toggle(tab==='gen'); $('#paneTool').toggle(tab==='tool'); $('#btnSettings').toggle(tab==='gen');
   try { history.replaceState(null,'',location.pathname+(tab==='tool'?'?tab=tool':'')); } catch(e){}
-  if (tab==='tool' && !T.loaded) { T.loaded = true; tget('init', {}, function(r){ T.init = r; fillYears(r.years); loadList(1); deepLink(); }); }
+  if (tab==='tool' && !T.loaded) { T.loaded = true; tget('init', {}, function(r){ T.init = r; fillYears(r.years); applyUrlFilter(); loadList(1); deepLink(); }); }
 }
 $('.ti-tabs button').on('click', function(){ showTab($(this).data('tab')); });
 $('#btnPageHelp').off('click').on('click', function(){ openMask(CUR_TAB==='tool' ? 'helpToolMask' : 'helpUseMask'); });   // 兩個分頁各有自己的使用說明
@@ -370,6 +370,8 @@ function fillYears(ys){
   $s.append('<option value="">全部</option>'); $s.val(cur===''?'':(set[cur]?cur:thisY));
 }
 function deepLink(){ var m = location.search.match(/[?&]id=(\d+)/); if (m) openEdit(parseInt(m[1],10)); }
+/* 網址 ?kw=詢價單號：把關鍵字放進「其他」篩選並顯示全部年度（從報價單／未下訂清單連過來時篩出該筆） */
+function applyUrlFilter(){ var m = location.search.match(/[?&]kw=([^&]+)/); if (!m) return; $('#tfYear').val(''); $('#tfKw').val(decodeURIComponent(m[1].replace(/\+/g,' '))); }
 
 /* ───────── 清單 ───────── */
 function filters(){ return {year:$('#tfYear').val(), status:$('#tfStatus').val(), tool_type:$('#tfType').val(), customer:$('#tfCust').val(), part:$('#tfPart').val(), vendor:$('#tfVendor').val(), kw:$('#tfKw').val(), psize:$('#tfPsize').val()}; }
@@ -553,12 +555,12 @@ function loadNoBuy(pg){
   $('#tNbList').html('<div style="text-align:center;color:#999;padding:20px;">載入中…</div>');
   $.getJSON(TAPI, {action:'nobuy_list', page:pg, per:10}, function(res){
     if (!res.success) { $('#tNbList').html('<div style="padding:16px;color:#C4442D;">'+esc(res.message||'載入失敗')+'</div>'); return; }
-    NB.page = res.page; NB.pages = res.pages;
+    NB.page = res.page; NB.pages = res.pages; NB.canQuote = !!res.can_quote;
     $('#tNbPager').html('共 '+res.total+' 筆　<button class="ti-mini" id="nbPrev"'+(res.page<=1?' disabled':'')+'>上一頁</button> 第 '+res.page+' / '+res.pages+' 頁 <button class="ti-mini" id="nbNext"'+(res.page>=res.pages?' disabled':'')+'>下一頁</button>');
     if (!res.rows.length) { $('#tNbList').html('<div style="text-align:center;color:#999;padding:24px;">目前沒有客戶未下訂的刀具詢價</div>'); return; }
     $('#tNbList').html('<table class="ti-vt"><tr><th>詢價單號</th><th>工件編號</th><th>客戶</th><th>刀種</th><th>支數</th><th>綁定報價單</th><th>設為未下訂</th><th>綁定修改</th><th></th></tr>' + res.rows.map(function(x){
-      return '<tr><td><a href="?tab=tool&id='+x.inq_id+'" target="_blank"><b>'+esc(x.inq_no)+'</b></a></td><td>'+esc(x.part_no)+'</td><td>'+esc(x.customer)+'</td><td>'+esc(TYPE_LB[x.tool_type]||'')+'</td><td>'+esc(x.qty==null?'':x.qty)+'</td>'
-        + '<td>'+(x.quote_no?'<b>'+esc(x.quote_no)+'</b>':'<span style="color:#999;">未綁定</span>')+'</td>'
+      return '<tr><td><a href="?tab=tool&kw='+encodeURIComponent(x.inq_no)+'" target="_blank" title="篩選此筆詢價單"><b>'+esc(x.inq_no)+'</b></a></td><td>'+esc(x.part_no)+'</td><td>'+esc(x.customer)+'</td><td>'+esc(TYPE_LB[x.tool_type]||'')+'</td><td>'+esc(x.qty==null?'':x.qty)+'</td>'
+        + '<td>'+(x.quote_no?(NB.canQuote?'<a href="../Sales/quotation_list_NEW.php?kw='+encodeURIComponent(x.quote_no)+(x.quote_year?'&year='+x.quote_year:'')+'" target="_blank" rel="noopener" title="開啟報價單頁面並篩選此單"><b>'+esc(x.quote_no)+'</b></a>':'<b>'+esc(x.quote_no)+'</b>'):'<span style="color:#999;">未綁定</span>')+'</td>'
         + '<td style="font-size:12px;">'+esc(x.marked_by_name||'')+'<br><small style="color:#8a6d45;">'+esc(String(x.marked_at||'').slice(0,16).replace(/-/g,'.'))+'</small></td>'
         + '<td style="font-size:12px;">'+(x.bound_by_name?esc(x.bound_by_name)+'<br><small style="color:#8a6d45;">'+esc(String(x.bound_at||'').slice(0,16).replace(/-/g,'.'))+'</small>':'')+'</td>'
         + '<td style="white-space:nowrap;">'+(x.can_edit?'<button class="ti-mini nb-rebind" data-id="'+x.inq_id+'">修改綁定報價單</button> <button class="ti-mini nb-cancel" data-id="'+x.inq_id+'">取消未下訂</button>':'')+'</td></tr>';

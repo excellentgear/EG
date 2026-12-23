@@ -5176,7 +5176,7 @@ function renderViewPanel(q, contact, detail) {
         if (!r || !r.success || !r.rows || !r.rows.length) return;
         if ($('#viewBody').find('.tool-inq-link').length) return;
         $('#viewBody').prepend('<div class="no-print tool-inq-link" style="margin:0 0 10px;padding:7px 12px;background:#FFF3D9;border:1px solid #F0D7A0;border-left:4px solid #8A5A2B;border-radius:4px;font-size:13px;color:#5a3b00;"><i class="fa fa-wrench" style="margin-right:6px;"></i><b>有刀具詢價紀錄：</b>'
-            + r.rows.map(function(x){ return '<a href="../pm/inquiry_sheet.php?tab=tool&id=' + encodeURIComponent(x.id) + '" target="_blank" rel="noopener" style="margin-right:10px;font-weight:700;">' + esc(x.inq_no) + '</a>'; }).join('') + '</div>');
+            + r.rows.map(function(x){ return '<a href="../pm/inquiry_sheet.php?tab=tool&kw=' + encodeURIComponent(x.inq_no) + '" title="開啟刀具詢價並篩選此筆" target="_blank" rel="noopener" style="margin-right:10px;font-weight:700;">' + esc(x.inq_no) + '</a>'; }).join('') + '</div>');
     });
 }
 
