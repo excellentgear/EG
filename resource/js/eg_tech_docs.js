@@ -246,11 +246,11 @@
   st.catUnlock = {};
   function renderCatMgr(){
     var h = st.allCats.map(function(c){
-      var can = c.p || IS_ADMIN, key = (c.p?'p:':'s:')+c.n, open = !!st.catUnlock[key];
+      var can = true, canDel = !!(c.p || IS_ADMIN), key = (c.p?'p:':'s:')+c.n, open = !!st.catUnlock[key];
       return '<div class="td-nm"><input type="text" class="form-control input-sm cm-in" data-old="'+esc(c.n)+'" data-scope="'+(c.p?'private':'public')+'" data-key="'+esc(key)+'" value="'+esc(c.n)+'" maxlength="60"'+((can&&open)?'':' readonly style="background:#f3ece0"')+'>'
         + '<span style="width:auto;flex:0 0 auto;color:'+(c.p?'#DD5138':'#a08a6f')+'">'+(c.p?'<i class="td-pv">私</i>':'共用')+'</span>'
         + (can ? '<button type="button" class="td-lk cm-lk'+(open?' open':'')+'" data-key="'+esc(key)+'" title="'+(open?'修改中：點一下重新鎖定':'已鎖定（避免誤改）：點一下解鎖才能改名／刪除')+'"><i class="fa fa-'+(open?'pencil':'lock')+'"></i></button>'
-          + (open ? '<button class="td-btn ghost cm-ren" style="padding:3px 9px">改名</button><button class="td-btn danger cm-del" style="padding:3px 9px">刪除</button>' : '') : '') + '</div>';
+          + (open ? '<button class="td-btn ghost cm-ren" style="padding:3px 9px">改名</button>'+(canDel?'<button class="td-btn danger cm-del" style="padding:3px 9px">刪除</button>':'') : '') : '') + '</div>';
     }).join('');
     $('#tdCatList').html(h || '<div class="td-lbl">尚無大類</div>');
   }

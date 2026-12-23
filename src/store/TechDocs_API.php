@@ -147,7 +147,7 @@ if (($_POST['action'] ?? '') !== '') {
         }
         if ($act === 'cat_add') {
             $n = mb_substr(trim((string)($_POST['name'] ?? '')), 0, 60);
-            if ($n === '' || strpbrk($n, '|,，、') !== false) tdOut(['success'=>false, 'message'=>'大類名稱不可空白，且不可含 | , ， 、']);
+            if ($n === '' || preg_match('/[|,，、]/u', $n)) tdOut(['success'=>false, 'message'=>'大類名稱不可空白，且不可含 | , ， 、']);
             $owner = ($_POST['visibility'] ?? 'public') === 'private' ? $uid : 0;
             $dup = $db->prepare("SELECT COUNT(*) FROM tech_doc_cat WHERE name=? AND owner_id IN (0,?)"); $dup->execute([$n, $uid]);
             if ($dup->fetchColumn()) tdOut(['success'=>false, 'message'=>'已有同名的大類（共用或你的私人大類）']);
@@ -157,18 +157,23 @@ if (($_POST['action'] ?? '') !== '') {
         if ($act === 'cat_rename' || $act === 'cat_delete') {
             $old = trim((string)($_POST['name'] ?? ''));
             $priv = ($_POST['scope'] ?? 'public') === 'private';
-            // 共用大類：只有管理員可改名／刪除；私人大類：只有建立者本人
-            if (!$priv && !$isAdmin) tdOut(['success'=>false, 'message'=>'共用大類只有管理員可以改名或刪除']);
+            // 改名：共用大類人人可以；私人大類只有建立者本人。刪除：共用大類只有管理員（會影響所有人）；私人大類建立者本人
+            if (!$priv && $act === 'cat_delete' && !$isAdmin) tdOut(['success'=>false, 'message'=>'共用大類只有管理員可以刪除']);
             $owner = $priv ? $uid : 0;
             $ex = $db->prepare("SELECT COUNT(*) FROM tech_doc_cat WHERE name=? AND owner_id=?"); $ex->execute([$old, $owner]);
             if (!$ex->fetchColumn()) tdOut(['success'=>false, 'message'=>'找不到這個大類（請重新整理）']);
             $dsql = "SELECT id, category FROM tech_doc WHERE deleted_at IS NULL AND CONCAT('|',category,'|') LIKE ?" . ($priv ? " AND uploaded_by=" . (int)$uid : '');
             $docs = $db->prepare($dsql);
             $docs->execute(['%|' . $old . '|%']);
+            // 各人「我的分類」裡用到這個大類的也要一起更新（共用大類＝所有人的；私人大類＝只有本人的）
+            $mySql = "SELECT doc_id, user_id, category FROM tech_doc_user WHERE CONCAT('|',category,'|') LIKE ?" . ($priv ? " AND user_id=" . (int)$uid : '');
+            $myq = $db->prepare($mySql);
+            $myq->execute(['%|' . $old . '|%']);
+            $myRows = $myq->fetchAll(PDO::FETCH_ASSOC);
             $new = '';
             if ($act === 'cat_rename') {
                 $new = mb_substr(trim((string)($_POST['new_name'] ?? '')), 0, 60);
-                if ($new === '' || strpbrk($new, '|,，、') !== false) tdOut(['success'=>false, 'message'=>'新名稱不可空白，且不可含 | , ， 、']);
+                if ($new === '' || preg_match('/[|,，、]/u', $new)) tdOut(['success'=>false, 'message'=>'新名稱不可空白，且不可含 | , ， 、']);
                 $dup = $db->prepare("SELECT COUNT(*) FROM tech_doc_cat WHERE name=? AND owner_id IN (0,?)"); $dup->execute([$new, $uid]);
                 if ($dup->fetchColumn() && $new !== $old) tdOut(['success'=>false, 'message'=>'已有同名的大類']);
             }
@@ -179,6 +184,12 @@ if (($_POST['action'] ?? '') !== '') {
                     $parts = array_values(array_filter(explode('|', $d['category']), function($x) use ($old) { return $x !== $old; }));
                     if ($act === 'cat_rename' && !in_array($new, $parts, true)) $parts[] = $new;
                     $up->execute([implode('|', $parts), $d['id']]);
+                }
+                $upMy = $db->prepare("UPDATE tech_doc_user SET category=? WHERE doc_id=? AND user_id=?");
+                foreach ($myRows as $m) {
+                    $parts = array_values(array_filter(explode('|', $m['category']), function($x) use ($old) { return $x !== $old; }));
+                    if ($act === 'cat_rename' && !in_array($new, $parts, true)) $parts[] = $new;
+                    $upMy->execute([implode('|', $parts), $m['doc_id'], $m['user_id']]);
                 }
                 if ($act === 'cat_rename') $db->prepare("UPDATE tech_doc_cat SET name=? WHERE name=? AND owner_id=?")->execute([$new, $old, $owner]);
                 else $db->prepare("DELETE FROM tech_doc_cat WHERE name=? AND owner_id=?")->execute([$old, $owner]);
