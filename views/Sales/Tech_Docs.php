@@ -89,7 +89,8 @@ if (($_POST['action'] ?? '') !== '') {
             $w2 = $w; $p2 = $p;
             if ($cat === '__none') { $w2 .= " AND d.category=''"; }
             elseif ($cat !== '') { $w2 .= " AND CONCAT('|',d.category,'|') LIKE ?"; $p2[] = '%|' . $cat . '|%'; }
-            $tagSt = $db->prepare("SELECT d.tags FROM tech_doc d WHERE $w2");
+            // 私人文件的標籤不混進共用標籤清單；只有切到「只看我的私人」才列出
+            $tagSt = $db->prepare("SELECT d.tags FROM tech_doc d WHERE $w2" . ($scope === 'private' ? '' : " AND d.visibility='public'"));
             $tagSt->execute($p2);
             $tagCnt = [];
             foreach ($tagSt->fetchAll(PDO::FETCH_COLUMN) as $s) foreach (td_tags_parse(str_replace('|', ' ', $s)) as $t) $tagCnt[$t] = ($tagCnt[$t] ?? 0) + 1;
@@ -114,12 +115,21 @@ if (($_POST['action'] ?? '') !== '') {
             $acq = $db->prepare("SELECT name, owner_id FROM tech_doc_cat WHERE owner_id IN (0,?) ORDER BY owner_id, sort_order, name"); $acq->execute([$uid]);
             $allCats = array_map(function($r) { return ['n'=>$r['name'], 'p'=>(int)$r['owner_id'] > 0 ? 1 : 0]; }, $acq->fetchAll(PDO::FETCH_ASSOC));
             // 全部可見文件的標籤（供輸入時聯想；不受目前篩選影響）
-            $atSt = $db->prepare("SELECT d.tags FROM tech_doc d WHERE d.deleted_at IS NULL AND d.tags<>'' AND (d.visibility='public' OR d.uploaded_by=?)");
-            $atSt->execute([$uid]);
-            $allTags = [];
+            $atSt = $db->prepare("SELECT d.tags FROM tech_doc d WHERE d.deleted_at IS NULL AND d.tags<>'' AND d.visibility='public'");
+            $atSt->execute();
+            $apSt = $db->prepare("SELECT d.tags FROM tech_doc d WHERE d.deleted_at IS NULL AND d.tags<>'' AND d.visibility='private' AND d.uploaded_by=?");
+            $apSt->execute([$uid]);
+            $allTags = []; $allTagsPub = [];
             foreach ($atSt->fetchAll(PDO::FETCH_COLUMN) as $s1) foreach (explode('|', $s1) as $t1) $allTags[$t1] = ($allTags[$t1] ?? 0) + 1;
+            foreach ($allTags as $k3 => $v3) $allTagsPub[$k3] = 1;
+            $privTags = [];
+            foreach ($apSt->fetchAll(PDO::FETCH_COLUMN) as $s2) foreach (explode('|', $s2) as $t2) if (!isset($allTagsPub[$t2])) $privTags[$t2] = 1;
             arsort($allTags);
-            tdOut(['success'=>true, 'rows'=>$rows, 'total'=>$total, 'cats'=>$cats, 'all_cats'=>$allCats, 'tags'=>array_slice($tagCnt, 0, 60, true), 'all_tags'=>array_slice(array_keys($allTags), 0, 300)]);
+            tdOut(['success'=>true, 'rows'=>$rows, 'total'=>$total, 'cats'=>$cats, 'all_cats'=>$allCats, 'tags'=>array_slice($tagCnt, 0, 60, true), 'all_tags'=>array_slice(array_keys($allTags), 0, 300), 'priv_tags'=>array_keys($privTags), 'open_mode'=>td_pref_get($db, $uid)]);
+        }
+        if ($act === 'pref_set') {
+            td_pref_set($db, $uid, (string)($_POST['mode'] ?? ''));
+            tdOut(['success'=>true]);
         }
         if ($act === 'cat_add') {
             $n = mb_substr(trim((string)($_POST['name'] ?? '')), 0, 60);
@@ -322,7 +332,7 @@ table.td-tbl { width:100%; background:#fff; border-collapse:separate; border-spa
     <thead><tr><th style="width:40%">名稱</th><th style="width:15%">大類</th><th class="c-vis" style="width:8%">可見度</th><th style="width:20%">上傳者／時間</th><th style="width:17%">操作</th></tr></thead>
     <tbody id="tdBody"><tr><td colspan="5">載入中…</td></tr></tbody>
   </table>
-  <div class="td-pager"><span id="tdInfo" style="color:var(--muted)"></span>
+  <div class="td-pager"><span id="tdOpenMode" style="margin-right:auto;display:flex;align-items:center;gap:6px"><span class="td-lbl">開啟方式：</span><span class="td-chip" data-m="window">新視窗</span><span class="td-chip" data-m="modal">跳窗</span></span><span id="tdInfo" style="color:var(--muted)"></span>
     <select id="tdPer" class="form-control input-sm" style="width:auto"><option selected>5</option><option>10</option><option>20</option><option>50</option></select>
     <button class="td-btn ghost" id="tdPrev">上一頁</button><button class="td-btn ghost" id="tdNext">下一頁</button></div>
 
@@ -343,6 +353,9 @@ table.td-tbl { width:100%; background:#fff; border-collapse:separate; border-spa
     <div class="td-err" id="tdErr"></div>
     <div style="text-align:right;margin-top:8px"><button class="td-btn ghost" id="tdCancel">取消</button> <button class="td-btn" id="tdSave">儲存</button></div>
   </div></div>
+  <div class="td-mask" id="tdView" style="z-index:10080;background:rgba(74,53,36,.6)"><div style="position:absolute;inset:10px;background:#fff;border-radius:8px;display:flex;flex-direction:column;overflow:hidden">
+    <div style="display:flex;align-items:center;gap:8px;padding:6px 12px;background:var(--sand);color:var(--ink);font-weight:600"><span id="tdViewTtl" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span><a id="tdViewNew" href="#" target="_blank" class="td-btn ghost" style="padding:2px 10px;text-decoration:none">另開新視窗</a><button class="td-btn danger" id="tdViewClose" style="padding:2px 12px">關閉</button></div>
+    <iframe id="tdViewFrame" style="flex:1;border:0;width:100%;background:#fff"></iframe></div></div>
   <div class="td-mask" id="tdCatMask" style="z-index:10060"><div class="td-box" style="width:460px">
     <h4>管理大類</h4>
     <div class="td-lbl" style="margin-bottom:6px">共用大類：人人可新增，改名／刪除限管理員；私人大類只有建立者本人看得到，也只有本人能改名／刪除。改名或刪除會同步更新已歸類的文件。</div>
@@ -366,7 +379,7 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
 (function(){
   var CSRF = <?= json_encode($_SESSION['td_csrf']) ?>;
   var IS_ADMIN = <?= $isAdmin ? 'true' : 'false' ?>;
-  var st = {cat:'', tag:'', page:1, editId:0, allCats:[], allTags:[], tags:{}, selCats:[], vis:'public'};
+  var st = {openMode:'window', privTags:[], cat:'', tag:'', page:1, editId:0, allCats:[], allTags:[], tags:{}, selCats:[], vis:'public'};
   function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
   function post(d, cb, fd){
     if (fd) fd.append('csrf', CSRF); else d.csrf = CSRF;
@@ -378,7 +391,7 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
   function load(cb){
     post({action:'list', kw:$('#tdKw').val(), cat:st.cat, tag:st.tag, scope:$('#tdScope').val(), page:st.page, per:$('#tdPer').val()}, function(r){
       if (!r.success) { $('#tdBody').html('<tr><td colspan="5">'+esc(r.message)+'</td></tr>'); return; }
-      st.allCats = r.all_cats; st.tags = r.tags; st.allTags = r.all_tags;
+      st.allCats = r.all_cats; st.tags = r.tags; st.allTags = r.all_tags; st.privTags = r.priv_tags || []; setOpenMode(r.open_mode, true);
       var h = '<span class="td-lbl">大類：</span><span class="td-chip'+(st.cat===''?' on':'')+'" data-cat="">全部</span>';
       r.cats.forEach(function(c){ h += '<span class="td-chip'+(st.cat===c.c?' on':'')+'" data-cat="'+esc(c.c)+'">'+esc(catLabel(c.c))+(c.p?' <small>🔒</small>':'')+' '+c.n+'</span>'; });
       $('#tdCats').html(h);
@@ -391,7 +404,7 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
         var prev = ['pdf','jpg','jpeg','png','gif'].indexOf(d.ext)>=0;
         var ek = {pdf:'pdf',doc:'doc',docx:'doc',xls:'xls',xlsx:'xls',csv:'xls',jpg:'img',jpeg:'img',png:'img',gif:'img',tif:'img',tiff:'img'}[d.ext] || '';
         var url = 'Tech_Docs.php?action=file&id='+d.id;
-        rows += '<tr class="td-row" data-url="'+url+'"><td data-l="名稱"><a class="td-ico '+ek+'" href="'+url+'" target="_blank" title="開啟">'+esc((d.ext||'FILE').toUpperCase().slice(0,4))+'</a><div class="td-ttl"><b>'+esc(d.title)+'</b>'+(d.tags.length?'<div>'+d.tags.map(function(x){return '<span class="td-tg" data-tag="'+esc(x)+'">#'+esc(x)+'</span>';}).join('')+'</div>':'')+'</div></td>'
+        rows += '<tr class="td-row" data-url="'+url+'" data-ext="'+esc(d.ext)+'" data-ttl="'+esc(d.title)+'"><td data-l="名稱"><a class="td-ico '+ek+'" href="'+url+'" target="_blank" title="開啟">'+esc((d.ext||'FILE').toUpperCase().slice(0,4))+'</a><div class="td-ttl"><b>'+esc(d.title)+'</b>'+(d.tags.length?'<div>'+d.tags.map(function(x){return '<span class="td-tg" data-tag="'+esc(x)+'">#'+esc(x)+'</span>';}).join('')+'</div>':'')+'</div></td>'
           + '<td data-l="大類">'+(d.cats.length?d.cats.map(esc).join('、'):'—')+'</td>'
           + '<td data-l="可見度" class="c-vis">'+(d.visibility==='private'?'<span class="vis private">私人</span>':'')+'</td>'
           + '<td data-l="上傳者／時間">'+esc(d.uploader)+'<div class="td-lbl">'+esc(d.uploaded_at)+'</div></td>'
@@ -434,7 +447,8 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
     var v = inp.value, toks = tagTokens(v), endsSpace = /[\s,，、]$/.test(v);
     var cur = (!endsSpace && toks.length) ? toks[toks.length-1] : '';
     var have = toks.slice(0, endsSpace ? toks.length : Math.max(0,toks.length-1));
-    var list = st.allTags.filter(function(t){ return have.indexOf(t)<0 && (cur==='' || t.toLowerCase().indexOf(cur.toLowerCase())>=0) && t!==cur; }).slice(0, 14);
+    var pool = st.vis==='private' ? st.allTags.concat(st.privTags) : st.allTags;   // 私人文件的標籤只在「私人」時才提示
+    var list = pool.filter(function(t){ return have.indexOf(t)<0 && (cur==='' || t.toLowerCase().indexOf(cur.toLowerCase())>=0) && t!==cur; }).slice(0, 14);
     $('#tdTagSug').html(list.length ? '<span class="td-lbl">'+(cur?'相似標籤：':'常用標籤：')+'</span>'+list.map(function(t){return '<span class="td-tg" data-t="'+esc(t)+'">#'+esc(t)+'</span>';}).join('') : '');
   }
   $('#tdNames').on('input focus', '.td-nm-tag', function(){ renderTagSug(this); });
@@ -469,8 +483,25 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
   // 點選資料列（名稱／圖示／空白處）＝另開新視窗開啟內容；標籤與操作按鈕不觸發
   $('#tdBody').on('click','tr.td-row', function(e){
     if ($(e.target).closest('a,.td-chip,.td-tg,button').length) return;
-    window.open($(this).attr('data-url'), '_blank');
+    openDoc($(this));
   });
+  $('#tdBody').on('click','.td-ico', function(e){ e.preventDefault(); openDoc($(this).closest('tr')); });
+  /* 開啟方式（依個人，存資料庫）：新視窗／跳窗（跳窗只支援 PDF 與圖片預覽，其他類型一律下載） */
+  function setOpenMode(m, fromServer){
+    st.openMode = (m==='modal') ? 'modal' : 'window';
+    $('#tdOpenMode .td-chip').each(function(){ $(this).toggleClass('on', $(this).attr('data-m')===st.openMode); });
+  }
+  $('#tdOpenMode').on('click','.td-chip', function(){
+    var m=$(this).attr('data-m'); if (m===st.openMode) return; setOpenMode(m); post({action:'pref_set', mode:m}, function(){});
+  });
+  function openDoc($tr){
+    var url=$tr.attr('data-url'), ext=$tr.attr('data-ext');
+    var prev = ['pdf','jpg','jpeg','png','gif'].indexOf(ext)>=0;
+    if (st.openMode==='modal' && prev) {
+      $('#tdViewTtl').text($tr.attr('data-ttl')); $('#tdViewNew').attr('href', url); $('#tdViewFrame').attr('src', url); $('#tdView').show();
+    } else window.open(url, '_blank');
+  }
+  $('#tdViewClose').on('click', function(){ $('#tdView').hide(); $('#tdViewFrame').attr('src','about:blank'); });
   $('#tdBody').on('click','.td-edit', function(e){ e.preventDefault(); openM(st['row'+$(this).attr('data-id')]); });
   $('#tdBody').on('click','.td-del', function(e){ e.preventDefault();
     var d = st['row'+$(this).attr('data-id')];

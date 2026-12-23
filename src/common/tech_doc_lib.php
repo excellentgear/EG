@@ -32,6 +32,9 @@ function td_ensure(PDO $db): void {
         $len = (int)$db->query("SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='tech_doc' AND COLUMN_NAME='category'")->fetchColumn();
         if ($len > 0 && $len < 300) $db->exec("ALTER TABLE tech_doc MODIFY category VARCHAR(300) NOT NULL DEFAULT ''");
     }
+    if (!$db->query("SHOW TABLES LIKE 'tech_doc_pref'")->fetchColumn()) {
+        $db->exec("CREATE TABLE IF NOT EXISTS tech_doc_pref (user_id INT NOT NULL PRIMARY KEY, open_mode VARCHAR(10) NOT NULL DEFAULT 'window') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    }
     if (!$db->query("SHOW TABLES LIKE 'tech_doc_cat'")->fetchColumn()) {
         $db->exec("CREATE TABLE IF NOT EXISTS tech_doc_cat (
             id INT AUTO_INCREMENT PRIMARY KEY,
@@ -46,6 +49,19 @@ function td_ensure(PDO $db): void {
         $db->exec("ALTER TABLE tech_doc_cat ADD COLUMN owner_id INT NOT NULL DEFAULT 0 COMMENT '0＝共用；>0＝私人（建立者 user id）'");
         $db->exec("ALTER TABLE tech_doc_cat DROP INDEX u_name, ADD UNIQUE KEY u_name_owner (name, owner_id)");
     }
+}
+
+function td_pref_get(PDO $db, int $uid): string {
+    try {
+        $st = $db->prepare("SELECT open_mode FROM tech_doc_pref WHERE user_id=?");
+        $st->execute([$uid]);
+        $v = $st->fetchColumn();
+        return $v === 'modal' ? 'modal' : 'window';
+    } catch (Throwable $e) { return 'window'; }
+}
+function td_pref_set(PDO $db, int $uid, string $mode): void {
+    $mode = $mode === 'modal' ? 'modal' : 'window';
+    $db->prepare("INSERT INTO tech_doc_pref (user_id, open_mode) VALUES (?,?) ON DUPLICATE KEY UPDATE open_mode=VALUES(open_mode)")->execute([$uid, $mode]);
 }
 
 /** 大類字串（| 分隔）→ 只保留「共用或本人私人」大類清單內存在的名稱（去重），回傳 | 分隔字串 */
