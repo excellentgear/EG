@@ -1667,6 +1667,43 @@ function purchase_notify_approved(PDO $db, array $req, int $actorId): void
 /* ============================================================
  * 通知（沿用 live_event；推播失敗不影響流程）
  * ============================================================ */
+/**
+ * 採購通知的越南文版標題（只翻標題固定前綴＋單號；內文附中文原文）。
+ * 查不到前綴就回 null＝不做越南文版（維持只發中文，不會發錯字）。
+ * @return array|null ['title'=>越南文標題, 'content'=>越南文提示＋中文原文]
+ */
+function purchase_vi_notice(string $title, string $content): ?array
+{
+    static $map = [
+        '採購申請待主管簽核' => 'Đề nghị mua hàng chờ quản lý ký duyệt',
+        '採購申請待最高主管簽核' => 'Đề nghị mua hàng chờ cấp cao nhất ký duyệt',
+        '採購單待最高主管簽核' => 'Đơn mua hàng chờ cấp cao nhất ký duyệt',
+        '採購詢價待最高主管簽核' => 'Hỏi giá mua hàng chờ cấp cao nhất ký duyệt',
+        '採購單待簽核(第2關)' => 'Đơn mua hàng chờ ký duyệt (khâu 2)',
+        '新採購申請' => 'Đề nghị mua hàng mới',
+        '採購申請已刪除' => 'Đề nghị mua hàng đã bị xóa',
+        '採購申請已詢價' => 'Đề nghị mua hàng đã hỏi giá',
+        '採購單免簽核（通知）' => 'Đơn mua hàng miễn ký duyệt (thông báo)',
+        '採購單退回重新詢價' => 'Đơn mua hàng bị trả về để hỏi giá lại',
+        '採購單不採購' => 'Đơn mua hàng quyết định không mua',
+        '採購申請已簽核完成' => 'Đề nghị mua hàng đã ký duyệt xong',
+        '採購已下單' => 'Đơn mua hàng đã được đặt',
+        '採購已全數到貨' => 'Đơn mua hàng đã nhận đủ hàng',
+        '採購部分到貨' => 'Đơn mua hàng đã nhận một phần',
+    ];
+    $urgent = false;
+    $t = $title;
+    if (strpos($t, '【急】') === 0) { $urgent = true; $t = substr($t, strlen('【急】')); }
+    $pos = strpos($t, '：');
+    if ($pos === false) return null;
+    $prefix = substr($t, 0, $pos);
+    $rest = substr($t, $pos + strlen('：'));
+    if (!isset($map[$prefix])) return null;
+    $viTitle = ($urgent ? '[Gấp] ' : '') . $map[$prefix] . ': ' . $rest;
+    $viBody = 'Số đơn: ' . $rest . "\n(Nội dung gốc tiếng Trung)\n" . $title . "\n" . $content;
+    return ['title' => $viTitle, 'content' => $viBody];
+}
+
 function purchase_notify(PDO $db, array $userIds, string $refType, int $refId,
                          string $title, string $content, string $mode = 'read', ?int $createdBy = null): int
 {
@@ -1707,7 +1744,25 @@ function purchase_notify(PDO $db, array $userIds, string $refType, int $refId,
         try {
             require_once __DIR__ . '/../push/push_send.php';
             $recipients = eg_push_event_recipients($db, $eventId);
-            eg_push_send_to_users($db, $recipients, ['title' => $title, 'body' => mb_substr($content, 0, 480)]);
+            // 越南籍收件人：存越南文版（鈴鐺／手機通知頁自動改顯示），推播也改發越南文；其他人與原本完全相同
+            $viIds = [];
+            try {
+                require_once __DIR__ . '/nationality_lib.php';
+                require_once __DIR__ . '/notice_i18n_lib.php';
+                $viIds = eg_nat_vi_user_ids($db, $recipients);
+                $vi = $viIds ? purchase_vi_notice($title, $content) : null;
+                if ($vi) {
+                    ni_ensure_schema($db);
+                    $db->prepare("INSERT INTO live_event_i18n (live_event_id, lang, title, content, updated_by, updated_at)
+                                  VALUES (?, 'vi', ?, ?, ?, NOW()) ON DUPLICATE KEY UPDATE title=VALUES(title), content=VALUES(content), updated_at=NOW()")
+                       ->execute([$eventId, $vi['title'], $vi['content'], $createdBy]);
+                } else {
+                    $viIds = [];
+                }
+            } catch (Throwable $e) { $viIds = []; error_log('[purchase] vi notice: ' . $e->getMessage()); }
+            $restIds = $viIds ? array_values(array_diff($recipients, $viIds)) : $recipients;
+            if ($restIds) eg_push_send_to_users($db, $restIds, ['title' => $title, 'body' => mb_substr($content, 0, 480)]);
+            if ($viIds) eg_push_send_to_users($db, $viIds, ['title' => $vi['title'], 'body' => mb_substr($vi['content'], 0, 480)]);
         } catch (Throwable $e) { /* 推播失敗不影響流程 */ }
         return $eventId;
     } catch (Throwable $e) {

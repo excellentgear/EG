@@ -1116,6 +1116,20 @@ $(document).ready(function () {
     $('#sidebar-menu').css('visibility', 'visible');
 });
 </script>
+<?php
+// 介面語系：越南籍員工（eg_ui_lang()＝vi）→ 越南文為主、中文小字；其他人完全不載入、零影響。
+// ?lang=vi|zh 僅供預覽，不寫入任何資料。列印出來的採購申請單屬正式表單，維持中文。
+$__uiLang = 'zh';
+try {
+    require_once __DIR__ . '/../../src/common/nationality_lib.php';
+    $__uiLang = eg_ui_lang($db, $_SESSION['id'] ?? 0);
+    if (isset($_GET['lang']) && in_array($_GET['lang'], ['vi', 'zh'], true)) $__uiLang = $_GET['lang'];
+} catch (Throwable $e) { $__uiLang = 'zh'; }
+if ($__uiLang === 'vi'): ?>
+<script>window.EG_UI_LANG = "vi";</script>
+<script src="../../resource/js/eg_i18n.js?v=<?= @filemtime(__DIR__ . '/../../resource/js/eg_i18n.js') ?: time() ?>"></script>
+<script src="../../resource/js/eg_i18n_purchase.js?v=<?= @filemtime(__DIR__ . '/../../resource/js/eg_i18n_purchase.js') ?: time() ?>"></script>
+<?php endif; ?>
 <script src="../../resource/js/eg_print_log.js?v=<?= @filemtime(__DIR__ . '/../../resource/js/eg_print_log.js') ?: time() ?>"></script>
 <script src="../../resource/js/eg_asdoc_picker.js?v=<?= @filemtime(__DIR__ . '/../../resource/js/eg_asdoc_picker.js') ?: time() ?>"></script>
 <script src="../../resource/js/purchase_request.js?v=<?= @filemtime(__DIR__ . '/../../resource/js/purchase_request.js') ?: time() ?>"></script>
