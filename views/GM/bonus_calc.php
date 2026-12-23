@@ -685,11 +685,10 @@ function renderPeople(){
      '<span style="margin-left:auto"></span>'+addMemberHtml(u)+'</div><div class="ub">';
   if(!rows.length) h+='<span class="muted">尚無人員。'+(u.kind==='direct'?'期間內沒有報工紀錄':'此部門沒有成員或尚未對應部門')+'，請由右上角「加入人員」設定。</span>';
   else{
-    h+='<table class="bt"><tr><th>排除</th><th>員工編號</th><th>姓名</th><th>職稱</th><th>職稱基準分</th><th>兼任</th><th>有效積分</th><th>預估獎金</th><th></th></tr>';
+    h+='<table class="bt"><tr><th>排除</th><th>姓名</th><th>職稱</th><th>職稱基準分</th><th>兼任</th><th>有效積分</th><th>預估獎金</th><th></th></tr>';
     rows.forEach(function(a){
       var k=akey(a), op=OPEN[k];
       h+='<tr data-k="'+esc(k)+'"'+(a.off?' style="opacity:.5"':'')+'><td><input type="checkbox" title="勾選＝不列入此單位的人數與相關計算" data-a="'+esc(k)+'" data-f="off" '+(a.off?'checked':'')+'></td>'+
-        '<td class="muted">'+esc(a.uid)+'</td>'+
         '<td><b>'+esc(a.name)+'</b> '+(a.auto?'<span class="tag auto">自動</span>':'')+(a.off?' <span class="tag">已排除</span>':'')+'</td>'+
         (a.manual?
         '<td><select data-a="'+esc(k)+'" data-f="title">'+CFG.titles.map(function(t){return '<option'+(a.title===t.name?' selected':'')+'>'+esc(t.name)+'</option>';}).join('')+'</select></td>'
@@ -699,7 +698,7 @@ function renderPeople(){
         '<td data-pts="'+esc(k)+'"></td><td data-bon="'+esc(k)+'"></td>'+
         '<td style="white-space:nowrap"><button class="bc-btn sm" data-act="togg" data-k="'+esc(k)+'">'+(op?'收合':'技能／能力')+'</button> '+
         '<button class="bc-btn sm" data-act="delA" data-k="'+esc(k)+'">移除</button></td></tr>';
-      if(op) h+='<tr class="dtl"><td colspan="9">'+detailHtml(a,u)+'</td></tr>';
+      if(op) h+='<tr class="dtl"><td colspan="8">'+detailHtml(a,u)+'</td></tr>';
     });
     h+='</table>';
   }
