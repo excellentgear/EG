@@ -101,6 +101,7 @@ function bc_default_config(): array
         'default_class' => 'single',         // 判斷不出來的訂單歸哪一類
         'use_oa_rules'  => 1,                // 是否沿用訂單分析的全製／單製關鍵字規則
         'excl_status'   => [6],              // 排除的訂單狀態（6＝暫停/取消）
+        'tag_over'      => [],               // {加工項目全文: {cls,unit}} 逐項覆寫（優先於關鍵字規則）
         'class_rules'   => [],               // [{kw,cls(single|full),unit}]
         'rev_override'  => ['on' => 0, 'single' => 0, 'full' => 0],
         'out_override'  => ['on' => 0, 'amount' => 0],
@@ -155,6 +156,13 @@ function bc_config_sanitize(array $in): array
         $rules[] = ['kw' => $kw, 'cls' => (($r['cls'] ?? '') === 'full') ? 'full' : 'single', 'unit' => $str($r['unit'] ?? '', 20)];
     }
     $o['class_rules'] = array_slice($rules, 0, 60);
+    $to = []; $cnt = 0;
+    foreach ((array)($in['tag_over'] ?? []) as $k => $v) {
+        $k = trim((string)$k);
+        if ($k === '' || !is_array($v) || ++$cnt > 400) continue;
+        $to[mb_substr($k, 0, 200, 'UTF-8')] = ['cls' => (($v['cls'] ?? '') === 'full') ? 'full' : 'single', 'unit' => $str($v['unit'] ?? '', 20)];
+    }
+    $o['tag_over'] = $to ?: new stdClass();
     $o['rev_override'] = ['on' => !empty($in['rev_override']['on']) ? 1 : 0,
         'single' => $num($in['rev_override']['single'] ?? 0, 0, 1e10, 0), 'full' => $num($in['rev_override']['full'] ?? 0, 0, 1e10, 0)];
     $o['out_override'] = ['on' => !empty($in['out_override']['on']) ? 1 : 0, 'amount' => $num($in['out_override']['amount'] ?? 0, 0, 1e10, 0)];
@@ -254,17 +262,21 @@ function bc_kw_match(string $text, string $kw): bool
 /** 判一筆訂單屬單一或全製，並（單一時）判斷歸屬哪個直接製程單位。 */
 function bc_classify(string $text, array $cfg, array $oaRules, string $oaFb): array
 {
+    $tov = (array)($cfg['tag_over'] ?? []);
+    $tk = trim($text);
+    if ($tk !== '' && isset($tov[$tk])) return ['cls' => $tov[$tk]['cls'], 'unit' => $tov[$tk]['unit'] ?: null, 'by' => 'rule', 'src' => '逐項指定'];
     foreach ($cfg['class_rules'] as $r) {
-        if (bc_kw_match($text, $r['kw'])) return ['cls' => $r['cls'], 'unit' => $r['unit'] ?: null, 'by' => 'rule'];
+        if (bc_kw_match($text, $r['kw'])) return ['cls' => $r['cls'], 'unit' => $r['unit'] ?: null, 'by' => 'rule', 'src' => '自訂規則「' . $r['kw'] . '」'];
     }
-    $cls = 'unknown';
+    $cls = 'unknown'; $src = '';
     if ($cfg['use_oa_rules']) {
-        $c = oa_proc_class($text, $oaRules, $oaFb)['cls'];
-        if ($c === 'full' || $c === 'single') $cls = $c;
+        $oc = oa_proc_class($text, $oaRules, $oaFb);
+        $c = $oc['cls'];
+        if ($c === 'full' || $c === 'single') { $cls = $c; $src = '訂單分析規則' . ($oc['rule'] !== '' ? '「' . $oc['rule'] . '」' : '（預設）'); }
     }
     $by = $cls === 'unknown' ? 'default' : 'oa';
-    if ($cls === 'unknown') $cls = $cfg['default_class'];
-    return ['cls' => $cls, 'unit' => null, 'by' => $by];
+    if ($cls === 'unknown') { $cls = $cfg['default_class']; $src = '預設類別'; }
+    return ['cls' => $cls, 'unit' => null, 'by' => $by, 'src' => $src];
 }
 
 function bc_units_by_text(string $text, array $units): array
@@ -283,15 +295,19 @@ function bc_revenue(PDO $db, array $cfg, string $from, string $to): array
     $excl    = array_values(array_filter(array_map('intval', $cfg['excl_status'])));
     $out = ['single' => 0.0, 'full' => 0.0, 'cnt' => 0, 'cnt_single' => 0, 'cnt_full' => 0, 'noprice' => 0, 'excluded' => 0,
             'by_unit' => [], 'unassigned' => 0.0, 'by_rule' => 0, 'by_oa' => 0, 'by_default' => 0,
-            'unbound_cnt' => 0, 'unbound_amt' => 0.0, 'source' => $cfg['rev_source'], 'basis' => $cfg['date_basis']];
+            'tags' => [], 'unbound_cnt' => 0, 'unbound_amt' => 0.0, 'source' => $cfg['rev_source'], 'basis' => $cfg['date_basis']];
     $add = function (string $text, float $amount, bool $noprice) use (&$out, $cfg, $oaRules, $oaFb) {
         $c = bc_classify($text, $cfg, $oaRules, $oaFb);
         $out[$c['cls']] += $amount;
+        $tk = trim($text);
+        if (!isset($out['tags'][$tk])) $out['tags'][$tk] = ['text' => $tk, 'cnt' => 0, 'amt' => 0.0, 'cls' => $c['cls'], 'src' => $c['src'], 'units' => []];
+        $out['tags'][$tk]['cnt']++; $out['tags'][$tk]['amt'] += $amount;
         $out['cnt']++; $out['cnt_' . $c['cls']]++;
         $out['by_' . $c['by']] = ($out['by_' . $c['by']] ?? 0) + 1;
         if ($noprice) $out['noprice']++;
         if ($c['cls'] === 'single' && $amount > 0) {
             $us = $c['unit'] ? [$c['unit']] : bc_units_by_text($text, $cfg['units']);
+            foreach ($us as $uid0) $out['tags'][$tk]['units'][$uid0] = 1;
             if (!$us) $out['unassigned'] += $amount;
             else foreach ($us as $uid) $out['by_unit'][$uid] = ($out['by_unit'][$uid] ?? 0) + $amount / count($us);
         }
@@ -340,7 +356,7 @@ function bc_revenue(PDO $db, array $cfg, string $from, string $to): array
             else { $text = (string)($partText[(int)$r['d_setting_id']] ?? ''); $out['unbound_cnt']++; $out['unbound_amt'] += $amt; }
             $add($text, $amt, (float)$r['Unit_price'] <= 0);
         }
-        return $out;
+        return bc_tags_finish($out);
     }
 
     // 訂單金額
@@ -378,6 +394,18 @@ function bc_revenue(PDO $db, array $cfg, string $from, string $to): array
         $price = (float)($r['unit_price'] ?? 0);
         $add((string)$r['Processing_items'], $price > 0 ? (float)$r['Qty'] * $price : 0.0, $price <= 0);
     }
+    return bc_tags_finish($out);
+}
+
+/** 加工項目一覽：依金額排序、僅留前 300 項，製程集合轉成陣列 */
+function bc_tags_finish(array $out): array
+{
+    $t = array_values($out['tags']);
+    usort($t, fn($a, $b) => $b['amt'] <=> $a['amt'] ?: $b['cnt'] <=> $a['cnt']);
+    foreach ($t as &$x) $x['units'] = array_keys($x['units']);
+    unset($x);
+    $out['tags_total'] = count($t);
+    $out['tags'] = array_slice($t, 0, 300);
     return $out;
 }
 

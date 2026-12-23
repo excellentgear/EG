@@ -235,6 +235,7 @@ function load(first){
     var keepDirty=DIRTY;
     CFG=r.cfg; DATA=r.data; CSRF=r.csrf;
     if(CFG.machine_mult&&Array.isArray(CFG.machine_mult)) CFG.machine_mult={};
+    if(!CFG.tag_over||Array.isArray(CFG.tag_over)) CFG.tag_over={};
     A=(CFG.assigns||[]).map(normAssign);
     var have={},rem={};A.forEach(function(a){have[akey(a)]=1;});(CFG.removed||[]).forEach(function(k){rem[k]=1;});
     DATA.ppl.suggest.forEach(function(s){var k=s.uid+'|'+s.unit;if(!have[k]&&!rem[k]){var n=normAssign(s);n.auto=1;A.push(n);}});
@@ -422,6 +423,38 @@ function renderUnits(){
      '<button class="bc-btn sm" data-act="autoShare" title="依本期單一製程訂單金額歸屬各直接製程的比例，帶入「單一」池占比">依訂單製程金額帶入單一池占比</button></div>';
   $('#bdUnits').html(h);
 }
+function tagTableHtml(rv){
+  var tags=rv.tags||[], dirs=CFG.units.filter(function(u){return u.kind==='direct';}), un={};
+  CFG.units.forEach(function(u){un[u.id]=u.name;});
+  var h='<h4 style="margin:16px 0 6px">本期訂單「加工項目」標籤一覽與歸類（可逐項修改）</h4>'+
+    '<p class="muted">列出本期實際出現的加工項目（依金額由大到小，共 '+(rv.tags_total||tags.length)+' 種'+(rv.tags_total>tags.length?'，僅顯示前 '+tags.length+' 種':'')+'）。「目前歸類」是套用上方規則後的結果；在「指定歸類」選了就以逐項指定為準（優先於所有規則），選「（依規則）」即取消指定。修改後會自動重新抓取。</p>'+
+    '<div style="display:flex;gap:8px;margin-bottom:6px;flex-wrap:wrap"><input type="text" id="tagQ" class="w-wide" placeholder="輸入加工項目關鍵字篩選…" style="max-width:260px"> <select id="tagF"><option value="">全部歸類</option><option value="single">只看單一</option><option value="full">只看全製</option><option value="over">只看已逐項指定</option></select></div>'+
+    '<div style="max-height:420px;overflow:auto"><table class="bt" id="tagTbl"><tr><th>加工項目（訂單標籤）</th><th>筆數</th><th>金額</th><th>目前歸類</th><th>歸類依據</th><th>指定歸類</th></tr>';
+  tags.forEach(function(t,i){
+    var ov=CFG.tag_over[t.text], cur=ov?(ov.cls+':'+(ov.unit||'')):'';
+    var opts='<option value="">（依規則）</option><option value="full:"'+(cur==='full:'?' selected':'')+'>全製</option><option value="single:"'+(cur==='single:'?' selected':'')+'>單一（自動判斷製程）</option>'+
+      dirs.map(function(u){var v='single:'+u.id;return '<option value="'+esc(v)+'"'+(cur===v?' selected':'')+'>單一 → '+esc(u.name)+'</option>';}).join('');
+    var us=(t.units||[]).map(function(x){return un[x]||x;}).join('、');
+    h+='<tr data-tc="'+t.cls+'" data-ov="'+(ov?1:0)+'" data-tx="'+esc(t.text.toLowerCase())+'"><td>'+(t.text===''?'<span class="muted">（未填加工項目）</span>':esc(t.text))+'</td><td>'+t.cnt+'</td><td>'+money(t.amt)+'</td>'+
+      '<td><b>'+(t.cls==='full'?'全製':'單一')+'</b>'+(t.cls==='single'&&us?' <span class="muted">→ '+esc(us)+'</span>':'')+'</td><td class="muted">'+esc(t.src||'')+'</td>'+
+      '<td>'+(t.text===''?'':'<select data-tagi="'+i+'">'+opts+'</select>')+'</td></tr>';
+  });
+  return h+'</table></div>';
+}
+function tagFilter(){
+  var q=($('#tagQ').val()||'').toLowerCase().trim(), f=$('#tagF').val();
+  $('#tagTbl tr[data-tx]').each(function(){var $r=$(this),ok=true;
+    if(q&&String($r.data('tx')).indexOf(q)<0) ok=false;
+    if(f==='over'){ if(+$r.data('ov')!==1) ok=false; } else if(f&&$r.data('tc')!==f) ok=false;
+    $r.toggle(ok);});
+}
+$(document).on('input change','#tagQ,#tagF',tagFilter);
+$(document).on('change','[data-tagi]',function(){
+  var t=(DATA.rev.tags||[])[+$(this).data('tagi')]; if(!t) return;
+  var v=$(this).val();
+  if(!v) delete CFG.tag_over[t.text]; else {var p=v.split(':'); CFG.tag_over[t.text]={cls:p[0],unit:p[1]||''};}
+  markDirty(); load(false);
+});
 function renderRules(){
   var rv=DATA.rev, c=CFG;
   var h='<div class="row2"><label>判不出來時歸類</label><select data-path="default_class" data-type="str"><option value="single"'+(c.default_class==='single'?' selected':'')+'>單一製程</option><option value="full"'+(c.default_class==='full'?' selected':'')+'>全製程</option></select>'+
@@ -437,6 +470,7 @@ function renderRules(){
        '<td><button class="bc-btn sm" data-act="delRule" data-i="'+i+'">刪除</button></td></tr>';
   });
   h+='</table><div style="margin-top:8px"><button class="bc-btn sm" data-act="addRule">＋新增規則</button></div>'+
+     tagTableHtml(rv)+
      '<p class="muted" style="margin-top:10px">本期分類結果：自訂規則命中 '+rv.by_rule+' 筆、訂單分析規則 '+rv.by_oa+' 筆、依預設類別 '+rv.by_default+' 筆；單一製程訂單金額中有 '+money(rv.unassigned)+' 無法歸屬到特定製程。</p>';
   $('#bdRules').html(h);
 }
