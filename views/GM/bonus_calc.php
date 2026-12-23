@@ -559,8 +559,8 @@ function shareLayout(seg,slider,numHtml,note,fix){
 function shareCell(i,u,field){ var p=shareParts(i,u,field); return shareLayout('',p.slider,p.num,'',''); }
 function chipSel(i,field,list,cur){
   var c=(cur||[]).map(Number);
-  return '<div style="max-width:300px;line-height:1.9">'+list.map(function(p){
-    return '<button type="button" class="chip'+(c.indexOf(+p.id)>=0?' on':'')+'" data-uchip="'+i+':'+field+':'+p.id+'">'+esc(p.name)+'</button>';}).join('')+'</div>';
+  return '<div style="max-width:300px;line-height:1.5">'+list.map(function(p){
+    return '<button type="button" style="padding:0 7px;font-size:11px;margin:1px 2px 1px 0" class="chip'+(c.indexOf(+p.id)>=0?' on':'')+'" data-uchip="'+i+':'+field+':'+p.id+'">'+esc(p.name)+'</button>';}).join('')+'</div>';
 }
 function fCell(i,u,AS){
   if(u.kind!=='direct') return shareCell(i,u,'share_f');
