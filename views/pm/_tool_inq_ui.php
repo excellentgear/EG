@@ -450,12 +450,13 @@ function renderList(rows, total){
       + (r.tool_type ? '<div style="margin-top:3px;padding-top:3px;border-top:1px dashed #EADFC8;">'+toolHtml(r)+'</div>' : '<div style="color:#999;margin-top:3px;">（未選刀具種類）</div>')
       + (r.att_count ? '<span style="color:#8a6d45;font-size:12px;">📎'+r.att_count+'</span>' : '') + '</div>');
     if (r.vendors.length) {
-      var t = '<table class="ti-vt"><tr><th>廠商</th><th>狀態</th><th>回覆日</th><th>單價</th><th>下訂日</th><th>交期</th><th></th></tr>';
+      var t = '<table class="ti-vt"><tr><th>廠商</th><th>狀態</th><th>回覆日</th><th>單價</th><th>下訂日</th><th>交期</th><th>填寫人</th><th></th></tr>';
       r.vendors.forEach(function(v){
         var late = v.due_date && !v.received_date && v.stage!=='void' && v.due_date < todayStr();
         t += '<tr class="'+(v.stage==='void'?'void':'')+'"><td>'+esc(v.vendor_id_no)+' '+esc(v.vendor_name)+(v.tool_no?'<br><small style="color:#8a6d45;">刀號 '+esc(v.tool_no)+(v.tool_part_id?' → 料號 #'+v.tool_part_id:'')+'</small>':'')+'</td><td>'+STAGE[v.stage]+'</td><td>'+esc(dt(v.reply_date))+'</td>'
           + '<td>'+(v.unit_price!==null?esc(v.currency||'')+' '+v.unit_price:'')+'</td><td>'+esc(dt(v.order_date))+'</td>'
           + '<td'+(late?' class="ti-late"':'')+'>'+esc(dt(v.due_date))+(late?'（逾期）':'')+'</td>'
+          + '<td style="font-size:12px;white-space:nowrap;">'+(v.filled_by_name?esc(v.filled_by_name)+'<br><small style="color:#8a6d45;">'+esc(String(v.filled_at||'').slice(0,16).replace(/-/g,'.'))+'</small>':'')+'</td>'
           + '<td><button class="ti-mini" data-act="vendor" data-id="'+r.id+'" data-vid="'+v.vid+'">'+(canEdit?'回覆／下單':'檢視')+'</button></td></tr>';
       });
       $c.append(t+'</table>');

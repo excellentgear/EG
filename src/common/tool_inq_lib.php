@@ -102,7 +102,7 @@ function ti_ensure_schema(PDO $db): void {
     }
     // 下訂後填的「刀號」與自動建立／綁定的刀具料號（主檔 d_setting Type=H）
     if ($exists('tool_inq_vendor')) {
-        foreach (['tool_no' => "VARCHAR(100) NULL COMMENT '廠商的刀號（下訂後填）'", 'tool_part_id' => "INT NULL COMMENT '建立／綁定的刀具料號 d_setting.d_id'", 'recv_qty' => "INT NULL COMMENT '到貨數量（入庫＋出貨合計不可超過）'"] as $col => $def) {
+        foreach (['tool_no' => "VARCHAR(100) NULL COMMENT '廠商的刀號（下訂後填）'", 'tool_part_id' => "INT NULL COMMENT '建立／綁定的刀具料號 d_setting.d_id'", 'recv_qty' => "INT NULL COMMENT '到貨數量（入庫＋出貨合計不可超過）'", 'filled_by' => "INT NULL COMMENT '最後填寫（回覆／下單）人員'", 'filled_by_name' => "VARCHAR(60) NULL", 'filled_at' => "DATETIME NULL COMMENT '最後填寫時間'"] as $col => $def) {
             if (!$db->query("SHOW COLUMNS FROM tool_inq_vendor LIKE '{$col}'")->fetchAll()) $db->exec("ALTER TABLE tool_inq_vendor ADD COLUMN {$col} {$def}");
         }
         if (!$db->query("SHOW INDEX FROM tool_inq_vendor WHERE Key_name='idx_vendor_toolno'")->fetchAll()) $db->exec("ALTER TABLE tool_inq_vendor ADD KEY idx_vendor_toolno (vendor_id_no, tool_no)");
@@ -766,9 +766,21 @@ function ti_vendor_save(PDO $db, int $vid, array $P, array $perm): array {
     $now = ti_now($db);
     // 交期或提醒天數改了就重新計算提醒（清掉已發記錄）
     $reset = ($due !== $v['due_date'] || (int)$rem !== (int)$v['remind_days']);
-    $db->prepare("UPDATE tool_inq_vendor SET reply_date=?, currency=?, unit_price=?, lead_days=?, lead_unit=?, order_date=?, due_date=?, received_date=?, recv_qty=?, remind_days=?, reply_note=?, is_void=?, updated_at=?"
+    // 填寫人／填寫時間：回覆內容真的有異動才更新（「不採用」作廢也算一次填寫；只開窗按儲存不會蓋掉前一位）
+    $chg = empty($v['filled_at'])
+        || (string)$reply !== (string)$v['reply_date'] || (string)$cur !== (string)$v['currency']
+        || ($price === null) !== ($v['unit_price'] === null) || ($price !== null && (float)$price != (float)$v['unit_price'])
+        || (string)$order !== (string)$v['order_date'] || (string)$due !== (string)$v['due_date'] || (string)$recv !== (string)$v['received_date']
+        || $note !== (string)$v['reply_note'] || $void !== (int)$v['is_void'];
+    $fSql = ''; $fArg = [];
+    if ($chg) {
+        $un = $db->prepare("SELECT user_cname FROM `user` WHERE id=?"); $un->execute([(int)($perm['uid'] ?? 0)]);
+        $fSql = ', filled_by=?, filled_by_name=?, filled_at=?';
+        $fArg = [(int)($perm['uid'] ?? 0), (string)$un->fetchColumn(), $now['n']];
+    }
+    $db->prepare("UPDATE tool_inq_vendor SET reply_date=?, currency=?, unit_price=?, lead_days=?, lead_unit=?, order_date=?, due_date=?, received_date=?, recv_qty=?, remind_days=?, reply_note=?, is_void=?, updated_at=?" . $fSql
                  . ($reset ? ", remind_sent_for=NULL, overdue_sent_for=NULL" : "") . " WHERE vid=?")
-       ->execute([$reply, $cur, $price, $lead, $unit, $order, $due, $recv, $recvQty, $rem ?? 3, $note, $void, $now['n'], $vid]);
+       ->execute(array_merge([$reply, $cur, $price, $lead, $unit, $order, $due, $recv, $recvQty, $rem ?? 3, $note, $void, $now['n']], $fArg, [$vid]));
     return [true, ''];
 }
 
