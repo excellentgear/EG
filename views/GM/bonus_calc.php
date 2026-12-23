@@ -436,7 +436,7 @@ function qaOrderRatio(o){
   var q=CFG.qa_ded, cp=0, op=0;
   (o.cats||[]).forEach(function(c){ cp=Math.max(cp,qaCatPct(c)); });
   (o.opts||[]).forEach(function(i){ op=Math.max(op,num(q.opt[i])); });
-  var r=(cp>0||op>0)?(q.mode==='max'?Math.max(cp,op):cp+op):num(q.default_pct);
+  var r=(cp>0)?(q.mode==='max'?Math.max(cp,op):cp+op):num(q.default_pct);
   return {cp:cp,op:op,ratio:Math.min(100,r)};
 }
 function computeQa(){
@@ -1134,7 +1134,7 @@ function renderQa(){
   var h='<p class="muted">串聯「品質異常處理單」：只計<b>自動建立</b>的異常單（報工 NG 累積開立），系統追蹤該異常報工紀錄上<b>實際時段、同製程站別的加工人員</b>認定異常。每張異常的扣積分比例＝依「異常原因分類」與「最終處置（總經理裁示優先）」所設比例，再乘以<b>該人員在該時段的報工量占比</b>，並依單位報工資料量稀釋（單位期間報工筆數越多，單張異常扣得越少）。</p>'+
     '<div class="row2"><label>啟用</label><label style="min-width:0;font-weight:400"><input type="checkbox" data-path="qa_ded.on" data-type="chk" '+(+q.on?'checked':'')+'> 將異常扣積分納入試算</label></div>'+
     '<div class="row2"><label>比例合併方式</label><select data-path="qa_ded.mode" data-type="str"><option value="sum"'+(q.mode==='sum'?' selected':'')+'>原因比例＋處置比例（相加，上限100%）</option><option value="max"'+(q.mode==='max'?' selected':'')+'>取兩者較大者</option></select></div>'+
-    '<div class="row2"><label>未設定時預設比例</label><input type="number" min="0" max="100" step="0.5" class="bc-in" data-path="qa_ded.default_pct" data-type="num" value="'+num(q.default_pct)+'"> % <span class="muted">原因與處置都沒設定比例時採用</span></div>'+
+    '<div class="row2"><label>未設定時預設比例</label><input type="number" min="0" max="100" step="0.5" class="bc-in" data-path="qa_ded.default_pct" data-type="num" value="'+num(q.default_pct)+'"> % <span class="muted">異常原因分類沒設定比例（0%）時採用；預設 0 即不扣，處置比例不會單獨扣分</span></div>'+
     '<div class="row2"><label>稀釋基準報工筆數</label><input type="number" min="1" step="10" class="bc-in" data-path="qa_ded.base_n" data-type="num" value="'+num(q.base_n,100)+'"> 筆 <span class="muted">單位期間報工筆數 ≤ 此值不稀釋；超過則比例×（基準÷實際筆數）</span></div>'+
     '<div class="row2"><label>單人扣分上限</label><input type="number" min="0" max="100" step="1" class="bc-in" data-path="qa_ded.max_pct" data-type="num" value="'+num(q.max_pct,50)+'"> % <span class="muted">同一人本期各異常合計扣積分比例的上限</span></div>'+
     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:8px"><div><h5 style="margin:6px 0">異常原因分類扣分比例（上層設定，下層自動沿用）</h5><div style="max-height:none"><table class="bt"><tr><th>分類</th><th>扣積分 %</th></tr>'+
