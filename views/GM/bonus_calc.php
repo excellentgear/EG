@@ -668,22 +668,30 @@ function autoShares(){
 function shareSum(kind,field){
   var s=0; CFG.units.forEach(function(u){ if(u.kind===kind&&!u.excl) s+=num(u[field]); }); return s;
 }
-function shareInfoHtml(){
-  var as=autoShares(), h='';
-  var alerts=[];
-  function line(lbl,val,warn){ if(warn) alerts.push(lbl.replace(/（上限100%）/,'')+'目前 '+r1(val)+'%，超過 100%'); return '<span class="tag'+(warn?' warn':'')+'" style="margin-right:6px'+(warn?';font-size:13px;font-weight:800':'')+'">'+(warn?'⚠ ':'')+lbl+' '+r1(val)+'%</span>'; }
+function shareTotals(){
+  var as=autoShares(), r;
   if(UTAB==='direct'){
+    var dirs=CFG.units.filter(function(u){return u.kind==='direct'&&!u.excl;}), sS=0, sF=0;
+    dirs.forEach(function(u){ sS+=num(as.base[u.id]); sF+=num(as.baseF[u.id]); });
     var fsum=as.aFSum>0?as.aFSum+(as.mFSum>0?Math.max(0,100-as.aFSum):0):shareSum('direct','share_f');
-    h+=line('全製 池占比合計（上限100%）',fsum,fsum>100.001);
-    if(as.fixSum>0) h+=line('單一：強制占比合計',as.fixSum,as.fixSum>100.001);
-    h+=line('單一：自動帶出合計',as.autoSum,false)+line('單一：手動權重合計（上限100%）',as.manSum,as.manSum>100.001);
-    if(as.manSum>0) h+='<span class="muted">未被自動帶出的比例 '+r1(as.rem)+'% 依手動權重分配</span>';
+    r={s:sS,f:fsum,warnS:(as.fixSum>100.001||as.manSum>100.001||sS>100.001),warnF:fsum>100.001};
   } else {
-    h+=line('單一 池占比合計（上限100%）',shareSum('indirect','share_s'),shareSum('indirect','share_s')>100.001)+line('全製 池占比合計（上限100%）',shareSum('indirect','share_f'),shareSum('indirect','share_f')>100.001);
+    var a=shareSum('indirect','share_s'), f=shareSum('indirect','share_f');
+    r={s:a,f:f,warnS:a>100.001,warnF:f>100.001};
   }
-  if(!alerts.length) h='<div class="muted" style="font-size:12px;margin-bottom:4px">✔ 池占比合計均在 100% 以內</div>'+h;
-  if(alerts.length) h='<div style="background:#DD5138;color:#fff;border-radius:8px;padding:8px 14px;margin-bottom:8px;font-size:14px;font-weight:700">⚠ 池占比超過上限：'+alerts.map(esc).join('；')+'。超過 100% 的部分會讓獎金池分配失真，請調降各單位的占比。</div>'+h;
-  return h;
+  return r;
+}
+function shareInfoHtml(){
+  var t=shareTotals(), alerts=[];
+  if(t.warnS) alerts.push('單一 池占比目前 '+r1(t.s)+'%，超過 100%');
+  if(t.warnF) alerts.push('全製 池占比目前 '+r1(t.f)+'%，超過 100%');
+  updateShareHdr(t);
+  return alerts.length?'<div style="background:#DD5138;color:#fff;border-radius:8px;padding:8px 14px;font-size:14px;font-weight:700">⚠ 池占比超過上限：'+alerts.map(esc).join('；')+'。超過 100% 的部分會讓獎金池分配失真，請調降各單位的占比。</div>':'';
+}
+function updateShareHdr(t){
+  t=t||shareTotals();
+  $('#hdrS').html('<span style="color:'+(t.warnS?'#DD5138':'#8a5a2b')+';font-weight:800">'+(t.warnS?'⚠ ':'')+r1(t.s)+'%</span>');
+  $('#hdrF').html('<span style="color:'+(t.warnF?'#DD5138':'#8a5a2b')+';font-weight:800">'+(t.warnF?'⚠ ':'')+r1(t.f)+'%</span>');
 }
 function shareParts(i,u,field){
   var v=num(u[field]), dis=u.excl?' disabled':'';
@@ -737,8 +745,8 @@ function renderUnits(){
     '<div class="row2" style="background:var(--cream);border:1px solid var(--line);border-radius:10px;padding:8px 12px"><b>＋手動新增'+(UTAB==='direct'?'製程':'部門')+'</b><input type="text" id="nuName" maxlength="30" placeholder="單位名稱（例：磨銳、倉儲二組）" style="width:210px">'+
       '<select id="nuMap" style="min-width:180px"><option value="">（不對應'+(UTAB==='direct'?'製程大類':'部門')+'）</option>'+(UTAB==='direct'?DATA.ptypes:DATA.depts).map(function(p){return '<option value="'+p.id+'">'+esc(p.name)+'</option>';}).join('')+'</select>'+
       '<button type="button" class="bc-btn pri sm" data-act="addUnit2">新增單位</button><span class="muted">自訂單位與系統帶入的單位用法相同，方便細分。</span></div>'+
-    '<div id="shareInfo" style="margin:6px 0;min-height:46px">'+shareInfoHtml()+'</div>'+
-    '<div style="overflow:auto"><table class="bt"><tr><th>使用／排除</th><th>單位</th><th>池占比　單一</th><th>池占比　全製</th><th>人均積分上限</th><th>報工率／檢驗率%</th><th>套用削弱</th><th>對應</th></tr>';
+    '<div id="shareInfo" style="margin:6px 0">'+shareInfoHtml()+'</div>'+
+    '<div style="overflow:auto"><table class="bt"><tr><th>使用／排除</th><th>單位</th><th>池占比　單一 <span id="hdrS"></span></th><th>池占比　全製 <span id="hdrF"></span></th><th>人均積分上限</th><th>報工率／檢驗率%</th><th>套用削弱</th><th>對應</th></tr>';
   var idx=[]; CFG.units.forEach(function(u,i){ if(u.kind===UTAB) idx.push(i); });
   idx.sort(function(a,b){return (CFG.units[a].excl?1:0)-(CFG.units[b].excl?1:0)||a-b;});
   idx.forEach(function(i){
@@ -774,7 +782,7 @@ function renderUnits(){
       '<td>'+map+(u.custom?'<br><button class="bc-btn sm" data-act="delUnit2" data-i="'+i+'">刪除此自訂單位</button>':'')+'</td></tr>';
   });
   h+='</table></div>';
-  $('#bdUnits').html(h);
+  $('#bdUnits').html(h); updateShareHdr();
 }
 function astagTableHtml(){
   var defs=DATA.astag_defs||[], st={}, rv=DATA.rev, dirs=CFG.units.filter(function(u){return u.kind==='direct'&&!u.excl;}), un={};
