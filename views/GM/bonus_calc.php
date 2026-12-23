@@ -79,6 +79,14 @@ $defTo   = date('Y-m-t', strtotime('first day of last month'));
 .row2 input[type=number] { width:100px; text-align:right; }
 .row2 input[type=range] { flex:1; min-width:120px; accent-color:var(--amber); }
 .muted { color:#8a7355; font-size:12px; }
+.tabs { display:flex; gap:4px; flex-wrap:wrap; margin:14px 0 10px; border-bottom:2px solid var(--line); }
+.tabs button { border:0; background:transparent; padding:9px 20px; font-weight:700; color:#8a7355; border-bottom:3px solid transparent; margin-bottom:-2px; cursor:pointer; font-size:14px; }
+.tabs button:hover { background:var(--cream); }
+.tabs button.on { color:var(--brown); border-bottom-color:var(--amber); background:var(--cream); }
+.tp { display:none; } .tp.on { display:block; }
+.chip { border:1px solid #D9A66A; background:#FFF8EC; color:#6B4A1F; border-radius:14px; padding:3px 12px; font-size:12px; cursor:pointer; margin:2px 3px 2px 0; }
+.chip:hover { background:#F7E0BD; } .chip.on { background:#C8741A; color:#fff; border-color:#C8741A; font-weight:700; }
+.chip .n { opacity:.75; margin-left:5px; font-size:11px; }
 .acc { background:#fff; border:1px solid var(--line); border-radius:12px; margin:8px 0; }
 .acc > .hd { padding:11px 16px; cursor:pointer; display:flex; align-items:center; gap:10px; font-weight:700; }
 .seg { display:inline-flex; border:1px solid #D9A66A; border-radius:6px; overflow:hidden; }
@@ -98,8 +106,12 @@ table.bt td { padding:5px 8px; border-bottom:1px solid #F1E3C8; vertical-align:m
 table.bt td input[type=number], table.bt td input[type=text] { width:90px; }
 table.bt td input.w-wide { width:150px; }
 table.bt td select { max-width:150px; }
-.tag { display:inline-block; font-size:11px; padding:1px 8px; border-radius:9px; background:var(--sand); }
-.tag.warn { background:var(--coral); color:#fff; } .tag.auto { background:#F0A24B; color:#fff; } .tag.ok { background:#EBD9A8; }
+.tag { display:inline-block; width:auto !important; max-width:none !important; float:none !important; font-size:11px; line-height:1.5 !important; height:auto !important; padding:1px 8px !important; margin:0 2px 0 0 !important; border-radius:9px; background:var(--sand) !important; color:var(--brown) !important; }
+.tag:before, .tag:after { display:none !important; }
+.mchip { display:inline-block; background:var(--sand); border-radius:12px; padding:4px 10px; margin:3px; font-size:12px; line-height:1.6; }
+.mchip input { width:56px; }
+.seg button { white-space:nowrap; line-height:1.5; }
+.tag.warn { background:var(--coral) !important; color:#fff !important; } .tag.auto { background:#F0A24B !important; color:#fff !important; } .tag.ok { background:#EBD9A8 !important; }
 .ucard { background:#fff; border:1px solid var(--line); border-radius:12px; margin:8px 0; }
 .ucard > .uh { padding:10px 14px; display:flex; align-items:center; gap:8px; flex-wrap:wrap; background:var(--cream); border-radius:12px 12px 0 0; border-bottom:1px solid var(--line); }
 .ucard.indirect > .uh { background:#FBEEDC; }
@@ -161,22 +173,38 @@ table.bt td select { max-width:150px; }
   <div class="card"><h4><i class="fa fa-line-chart"></i> 積分上限自動加權與提撥率上限 <span class="pill" id="boostPill"></span></h4><div id="cardBoost"></div></div>
 </div>
 
-<div class="acc" id="accTitles"><div class="hd"><span>職稱基本積分與兼任倍數</span><span class="sub">15 種職稱的預設積分</span><span class="arr">展開 ▾</span></div><div class="bd" id="bdTitles"></div></div>
-<div class="acc" id="accSkills"><div class="hd"><span>直接人員：技能積分、製程倍數與各機台倍數</span><span class="sub">全獨立作業／故障排除／簡易異常排除／架機／上下料</span><span class="arr">展開 ▾</span></div><div class="bd" id="bdSkills"></div></div>
-<div class="acc" id="accAbil"><div class="hd"><span>跨部門「能力等級」</span><span class="sub">例：堆高機證照 +5 分，不乘製程或機台倍數</span><span class="arr">展開 ▾</span></div><div class="bd" id="bdAbil"></div></div>
-<div class="acc" id="accUnits"><div class="hd"><span>單位設定（製程／部門）</span><span class="sub">池占比、人均積分上限、報工率、對應的製程與部門</span><span class="arr">展開 ▾</span></div><div class="bd" id="bdUnits"></div></div>
-<div class="acc" id="accRules"><div class="hd"><span>訂單「單一／全製」分類規則與資料來源</span><span class="sub">關鍵字規則可指定到製程；排除暫停／取消</span><span class="arr">展開 ▾</span></div><div class="bd" id="bdRules"></div></div>
-
-<h4 style="margin:16px 0 4px;font-weight:700"><i class="fa fa-users"></i> 人員配置</h4>
-<p class="muted">系統已依期間內報工紀錄（直接製程）與部門組織（間接部門）帶入人員，<span class="tag auto">自動</span> 標示的是系統建議；沒有資料的單位（例如司機）請自行「加入人員」。</p>
-<div id="units"></div>
-
-<h4 style="margin:16px 0 4px;font-weight:700"><i class="fa fa-bar-chart"></i> 試算結果</h4>
-<div class="grid2">
-  <div class="card"><h4>直接人員各製程（實發 vs. 報工削弱）</h4><div id="barD"></div></div>
-  <div class="card"><h4>間接人員各部門獎金池分佈</h4><div id="barI"></div></div>
+<div class="tabs" id="mainTabs">
+  <button type="button" class="on" data-tab="res"><i class="fa fa-bar-chart"></i> 試算結果</button>
+  <button type="button" data-tab="pts"><i class="fa fa-sliders"></i> 積分設定</button>
+  <button type="button" data-tab="unit"><i class="fa fa-sitemap"></i> 單位設定</button>
+  <button type="button" data-tab="cls"><i class="fa fa-tags"></i> 訂單分類</button>
+  <button type="button" data-tab="ppl"><i class="fa fa-users"></i> 人員配置</button>
 </div>
-<div class="card"><h4><i class="fa fa-list"></i> 員工跨單位合計總表 <span class="pill" id="peopleCnt"></span></h4><div style="overflow:auto" id="peopleTbl"></div></div>
+
+<div class="tp on" id="tp_res">
+  <div class="grid2">
+    <div class="card"><h4>直接人員各製程（實發 vs. 報工削弱）</h4><div id="barD"></div></div>
+    <div class="card"><h4>間接人員各部門獎金池分佈</h4><div id="barI"></div></div>
+  </div>
+  <div class="card"><h4><i class="fa fa-list"></i> 員工跨單位合計總表 <span class="pill" id="peopleCnt"></span></h4><div style="overflow:auto" id="peopleTbl"></div></div>
+</div>
+
+<div class="tp" id="tp_pts">
+  <div class="card"><h4>職稱基本積分與兼任倍數</h4><div id="bdTitles"></div></div>
+  <div class="card"><h4>直接人員：技能積分、製程倍數與各機台倍數</h4><div id="bdSkills"></div></div>
+  <div class="card"><h4>跨部門「能力等級」 <span class="muted" style="font-weight:400">例：堆高機證照 +5 分，不乘製程或機台倍數</span></h4><div id="bdAbil"></div></div>
+</div>
+
+<div class="tp" id="tp_unit"><div class="card"><h4>單位設定（製程／部門）</h4><div id="bdUnits"></div></div></div>
+
+<div class="tp" id="tp_cls"><div class="card"><h4>訂單「單一／全製」分類規則與資料來源</h4><div id="bdRules"></div></div></div>
+
+<div class="tp" id="tp_ppl">
+  <p class="muted">系統已依期間內報工紀錄（直接製程）與部門組織（間接部門）帶入人員，<span class="tag auto">自動</span> 標示的是系統建議；沒有資料的單位（例如司機）請自行「加入人員」。自動帶入的人員若不屬於該單位，勾選「排除」即不列入該單位的人數與計算。</p>
+  <div id="unassigned"></div>
+  <div id="pTabs"></div>
+  <div id="units"></div>
+</div>
 <?php endif; ?>
 </div><!-- /right_col -->
 </div></div>
@@ -191,6 +219,7 @@ table.bt td select { max-width:150px; }
     <li><b>單一／全製</b>：第一優先是訂單追蹤的「稽核製程標籤（AS 認定）」，認定為單一或全製可在「分類規則與資料來源」修改（含「不列入」）；單一製程預設依標籤的製程歸屬單位。沒有設定標籤的訂單，才依加工項目文字：逐項指定、您設定的關鍵字、「訂單分析」既有關鍵字，都判不出來才用預設類別。</li>
     <li><b>外包金額</b>：製程移轉單中，移出方不是廠內加工廠商的加工金額合計（同「製程移轉一覽表」）。</li>
     <li><b>報工率</b>：與「機台與人員效率分析」同一套判定——期間內有移轉單或有 QC 檢驗的廠內站別，沒有任何報工者算缺報工；報工率＝1－缺報工站數÷應報工站數。品管另以「有移轉單卻沒有 QC 檢驗」的比例做未檢驗削弱。報工率可在單位設定手動覆寫，不想套用削弱的單位（例如包裝不走報工系統）可取消勾選。</li>
+    <li><b>頁內分頁</b>：下方分成「試算結果／積分設定／單位設定／訂單分類／人員配置」五個分頁。單位固定帶入系統的製程大類（直接）與部門（間接），可設定排除；直接與間接的池占比總和上限各 100%，直接單位的單一池占比會依訂單金額自動計算、其餘製程依手動權重分配剩餘比例。人員配置可逐位勾「排除」，尚未設定在任何製程／部門的人員會提示。職稱清單取自「部門與職稱設定」，職稱順序越上面基本積分不可低於下面（序號／ID ≥ 90 不受限）。</li>
     <li><b>人員與機台</b>：直接製程＝期間內有報工的人（架機人員自動勾「架機」、生產人員勾「上下料」，可自行調整）；間接部門＝組織部門成員。主職／兼任依系統判定，可手動改。</li>
   </ul>
   <h5>公式重點</h5>
@@ -284,13 +313,15 @@ function compute(){
   var Bs=S1, Bf=F1;
   if(c.deduct_cost){var r=(S1+F1)>0?S1/(S1+F1):0.5; Bs=Math.max(0,S1-num(c.cost)*r); Bf=Math.max(0,F1-num(c.cost)*(1-r));}
   var U={}; c.units.forEach(function(u){U[u.id]={u:u,heads:0,pts:0,rows:[]};});
-  A.forEach(function(a){var x=U[a.unit]; if(!x||a.off)return; a._pts=personPts(a,x.u); x.heads++; x.pts+=a._pts; x.rows.push(a);});
+  A.forEach(function(a){var x=U[a.unit]; if(!x||a.off||x.u.excl)return; a._pts=personPts(a,x.u); x.heads++; x.pts+=a._pts; x.rows.push(a);});
   // 超標加權
   var active=0, over=0;
+  var AS=autoShares();
   c.units.forEach(function(u){
     var x=U[u.id]; x.cap=num(u.cap)*x.heads; x.overPct=(x.cap>0&&x.pts>x.cap)?(x.pts-x.cap)/x.cap*100:0;
     x.steps=Math.floor(x.overPct/Math.max(0.1,num(c.boost.over_pct,10)));
-    x.adjS=num(u.share_s)>0?num(u.share_s)+x.steps*num(c.boost.add_pool):0;
+    var bS=(u.kind==='direct')?num(AS.base[u.id]):num(u.share_s);
+    x.adjS=bS>0?bS+x.steps*num(c.boost.add_pool):0;
     x.adjF=num(u.share_f)>0?num(u.share_f)+x.steps*num(c.boost.add_pool):0;
     if(x.heads>0){active++; if(x.overPct>0) over++;}
   });
@@ -365,73 +396,127 @@ function renderBoost(){
    '<div class="muted" id="boostInfo"></div>');
 }
 function renderTitles(){
-  var h='<p class="muted">職稱清單自動取自「部門與職稱設定」（已排除 ID 99），要增減職稱請到該頁調整；這裡只設定各職稱的基本積分與兼任倍數。</p><table class="bt"><tr><th>職稱</th><th>預設職務基本積分</th><th>兼任預設倍數</th></tr>';
+  var h='<p class="muted">職稱清單自動取自「部門與職稱設定」（已排除 ID 99），要增減職稱請到該頁調整。職稱順序越上面，基本積分不可低於下面的職稱（職稱序號／ID ≥ 90 者不受此限）；超出範圍會自動修正為上下限。</p><div id="titleMsg" class="muted" style="color:#DD5138;min-height:16px"></div><table class="bt"><tr><th>職稱</th><th>預設職務基本積分</th><th>兼任預設倍數</th></tr>';
   CFG.titles.forEach(function(t,i){
-    h+='<tr><td><b>'+esc(t.name)+'</b></td>'+
-       '<td><input type="number" min="0" step="5" data-path="titles.'+i+'.score" data-type="num" value="'+t.score+'"></td>'+
-       '<td><select data-path="titles.'+i+'.part" data-type="num">'+[0.75,0.5,0.25].map(function(v){return '<option value="'+v+'"'+(num(t.part)===v?' selected':'')+'>×'+v+'</option>';}).join('')+'</select></td></tr>';
+    h+='<tr><td><b>'+esc(t.name)+'</b>'+(t.free?' <span class="tag">不受順序限制</span>':'')+'</td>'+
+       '<td><input type="number" min="0" step="5" data-tscore="'+i+'" value="'+t.score+'"></td>'+
+       '<td><span class="seg">'+[0.75,0.5,0.25].map(function(v){return '<button type="button" class="'+(num(t.part)===v?'on':'')+'" data-tpart="'+i+'" data-v="'+v+'">×'+v+'</button>';}).join('')+'</span></td></tr>';
   });
   $('#bdTitles').html(h+'</table>');
 }
+function titleBounds(i){
+  var t=CFG.titles[i]; if(t.free) return [0,1e9];
+  var hi=1e9, lo=0, k;
+  for(k=i-1;k>=0;k--){ if(!CFG.titles[k].free){hi=num(CFG.titles[k].score);break;} }
+  for(k=i+1;k<CFG.titles.length;k++){ if(!CFG.titles[k].free){lo=num(CFG.titles[k].score);break;} }
+  return [lo,hi];
+}
+var MG={};
 function renderSkills(){
   var sk=CFG.skills, lab={solo:'全獨立作業（單選，勾選後取消其餘四項）',fault:'故障排除',minor:'簡易異常排除',setup:'架機',load:'上下料'};
   var h='<div class="row2" style="gap:14px">';
   ['solo','fault','minor','setup','load'].forEach(function(k){h+='<div><label style="display:block;min-width:0">'+lab[k]+'</label><input type="number" min="0" class="bc-in" data-path="skills.'+k+'" data-type="num" value="'+num(sk[k])+'"></div>';});
-  h+='</div><p class="muted">個人機台技能分＝該機台勾選技能積分合計 × 機台倍數 × 所屬製程倍數。「全獨立作業」建議積分大於其餘四項加總。</p>';
+  h+='</div><p class="muted">個人機台技能分＝該機台勾選技能積分合計 × 機台倍數 × 所屬製程倍數。「全獨立作業」建議積分大於其餘四項加總。機台依「機台型號」歸類，同型號的機台共用同一個倍數。</p>'+
+     '<table class="bt"><tr><th style="width:200px">製程</th><th>機台型號（同型號合併顯示）與機台倍數</th></tr>';
+  MG={};
   CFG.units.forEach(function(u,ui){
-    if(u.kind!=='direct') return;
-    var ms=(DATA.ppl.machines[u.id]||[]);
-    h+='<div style="margin:10px 0 2px"><b>'+esc(u.name)+'</b>　製程倍數 <input type="number" class="bc-in" step="0.1" min="0" style="width:80px" data-path="units.'+ui+'.proc_mult" data-type="num" value="'+num(u.proc_mult,1)+'">　';
-    if(!ms.length) h+='<span class="muted">此製程尚無機台資料（機台主檔以「機型」對應製程大類）</span>';
-    ms.forEach(function(m){var v=(CFG.machine_mult&&CFG.machine_mult[m.id]!=null)?CFG.machine_mult[m.id]:1;
-      h+='<span class="tag" style="margin:2px">'+esc(m.name)+' ×<input type="number" step="0.1" min="0" style="width:56px" data-path="machine_mult.'+m.id+'" data-type="num" value="'+v+'"></span>';});
-    h+='</div>';
+    if(u.kind!=='direct'||u.excl) return;
+    var ms=(DATA.ppl.machines[u.id]||[]), g={}, order=[];
+    ms.forEach(function(m){var key=m.model||m.name; if(!g[key]){g[key]=[];order.push(key);} g[key].push(m);});
+    h+='<tr><td><b>'+esc(u.name)+'</b><br><span class="muted">製程倍數</span> <input type="number" class="bc-in" step="0.1" min="0" style="width:70px" data-path="units.'+ui+'.proc_mult" data-type="num" value="'+num(u.proc_mult,1)+'"></td><td>';
+    if(!order.length) h+='<span class="muted">此製程尚無機台資料（機台主檔以「機型」對應製程大類）</span>';
+    order.forEach(function(key,gi){
+      var ids=g[key].map(function(m){return m.id;}), mk=u.id+'|'+gi; MG[mk]=ids;
+      var v=(CFG.machine_mult&&CFG.machine_mult[ids[0]]!=null)?CFG.machine_mult[ids[0]]:1;
+      h+='<span class="mchip" title="'+esc(g[key].map(function(m){return m.name;}).join('、'))+'"><b>'+esc(key)+'</b> <span class="muted">'+ids.length+' 台</span> ×<input type="number" step="0.1" min="0" style="width:56px" data-mgm="'+esc(mk)+'" value="'+v+'"></span>';
+    });
+    h+='</td></tr>';
   });
-  $('#bdSkills').html(h);
-}
-function unitOpts(sel,only){
-  return CFG.units.map(function(u){return '<option value="'+esc(u.id)+'"'+(sel===u.id?' selected':'')+'>'+esc(u.name)+'</option>';}).join('');
+  $('#bdSkills').html(h+'</table>');
 }
 function renderAbil(){
-  var h='<table class="bt"><tr><th>能力名稱</th><th>積分</th><th>可選單位（不選＝全部單位）</th><th></th></tr>';
+  var h='<table class="bt"><tr><th>能力名稱</th><th>積分</th><th>可選單位（不選＝全部單位；可複選、可直接＋間接混合）</th><th></th></tr>';
   CFG.abilities.forEach(function(a,i){
+    function chips(kind){
+      return CFG.units.filter(function(u){return u.kind===kind&&!u.excl;}).map(function(u){return '<button type="button" class="chip'+(a.units.indexOf(u.id)>=0?' on':'')+'" data-abu="'+i+'" data-u="'+esc(u.id)+'">'+esc(u.name)+'</button>';}).join('');
+    }
     h+='<tr><td><input type="text" class="w-wide" data-path="abilities.'+i+'.name" data-type="str" value="'+esc(a.name)+'"></td>'+
        '<td><input type="number" min="0" data-path="abilities.'+i+'.score" data-type="num" value="'+num(a.score)+'"></td>'+
-       '<td><select multiple size="4" data-path="abilities.'+i+'.units" data-type="multi" style="min-width:200px">'+CFG.units.map(function(u){return '<option value="'+esc(u.id)+'"'+(a.units.indexOf(u.id)>=0?' selected':'')+'>'+esc(u.name)+'</option>';}).join('')+'</select></td>'+
+       '<td><div><span class="muted">直接（製程）</span> '+chips('direct')+'</div><div style="margin-top:3px"><span class="muted">間接（部門）</span> '+chips('indirect')+'</div>'+(a.units.length?'':'<div class="muted">目前未選＝全部單位皆可用</div>')+'</td>'+
        '<td><button class="bc-btn sm" data-act="delAbil" data-i="'+i+'">刪除</button></td></tr>';
   });
   $('#bdAbil').html(h+'</table><div style="margin-top:8px"><button class="bc-btn sm" data-act="addAbil">＋新增能力等級</button></div>');
 }
+var UTAB='direct';
+function autoShares(){
+  var rv=DATA.rev, by=rv.by_unit||{}, tot=num(rv.single);
+  var dirs=CFG.units.filter(function(u){return u.kind==='direct'&&!u.excl;}), auto={}, autoSum=0, manSum=0, base={};
+  dirs.forEach(function(u){var b=num(by[u.id]); if(+u.auto_s!==0&&b>0&&tot>0){auto[u.id]=b/tot*100;autoSum+=auto[u.id];} else manSum+=num(u.share_s);});
+  var scale=autoSum>100?100/autoSum:1, rem=Math.max(0,100-autoSum*scale);
+  dirs.forEach(function(u){ base[u.id]=(auto[u.id]!=null)?auto[u.id]*scale:(manSum>0?rem*num(u.share_s)/manSum:0); });
+  return {auto:auto,base:base,autoSum:autoSum,manSum:manSum,rem:rem};
+}
+function shareSum(kind,field){
+  var s=0; CFG.units.forEach(function(u){ if(u.kind===kind&&!u.excl) s+=num(u[field]); }); return s;
+}
+function shareInfoHtml(){
+  var as=autoShares(), h='';
+  function line(lbl,val,warn){ return '<span class="tag'+(warn?' warn':'')+'" style="margin-right:6px">'+lbl+' '+r1(val)+'%</span>'; }
+  if(UTAB==='direct'){
+    h+=line('全製 池占比合計（上限100%）',shareSum('direct','share_f'),shareSum('direct','share_f')>100.001);
+    h+=line('單一：自動帶出合計',as.autoSum,false)+line('單一：手動權重合計（上限100%）',as.manSum,as.manSum>100.001);
+    if(as.manSum>0) h+='<span class="muted">未被自動帶出的比例 '+r1(as.rem)+'% 依手動權重分配</span>';
+  } else {
+    h+=line('單一 池占比合計（上限100%）',shareSum('indirect','share_s'),shareSum('indirect','share_s')>100.001)+line('全製 池占比合計（上限100%）',shareSum('indirect','share_f'),shareSum('indirect','share_f')>100.001);
+  }
+  return h;
+}
+function shareCell(i,u,field){
+  var v=num(u[field]), dis=u.excl?' disabled':'';
+  return '<input type="range" min="0" max="100" step="1" value="'+v+'" data-sh="'+i+':'+field+'"'+dis+' style="width:110px;accent-color:#D98A33"> <input type="number" min="0" max="100" step="1" value="'+v+'" data-sh="'+i+':'+field+'"'+dis+' style="width:60px"> %';
+}
 function renderUnits(){
-  var h='<p class="muted">池占比＝該單位在「單一／全製」獎金池中的權重（不適用的類別填 0）。「報工率」留空＝使用系統抓到的實際值；系統值見括號。</p><div style="overflow:auto"><table class="bt"><tr><th>單位</th><th>類型</th><th>池占比 單一</th><th>池占比 全製</th><th>人均積分上限</th><th>報工率／檢驗率%</th><th>套用削弱</th><th>對應製程／部門</th><th></th></tr>';
-  CFG.units.forEach(function(u,i){
-    var ar=null, nd='';
+  var AS=autoShares();
+  var h='<div class="tabs" style="margin-top:0"><button type="button" class="'+(UTAB==='direct'?'on':'')+'" data-utab="direct">直接單位（製程大類）</button><button type="button" class="'+(UTAB==='indirect'?'on':'')+'" data-utab="indirect">間接單位（部門）</button></div>'+
+    '<p class="muted">單位固定帶入系統的「製程大類」（直接）與「部門」（間接），可設定排除，被排除的單位自動移到最下方且不列入計算。直接與間接各自的池占比總和上限為 100%。'+
+    (UTAB==='direct'?'直接單位的「單一」池占比：有訂單金額可自動歸屬的製程自動計算占比，其餘製程依手動權重分配「100% − 自動占比」。':'')+'「報工率」留空＝使用系統抓到的實際值。</p>'+
+    '<div id="shareInfo" style="margin:6px 0">'+shareInfoHtml()+'</div>'+
+    '<div style="overflow:auto"><table class="bt"><tr><th>使用／排除</th><th>單位</th><th>池占比　單一</th><th>池占比　全製</th><th>人均積分上限</th><th>報工率／檢驗率%</th><th>套用削弱</th><th>對應</th></tr>';
+  var idx=[]; CFG.units.forEach(function(u,i){ if(u.kind===UTAB) idx.push(i); });
+  idx.sort(function(a,b){return (CFG.units[a].excl?1:0)-(CFG.units[b].excl?1:0)||a-b;});
+  idx.forEach(function(i){
+    var u=CFG.units[i], ar=null, nd='';
     if(u.kind==='direct'){var q=DATA.rates.units[u.id]; if(q){ar=q.rate;nd=q.need?q.missing+'/'+q.need+' 站缺報工':'無資料';}}
     else if(u.qc){ar=DATA.rates.qc.rate;nd=DATA.rates.qc.missing+'/'+DATA.rates.qc.need+' 站未檢驗';}
-    var map='';
+    var ssCell;
     if(u.kind==='direct'){
-      map='<select multiple size="4" data-path="units.'+i+'.ptypes" data-type="multiint" title="製程大類">'+DATA.ptypes.map(function(p){return '<option value="'+p.id+'"'+((u.ptypes||[]).map(Number).indexOf(+p.id)>=0?' selected':'')+'>'+esc(p.name)+'</option>';}).join('')+'</select> '+
-          '<br><span class="muted">另含製程代號</span> <input type="text" style="width:80px" data-path="units.'+i+'.pnos" data-type="ints" value="'+esc((u.pnos||[]).join(','))+'" title="個別製程代號，逗號分隔（例：放電＝13）"> '+
-          '<br><span class="muted">機台類型</span> <input type="text" style="width:80px" data-path="units.'+i+'.mtypes" data-type="ints" value="'+esc((u.mtypes||[]).join(','))+'" title="機台主檔的機型（製程大類 id），逗號分隔"> '+
-          '<br><span class="muted">訂單關鍵字</span> <input type="text" style="width:100px" data-path="units.'+i+'.kw" data-type="str" value="'+esc(u.kw||'')+'" title="加工項目含此字樣的單一製程訂單，金額歸到本單位（用|表示或）">';
+      var hasAuto=num((DATA.rev.by_unit||{})[u.id])>0;
+      ssCell=(hasAuto?'<span class="seg"><button type="button" class="'+(+u.auto_s!==0?'on':'')+'" data-uauto="'+i+'" data-v="1">自動</button><button type="button" class="'+(+u.auto_s===0?'on':'')+'" data-uauto="'+i+'" data-v="0">手動</button></span> ':'')+
+        ((hasAuto&&+u.auto_s!==0)?'<b>'+r1(AS.base[u.id]||0)+'%</b> <span class="muted">（依訂單金額）</span>':shareCell(i,u,'share_s')+(u.excl?'':'<div class="muted">手動權重；實際 '+r1(AS.base[u.id]||0)+'%</div>'));
+    } else ssCell=shareCell(i,u,'share_s');
+    var map;
+    if(u.kind==='direct'){
+      map='<details><summary class="muted" style="cursor:pointer">進階對應</summary>'+
+          '<select multiple size="4" data-path="units.'+i+'.ptypes" data-type="multiint" title="製程大類">'+DATA.ptypes.map(function(p){return '<option value="'+p.id+'"'+((u.ptypes||[]).map(Number).indexOf(+p.id)>=0?' selected':'')+'>'+esc(p.name)+'</option>';}).join('')+'</select>'+
+          '<br><span class="muted">另含製程代號</span> <input type="text" style="width:80px" data-path="units.'+i+'.pnos" data-type="ints" value="'+esc((u.pnos||[]).join(','))+'">'+
+          '<br><span class="muted">機台類型</span> <input type="text" style="width:80px" data-path="units.'+i+'.mtypes" data-type="ints" value="'+esc((u.mtypes||[]).join(','))+'">'+
+          '<br><span class="muted">訂單關鍵字</span> <input type="text" style="width:100px" data-path="units.'+i+'.kw" data-type="str" value="'+esc(u.kw||'')+'"></details>';
     } else {
-      map='<select multiple size="4" data-path="units.'+i+'.dept_ids" data-type="multiint" title="對應部門">'+DATA.depts.map(function(p){return '<option value="'+p.id+'"'+((u.dept_ids||[]).map(Number).indexOf(+p.id)>=0?' selected':'')+'>'+esc(p.name)+'</option>';}).join('')+'</select>'+(u.dept_ids&&u.dept_ids.length?'':'<br><span class="muted">無對應部門，請手動加入人員</span>');
+      map='<details><summary class="muted" style="cursor:pointer">進階對應</summary><select multiple size="4" data-path="units.'+i+'.dept_ids" data-type="multiint" title="對應部門">'+DATA.depts.map(function(p){return '<option value="'+p.id+'"'+((u.dept_ids||[]).map(Number).indexOf(+p.id)>=0?' selected':'')+'>'+esc(p.name)+'</option>';}).join('')+'</select></details>'+(u.dept_ids&&u.dept_ids.length?'':'<span class="muted">無對應部門，請手動加入人員</span>');
     }
-    h+='<tr><td><input type="text" style="width:110px" data-path="units.'+i+'.name" data-type="str" value="'+esc(u.name)+'"></td>'+
-      '<td>'+(u.kind==='direct'?'直接':'間接')+(u.qc?' <span class="tag">品管</span>':'')+'</td>'+
-      '<td><input type="number" min="0" step="1" data-path="units.'+i+'.share_s" data-type="num" value="'+num(u.share_s)+'"></td>'+
-      '<td><input type="number" min="0" step="1" data-path="units.'+i+'.share_f" data-type="num" value="'+num(u.share_f)+'"></td>'+
+    h+='<tr'+(u.excl?' style="opacity:.55;background:#FBF6EC"':'')+'><td><span class="seg"><button type="button" class="'+(u.excl?'':'on')+'" data-uex="'+i+'" data-v="0">使用</button><button type="button" class="'+(u.excl?'on':'')+'" data-uex="'+i+'" data-v="1">排除</button></span></td>'+
+      '<td><b>'+esc(u.name)+'</b>'+(u.qc?' <span class="tag">品管</span>':'')+'</td>'+
+      '<td style="min-width:200px">'+ssCell+'</td><td style="min-width:200px">'+shareCell(i,u,'share_f')+'</td>'+
       '<td><input type="number" min="0" step="5" data-path="units.'+i+'.cap" data-type="num" value="'+num(u.cap)+'"></td>'+
       '<td><input type="number" min="0" max="100" step="0.1" data-path="units.'+i+'.rate" data-type="numnull" value="'+(u.rate==null?'':u.rate)+'" placeholder="'+(ar==null?'—':ar)+'"><br><span class="muted">'+esc(nd)+'</span></td>'+
-      '<td>'+((u.kind==='direct')?'<input type="checkbox" data-path="units.'+i+'.weaken" data-type="chk" '+(+u.weaken===0?'':'checked')+'>':(u.qc?'<span class="muted">見上方「品管」開關</span>':''))+'</td>'+
-      '<td>'+map+'</td><td><button class="bc-btn sm" data-act="delUnit" data-i="'+i+'">刪除</button></td></tr>';
+      '<td>'+((u.kind==='direct')?'<input type="checkbox" data-path="units.'+i+'.weaken" data-type="chk" '+(+u.weaken===0?'':'checked')+'>':(u.qc?'<span class="muted">見「品管」開關</span>':''))+'</td>'+
+      '<td>'+map+'</td></tr>';
   });
-  h+='</table></div><div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="bc-btn sm" data-act="addUnit" data-k="direct">＋新增直接製程</button><button class="bc-btn sm" data-act="addUnit" data-k="indirect">＋新增間接部門</button>'+
-     '<button class="bc-btn sm" data-act="autoShare" title="依本期單一製程訂單金額歸屬各直接製程的比例，帶入「單一」池占比">依訂單製程金額帶入單一池占比</button></div>';
+  h+='</table></div>';
   $('#bdUnits').html(h);
 }
 function astagTableHtml(){
-  var defs=DATA.astag_defs||[], st={}, rv=DATA.rev, dirs=CFG.units.filter(function(u){return u.kind==='direct';}), un={};
+  var defs=DATA.astag_defs||[], st={}, rv=DATA.rev, dirs=CFG.units.filter(function(u){return u.kind==='direct'&&!u.excl;}), un={};
   CFG.units.forEach(function(u){un[u.id]=u.name;});
   (rv.astags||[]).forEach(function(a){st[a.key]=a;});
   var seen={}, rows=defs.map(function(d){seen[d.key]=1;return d;});
@@ -462,7 +547,7 @@ $(document).on('change','[data-astk]',function(){
   markDirty(); load(false);
 });
 function tagTableHtml(rv){
-  var tags=rv.tags||[], dirs=CFG.units.filter(function(u){return u.kind==='direct';}), un={};
+  var tags=rv.tags||[], dirs=CFG.units.filter(function(u){return u.kind==='direct'&&!u.excl;}), un={};
   CFG.units.forEach(function(u){un[u.id]=u.name;});
   var h='<h4 style="margin:16px 0 6px">本期「未設定訂單標籤」訂單的製程文字一覽與歸類（可逐項修改）</h4>'+
     '<p class="muted">列出本期實際出現的製程文字（依金額由大到小，共 '+(rv.tags_total||tags.length)+' 種'+(rv.tags_total>tags.length?'，僅顯示前 '+tags.length+' 種':'')+'）。「目前歸類」是套用上方規則後的結果；在「指定歸類」選了就以逐項指定為準（優先於所有規則），選「（依規則）」即取消指定。修改後會自動重新抓取。</p>'+
@@ -504,7 +589,7 @@ function renderRules(){
   c.class_rules.forEach(function(r,i){
     h+='<tr><td><input type="text" class="w-wide" data-path="class_rules.'+i+'.kw" data-type="str" value="'+esc(r.kw)+'"></td>'+
        '<td><select data-path="class_rules.'+i+'.cls" data-type="str"><option value="single"'+(r.cls==='single'?' selected':'')+'>單一</option><option value="full"'+(r.cls==='full'?' selected':'')+'>全製</option></select></td>'+
-       '<td><select data-path="class_rules.'+i+'.unit" data-type="str"><option value="">（自動判斷）</option>'+CFG.units.filter(function(u){return u.kind==='direct';}).map(function(u){return '<option value="'+esc(u.id)+'"'+(r.unit===u.id?' selected':'')+'>'+esc(u.name)+'</option>';}).join('')+'</select></td>'+
+       '<td><select data-path="class_rules.'+i+'.unit" data-type="str"><option value="">（自動判斷）</option>'+CFG.units.filter(function(u){return u.kind==='direct'&&!u.excl;}).map(function(u){return '<option value="'+esc(u.id)+'"'+(r.unit===u.id?' selected':'')+'>'+esc(u.name)+'</option>';}).join('')+'</select></td>'+
        '<td><button class="bc-btn sm" data-act="delRule" data-i="'+i+'">刪除</button></td></tr>';
   });
   h+='</table><div style="margin-top:8px"><button class="bc-btn sm" data-act="addRule">＋新增規則</button></div>'+
@@ -514,30 +599,55 @@ function renderRules(){
 }
 
 /* 人員配置 */
+var PSEL='';
+function activeUnits(){ return CFG.units.filter(function(u){return !u.excl;}); }
+function unassignedPeople(){
+  var have={}; A.forEach(function(a){have[a.uid]=1;});
+  var seen={}, out=[];
+  (DATA.ppl.people||[]).forEach(function(p){ if(have[p.id]||seen[p.id]) return; seen[p.id]=1; out.push(p); });
+  return out;
+}
 function renderPeople(){
-  var h='';
-  CFG.units.forEach(function(u){
-    var rows=A.filter(function(a){return a.unit===u.id;});
-    h+='<div class="ucard '+u.kind+'"><div class="uh"><span class="nm">'+esc(u.name)+'</span><span class="tag">'+(u.kind==='direct'?'直接':'間接')+'</span><span id="uhead_'+esc(u.id)+'" class="muted"></span>'+
-       '<span style="margin-left:auto"></span>'+addMemberHtml(u)+'</div><div class="ub">';
-    if(!rows.length) h+='<span class="muted">尚無人員。'+(u.kind==='direct'?'期間內沒有報工紀錄':'此部門沒有成員或尚未對應部門')+'，請由右上角「加入人員」設定。</span>';
-    else{
-      h+='<table class="bt"><tr><th>姓名</th><th>職稱名稱</th><th>基準分參照職稱</th><th>兼任</th><th>有效積分</th><th>預估獎金</th><th></th></tr>';
-      rows.forEach(function(a){
-        var k=akey(a), op=OPEN[k];
-        h+='<tr data-k="'+esc(k)+'"'+(a.off?' style="opacity:.5"':'')+'><td><b>'+esc(a.name)+'</b> '+(a.auto?'<span class="tag auto">自動</span>':'')+(a.off?' <span class="tag">不列入</span>':'')+'</td>'+
-          '<td><select data-a="'+esc(k)+'" data-f="title">'+CFG.titles.map(function(t){return '<option'+(a.title===t.name?' selected':'')+'>'+esc(t.name)+'</option>';}).join('')+'</select><br><input type="text" class="bc-in" style="width:170px;margin-top:3px" maxlength="20" placeholder="自訂顯示名稱（選填）" data-a="'+esc(k)+'" data-f="label" value="'+esc(a.label||'')+'"></td>'+
-          '<td><select style="min-width:210px" data-a="'+esc(k)+'" data-f="ref"><option value="">（同職稱：'+esc(a.title)+' '+titleOf(a.title).score+' 分）</option>'+CFG.titles.map(function(t){return '<option value="'+esc(t.name)+'"'+(a.ref===t.name?' selected':'')+'>比照 '+esc(t.name)+'（'+t.score+' 分）</option>';}).join('')+'</select></td>'+
-          '<td><input type="checkbox" data-a="'+esc(k)+'" data-f="part" '+(a.part?'checked':'')+'> <span class="muted">×'+titleOf(a.ref||a.title).part+'</span></td>'+
-          '<td data-pts="'+esc(k)+'"></td><td data-bon="'+esc(k)+'"></td>'+
-          '<td style="white-space:nowrap"><button class="bc-btn sm" data-act="togg" data-k="'+esc(k)+'">'+(op?'收合':'技能／能力')+'</button> '+
-          '<button class="bc-btn sm" data-act="delA" data-k="'+esc(k)+'">移除</button></td></tr>';
-        if(op) h+='<tr class="dtl"><td colspan="7">'+detailHtml(a,u)+'</td></tr>';
-      });
-      h+='</table>';
-    }
-    h+='</div></div>';
-  });
+  var us=activeUnits(); if(!us.length){ $('#units').html('<span class="muted">沒有使用中的單位</span>'); return; }
+  if(!us.some(function(u){return u.id===PSEL;})) PSEL=us[0].id;
+  // 未指派提示
+  var un=unassignedPeople(), uh='';
+  if(un.length){
+    var opts=us.map(function(u){return '<option value="'+esc(u.id)+'">'+esc((u.kind==='direct'?'［製程］':'［部門］')+u.name)+'</option>';}).join('');
+    uh='<div class="notes"><b>尚有 '+un.length+' 位在職人員未設定在任何製程／部門</b>（請逐一指派，或到上方使用者設定確認；已加入單位但勾「排除」者不算未設定）。'+
+       '<details style="margin-top:4px"><summary style="cursor:pointer">展開名單並指派</summary><table class="bt" style="margin-top:6px"><tr><th>部門／職稱</th><th>姓名</th><th>指派到</th></tr>'+
+       un.map(function(p){return '<tr><td>'+esc((p.dept||'')+' '+(p.pos||''))+'</td><td><b>'+esc(p.name)+'</b></td><td><select id="asg_'+p.id+'" data-eg-filter="輸入單位篩選…">'+opts+'</select> <button type="button" class="bc-btn sm" data-act="assignU" data-pid="'+p.id+'">指派</button></td></tr>';}).join('')+
+       '</table></details></div>';
+  } else uh='<div class="muted" style="margin:6px 0">✔ 所有在職人員都已設定在某個製程或部門。</div>';
+  $('#unassigned').html(uh);
+  // 單位切換
+  function tabs(kind,lbl){
+    return '<div style="margin:4px 0"><span class="muted" style="margin-right:6px">'+lbl+'</span>'+us.filter(function(u){return u.kind===kind;}).map(function(u){
+      var n=A.filter(function(a){return a.unit===u.id&&!a.off;}).length;
+      return '<button type="button" class="chip'+(u.id===PSEL?' on':'')+'" data-ptab="'+esc(u.id)+'">'+esc(u.name)+'<span class="n">'+n+'</span></button>';}).join('')+'</div>';
+  }
+  $('#pTabs').html(tabs('direct','直接（製程）')+tabs('indirect','間接（部門）'));
+  var u=unitOf(PSEL), rows=A.filter(function(a){return a.unit===u.id;});
+  var h='<div class="ucard '+u.kind+'"><div class="uh"><span class="nm">'+esc(u.name)+'</span><span class="tag">'+(u.kind==='direct'?'直接':'間接')+'</span><span id="uhead_'+esc(u.id)+'" class="muted"></span>'+
+     '<span style="margin-left:auto"></span>'+addMemberHtml(u)+'</div><div class="ub">';
+  if(!rows.length) h+='<span class="muted">尚無人員。'+(u.kind==='direct'?'期間內沒有報工紀錄':'此部門沒有成員或尚未對應部門')+'，請由右上角「加入人員」設定。</span>';
+  else{
+    h+='<table class="bt"><tr><th>排除</th><th>姓名</th><th>職稱名稱</th><th>基準分參照職稱</th><th>兼任</th><th>有效積分</th><th>預估獎金</th><th></th></tr>';
+    rows.forEach(function(a){
+      var k=akey(a), op=OPEN[k];
+      h+='<tr data-k="'+esc(k)+'"'+(a.off?' style="opacity:.5"':'')+'><td><input type="checkbox" title="勾選＝不列入此單位的人數與相關計算" data-a="'+esc(k)+'" data-f="off" '+(a.off?'checked':'')+'></td>'+
+        '<td><b>'+esc(a.name)+'</b> '+(a.auto?'<span class="tag auto">自動</span>':'')+(a.off?' <span class="tag">已排除</span>':'')+'</td>'+
+        '<td><select data-a="'+esc(k)+'" data-f="title">'+CFG.titles.map(function(t){return '<option'+(a.title===t.name?' selected':'')+'>'+esc(t.name)+'</option>';}).join('')+'</select><br><input type="text" class="bc-in" style="width:170px;margin-top:3px" maxlength="20" placeholder="自訂顯示名稱（選填）" data-a="'+esc(k)+'" data-f="label" value="'+esc(a.label||'')+'"></td>'+
+        '<td><select style="min-width:210px" data-a="'+esc(k)+'" data-f="ref"><option value="">（同職稱：'+esc(a.title)+' '+titleOf(a.title).score+' 分）</option>'+CFG.titles.map(function(t){return '<option value="'+esc(t.name)+'"'+(a.ref===t.name?' selected':'')+'>比照 '+esc(t.name)+'（'+t.score+' 分）</option>';}).join('')+'</select></td>'+
+        '<td><input type="checkbox" data-a="'+esc(k)+'" data-f="part" '+(a.part?'checked':'')+'> <span class="muted">×'+titleOf(a.ref||a.title).part+'</span></td>'+
+        '<td data-pts="'+esc(k)+'"></td><td data-bon="'+esc(k)+'"></td>'+
+        '<td style="white-space:nowrap"><button class="bc-btn sm" data-act="togg" data-k="'+esc(k)+'">'+(op?'收合':'技能／能力')+'</button> '+
+        '<button class="bc-btn sm" data-act="delA" data-k="'+esc(k)+'">移除</button></td></tr>';
+      if(op) h+='<tr class="dtl"><td colspan="8">'+detailHtml(a,u)+'</td></tr>';
+    });
+    h+='</table>';
+  }
+  h+='</div></div>';
   $('#units').html(h);
 }
 function addMemberHtml(u){
@@ -566,7 +676,7 @@ function detailHtml(a,u){
   });
   if(!shown) h+='<span class="muted">此單位沒有可選的能力等級</span>';
   h+='</div><div style="margin-top:8px"><label style="font-weight:600">手動加減積分 <input type="number" step="1" style="width:90px" data-a="'+esc(k)+'" data-f="adj" value="'+num(a.adj)+'"></label>　'+
-     '<label style="font-weight:400"><input type="checkbox" data-a="'+esc(k)+'" data-f="off" '+(a.off?'checked':'')+'> 本月不列入計算（例如離職、請長假）</label></div>';
+     '<span class="muted">要排除此人請勾選列首的「排除」</span></div>';
   return h;
 }
 
@@ -599,8 +709,9 @@ function recalc(){
   var low=[]; CFG.units.forEach(function(u){var q=d.rates.units[u.id]; if(u.kind==='direct'&&q&&q.need>0&&q.rate<80) low.push(u.name+' '+q.rate+'%（缺 '+q.missing+'/'+q.need+' 站）');});
   if(low.length) n.push('報工率偏低的製程：'+esc(low.join('、'))+'。（細節可到「機台與人員效率分析」的缺漏清單查）');
   if(d.rates.qc.need&&d.rates.qc.rate<80) n.push('品管未檢驗：'+d.rates.qc.missing+'／'+d.rates.qc.need+' 站有移轉單卻沒有 QC 檢驗（檢驗率 '+d.rates.qc.rate+'%）。');
-  var noppl=CFG.units.filter(function(u){return !R.U[u.id].heads;}).map(function(u){return u.name;});
+  var noppl=CFG.units.filter(function(u){return !u.excl&&!R.U[u.id].heads;}).map(function(u){return u.name;});
   if(noppl.length) n.push('尚無人員的單位（其池占比不參與分配）：'+esc(noppl.join('、'))+'。');
+  var unp=unassignedPeople(); if(unp.length) n.push('<b>'+unp.length+'</b> 位在職人員尚未設定在任何製程／部門（請到「人員配置」分頁指派）。');
   $('#notes').html(n.length?'<div class="notes">資料提醒<ul><li>'+n.join('</li><li>')+'</li></ul></div>':'');
   // 單位標題、人員數值
   CFG.units.forEach(function(u){
@@ -610,7 +721,7 @@ function recalc(){
   A.forEach(function(a){var k=akey(a);$('[data-pts="'+k+'"]').text(a.off?'—':r1(a._pts||0));$('[data-bon="'+k+'"]').html(a.off?'—':'<b>'+money(a._bonus||0)+'</b>');});
   // 長條圖
   function bars(kind){
-    var arr=CFG.units.filter(function(u){return u.kind===kind;}), mx=0;
+    var arr=CFG.units.filter(function(u){return u.kind===kind&&!u.excl;}), mx=0;
     arr.forEach(function(u){mx=Math.max(mx,R.U[u.id].orig);});
     return arr.map(function(u){var x=R.U[u.id], w=mx>0?x.orig/mx*100:0, a=x.orig>0?x.actual/x.orig:1;
       return '<div class="barrow"><div class="lb"><span>'+esc(u.name)+' <span class="muted">（'+(x.rsrc?x.rsrc+'率 '+r1(x.rate)+'%':'')+(x.rsrc?'· ':'')+x.heads+' 人）</span></span><b>'+money(x.actual)+(x.weak>1?' <span style="color:#DD5138">(−'+money(x.weak)+')</span>':'')+'</b></div>'+
@@ -619,7 +730,7 @@ function recalc(){
   $('#barD').html(bars('direct')); $('#barI').html(bars('indirect'));
   // 員工總表
   var P={};
-  A.forEach(function(a){if(a.off||!R.U[a.unit])return; var p=P[a.uid]=P[a.uid]||{name:a.name,list:[],pts:0,bon:0}; var u=unitOf(a.unit); p.list.push({u:u,a:a}); p.pts+=a._pts||0; p.bon+=a._bonus||0;});
+  A.forEach(function(a){if(a.off||!R.U[a.unit]||R.U[a.unit].u.excl)return; var p=P[a.uid]=P[a.uid]||{name:a.name,list:[],pts:0,bon:0}; var u=unitOf(a.unit); p.list.push({u:u,a:a}); p.pts+=a._pts||0; p.bon+=a._bonus||0;});
   var plist=Object.keys(P).map(function(k){return P[k];});
   var order={}; CFG.units.forEach(function(u,i){order[u.id]=(u.kind==='direct'?0:1000)+i;});
   plist.sort(function(x,y){return order[x.list[0].u.id]-order[y.list[0].u.id]||y.bon-x.bon;});
@@ -698,6 +809,12 @@ $(document).on('click','[data-act]',function(){
       if(tot<=0){alert('本期沒有可歸屬到製程的單一製程訂單金額（請確認訂單加工項目與各製程的「訂單關鍵字」）。');return;}
       CFG.units.forEach(function(u){if(u.kind==='direct') u.share_s=r1((by[u.id]||0)/tot*100);});
       renderUnits(); break;
+    case 'assignU':
+      var pid2=+$e.data('pid'), us2=String($('#asg_'+pid2).val()), pp=DATA.ppl.people.filter(function(x){return x.id===pid2;})[0], tn2='組員';
+      if(!pp||!us2) return;
+      CFG.titles.forEach(function(t){if(pp.pos===t.name||(pp.pos&&pp.pos.indexOf(t.name)>=0&&t.name.length>tn2.length))tn2=t.name;});
+      A.push({uid:pid2,name:pp.name,unit:us2,title:tn2,ref:'',label:'',part:0,machines:{},abilities:[],adj:0,off:0,auto:0});
+      PSEL=us2; renderPeople(); break;
     case 'togg': var kk=String($e.data('k')); OPEN[kk]=!OPEN[kk]; renderPeople(); recalc(); return;
     case 'delA':
       var key=String($e.data('k')), a=A.filter(function(x){return akey(x)===key;})[0];
@@ -713,6 +830,44 @@ $(document).on('click','[data-act]',function(){
   }
   markDirty(); recalc();
 });
+$(document).on('click','[data-tab]',function(){
+  var t=$(this).data('tab'); $('#mainTabs button').removeClass('on'); $(this).addClass('on');
+  $('.tp').removeClass('on'); $('#tp_'+t).addClass('on');
+});
+$(document).on('change','[data-tscore]',function(){
+  var i=+$(this).data('tscore'), v=Math.max(0,Math.round(num($(this).val()))), b=titleBounds(i), nv=Math.min(b[1],Math.max(b[0],v));
+  CFG.titles[i].score=nv; markDirty();
+  renderTitles(); renderPeople(); recalc();
+  if(nv!==v) $('#titleMsg').text('「'+CFG.titles[i].name+'」積分已自動修正為 '+nv+'（越上面的職稱不可低於下面的，範圍 '+b[0]+'～'+(b[1]>=1e9?'無上限':b[1])+'）。');
+});
+$(document).on('click','[data-tpart]',function(){
+  CFG.titles[+$(this).data('tpart')].part=num($(this).data('v'),0.5); markDirty(); renderTitles(); renderPeople(); recalc();
+});
+$(document).on('change','[data-mgm]',function(){
+  var ids=MG[$(this).data('mgm')]||[], v=Math.max(0,num($(this).val(),1)); ids.forEach(function(id){CFG.machine_mult[id]=v;}); markDirty(); recalc();
+});
+$(document).on('click','[data-abu]',function(){
+  var a=CFG.abilities[+$(this).data('abu')], u=String($(this).data('u')), ix=a.units.indexOf(u);
+  if(ix>=0) a.units.splice(ix,1); else a.units.push(u);
+  markDirty(); renderAbil(); renderPeople(); recalc();
+});
+$(document).on('click','[data-utab]',function(){ UTAB=$(this).data('utab'); renderUnits(); });
+$(document).on('click','[data-uex]',function(){
+  var u=CFG.units[+$(this).data('uex')]; u.excl=+$(this).data('v')?1:0; markDirty(); load(false);
+});
+$(document).on('click','[data-uauto]',function(){
+  CFG.units[+$(this).data('uauto')].auto_s=+$(this).data('v'); markDirty(); renderUnits(); recalc();
+});
+$(document).on('input change','[data-sh]',function(ev){
+  var pr=String($(this).data('sh')).split(':'), i=+pr[0], f=pr[1], u=CFG.units[i], v=Math.max(0,Math.min(100,num($(this).val())));
+  var others=0; CFG.units.forEach(function(x,k){ if(k!==i&&x.kind===u.kind&&!x.excl&&!(u.kind==='direct'&&f==='share_s'&&+x.auto_s!==0&&num((DATA.rev.by_unit||{})[x.id])>0)) others+=num(x[f]); });
+  var mx=Math.max(0,100-others); if(v>mx) v=mx;
+  u[f]=v; $('[data-sh="'+i+':'+f+'"]').not(this).val(v);
+  if(ev.type==='change') $(this).val(v);
+  $('#shareInfo').html(shareInfoHtml()); markDirty(); recalc();
+  if(ev.type==='change') renderUnits();
+});
+$(document).on('click','[data-ptab]',function(){ PSEL=String($(this).data('ptab')); renderPeople(); recalc(); });
 $(document).on('click','.acc > .hd',function(){ $(this).parent().toggleClass('open'); $(this).find('.arr').text($(this).parent().hasClass('open')?'收合 ▴':'展開 ▾'); });
 $('#btnHelp').on('click',function(){$('#helpMask').addClass('show');});
 $('#helpMask').on('click',function(e){if(e.target===this)$(this).removeClass('show');});

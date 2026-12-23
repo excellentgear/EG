@@ -58,7 +58,7 @@ function bc_default_units(): array
 {
     $d = function ($id, $name, $pt, $kw, $pno = [], $mt = null) {
         return ['id' => $id, 'kind' => 'direct', 'name' => $name, 'ptypes' => $pt, 'pnos' => $pno,
-                'mtypes' => $mt ?? $pt, 'kw' => $kw, 'share_s' => 10, 'share_f' => 10, 'cap' => 150,
+                'mtypes' => $mt ?? $pt, 'kw' => $kw, 'share_s' => 9, 'share_f' => 9, 'cap' => 150,
                 'proc_mult' => 1, 'rate' => null, 'weaken' => 1];
     };
     $i = function ($id, $name, $dept, $qc = 0) {
@@ -93,8 +93,8 @@ function bc_default_units(): array
 function bc_default_config(): array
 {
     $titles = [
-        ['負責人', 200], ['總經理', 200], ['特助', 160], ['廠長', 150], ['經理', 140], ['副理', 120], ['課長', 110],
-        ['副課長', 100], ['組長', 90], ['副組長', 80], ['工程師', 80], ['會計', 70], ['司機', 60], ['組員', 60], ['助理', 50],
+        ['董事長', 250], ['總經理', 200], ['廠長', 160], ['負責人', 150], ['經理', 140], ['副理', 120], ['課長', 110],
+        ['副課長', 100], ['組長', 90], ['副組長', 80], ['組員', 60], ['助理', 50], ['工程師', 50], ['助理工程師', 40], ['司機', 60], ['會計', 70],
     ];
     return [
         'rev_source'    => 'order',          // order 訂單金額／ship 出貨金額
@@ -128,7 +128,7 @@ function bc_default_config(): array
 function bc_sync_titles(PDO $db, array $cfg): array
 {
     try {
-        $rows = $db->query("SELECT id, name FROM position WHERE id <> 99 ORDER BY sort_order, id")->fetchAll(PDO::FETCH_ASSOC);
+        $rows = $db->query("SELECT id, name, sort_order FROM position WHERE id <> 99 ORDER BY sort_order, id")->fetchAll(PDO::FETCH_ASSOC);
     } catch (Throwable $e) { return $cfg; }
     if (!$rows) return $cfg;
     $old = [];
@@ -141,9 +141,46 @@ function bc_sync_titles(PDO $db, array $cfg): array
         if ($n === '' || isset($seen[$n])) continue;
         $seen[$n] = 1;
         $b = $old[$n] ?? ($defs[$n] ?? ['score' => 60, 'part' => 0.5]);
-        $new[] = ['name' => $n, 'score' => (int)$b['score'], 'part' => (float)$b['part'], 'pos_id' => (int)$r['id']];
+        $new[] = ['name' => $n, 'score' => (int)$b['score'], 'part' => (float)$b['part'], 'pos_id' => (int)$r['id'], 'free' => ((int)$r['sort_order'] >= 90 || (int)$r['id'] >= 90) ? 1 : 0];
     }
+    // 防呆：職稱順序越上面，基本積分不可低於下面的（職稱序號／ID ≥ 90 不受此限）
+    $prev = null;
+    foreach ($new as &$t) {
+        if ($t['free']) continue;
+        if ($prev !== null && $t['score'] > $prev) $t['score'] = $prev;
+        $prev = $t['score'];
+    }
+    unset($t);
     $cfg['titles'] = $new;
+    return $cfg;
+}
+
+/** 單位固定帶入「製程大類（直接）」與「部門（間接）」；系統新帶入的預設為排除，管理員可改為使用 */
+function bc_sync_units(PDO $db, array $cfg): array
+{
+    try {
+        $pts = $db->query("SELECT process_type_id id, process_type name FROM process_type WHERE is_active=1 ORDER BY sort_order, process_type_id")->fetchAll(PDO::FETCH_ASSOC);
+        $dps = $db->query("SELECT id, name FROM department ORDER BY sort_order, id")->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Throwable $e) { return $cfg; }
+    $cp = []; $cd = []; $have = [];
+    foreach ($cfg['units'] as $u) {
+        $have[$u['id']] = 1;
+        foreach ((array)($u['ptypes'] ?? []) as $x) $cp[(int)$x] = 1;
+        foreach ((array)($u['mtypes'] ?? []) as $x) $cp[(int)$x] = 1;
+        foreach ((array)($u['dept_ids'] ?? []) as $x) $cd[(int)$x] = 1;
+    }
+    foreach ($pts as $p) {
+        $id = 'p_' . (int)$p['id'];
+        if (isset($cp[(int)$p['id']]) || isset($have[$id])) continue;
+        $cfg['units'][] = ['id' => $id, 'kind' => 'direct', 'name' => (string)$p['name'], 'ptypes' => [(int)$p['id']], 'pnos' => [], 'mtypes' => [(int)$p['id']],
+            'kw' => '', 'share_s' => 0, 'share_f' => 0, 'cap' => 150, 'proc_mult' => 1, 'rate' => null, 'weaken' => 1, 'excl' => 1, 'auto_s' => 1];
+    }
+    foreach ($dps as $d) {
+        $id = 'dp_' . (int)$d['id'];
+        if (isset($cd[(int)$d['id']]) || isset($have[$id])) continue;
+        $cfg['units'][] = ['id' => $id, 'kind' => 'indirect', 'name' => (string)$d['name'], 'dept_ids' => [(int)$d['id']],
+            'share_s' => 0, 'share_f' => 0, 'cap' => 150, 'qc' => 0, 'rate' => null, 'excl' => 1];
+    }
     return $cfg;
 }
 
@@ -151,7 +188,7 @@ function bc_config(PDO $db): array
 {
     $def = bc_default_config();
     $saved = bc_param_get($db, 'config', null);
-    if (!is_array($saved)) return bc_sync_titles($db, $def);
+    if (!is_array($saved)) return bc_sync_units($db, bc_sync_titles($db, $def));
     foreach ($def as $k => $v) {
         if (!array_key_exists($k, $saved)) $saved[$k] = $v;
     }
@@ -159,7 +196,7 @@ function bc_config(PDO $db): array
     $have = [];
     foreach ($saved['units'] as $u) $have[$u['id']] = 1;
     foreach ($def['units'] as $u) if (!isset($have[$u['id']])) $saved['units'][] = $u;
-    return bc_sync_titles($db, $saved);
+    return bc_sync_units($db, bc_sync_titles($db, $saved));
 }
 
 /** 把前端送來的設定正規化（型別、範圍、長度），不信任前端。 */
@@ -242,6 +279,7 @@ function bc_config_sanitize(array $in): array
         $x = ['id' => $id, 'kind' => $kind, 'name' => $name, 'share_s' => $num($u['share_s'] ?? 0, 0, 1000, 0),
               'share_f' => $num($u['share_f'] ?? 0, 0, 1000, 0), 'cap' => $num($u['cap'] ?? 150, 0, 100000, 150),
               'weaken' => array_key_exists('weaken', $u) ? (!empty($u['weaken']) ? 1 : 0) : 1,
+              'excl' => !empty($u['excl']) ? 1 : 0, 'auto_s' => (array_key_exists('auto_s', $u) && empty($u['auto_s'])) ? 0 : 1,
               'rate' => (isset($u['rate']) && $u['rate'] !== '' && $u['rate'] !== null && is_numeric($u['rate'])) ? $num($u['rate'], 0, 100, 100) : null];
         if ($kind === 'direct') {
             $x += ['ptypes' => $ints($u['ptypes'] ?? []), 'pnos' => $ints($u['pnos'] ?? []), 'mtypes' => $ints($u['mtypes'] ?? []),
@@ -316,7 +354,7 @@ function bc_units_by_text(string $text, array $units): array
 {
     $hit = [];
     foreach ($units as $u) {
-        if ($u['kind'] === 'direct' && bc_kw_match($text, (string)($u['kw'] ?? ''))) $hit[] = $u['id'];
+        if ($u['kind'] === 'direct' && empty($u['excl']) && bc_kw_match($text, (string)($u['kw'] ?? ''))) $hit[] = $u['id'];
     }
     return $hit;
 }
@@ -510,7 +548,7 @@ function bc_outsource(PDO $db, string $from, string $to): array
 /* ───────────────────────── 報工率／未檢驗率 ───────────────────────── */
 function bc_unit_match(array $u, $pt, $pno): bool
 {
-    if ($u['kind'] !== 'direct') return false;
+    if ($u['kind'] !== 'direct' || !empty($u['excl'])) return false;
     if ($pt !== null && $pt !== '' && in_array((int)$pt, array_map('intval', $u['ptypes'] ?? []), true)) return true;
     return $pno !== null && $pno !== '' && in_array((int)$pno, array_map('intval', $u['pnos'] ?? []), true);
 }
@@ -597,7 +635,7 @@ function bc_people(PDO $db, array $cfg, string $from, string $to): array
     $sugg = [];
     // 間接部門：部門成員（主職→主職、兼任→兼任）
     foreach ($cfg['units'] as $u) {
-        if ($u['kind'] !== 'indirect') continue;
+        if ($u['kind'] !== 'indirect' || !empty($u['excl'])) continue;
         foreach ($u['dept_ids'] ?? [] as $did) {
             foreach ($byDept[(int)$did] ?? [] as $p) {
                 $key = (int)$p['id'] . '|' . $u['id'];
@@ -647,11 +685,11 @@ function bc_people(PDO $db, array $cfg, string $from, string $to): array
     unset($s);
     // 機台清單（依單位）
     $machines = [];
-    $ms = $db->query("SELECT machine_id, COALESCE(NULLIF(field_no,''),machine) nm, machine_type_id FROM machine_list WHERE (state IS NULL OR state <> '1') ORDER BY nm")->fetchAll(PDO::FETCH_ASSOC);
+    $ms = $db->query("SELECT machine_id, COALESCE(NULLIF(field_no,''),machine) nm, COALESCE(NULLIF(machine_model,''),NULLIF(machine,''),NULLIF(field_no,'')) model, machine_type_id FROM machine_list WHERE (state IS NULL OR state <> '1') ORDER BY nm")->fetchAll(PDO::FETCH_ASSOC);
     foreach ($cfg['units'] as $u) {
-        if ($u['kind'] !== 'direct') continue;
+        if ($u['kind'] !== 'direct' || !empty($u['excl'])) continue;
         $mt = array_map('intval', $u['mtypes'] ?? []);
-        foreach ($ms as $m) if (in_array((int)$m['machine_type_id'], $mt, true)) $machines[$u['id']][] = ['id' => (string)$m['machine_id'], 'name' => (string)$m['nm']];
+        foreach ($ms as $m) if (in_array((int)$m['machine_type_id'], $mt, true)) $machines[$u['id']][] = ['id' => (string)$m['machine_id'], 'name' => (string)$m['nm'], 'model' => (string)($m['model'] ?? $m['nm'])];
     }
     return ['suggest' => array_values($sugg), 'people' => array_values($all), 'machines' => $machines];
 }
