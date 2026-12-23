@@ -328,6 +328,7 @@ function load(first){
     });
     var ovU={}; A.forEach(function(a){ if(a.part_ov) ovU[a.uid]=1; });
     A.forEach(function(a){ var k=akey(a); if(!a.manual&&sg[k]&&!ovU[a.uid]) a.part=+sg[k].part?1:0; });
+    mergePeople();
     DIRTY=keepDirty;
     // 局部更新不跳動：保留捲動位置與製程文字篩選條件
     var sy=window.pageYOffset||document.documentElement.scrollTop||0, tq=$('#tagQ').val()||'', tf=$('#tagF').val()||'';
@@ -344,6 +345,42 @@ function normAssign(s){
 function cleanAssign(a){return {uid:a.uid,name:a.name,unit:a.unit,title:a.title,ref:a.ref,label:a.label,part:a.part,part_ov:a.part_ov?1:0,machines:a.machines,abil:a.abil,manual:a.manual?1:0,adj:a.adj,off:a.off};}
 
 /* ───────── 公式（對應規格書） ───────── */
+/* 同一人在多個製程／部門：相同機台、相同能力等級的勾選自動連動 */
+function abilApplies(x,unitId){ return !x.units||!x.units.length||x.units.indexOf(unitId)>=0; }
+function unitHasMach(unitId,mid){ return (DATA.ppl.machines[unitId]||[]).some(function(m){return String(m.id)===String(mid)&&!m.excl;}); }
+function syncPerson(a){
+  A.forEach(function(b){
+    if(b===a||b.uid!==a.uid) return;
+    CFG.abilities.forEach(function(x){
+      if(!abilApplies(x,a.unit)||!abilApplies(x,b.unit)) return;
+      b.abil=b.abil||{}; var v=(a.abil||{})[x.id];
+      if(v&&v.length) b.abil[x.id]=v.slice(); else delete b.abil[x.id];
+    });
+    for(var mid in (a.machines||{})){
+      if(!unitHasMach(a.unit,mid)||!unitHasMach(b.unit,mid)) continue;
+      b.machines=b.machines||{}; b.machines[mid]=JSON.parse(JSON.stringify(a.machines[mid]));
+    }
+  });
+}
+function mergePeople(){
+  var by={}; A.forEach(function(a){ (by[a.uid]=by[a.uid]||[]).push(a); });
+  Object.keys(by).forEach(function(uid){
+    var rows=by[uid]; if(rows.length<2) return;
+    CFG.abilities.forEach(function(x){
+      var rs=rows.filter(function(r){return abilApplies(x,r.unit);}); if(rs.length<2) return;
+      var u={}; rs.forEach(function(r){ ((r.abil||{})[x.id]||[]).forEach(function(k){u[k]=1;}); });
+      var arr=Object.keys(u); if(!arr.length) return;
+      rs.forEach(function(r){ r.abil=r.abil||{}; r.abil[x.id]=arr.slice(); });
+    });
+    var mids={}; rows.forEach(function(r){ for(var m in (r.machines||{})) mids[m]=1; });
+    Object.keys(mids).forEach(function(mid){
+      var rs=rows.filter(function(r){return unitHasMach(r.unit,mid);}); if(rs.length<2) return;
+      var src=null; rs.forEach(function(r){ var m=(r.machines||{})[mid]; if(m&&['solo','fault','minor','setup','load'].some(function(k){return m[k];})) src=src||m; });
+      if(!src) return;
+      rs.forEach(function(r){ r.machines=r.machines||{}; var m=r.machines[mid]; if(!m||!['solo','fault','minor','setup','load'].some(function(k){return m[k];})) r.machines[mid]=JSON.parse(JSON.stringify(src)); });
+    });
+  });
+}
 function mskOk(mid,k){ var a=(CFG.machine_skill||{})[mid]; return !a||a.indexOf(k)>=0; }
 function personPts(a,u){
   var t=titleOf(a.ref||a.title), base=t.score*(a.part?num(t.part,0.5):1), mach=0, ab=0, sk=CFG.skills;
@@ -985,6 +1022,7 @@ $(document).on('change','[data-abl]',function(){
   a.abil=a.abil||{}; var arr=a.abil[aid]=a.abil[aid]||[], ix=arr.indexOf(lv);
   if($(this).prop('checked')){ if(ix<0) arr.push(lv); } else if(ix>=0) arr.splice(ix,1);
   if(!arr.length) delete a.abil[aid];
+  syncPerson(a);
   markDirty(); recalc();
 });
 $(document).on('change','[data-a]',function(){
@@ -1005,6 +1043,7 @@ $(document).on('change','[data-a]',function(){
     a.machines[m][s]=$e.prop('checked')?1:0;
     if(s==='solo'&&a.machines[m].solo){['fault','minor','setup','load'].forEach(function(z){a.machines[m][z]=0;});}
     else if(s!=='solo'&&a.machines[m][s]){a.machines[m].solo=0;}
+    syncPerson(a);
   }
   markDirty();
   if($e.data('m')!=null||$e.data('f')==='off'||$e.data('f')==='part'||$e.data('f')==='title'||$e.data('f')==='ref'){ renderPeople(); }
