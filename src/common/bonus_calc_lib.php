@@ -450,6 +450,7 @@ function bc_revenue(PDO $db, array $cfg, string $from, string $to): array
         if ($noprice) $out['noprice']++;
         if ($c['cls'] === 'single' && $amount > 0) {
             $us = $c['unit'] ? [$c['unit']] : bc_units_by_text($text, $cfg['units']);
+            if (!$us && $def) { $cc = bc_classify($text, $cfg, $oaRules, $oaFb); if ($cc['by'] === 'rule' && !empty($cc['unit'])) $us = [$cc['unit']]; }
             if (!$def) foreach ($us as $uid0) $out['tags'][$tk]['units'][$uid0] = 1;
             else foreach ($us as $uid0) $out['astags'][$tid . ':' . $sc]['units'][$uid0] = 1;
             if (!$us) { $out['unassigned'] += $amount; $ut = $tk === '' ? '（未填製程文字）' : $tk; if (!isset($out['unassigned_list'][$ut])) $out['unassigned_list'][$ut] = ['text' => $ut, 'cnt' => 0, 'amt' => 0.0]; $out['unassigned_list'][$ut]['cnt']++; $out['unassigned_list'][$ut]['amt'] += $amount; }

@@ -637,9 +637,22 @@ $(document).on('change','[data-tagi]',function(){
 });
 function unassignedListHtml(rv){
   var l=rv.unassigned_list||[]; if(!l.length) return '';
-  return '<div class="notes" style="margin-top:6px"><b>無法歸屬到特定製程的製程文字（'+l.length+' 種）</b>：請在上方新增規則（指定製程），或到「單位設定」補該製程的關鍵字。<table class="bt" style="margin-top:6px"><tr><th>製程文字</th><th>筆數</th><th>金額</th></tr>'+
-    l.map(function(x){return '<tr><td>'+esc(x.text)+'</td><td>'+x.cnt+'</td><td>'+money(x.amt)+'</td></tr>';}).join('')+'</table></div>';
+  var dirs=CFG.units.filter(function(u){return u.kind==='direct'&&!u.excl;});
+  return '<div class="notes" style="margin-top:6px"><b>無法歸屬到特定製程的製程文字（'+l.length+' 種）</b>：請在上方新增規則（指定製程），或到「單位設定」補該製程的關鍵字。<table class="bt" style="margin-top:6px"><tr><th>製程文字</th><th>筆數</th><th>金額</th><th>指定歸屬製程（選後自動加入上方規則）</th></tr>'+
+    l.map(function(x,i){
+      var cur=''; (CFG.class_rules||[]).forEach(function(r){ if(r.kw===x.text) cur=r.unit||''; });
+      var sel=x.text.charAt(0)==='（'?'<span class="muted">—</span>':'<select data-unrule="'+i+'"><option value="">（未指定）</option>'+dirs.map(function(u){return '<option value="'+esc(u.id)+'"'+(cur===u.id?' selected':'')+'>'+esc(u.name)+'</option>';}).join('')+'</select>';
+      return '<tr><td>'+esc(x.text)+'</td><td>'+x.cnt+'</td><td>'+money(x.amt)+'</td><td>'+sel+'</td></tr>';}).join('')+'</table></div>';
 }
+$(document).on('change','[data-unrule]',function(){
+  var x=(DATA.rev.unassigned_list||[])[+$(this).data('unrule')]; if(!x) return;
+  var v=$(this).val(), rs=CFG.class_rules, idx=-1;
+  rs.forEach(function(r,i){ if(r.kw===x.text) idx=i; });
+  if(!v){ if(idx>=0) rs.splice(idx,1); }
+  else if(idx>=0){ rs[idx].cls='single'; rs[idx].unit=v; }
+  else rs.push({kw:x.text,ex:'',cls:'single',unit:v});
+  markDirty(); load(false);
+});
 function renderRules(){
   var rv=DATA.rev, c=CFG;
   var h=astagTableHtml()+'<h4 style="margin:6px 0">未設定訂單標籤：依製程文字歸類</h4><div class="row2"><label>判不出來時歸類</label><select data-path="default_class" data-type="str"><option value="single"'+(c.default_class==='single'?' selected':'')+'>單一製程</option><option value="full"'+(c.default_class==='full'?' selected':'')+'>全製程</option></select>'+
