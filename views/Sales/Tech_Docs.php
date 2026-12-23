@@ -64,6 +64,8 @@ table.td-tbl { width:100%; background:#fff; border-collapse:separate; border-spa
 .td-tbl tbody tr:last-child td { border-bottom:0; }
 .td-tbl td span, .td-tbl td a { line-height:17px; }
 .td-ico { display:inline-block; min-width:34px; height:22px; line-height:22px; padding:0 5px; text-align:center; border-radius:5px; background:#a08a6f; color:#fff; margin-right:8px; float:left; font-size:10px; font-weight:700; letter-spacing:.5px; text-decoration:none !important; cursor:pointer; margin-top:1px; }
+.td-tbl td a.td-ico { display:inline-flex; align-items:center; justify-content:center; line-height:1; }
+.td-ext { display:inline-flex; align-items:center; justify-content:center; min-width:32px; height:18px; padding:0 5px; border-radius:4px; background:#a08a6f; color:#fff; font-size:10px; font-weight:700; vertical-align:middle; }
 .td-ico:hover { filter:brightness(1.1); color:#fff; }
 .td-ico.pdf { background:#DD5138; } .td-ico.doc { background:#C77C1A; } .td-ico.xls { background:#8a6b2e; } .td-ico.img { background:#F0A24B; }
 #tdBody tr.td-row { cursor:pointer; }

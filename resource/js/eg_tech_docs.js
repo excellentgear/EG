@@ -201,7 +201,8 @@
     post({action:'cat_candidates', cat:st.cat, kw:$('#tdPickKw').val()}, function(r){
       if (!r.success) { $('#tdPickList').html('<div class="td-lbl">'+esc(r.message)+'</div>'); return; }
       $('#tdPickList').html(r.rows.length ? r.rows.map(function(d){
-        return '<label class="td-pk"><input type="checkbox" data-id="'+d.id+'"'+(st.pickSel.indexOf(d.id)>=0?' checked':'')+'> <b>'+esc(d.title)+'</b> <span class="td-lbl">'+esc(d.uploader)+'</span>'
+        return '<label class="td-pk"><input type="checkbox" data-id="'+d.id+'"'+(st.pickSel.indexOf(d.id)>=0?' checked':'')+'> <span class="td-ext">'+esc((d.ext||'FILE').toUpperCase().slice(0,4))+'</span> <b>'+esc(d.title)+'</b>'+(d.private?' <span class="vis private">私人</span>':'')
+          + '<div class="td-lbl">大類：'+(d.cats.length?d.cats.map(esc).join('、'):'（未分類）')+'</div>'
           + (d.tags.length?'<div>'+d.tags.map(function(x){return '<span class="td-tg">#'+esc(x)+'</span>';}).join('')+'</div>':'')+'</label>';
       }).join('') + (r.more?'<div class="td-lbl" style="padding:4px 0">只顯示前 '+r.rows.length+' 筆，請用上方搜尋縮小範圍</div>':'') : '<div class="td-lbl">沒有可加入的文件（都已在這個大類，或沒有符合的）</div>');
       $('#tdPickCnt').text(st.pickSel.length);

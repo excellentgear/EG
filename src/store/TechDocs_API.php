@@ -200,11 +200,16 @@ if (($_POST['action'] ?? '') !== '') {
                     $w .= " AND (d.title LIKE ? OR d.orig_name LIKE ? OR d.tags LIKE ?)";
                     $like = '%' . $k . '%'; array_push($p, $like, $like, $like);
                 }
-                $q = $db->prepare("SELECT d.id, d.title, d.tags, u.user_cname uname FROM tech_doc d LEFT JOIN user u ON u.id=d.uploaded_by $J WHERE $w ORDER BY d.uploaded_at DESC, d.id DESC LIMIT 51");
+                $q = $db->prepare("SELECT d.id, d.title, d.tags, d.orig_name, d.visibility, d.category, mu.category my_cat FROM tech_doc d $J WHERE $w ORDER BY d.uploaded_at DESC, d.id DESC LIMIT 51");
                 $q->execute($p);
                 $all = $q->fetchAll(PDO::FETCH_ASSOC);
                 $rows = [];
-                foreach (array_slice($all, 0, 50) as $r) $rows[] = ['id'=>(int)$r['id'], 'title'=>$r['title'], 'tags'=>$r['tags'] === '' ? [] : explode('|', $r['tags']), 'uploader'=>$r['uname'] ?: ''];
+                $vq = $db->prepare("SELECT name FROM tech_doc_cat WHERE owner_id IN (0,?)"); $vq->execute([$uid]); $visCats = $vq->fetchAll(PDO::FETCH_COLUMN);
+                foreach (array_slice($all, 0, 50) as $r) {
+                    $ec = array_filter(array_merge($r['category'] === '' ? [] : explode('|', $r['category']), (string)$r['my_cat'] === '' ? [] : explode('|', $r['my_cat'])), function($x) use ($visCats) { return in_array($x, $visCats, true); });
+                    $rows[] = ['id'=>(int)$r['id'], 'title'=>$r['title'], 'tags'=>$r['tags'] === '' ? [] : explode('|', $r['tags']),
+                        'ext'=>strtolower(pathinfo($r['orig_name'], PATHINFO_EXTENSION)), 'cats'=>array_values(array_unique($ec)), 'private'=>$r['visibility'] === 'private' ? 1 : 0];
+                }
                 tdOut(['success'=>true, 'rows'=>$rows, 'more'=>count($all) > 50]);
             }
             $ids = json_decode((string)($_POST['ids'] ?? '[]'), true);
