@@ -282,7 +282,7 @@ table.td-tbl { width:100%; background:#fff; border-collapse:separate; border-spa
 .td-nm input { flex:1; min-width:0; }
 .td-nm input.td-nm-tag { flex:0 0 38%; }
 .td-err { color:var(--coral); font-size:12px; margin-top:4px; min-height:16px; }
-<?php if ($embed): ?>.right_col{margin-left:0 !important;padding-top:6px !important;min-height:0 !important;} body{background:#F6F1EA;}<?php endif; ?>
+<?php if ($embed): ?>html,body{overflow-x:hidden !important;max-width:100%;} .container.body{width:100% !important;max-width:100% !important;padding:0 !important;margin:0 !important;} .main_container{width:100% !important;} .right_col{margin-left:0 !important;width:100% !important;max-width:100% !important;box-sizing:border-box;padding-top:6px !important;min-height:0 !important;overflow-x:hidden;} .td-tbl{max-width:100%;} body{background:#F6F1EA;}<?php endif; ?>
 </style>
 </head>
 <body class="<?= $embed ? '' : 'nav-sm' ?>">
