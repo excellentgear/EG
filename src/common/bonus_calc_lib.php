@@ -23,6 +23,7 @@
  */
 require_once __DIR__ . '/order_analysis_lib.php';
 require_once __DIR__ . '/people_lib.php';
+require_once __DIR__ . '/order_as_tag_lib.php';   // 稽核製程標籤（AS 認定）：全單一／全製分類的第一依據
 
 const BC_GROUP = 'BONUS_CALC';
 
@@ -101,6 +102,7 @@ function bc_default_config(): array
         'default_class' => 'single',         // 判斷不出來的訂單歸哪一類
         'use_oa_rules'  => 1,                // 是否沿用訂單分析的全製／單製關鍵字規則
         'excl_status'   => [6],              // 排除的訂單狀態（6＝暫停/取消）
+        'astag_map'     => [],               // {tagid:scope → {cls(single|full|skip),unit}} 稽核製程標籤的歸類覆寫
         'tag_over'      => [],               // {加工項目全文: {cls,unit}} 逐項覆寫（優先於關鍵字規則）
         'class_rules'   => [],               // [{kw,cls(single|full),unit}]
         'rev_override'  => ['on' => 0, 'single' => 0, 'full' => 0],
@@ -179,6 +181,14 @@ function bc_config_sanitize(array $in): array
         $rules[] = ['kw' => $kw, 'cls' => (($r['cls'] ?? '') === 'full') ? 'full' : 'single', 'unit' => $str($r['unit'] ?? '', 20)];
     }
     $o['class_rules'] = array_slice($rules, 0, 60);
+    $am = [];
+    foreach ((array)($in['astag_map'] ?? []) as $k => $v) {
+        if (!preg_match('/^\d+:[a-z]+$/', (string)$k) || !is_array($v)) continue;
+        $c = in_array($v['cls'] ?? '', ['single', 'full', 'skip'], true) ? $v['cls'] : '';
+        if ($c === '') continue;
+        $am[(string)$k] = ['cls' => $c, 'unit' => $str($v['unit'] ?? '', 20)];
+    }
+    $o['astag_map'] = $am ?: new stdClass();
     $to = []; $cnt = 0;
     foreach ((array)($in['tag_over'] ?? []) as $k => $v) {
         $k = trim((string)$k);
@@ -311,6 +321,35 @@ function bc_units_by_text(string $text, array $units): array
     return $hit;
 }
 
+/** 稽核製程標籤 → 預設歸類（full/multi→全製、single→單一、none→不列入）與預設製程單位 */
+function bc_astag_default(string $scope): string
+{
+    return $scope === 'single' ? 'single' : ($scope === 'none' ? 'skip' : 'full');
+}
+function bc_astag_unit_of(array $def, array $units): string
+{
+    foreach ($units as $u) {
+        if ($u['kind'] !== 'direct') continue;
+        if (!empty($def['process_type_id']) && bc_unit_match($u, $def['process_type_id'], null)) return $u['id'];
+        foreach ((array)($def['sub_nos'] ?? []) as $n) if (bc_unit_match($u, null, $n)) return $u['id'];
+    }
+    return '';
+}
+/** 設定畫面用：目前所有（啟用中）稽核製程標籤選項與其預設歸類 */
+function bc_astag_variants(PDO $db, array $units): array
+{
+    $out = [];
+    try {
+        foreach (ot_astag_defs($db, true) as $d) {
+            foreach (ot_astag_variants($d) as $sc) {
+                $out[] = ['key' => $d['tag_id'] . ':' . $sc, 'label' => ot_astag_make_label($d, $sc), 'kind' => $d['kind'], 'scope' => $sc,
+                          'defcls' => bc_astag_default($sc), 'defunit' => $sc === 'single' ? bc_astag_unit_of($d, $units) : ''];
+            }
+        }
+    } catch (Throwable $e) {}
+    return $out;
+}
+
 function bc_revenue(PDO $db, array $cfg, string $from, string $to): array
 {
     $oaRules = oa_proc_rules($db);
@@ -319,18 +358,35 @@ function bc_revenue(PDO $db, array $cfg, string $from, string $to): array
     $out = ['single' => 0.0, 'full' => 0.0, 'cnt' => 0, 'cnt_single' => 0, 'cnt_full' => 0, 'noprice' => 0, 'excluded' => 0,
             'by_unit' => [], 'unassigned' => 0.0, 'by_rule' => 0, 'by_oa' => 0, 'by_default' => 0,
             'tags' => [], 'unbound_cnt' => 0, 'unbound_amt' => 0.0, 'source' => $cfg['rev_source'], 'basis' => $cfg['date_basis']];
-    $add = function (string $text, float $amount, bool $noprice) use (&$out, $cfg, $oaRules, $oaFb) {
-        $c = bc_classify($text, $cfg, $oaRules, $oaFb);
-        $out[$c['cls']] += $amount;
+    $amap = []; try { $amap = ot_astag_label_map($db); } catch (Throwable $e) {}
+    $acfg = (array)($cfg['astag_map'] ?? []);
+    $out['astags'] = []; $out['skip_cnt'] = 0; $out['skip_amt'] = 0.0; $out['by_astag'] = 0;
+    $add = function (string $text, float $amount, bool $noprice, $tg = null) use (&$out, $cfg, $oaRules, $oaFb, $amap, $acfg) {
+        $tid = $tg ? (int)($tg['id'] ?? 0) : 0; $sc = $tg ? (string)($tg['scope'] ?? '') : '';
+        $def = $tid > 0 ? ($amap['def:' . $tid] ?? null) : null;
         $tk = trim($text);
-        if (!isset($out['tags'][$tk])) $out['tags'][$tk] = ['text' => $tk, 'cnt' => 0, 'amt' => 0.0, 'cls' => $c['cls'], 'src' => $c['src'], 'units' => []];
-        $out['tags'][$tk]['cnt']++; $out['tags'][$tk]['amt'] += $amount;
+        if ($def) {
+            $key = $tid . ':' . $sc; $ov = $acfg[$key] ?? null;
+            $cls = $ov['cls'] ?? bc_astag_default($sc);
+            $au = ($cls === 'single') ? (($ov['unit'] ?? '') ?: bc_astag_unit_of($def, $cfg['units'])) : '';
+            $lab = (string)($amap[$key] ?? $key);
+            if (!isset($out['astags'][$key])) $out['astags'][$key] = ['key' => $key, 'label' => $lab, 'cnt' => 0, 'amt' => 0.0, 'cls' => $cls, 'units' => []];
+            $out['astags'][$key]['cnt']++; $out['astags'][$key]['amt'] += $amount;
+            if ($cls === 'skip') { $out['skip_cnt']++; $out['skip_amt'] += $amount; return; }
+            $c = ['cls' => $cls, 'unit' => $au ?: null, 'by' => 'astag', 'src' => 'AS標籤「' . $lab . '」'];
+        } else {
+            $c = bc_classify($text, $cfg, $oaRules, $oaFb);
+            if (!isset($out['tags'][$tk])) $out['tags'][$tk] = ['text' => $tk, 'cnt' => 0, 'amt' => 0.0, 'cls' => $c['cls'], 'src' => $c['src'], 'units' => []];
+            $out['tags'][$tk]['cnt']++; $out['tags'][$tk]['amt'] += $amount;
+        }
+        $out[$c['cls']] += $amount;
         $out['cnt']++; $out['cnt_' . $c['cls']]++;
         $out['by_' . $c['by']] = ($out['by_' . $c['by']] ?? 0) + 1;
         if ($noprice) $out['noprice']++;
         if ($c['cls'] === 'single' && $amount > 0) {
             $us = $c['unit'] ? [$c['unit']] : bc_units_by_text($text, $cfg['units']);
-            foreach ($us as $uid0) $out['tags'][$tk]['units'][$uid0] = 1;
+            if (!$def) foreach ($us as $uid0) $out['tags'][$tk]['units'][$uid0] = 1;
+            else foreach ($us as $uid0) $out['astags'][$tid . ':' . $sc]['units'][$uid0] = 1;
             if (!$us) $out['unassigned'] += $amount;
             else foreach ($us as $uid) $out['by_unit'][$uid] = ($out['by_unit'][$uid] ?? 0) + $amount / count($us);
         }
@@ -360,7 +416,7 @@ function bc_revenue(PDO $db, array $cfg, string $from, string $to): array
         $orderText = [];
         foreach (array_chunk(array_keys($oids), 800) as $ch) {
             $ph = implode(',', array_fill(0, count($ch), '?'));
-            $q = $db->prepare("SELECT Order_id, Processing_items, Order_status FROM order_track WHERE Order_id IN ($ph)");
+            $q = $db->prepare("SELECT Order_id, Processing_items, Order_status, as_tag_id, as_tag_scope FROM order_track WHERE Order_id IN ($ph)");
             $q->execute($ch);
             foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $orderText[(int)$r['Order_id']] = $r;
         }
@@ -377,7 +433,7 @@ function bc_revenue(PDO $db, array $cfg, string $from, string $to): array
             if ($oid && isset($orderText[$oid]) && $excl && in_array((int)$orderText[$oid]['Order_status'], $excl, true)) { $out['excluded']++; continue; }
             if ($oid && isset($orderText[$oid])) $text = (string)$orderText[$oid]['Processing_items'];
             else { $text = (string)($partText[(int)$r['d_setting_id']] ?? ''); $out['unbound_cnt']++; $out['unbound_amt'] += $amt; }
-            $add($text, $amt, (float)$r['Unit_price'] <= 0);
+            $add($text, $amt, (float)$r['Unit_price'] <= 0, ($oid && isset($orderText[$oid])) ? ['id' => $orderText[$oid]['as_tag_id'], 'scope' => $orderText[$oid]['as_tag_scope']] : null);
         }
         return bc_tags_finish($out);
     }
@@ -396,7 +452,7 @@ function bc_revenue(PDO $db, array $cfg, string $from, string $to): array
         $rows = [];
         foreach (array_chunk($ids, 800) as $ch) {
             $ph = implode(',', array_fill(0, count($ch), '?'));
-            $q = $db->prepare("SELECT ot.Qty, ot.unit_price, ot.Processing_items, ot.Order_status FROM order_track ot WHERE ot.Order_id IN ($ph)");
+            $q = $db->prepare("SELECT ot.Qty, ot.unit_price, ot.Processing_items, ot.Order_status, ot.as_tag_id, ot.as_tag_scope FROM order_track ot WHERE ot.Order_id IN ($ph)");
             $q->execute($ch);
             $rows = array_merge($rows, $q->fetchAll(PDO::FETCH_ASSOC));
         }
@@ -408,14 +464,14 @@ function bc_revenue(PDO $db, array $cfg, string $from, string $to): array
         $u = $q->fetch(PDO::FETCH_ASSOC);
         $out['unbound_cnt'] = (int)$u['c']; $out['unbound_amt'] = (float)$u['a'];
     } else {
-        $q = $db->prepare("SELECT ot.Qty, ot.unit_price, ot.Processing_items, ot.Order_status FROM order_track ot WHERE ot.Order_date BETWEEN ? AND ?" . $exclSql);
+        $q = $db->prepare("SELECT ot.Qty, ot.unit_price, ot.Processing_items, ot.Order_status, ot.as_tag_id, ot.as_tag_scope FROM order_track ot WHERE ot.Order_date BETWEEN ? AND ?" . $exclSql);
         $q->execute([$from, $to]);
         $rows = $q->fetchAll(PDO::FETCH_ASSOC);
     }
     foreach ($rows as $r) {
         if ($excl && in_array((int)$r['Order_status'], $excl, true)) { $out['excluded']++; continue; }
         $price = (float)($r['unit_price'] ?? 0);
-        $add((string)$r['Processing_items'], $price > 0 ? (float)$r['Qty'] * $price : 0.0, $price <= 0);
+        $add((string)$r['Processing_items'], $price > 0 ? (float)$r['Qty'] * $price : 0.0, $price <= 0, ['id' => $r['as_tag_id'], 'scope' => $r['as_tag_scope']]);
     }
     return bc_tags_finish($out);
 }
@@ -427,6 +483,11 @@ function bc_tags_finish(array $out): array
     usort($t, fn($a, $b) => $b['amt'] <=> $a['amt'] ?: $b['cnt'] <=> $a['cnt']);
     foreach ($t as &$x) $x['units'] = array_keys($x['units']);
     unset($x);
+    $at = array_values($out['astags'] ?? []);
+    usort($at, fn($a, $b) => $b['amt'] <=> $a['amt']);
+    foreach ($at as &$y) $y['units'] = array_keys($y['units']);
+    unset($y);
+    $out['astags'] = $at;
     $out['tags_total'] = count($t);
     $out['tags'] = array_slice($t, 0, 300);
     return $out;
@@ -604,5 +665,5 @@ function bc_load(PDO $db, array $cfg, string $from, string $to): array
     $ppl = bc_people($db, $cfg, $from, $to);
     $depts = $db->query("SELECT id, name FROM department ORDER BY sort_order")->fetchAll(PDO::FETCH_ASSOC);
     $ptypes = $db->query("SELECT process_type_id id, process_type name FROM process_type WHERE is_active=1 ORDER BY sort_order, process_type_id")->fetchAll(PDO::FETCH_ASSOC);
-    return ['from' => $from, 'to' => $to, 'rev' => $rev, 'out' => $out, 'rates' => $rates, 'ppl' => $ppl, 'depts' => $depts, 'ptypes' => $ptypes];
+    return ['from' => $from, 'to' => $to, 'astag_defs' => bc_astag_variants($db, $cfg['units']), 'rev' => $rev, 'out' => $out, 'rates' => $rates, 'ppl' => $ppl, 'depts' => $depts, 'ptypes' => $ptypes];
 }
