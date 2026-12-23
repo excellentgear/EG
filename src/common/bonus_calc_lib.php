@@ -311,7 +311,7 @@ function bc_config_sanitize(array $in): array
             if ($lv) $abil[(string)$aid] = $lv;
         }
         $assign[$uid . '|' . $unit] = ['uid' => $uid, 'name' => $str($a['name'] ?? '', 30), 'unit' => $unit,
-            'title' => $str($a['title'] ?? '組員', 20), 'ref' => $str($a['ref'] ?? '', 20), 'label' => $str($a['label'] ?? '', 20), 'part' => !empty($a['part']) ? 1 : 0,
+            'title' => $str($a['title'] ?? '組員', 20), 'ref' => $str($a['ref'] ?? '', 20), 'label' => $str($a['label'] ?? '', 20), 'part' => !empty($a['part']) ? 1 : 0, 'part_ov' => !empty($a['part_ov']) ? 1 : 0,
             'machines' => $mach ?: new stdClass(),
             'abil' => $abil ?: new stdClass(), 'manual' => !empty($a['manual']) ? 1 : 0,
             'abilities' => [],

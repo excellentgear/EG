@@ -316,8 +316,10 @@ function load(first){
       var k=akey(a);
       a.ref=''; a.label='';
       if(a.manual===undefined) a.manual=sg[k]?0:1;
-      if(!a.manual&&sg[k]){ a.title=sg[k].title||a.title; a.part=+sg[k].part?1:0; }
+      if(!a.manual&&sg[k]){ a.title=sg[k].title||a.title; }
     });
+    var ovU={}; A.forEach(function(a){ if(a.part_ov) ovU[a.uid]=1; });
+    A.forEach(function(a){ var k=akey(a); if(!a.manual&&sg[k]&&!ovU[a.uid]) a.part=+sg[k].part?1:0; });
     DIRTY=keepDirty;
     renderAll();
   }).fail(function(x){var m='載入失敗';try{m=JSON.parse(x.responseText).error||m;}catch(e){}alert(m);})
@@ -325,9 +327,9 @@ function load(first){
 }
 function normAssign(s){
   var m=s.machines; if(!m||Array.isArray(m)) m={};
-  return {uid:s.uid,name:s.name,unit:s.unit,title:s.title||'組員',ref:s.ref||'',label:s.label||'',part:+s.part?1:0,machines:m,abil:(s.abil&&!Array.isArray(s.abil))?s.abil:{},manual:s.manual===undefined?undefined:(+s.manual?1:0),adj:num(s.adj),off:+s.off?1:0,auto:s.auto?1:0};
+  return {uid:s.uid,name:s.name,unit:s.unit,title:s.title||'組員',ref:s.ref||'',label:s.label||'',part:+s.part?1:0,part_ov:+s.part_ov?1:0,machines:m,abil:(s.abil&&!Array.isArray(s.abil))?s.abil:{},manual:s.manual===undefined?undefined:(+s.manual?1:0),adj:num(s.adj),off:+s.off?1:0,auto:s.auto?1:0};
 }
-function cleanAssign(a){return {uid:a.uid,name:a.name,unit:a.unit,title:a.title,ref:a.ref,label:a.label,part:a.part,machines:a.machines,abil:a.abil,manual:a.manual?1:0,adj:a.adj,off:a.off};}
+function cleanAssign(a){return {uid:a.uid,name:a.name,unit:a.unit,title:a.title,ref:a.ref,label:a.label,part:a.part,part_ov:a.part_ov?1:0,machines:a.machines,abil:a.abil,manual:a.manual?1:0,adj:a.adj,off:a.off};}
 
 /* ───────── 公式（對應規格書） ───────── */
 function personPts(a,u){
@@ -694,7 +696,7 @@ function renderPeople(){
         '<td><select data-a="'+esc(k)+'" data-f="title">'+CFG.titles.map(function(t){return '<option'+(a.title===t.name?' selected':'')+'>'+esc(t.name)+'</option>';}).join('')+'</select></td>'
         :'<td><b>'+esc(a.title)+'</b> <span class="muted" title="自動帶出的人員，職稱與兼任依系統資料，不可更改">🔒系統帶出</span></td>')+
         '<td><b>'+titleOf(a.title).score+'</b> <span class="muted">分'+(a.part?'（兼任×'+titleOf(a.title).part+'＝'+r1(titleOf(a.title).score*num(titleOf(a.title).part,0.5))+'）':'')+'</span></td>'+
-        '<td>'+(a.manual?'<input type="checkbox" data-a="'+esc(k)+'" data-f="part" '+(a.part?'checked':'')+'> <span class="muted">×'+titleOf(a.title).part+'</span>':'<input type="checkbox" disabled '+(a.part?'checked':'')+' title="自動帶出的兼任不可更改"> <span class="muted">'+(a.part?'兼任 ×'+titleOf(a.title).part:'主職')+'</span>')+'</td>'+
+        '<td><label style="white-space:nowrap;cursor:pointer"><input type="checkbox" data-a="'+esc(k)+'" data-f="part" '+(a.part?'':'checked')+'> 主職</label> <span class="muted">'+(a.part?'兼任 ×'+titleOf(a.title).part:'')+'</span></td>'+
         '<td data-pts="'+esc(k)+'"></td><td data-bon="'+esc(k)+'"></td>'+
         '<td style="white-space:nowrap"><button class="bc-btn sm" data-act="togg" data-k="'+esc(k)+'">'+(op?'收合':'技能／能力')+'</button> '+
         (a.manual?'<button class="bc-btn sm" data-act="delA" data-k="'+esc(k)+'">移除</button>':'')+'</td></tr>';
@@ -839,7 +841,12 @@ $(document).on('change','[data-a]',function(){
   if($e.data('f')==='title') a.title=$e.val();
   else if($e.data('f')==='ref') a.ref=$e.val();
   else if($e.data('f')==='label') a.label=$e.val();
-  else if($e.data('f')==='part'){ a.part=$e.prop('checked')?1:0; }
+  else if($e.data('f')==='part'){
+    // 一人只有一個主職：勾選此列為主職，其餘自動變兼任；已是主職者不可直接取消（請改勾另一列）
+    if(!$e.prop('checked')){ $e.prop('checked',true); return; }
+    A.forEach(function(x){ if(x.uid===a.uid){ x.part=(x===a)?0:1; x.part_ov=1; } });
+    renderPeople();
+  }
   else if($e.data('f')==='off') a.off=$e.prop('checked')?1:0;
   else if($e.data('f')==='adj') a.adj=num($e.val());
   else if($e.data('m')!=null){
@@ -887,7 +894,7 @@ $(document).on('click','[data-act]',function(){
       var pid2=+$e.data('pid'), us2=String($('#asg_'+pid2).val()), pp=DATA.ppl.people.filter(function(x){return x.id===pid2;})[0], tn2='組員';
       if(!pp||!us2) return;
       CFG.titles.forEach(function(t){if(pp.pos===t.name||(pp.pos&&pp.pos.indexOf(t.name)>=0&&t.name.length>tn2.length))tn2=t.name;});
-      A.push({uid:pid2,name:pp.name,unit:us2,title:tn2,ref:'',label:'',part:0,machines:{},abil:{},manual:1,adj:0,off:0,auto:0});
+      A.push({uid:pid2,name:pp.name,unit:us2,title:tn2,ref:'',label:'',part:A.some(function(x){return x.uid===pid2&&!x.part;})?1:0,machines:{},abil:{},manual:1,adj:0,off:0,auto:0});
       PSEL=us2; renderPeople(); break;
     case 'togg': var kk=String($e.data('k')); OPEN[kk]=!OPEN[kk]; renderPeople(); recalc(); return;
     case 'delA':
@@ -899,7 +906,7 @@ $(document).on('click','[data-act]',function(){
       if(A.some(function(x){return x.uid===pid&&x.unit===u2;})){alert('此人已在該單位');return;}
       var p=DATA.ppl.people.filter(function(x){return x.id===pid;})[0], uu=unitOf(u2), tn='組員';
       CFG.titles.forEach(function(t){if(p.pos===t.name||(p.pos&&p.pos.indexOf(t.name)>=0&&t.name.length>tn.length))tn=t.name;});
-      A.push({uid:pid,name:p.name,unit:u2,title:tn,ref:'',label:'',part:0,machines:{},abil:{},manual:1,adj:0,off:0,auto:0});
+      A.push({uid:pid,name:p.name,unit:u2,title:tn,ref:'',label:'',part:A.some(function(x){return x.uid===pid&&!x.part;})?1:0,machines:{},abil:{},manual:1,adj:0,off:0,auto:0});
       CFG.removed=(CFG.removed||[]).filter(function(x){return x!==pid+'|'+u2;}); renderPeople(); break;
   }
   markDirty(); recalc();
