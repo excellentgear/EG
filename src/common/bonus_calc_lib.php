@@ -117,6 +117,7 @@ function bc_default_config(): array
         'titles' => array_map(fn($t) => ['name' => $t[0], 'score' => $t[1], 'part' => 0.5], $titles),
         'skills' => ['solo' => 20, 'fault' => 5, 'minor' => 3, 'setup' => 5, 'load' => 2],
         'machine_mult' => new stdClass(),    // {machine_id: 倍數}
+        'machine_ov' => new stdClass(),      // {machine_id: {excl:0|1, unit:單位id}} 機台排除／改歸其他製程
         'abilities' => [['id' => 'a1', 'name' => '堆高機', 'score' => 5, 'units' => [], 'ratios' => ['guide' => 100, 'operate' => 70, 'cert' => 50, 'can' => 30]]],
         'units'  => bc_default_units(),
         'assigns' => [],                     // 人員配置（含自動建議後被使用者確認的）
@@ -258,6 +259,13 @@ function bc_config_sanitize(array $in): array
     $mm = [];
     foreach ((array)($in['machine_mult'] ?? []) as $k => $v) { if (preg_match('/^\d+$/', (string)$k)) $mm[(string)$k] = $num($v, 0, 100, 1); }
     $o['machine_mult'] = $mm ?: new stdClass();
+    $mo = [];
+    foreach ((array)($in['machine_ov'] ?? []) as $k => $v) {
+        if (!preg_match('/^\d+$/', (string)$k) || !is_array($v)) continue;
+        $e = !empty($v['excl']) ? 1 : 0; $un = $str($v['unit'] ?? '', 20);
+        if ($e || $un !== '') $mo[(string)$k] = ['excl' => $e, 'unit' => $e ? '' : $un];
+    }
+    $o['machine_ov'] = $mo ?: new stdClass();
     $ab = []; $usedId = [];
     foreach ((array)($in['abilities'] ?? []) as $i => $a) {
         $n = $str($a['name'] ?? '', 30);
@@ -768,11 +776,19 @@ function bc_people(PDO $db, array $cfg, string $from, string $to): array
     unset($s);
     // 機台清單（依單位）
     $machines = [];
-    $ms = $db->query("SELECT machine_id, COALESCE(NULLIF(field_no,''),machine) nm, COALESCE(NULLIF(machine_model,''),NULLIF(machine,''),NULLIF(field_no,'')) model, machine_type_id FROM machine_list WHERE (state IS NULL OR state <> '1') ORDER BY nm")->fetchAll(PDO::FETCH_ASSOC);
+    $ms = $db->query("SELECT machine_id, COALESCE(NULLIF(field_no,''),machine) nm, COALESCE(NULLIF(machine_model,''),NULLIF(machine,''),NULLIF(field_no,'')) model, machine_type_id, machine cname, field_no, asset_no FROM machine_list WHERE (state IS NULL OR state <> '1') ORDER BY nm")->fetchAll(PDO::FETCH_ASSOC);
+    $ov = (array)($cfg['machine_ov'] ?? []);
+    $valid = []; foreach ($cfg['units'] as $u) if ($u['kind'] === 'direct' && empty($u['excl'])) $valid[$u['id']] = 1;
     foreach ($cfg['units'] as $u) {
         if ($u['kind'] !== 'direct' || !empty($u['excl'])) continue;
         $mt = array_map('intval', $u['mtypes'] ?? []);
-        foreach ($ms as $m) if (in_array((int)$m['machine_type_id'], $mt, true)) $machines[$u['id']][] = ['id' => (string)$m['machine_id'], 'name' => (string)$m['nm'], 'model' => (string)($m['model'] ?? $m['nm'])];
+        foreach ($ms as $m) if (in_array((int)$m['machine_type_id'], $mt, true)) {
+            $mid = (string)$m['machine_id']; $o = $ov[$mid] ?? null;
+            $row = ['id' => $mid, 'name' => (string)$m['nm'], 'model' => (string)($m['model'] ?? $m['nm']), 'cname' => (string)($m['cname'] ?? ''), 'field_no' => (string)($m['field_no'] ?? ''), 'asset_no' => (string)($m['asset_no'] ?? ''), 'orig' => $u['id']];
+            if ($o && !empty($o['excl'])) { $row['excl'] = 1; $machines[$u['id']][] = $row; }
+            elseif ($o && !empty($o['unit']) && isset($valid[$o['unit']]) && $o['unit'] !== $u['id']) { $row['moved_from'] = $u['id']; $machines[$o['unit']][] = $row; }
+            else $machines[$u['id']][] = $row;
+        }
     }
     return ['suggest' => array_values($sugg), 'people' => array_values($all), 'machines' => $machines];
 }

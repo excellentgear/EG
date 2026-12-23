@@ -311,6 +311,7 @@ function load(first){
     var keepDirty=DIRTY;
     CFG=r.cfg; DATA=r.data; CSRF=r.csrf;
     if(CFG.machine_mult&&Array.isArray(CFG.machine_mult)) CFG.machine_mult={};
+    if(!CFG.machine_ov||Array.isArray(CFG.machine_ov)) CFG.machine_ov={};
     if(!CFG.tag_over||Array.isArray(CFG.tag_over)) CFG.tag_over={};
     if(!CFG.astag_map||Array.isArray(CFG.astag_map)) CFG.astag_map={};
     A=(CFG.assigns||[]).map(normAssign);
@@ -347,9 +348,11 @@ function personPts(a,u){
   if(u.kind==='direct'){
     for(var mid in a.machines){
       var s=a.machines[mid]; if(!s) continue;
+      var mov=(CFG.machine_ov||{})[mid]; if(mov&&mov.excl) continue;
       var sum=s.solo?num(sk.solo):(s.fault?num(sk.fault):0)+(s.minor?num(sk.minor):0)+(s.setup?num(sk.setup):0)+(s.load?num(sk.load):0);
       var mm=(CFG.machine_mult&&CFG.machine_mult[mid]!=null)?num(CFG.machine_mult[mid],1):1;
-      mach+=sum*mm*num(u.proc_mult,1);
+      var tu=(mov&&mov.unit&&unitOf(mov.unit))||u;
+      mach+=sum*mm*num(tu.proc_mult,1);
     }
   }
   CFG.abilities.forEach(function(x){
@@ -469,6 +472,20 @@ function titleBounds(i){
   return [lo,hi];
 }
 var MG={};
+function mLabel(m){ var parts=[m.field_no||m.name]; if(m.cname&&m.cname!==parts[0]) parts.push(m.cname); if(m.model&&m.model!==parts[0]&&m.model!==m.cname) parts.push('型號 '+m.model); return parts.join(' ／ '); }
+function machDetail(u,list){
+  var units=CFG.units.filter(function(x){return x.kind==='direct'&&!x.excl;});
+  return '<table class="bt" style="margin-top:6px"><tr><th>現場編號</th><th>機台名稱</th><th>型號</th><th>資產編號</th><th>歸屬／處理</th></tr>'+list.map(function(m){
+    var cur=m.excl?'__x':(m.moved_from?u.id:'');
+    var opts='<option value="">'+(m.moved_from?'恢復原製程（'+esc((unitOf(m.moved_from)||{name:'?'}).name)+'）':'維持在此製程')+'</option><option value="__x"'+(m.excl?' selected':'')+'>排除（不列入計算）</option>'+
+      units.filter(function(x){return x.id!==m.orig;}).map(function(x){return '<option value="'+esc(x.id)+'"'+(m.moved_from&&x.id===u.id?' selected':'')+'>改歸「'+esc(x.name)+'」</option>';}).join('');
+    return '<tr'+(m.excl?' style="opacity:.55"':'')+'><td><b>'+esc(m.field_no||m.name)+'</b></td><td>'+esc(m.cname||'')+'</td><td>'+esc(m.model||'')+'</td><td>'+esc(m.asset_no||'')+'</td><td><select data-mov="'+esc(m.id)+'">'+opts+'</select>'+(m.excl?' <span class="tag">已排除</span>':'')+(m.moved_from?' <span class="tag">由「'+esc((unitOf(m.moved_from)||{name:'?'}).name)+'」移入</span>':'')+'</td></tr>';}).join('')+'</table>';
+}
+$(document).on('change','[data-mov]',function(){
+  var id=String($(this).data('mov')), v=$(this).val(); CFG.machine_ov=CFG.machine_ov||{};
+  if(!v) delete CFG.machine_ov[id]; else if(v==='__x') CFG.machine_ov[id]={excl:1,unit:''}; else CFG.machine_ov[id]={excl:0,unit:v};
+  markDirty(); load(false);
+});
 function renderSkills(){
   var sk=CFG.skills, lab={solo:'全獨立作業（單選，勾選後取消其餘四項）',fault:'故障排除',minor:'簡易異常排除',setup:'架機',load:'上下料'};
   var h='<div class="row2" style="gap:14px">';
@@ -478,15 +495,16 @@ function renderSkills(){
   MG={};
   CFG.units.forEach(function(u,ui){
     if(u.kind!=='direct'||u.excl) return;
-    var ms=(DATA.ppl.machines[u.id]||[]), g={}, order=[];
+    var msAll=(DATA.ppl.machines[u.id]||[]), ms=msAll.filter(function(m){return !m.excl;}), g={}, order=[];
     ms.forEach(function(m){var key=m.model||m.name; if(!g[key]){g[key]=[];order.push(key);} g[key].push(m);});
     h+='<tr><td><b>'+esc(u.name)+'</b><br><span class="muted">製程倍數</span> <input type="number" class="bc-in" step="0.1" min="0" style="width:70px" data-path="units.'+ui+'.proc_mult" data-type="num" value="'+num(u.proc_mult,1)+'"></td><td>';
     if(!order.length) h+='<span class="muted">此製程尚無機台資料（機台主檔以「機型」對應製程大類）</span>';
     order.forEach(function(key,gi){
       var ids=g[key].map(function(m){return m.id;}), mk=u.id+'|'+gi; MG[mk]=ids;
       var v=(CFG.machine_mult&&CFG.machine_mult[ids[0]]!=null)?CFG.machine_mult[ids[0]]:1;
-      h+='<span class="mchip" title="'+esc(g[key].map(function(m){return m.name;}).join('、'))+'"><b>'+esc(key)+'</b> <span class="muted">'+ids.length+' 台</span> ×<input type="number" step="0.1" min="0" style="width:56px" data-mgm="'+esc(mk)+'" value="'+v+'"></span>';
+      h+='<span class="mchip" title="'+esc(g[key].map(function(m){return mLabel(m);}).join('、'))+'"><b>'+esc(key)+'</b> <span class="muted">'+ids.length+' 台</span> ×<input type="number" step="0.1" min="0" style="width:56px" data-mgm="'+esc(mk)+'" value="'+v+'"></span>';
     });
+    if(msAll.length) h+='<details style="margin-top:6px"><summary class="adv-sum">機台明細／排除／改歸其他製程（'+msAll.length+' 台）</summary>'+machDetail(u,msAll)+'</details>';
     h+='</td></tr>';
   });
   $('#bdSkills').html(h+'</table>');
@@ -841,7 +859,7 @@ function unitCapInfo(u){
   if(!base) CFG.titles.forEach(function(t){ if(num(t.score)>base){ base=num(t.score); bt=t.name; } });
   var mach=0;
   if(u.kind==='direct'){
-    (DATA.ppl.machines[u.id]||[]).forEach(function(m){
+    (DATA.ppl.machines[u.id]||[]).filter(function(m){return !m.excl;}).forEach(function(m){
       var best=Math.max(num(sk.solo), num(sk.fault)+num(sk.minor)+num(sk.setup)+num(sk.load));
       var mm=(CFG.machine_mult&&CFG.machine_mult[m.id]!=null)?num(CFG.machine_mult[m.id],1):1;
       mach+=best*mm*num(u.proc_mult,1);
