@@ -57,6 +57,10 @@ $defTo   = date('Y-m-t', strtotime('first day of last month'));
 .bc-btn.pri { background:var(--amber); color:#fff; }
 .bc-btn.danger { background:var(--coral); color:#fff; }
 .bc-btn.sm { padding:3px 9px; font-size:12px; }
+details > summary.adv-sum { display:inline-block; list-style:none; cursor:pointer; background:var(--sand); color:var(--brown); border-radius:6px; padding:3px 10px; font-size:12px; font-weight:600; border:1px solid #E2C894; }
+details > summary.adv-sum::-webkit-details-marker { display:none; }
+details > summary.adv-sum:hover { background:#EBD3A6; }
+details[open] > summary.adv-sum { background:var(--amber); color:#fff; }
 .bc-btn:disabled { opacity:.5; cursor:not-allowed; }
 .kpis { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px; margin:8px 0; }
 .kpi { background:#fff; border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
@@ -579,13 +583,13 @@ function renderUnits(){
     } else ssCell=shareCell(i,u,'share_s');
     var map;
     if(u.kind==='direct'){
-      map='<details><summary class="muted" style="cursor:pointer">進階對應</summary>'+
+      map='<details><summary class="adv-sum">⚙ 進階對應 ▾</summary>'+
           '<select multiple size="4" data-path="units.'+i+'.ptypes" data-type="multiint" title="製程大類">'+DATA.ptypes.map(function(p){return '<option value="'+p.id+'"'+((u.ptypes||[]).map(Number).indexOf(+p.id)>=0?' selected':'')+'>'+esc(p.name)+'</option>';}).join('')+'</select>'+
           '<br><span class="muted">另含製程代號</span> <input type="text" style="width:80px" data-path="units.'+i+'.pnos" data-type="ints" value="'+esc((u.pnos||[]).join(','))+'">'+
           '<br><span class="muted">機台類型</span> <input type="text" style="width:80px" data-path="units.'+i+'.mtypes" data-type="ints" value="'+esc((u.mtypes||[]).join(','))+'">'+
           '<br><span class="muted">訂單關鍵字</span> <input type="text" style="width:100px" data-path="units.'+i+'.kw" data-type="str" value="'+esc(u.kw||'')+'"></details>';
     } else {
-      map='<details><summary class="muted" style="cursor:pointer">進階對應</summary><select multiple size="4" data-path="units.'+i+'.dept_ids" data-type="multiint" title="對應部門">'+DATA.depts.map(function(p){return '<option value="'+p.id+'"'+((u.dept_ids||[]).map(Number).indexOf(+p.id)>=0?' selected':'')+'>'+esc(p.name)+'</option>';}).join('')+'</select></details>'+(u.dept_ids&&u.dept_ids.length?'':'<span class="muted">無對應部門，請手動加入人員</span>');
+      map='<details><summary class="adv-sum">⚙ 進階對應 ▾</summary><select multiple size="4" data-path="units.'+i+'.dept_ids" data-type="multiint" title="對應部門">'+DATA.depts.map(function(p){return '<option value="'+p.id+'"'+((u.dept_ids||[]).map(Number).indexOf(+p.id)>=0?' selected':'')+'>'+esc(p.name)+'</option>';}).join('')+'</select></details>'+(u.dept_ids&&u.dept_ids.length?'':'<span class="muted">無對應部門，請手動加入人員</span>');
     }
     h+='<tr'+(u.excl?' style="opacity:.55;background:#FBF6EC"':'')+'><td><span class="seg"><button type="button" class="'+(u.excl?'':'on')+'" data-uex="'+i+'" data-v="0">使用</button><button type="button" class="'+(u.excl?'on ex':'')+'" data-uex="'+i+'" data-v="1">排除</button></span></td>'+
       '<td><b>'+esc(u.name)+'</b>'+(u.qc?' <span class="tag">品管</span>':'')+'</td>'+
