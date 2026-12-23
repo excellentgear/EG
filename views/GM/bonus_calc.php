@@ -550,6 +550,11 @@ function shareCell(i,u,field){
   var v=num(u[field]), dis=u.excl?' disabled':'';
   return '<span style="display:inline-block;margin:6px 0 2px;white-space:nowrap"><input type="range" min="0" max="100" step="1" value="'+v+'" data-sh="'+i+':'+field+'"'+dis+' style="width:70px;accent-color:#D98A33;vertical-align:middle"> <input type="number" min="0" max="100" step="1" value="'+v+'" data-sh="'+i+':'+field+'"'+dis+' style="width:50px"> %</span>';
 }
+function chipSel(i,field,list,cur){
+  var c=(cur||[]).map(Number);
+  return '<div style="max-width:300px;line-height:1.9">'+list.map(function(p){
+    return '<button type="button" class="chip'+(c.indexOf(+p.id)>=0?' on':'')+'" data-uchip="'+i+':'+field+':'+p.id+'">'+esc(p.name)+'</button>';}).join('')+'</div>';
+}
 function fCell(i,u,AS){
   if(u.kind!=='direct') return shareCell(i,u,'share_f');
   var hasF=num((DATA.rev.full_by_unit||{})[u.id])>0, canF=num(u.share_f)>0, on=+u.auto_f===1&&canF&&hasF;
@@ -584,12 +589,12 @@ function renderUnits(){
     var map;
     if(u.kind==='direct'){
       map='<details><summary class="adv-sum">⚙ 進階對應 ▾</summary>'+
-          '<select multiple size="4" data-path="units.'+i+'.ptypes" data-type="multiint" title="製程大類">'+DATA.ptypes.map(function(p){return '<option value="'+p.id+'"'+((u.ptypes||[]).map(Number).indexOf(+p.id)>=0?' selected':'')+'>'+esc(p.name)+'</option>';}).join('')+'</select>'+
+          '<div class="muted" style="margin:4px 0 2px">製程大類（可多選，點按切換）</div>'+chipSel(i,'ptypes',DATA.ptypes,u.ptypes)+
           '<br><span class="muted">另含製程代號</span> <input type="text" style="width:80px" data-path="units.'+i+'.pnos" data-type="ints" value="'+esc((u.pnos||[]).join(','))+'">'+
           '<br><span class="muted">機台類型</span> <input type="text" style="width:80px" data-path="units.'+i+'.mtypes" data-type="ints" value="'+esc((u.mtypes||[]).join(','))+'">'+
           '<br><span class="muted">訂單關鍵字</span> <input type="text" style="width:100px" data-path="units.'+i+'.kw" data-type="str" value="'+esc(u.kw||'')+'"></details>';
     } else {
-      map='<details><summary class="adv-sum">⚙ 進階對應 ▾</summary><select multiple size="4" data-path="units.'+i+'.dept_ids" data-type="multiint" title="對應部門">'+DATA.depts.map(function(p){return '<option value="'+p.id+'"'+((u.dept_ids||[]).map(Number).indexOf(+p.id)>=0?' selected':'')+'>'+esc(p.name)+'</option>';}).join('')+'</select></details>'+(u.dept_ids&&u.dept_ids.length?'':'<span class="muted">無對應部門，請手動加入人員</span>');
+      map='<details><summary class="adv-sum">⚙ 進階對應 ▾</summary><div class="muted" style="margin:4px 0 2px">對應部門（可多選，點按切換）</div>'+chipSel(i,'dept_ids',DATA.depts,u.dept_ids)+'</details>'+(u.dept_ids&&u.dept_ids.length?'':'<span class="muted">無對應部門，請手動加入人員</span>');
     }
     h+='<tr'+(u.excl?' style="opacity:.55;background:#FBF6EC"':'')+'><td><span class="seg"><button type="button" class="'+(u.excl?'':'on')+'" data-uex="'+i+'" data-v="0">使用</button><button type="button" class="'+(u.excl?'on ex':'')+'" data-uex="'+i+'" data-v="1">排除</button></span></td>'+
       '<td><b>'+esc(u.name)+'</b>'+(u.qc?' <span class="tag">品管</span>':'')+'</td>'+
@@ -1026,6 +1031,12 @@ $(document).on('click','[data-uex]',function(){
 });
 $(document).on('click','[data-uauto]',function(){
   CFG.units[+$(this).data('uauto')].auto_s=+$(this).data('v'); markDirty(); renderUnits(); recalc();
+});
+$(document).on('click','[data-uchip]',function(){
+  var pr=String($(this).data('uchip')).split(':'), u=CFG.units[+pr[0]], f=pr[1], id=+pr[2];
+  var arr=(u[f]||[]).map(Number), ix=arr.indexOf(id);
+  if(ix>=0) arr.splice(ix,1); else arr.push(id);
+  u[f]=arr; $(this).toggleClass('on'); markDirty(); recalc();
 });
 $(document).on('click','[data-ufauto]',function(){
   CFG.units[+$(this).data('ufauto')].auto_f=+$(this).data('v'); markDirty(); renderUnits(); recalc();
