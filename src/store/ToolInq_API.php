@@ -105,7 +105,7 @@ case 'print_log': {   // ai-rules/23：每家廠商各留一筆列印紀錄
 case 'part_search': jout(true, ['rows' => ti_part_search($db, (string)($_GET['kw'] ?? ''))]);
 case 'part_gear': {
     $pid = (int)($_GET['part_id'] ?? 0);
-    jout(true, ['customer' => ti_part_customer($db, $pid), 'gears' => ti_part_gears($db, $pid), 'tool' => ti_part_tool($db, $pid)]);
+    jout(true, ['customer' => ti_part_customer($db, $pid), 'gears' => ti_part_gears($db, $pid), 'tool' => ti_part_tool($db, $pid), 'nobuy' => ti_nobuy_by_part($db, $pid)]);
 }
 case 'vendor_search': jout(true, ['rows' => ti_vendor_search($db, (string)($_GET['kw'] ?? ''))]);
 
@@ -273,6 +273,22 @@ case 'opt_delete': {
     if (!$ok) jerr($msg);
     jout(true);
 }
+
+case 'nobuy_quotes': {   // 這張詢價單的料號可綁定的報價單
+    jout(true, ['rows' => ti_nobuy_quotes($db, (int)($_GET['id'] ?? 0))]);
+}
+case 'nobuy_set': {      // 設為客戶未下訂／修改綁定的報價單
+    [$ok, $msg] = ti_nobuy_set($db, (int)($_POST['id'] ?? 0), (int)($_POST['quote_id'] ?? 0), $perm, $uid, $uname);
+    if (!$ok) jerr($msg);
+    jout(true);
+}
+case 'nobuy_cancel': {
+    [$ok, $msg] = ti_nobuy_cancel($db, (int)($_POST['id'] ?? 0), $perm);
+    if (!$ok) jerr($msg);
+    jout(true);
+}
+case 'nobuy_list': jout(true, ti_nobuy_list($db, $perm, (int)($_GET['page'] ?? 1), (int)($_GET['per'] ?? 10)));
+case 'quote_links': jout(true, ['rows' => ti_nobuy_by_quote($db, trim((string)($_GET['quote_no'] ?? '')))]);
 
 default: jerr('無效的操作');
 }

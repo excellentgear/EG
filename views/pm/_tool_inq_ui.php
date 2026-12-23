@@ -94,7 +94,7 @@ if ($TI_PART === 'style') { ?>
 
 if ($TI_PART === 'pane') { ?>
 <div id="paneTool" style="display:none;">
-    <div class="ti-sub"><button type="button" data-sub="main" class="on">詢價單</button><button type="button" data-sub="dellog">刪除紀錄</button></div>
+    <div class="ti-sub"><button type="button" data-sub="main" class="on">詢價單</button><button type="button" data-sub="dellog">刪除紀錄</button><button type="button" data-sub="nobuy">未下訂</button></div>
     <div id="tMain">
     <div class="iq-toolbar">
         <label>年度</label><select id="tfYear"><option value="<?= date('Y') ?>" selected><?= date('Y') ?></option><option value="">全部</option></select>
@@ -108,6 +108,11 @@ if ($TI_PART === 'pane') { ?>
     <div id="tOverdueBar" style="display:none;"></div>
     <div class="iq-pager" id="tPager"></div>
     <div id="tList"><div style="text-align:center;color:#999;padding:20px;">載入中…</div></div>
+    </div>
+    <div id="tNoBuyPane" style="display:none;">
+        <div class="ti-unit" style="display:block;margin:6px 0;">被設為「客戶未下訂」的刀具詢價單會從詢價單清單隱藏（篩選狀態／客戶／料號／廠商／其他時才會出現），並在這裡集中列出。可取消未下訂狀態，或修改綁定的報價單（OP單）。</div>
+        <div class="iq-pager" id="tNbPager"></div>
+        <div id="tNbList"></div>
     </div>
     <div id="tDelPane" style="display:none;">
         <div class="ti-unit" style="display:block;margin:6px 0;">被刪除的刀具詢價單會保留單據內容、刪除日期時間與刪除人員。刀具詢價管理員／管理員看得到全部，其他人只看得到自己建立的單。</div>
@@ -286,6 +291,13 @@ if ($TI_PART === 'modals') { ?>
     <div class="m-foot"><button class="b-ok" onclick="closeMask('helpToolMask')">我知道了</button></div>
 </div></div>
 
+<!-- ══ 刀具詢價：客戶未下訂—選擇綁定的報價單 ══ -->
+<div class="iq-mask" id="tnbMask" style="z-index:9500;"><div class="iq-modal" style="max-width:820px;">
+    <div class="m-head"><span id="tnbTitle">客戶未下訂</span><span class="m-close" onclick="closeMask('tnbMask')">✕</span></div>
+    <div class="m-body"><div id="tnbInfo" style="font-size:13px;margin-bottom:8px;"></div><div id="tnbList"></div></div>
+    <div class="m-foot"><button onclick="closeMask('tnbMask')">取消</button><button type="button" id="tnbNoQuote" title="沒有對應的報價單時，只標記客戶未下訂">不綁定報價單，直接標記</button></div>
+</div></div>
+
 <!-- ══ 刀具詢價：刀號重複時的處理方式 ══ -->
 <div class="iq-mask" id="tnMask" style="z-index:9500;"><div class="iq-modal" style="max-width:760px;">
     <div class="m-head"><span>這個刀號已有相同或相似的料號</span><span class="m-close" onclick="closeMask('tnMask')">✕</span></div>
@@ -442,7 +454,7 @@ function renderList(rows, total){
       + '<button class="ti-mini" data-act="print" data-id="'+r.id+'">列印</button>'
       + '<button class="ti-mini" data-act="pdf" data-id="'+r.id+'" title="每家廠商存成一個 PDF 檔（檔名＝廠商名稱_工件編號）">轉存PDF</button>'
       + '<button class="ti-mini" data-act="edit" data-id="'+r.id+'">'+(canEdit?'編輯':'檢視')+'</button>'
-      + (canEdit?'<button class="ti-mini" data-act="close" data-id="'+r.id+'" data-v="'+(r.is_closed?0:1)+'">'+(r.is_closed?'重新開啟':'結案')+'</button>':'') + ((PERM.canToolAdmin || r.created_by===PERM.uid)?'<button class="ti-mini" style="color:#DD5138;" data-act="del" data-id="'+r.id+'">刪除</button>':'')
+      + (canEdit?'<button class="ti-mini" data-act="close" data-id="'+r.id+'" data-v="'+(r.is_closed?0:1)+'">'+(r.is_closed?'重新開啟':'結案')+'</button>':'') + (canEdit?'<button class="ti-mini" data-act="nobuy" data-id="'+r.id+'" title="客戶沒有下訂：綁定報價單後從清單隱藏">客戶未下訂</button>':'') + ((PERM.canToolAdmin || r.created_by===PERM.uid)?'<button class="ti-mini" style="color:#DD5138;" data-act="del" data-id="'+r.id+'">刪除</button>':'')
       + '</span></div>';
     $c.append(hd);
     if (od.length) $c.append('<div class="ti-od-note">⚠ '+od.map(function(x){ return esc(x.vendor)+' 交期 '+esc(dt(x.due))+' 已逾期 '+x.days+' 天'; }).join('；')+'　（已置頂，到貨後自動取消）</div>');
@@ -481,6 +493,7 @@ $('#tList').on('click', '[data-act]', function(){
   else if (act==='pdf') startPdf(id);
   else if (act==='vendor') openVendor(id, parseInt($(this).data('vid'),10));
   else if (act==='close') tpost('set_closed', {id:id, closed:$(this).data('v')}, function(){ loadList(T.page); });
+  else if (act==='nobuy') openNoBuy(id, false);
   else if (act==='del') {
     var ans = prompt('確定刪除這張刀具詢價單？廠商回覆與附件會一併刪除，無法復原（會保留刪除紀錄）。' + String.fromCharCode(10,10) + '請輸入大寫 Y 確認刪除：');
     if (ans === null) return;
@@ -493,8 +506,8 @@ $('#tBtnNew').on('click', function(){ openNew(); });
 var DL = {page:1, pages:1};
 $('.ti-sub button').on('click', function(){
   var sub = $(this).data('sub'); $('.ti-sub button').removeClass('on'); $(this).addClass('on');
-  $('#tMain').toggle(sub==='main'); $('#tDelPane').toggle(sub==='dellog');
-  if (sub==='dellog') loadDelLog(1); else loadList(T.page);   // 切換就重新抓最新資料
+  $('#tMain').toggle(sub==='main'); $('#tDelPane').toggle(sub==='dellog'); $('#tNoBuyPane').toggle(sub==='nobuy');
+  if (sub==='dellog') loadDelLog(1); else if (sub==='nobuy') loadNoBuy(1); else loadList(T.page);   // 切換就重新抓最新資料
 });
 function loadDelLog(pg){
   $('#tDelList').html('<div style="text-align:center;color:#999;padding:20px;">載入中…</div>');
@@ -513,6 +526,51 @@ function loadDelLog(pg){
   });
 }
 $('#tDelPager').on('click', '#dlPrev', function(){ loadDelLog(DL.page-1); }).on('click', '#dlNext', function(){ loadDelLog(DL.page+1); });
+
+/* ───────── 客戶未下訂 ───────── */
+var NB = {id:0, page:1, pages:1};
+function openNoBuy(id, rebind){
+  NB.id = id; NB.rebind = !!rebind;
+  $('#tnbTitle').text(rebind ? '修改綁定的報價單' : '客戶未下訂：選擇要綁定的報價單');
+  $('#tnbInfo').text('以下是此料號的報價單，點選其中一筆即綁定並設為客戶未下訂。'); $('#tnbList').html('<div style="padding:16px;color:#999;text-align:center;">載入中…</div>');
+  $('#tnbNoQuote').text(rebind ? '解除報價單綁定（仍維持未下訂）' : '不綁定報價單，直接標記');
+  openMask('tnbMask');
+  $.getJSON(TAPI, {action:'nobuy_quotes', id:id}, function(res){
+    if (!res.success) { $('#tnbList').html('<div style="padding:16px;color:#C4442D;">'+esc(res.message||'載入失敗')+'</div>'); return; }
+    if (!res.rows.length) { $('#tnbList').html('<div style="padding:16px;color:#999;text-align:center;">這個料號目前沒有報價單（或詢價單沒有綁定料號）。可按下方「不綁定報價單，直接標記」。</div>'); return; }
+    $('#tnbList').html('<table class="ti-vt"><tr><th>報價單號</th><th>報價日</th><th>客戶</th><th>數量</th><th>單價</th><th>規格／備註</th><th></th></tr>' + res.rows.map(function(q){
+      return '<tr><td><b>'+esc(q.quote_no)+'</b></td><td>'+esc(dt(q.quote_date))+'</td><td>'+esc(q.client_name)+'</td><td>'+esc(q.qty==null?'':q.qty)+'</td><td>'+esc(q.unit_price==null?'':q.unit_price)+'</td><td style="max-width:200px;">'+esc(q.spec||'')+'</td>'
+        + '<td><button class="ti-mini nb-pick" data-q="'+q.quote_id+'">選用</button></td></tr>';
+    }).join('') + '</table>');
+  });
+}
+function nbSave(qid){
+  tpost('nobuy_set', {id:NB.id, quote_id:qid}, function(){ closeMask('tnbMask'); if ($('#tNoBuyPane').is(':visible')) loadNoBuy(NB.page); else loadList(T.page); });
+}
+$('#tnbList').on('click', '.nb-pick', function(){ nbSave(parseInt($(this).data('q'),10)); });
+$('#tnbNoQuote').on('click', function(){ nbSave(0); });
+function loadNoBuy(pg){
+  $('#tNbList').html('<div style="text-align:center;color:#999;padding:20px;">載入中…</div>');
+  $.getJSON(TAPI, {action:'nobuy_list', page:pg, per:10}, function(res){
+    if (!res.success) { $('#tNbList').html('<div style="padding:16px;color:#C4442D;">'+esc(res.message||'載入失敗')+'</div>'); return; }
+    NB.page = res.page; NB.pages = res.pages;
+    $('#tNbPager').html('共 '+res.total+' 筆　<button class="ti-mini" id="nbPrev"'+(res.page<=1?' disabled':'')+'>上一頁</button> 第 '+res.page+' / '+res.pages+' 頁 <button class="ti-mini" id="nbNext"'+(res.page>=res.pages?' disabled':'')+'>下一頁</button>');
+    if (!res.rows.length) { $('#tNbList').html('<div style="text-align:center;color:#999;padding:24px;">目前沒有客戶未下訂的刀具詢價</div>'); return; }
+    $('#tNbList').html('<table class="ti-vt"><tr><th>詢價單號</th><th>工件編號</th><th>客戶</th><th>刀種</th><th>支數</th><th>綁定報價單</th><th>設為未下訂</th><th>綁定修改</th><th></th></tr>' + res.rows.map(function(x){
+      return '<tr><td><a href="?tab=tool&id='+x.inq_id+'" target="_blank"><b>'+esc(x.inq_no)+'</b></a></td><td>'+esc(x.part_no)+'</td><td>'+esc(x.customer)+'</td><td>'+esc(TYPE_LB[x.tool_type]||'')+'</td><td>'+esc(x.qty==null?'':x.qty)+'</td>'
+        + '<td>'+(x.quote_no?'<b>'+esc(x.quote_no)+'</b>':'<span style="color:#999;">未綁定</span>')+'</td>'
+        + '<td style="font-size:12px;">'+esc(x.marked_by_name||'')+'<br><small style="color:#8a6d45;">'+esc(String(x.marked_at||'').slice(0,16).replace(/-/g,'.'))+'</small></td>'
+        + '<td style="font-size:12px;">'+(x.bound_by_name?esc(x.bound_by_name)+'<br><small style="color:#8a6d45;">'+esc(String(x.bound_at||'').slice(0,16).replace(/-/g,'.'))+'</small>':'')+'</td>'
+        + '<td style="white-space:nowrap;">'+(x.can_edit?'<button class="ti-mini nb-rebind" data-id="'+x.inq_id+'">修改綁定報價單</button> <button class="ti-mini nb-cancel" data-id="'+x.inq_id+'">取消未下訂</button>':'')+'</td></tr>';
+    }).join('') + '</table>');
+  });
+}
+$('#tNbPager').on('click', '#nbPrev', function(){ loadNoBuy(NB.page-1); }).on('click', '#nbNext', function(){ loadNoBuy(NB.page+1); });
+$('#tNbList').on('click', '.nb-rebind', function(){ openNoBuy(parseInt($(this).data('id'),10), true); })
+  .on('click', '.nb-cancel', function(){
+    if (!confirm('確定取消「客戶未下訂」？這張詢價單會回到詢價單清單。')) return;
+    tpost('nobuy_cancel', {id:parseInt($(this).data('id'),10)}, function(){ loadNoBuy(NB.page); });
+  });
 
 /* ───────── 計算（沿用齒輪計算工具同一套公式；外齒／內齒） ───────── */
 function inv(a){ return Math.tan(a)-a; }
@@ -773,6 +831,7 @@ function bindPart(pid, no, keepValues){
   $.getJSON(TAPI, {action:'part_gear', part_id:pid}, function(res){
     if (!res.success || T.partId!==pid) return;
     var c = res.customer||{};
+    if (res.nobuy && res.nobuy.length && !(T.cur && T.cur.id)) alert('提醒：此料號已在「客戶未下訂」清單內（'+res.nobuy.map(function(n){ return n.inq_no+(n.quote_no?'／報價單 '+n.quote_no:''); }).join('、')+'），請確認客戶是否已決定下訂。');
     $('#tiCust').val(c.customer||'').prop('readonly', true).addClass('ro-auto');
     $('#tiCustHint').text(c.customer ? '（由料號自動帶入）' : '（此料號主檔未綁客戶）');
     T.gears = res.gears||[];

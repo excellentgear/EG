@@ -613,6 +613,9 @@ function ti_list(PDO $db, array $o): array {
         $like = '%' . $k . '%';
         $w[] = "(i.inq_no LIKE ? OR i.created_by_name LIKE ? OR i.remark LIKE ?)"; array_push($p, $like, $like, $like);
     }
+    // 客戶未下訂的單預設隱藏；篩選狀態／客戶／料號／廠商／其他任一項時才會出現
+    ti_nobuy_ensure($db);
+    if (($o['status'] ?? '') === '' && !$words($o['customer'] ?? '') && !$words($o['part'] ?? '') && !$words($o['vendor'] ?? '') && !$words($o['kw'] ?? '')) $w[] = "NOT EXISTS (SELECT 1 FROM tool_inq_nobuy nb WHERE nb.inq_id=i.id)";
     $where = $w ? ' WHERE ' . implode(' AND ', $w) : '';
     $cnt = $db->prepare("SELECT COUNT(*) FROM tool_inq i LEFT JOIN d_setting d ON d.d_id=i.part_id LEFT JOIN customer_list c ON c.customer_id=d.Customer_Id" . $where);
     $cnt->execute($p);
@@ -625,7 +628,7 @@ function ti_list(PDO $db, array $o): array {
     $st->execute($p);
     $rows = array_map(function ($r) use ($db) { return ti_row($db, $r, false); }, $st->fetchAll(PDO::FETCH_ASSOC));
     // 逾期總數不受篩選影響（清單上方提示列用）；到貨、結案或不採用的廠商自動不再計入＝自動取消置頂
-    $odn = (int)$db->query("SELECT COUNT(*) FROM tool_inq i WHERE i.is_closed=0 AND $overdueSql")->fetchColumn();
+    $odn = (int)$db->query("SELECT COUNT(*) FROM tool_inq i WHERE i.is_closed=0 AND NOT EXISTS (SELECT 1 FROM tool_inq_nobuy nb WHERE nb.inq_id=i.id) AND $overdueSql")->fetchColumn();
     return ['rows' => $rows, 'page' => $page, 'pages' => $pages, 'total' => $total, 'overdue_total' => $odn];
 }
 
@@ -1337,6 +1340,7 @@ function ti_delete(PDO $db, int $id, array $perm, string $confirm = ''): array {
     $files = $db->prepare("SELECT file_name FROM tool_inq_attach WHERE inq_id=?"); $files->execute([$id]);
     $names = $files->fetchAll(PDO::FETCH_COLUMN);
     ti_del_log_ensure($db);   // DDL 一律在交易之外
+    ti_nobuy_ensure($db);
     $vs = $db->prepare("SELECT * FROM tool_inq_vendor WHERE inq_id=?"); $vs->execute([$id]);
     $snap = ['inq' => $r, 'vendors' => $vs->fetchAll(PDO::FETCH_ASSOC), 'attach' => $names];
     $pn = $db->prepare("SELECT COALESCE(d.D_Setting_Id,i.part_no_text) pn, COALESCE(c.customer,i.customer_text,'') cu FROM tool_inq i LEFT JOIN d_setting d ON d.d_id=i.part_id LEFT JOIN customer_list c ON c.customer_id=d.Customer_Id WHERE i.id=?"); $pn->execute([$id]);
@@ -1346,6 +1350,7 @@ function ti_delete(PDO $db, int $id, array $perm, string $confirm = ''): array {
     try {
         $db->prepare("INSERT INTO tool_inq_del_log (inq_id, inq_no, part_no, customer, created_by, created_by_name, snapshot_json, deleted_at, deleted_by, deleted_by_name) VALUES (?,?,?,?,?,?,?,NOW(),?,?)")
            ->execute([$id, $r['inq_no'], $pi['pn'], $pi['cu'], (int)$r['created_by'] ?: null, $cbn, json_encode($snap, JSON_UNESCAPED_UNICODE | JSON_PARTIAL_OUTPUT_ON_ERROR), (int)$perm['uid'], (string)($perm['name'] ?? '')]);
+        $db->prepare("DELETE FROM tool_inq_nobuy WHERE inq_id=?")->execute([$id]);
         $db->prepare("DELETE FROM tool_inq_attach WHERE inq_id=?")->execute([$id]);
         $db->prepare("DELETE FROM tool_inq_vendor WHERE inq_id=?")->execute([$id]);
         $db->prepare("DELETE FROM tool_inq WHERE id=?")->execute([$id]);
@@ -1424,6 +1429,102 @@ function ti_process_reminders(PDO $db): int {
         $n++;
     }
     return $n;
+}
+
+/* ═══════════════ 客戶未下訂（2026-12-23 新增；與結案獨立，純新增表） ═══════════════ */
+function ti_nobuy_ensure(PDO $db): void {
+    static $done = false;
+    if ($done || $db->inTransaction()) return;
+    $st = $db->query("SHOW TABLES LIKE 'tool_inq_nobuy'");
+    if ($st->fetchColumn() === false) {
+        $db->exec("CREATE TABLE tool_inq_nobuy (
+            inq_id INT NOT NULL PRIMARY KEY COMMENT '刀具詢價單 tool_inq.id',
+            quote_id INT NULL COMMENT '綁定的報價單 quotation_list.quote_id',
+            quote_no VARCHAR(30) NULL COMMENT '綁定的報價單號（OP開頭）',
+            marked_by INT NULL, marked_by_name VARCHAR(60) NULL, marked_at DATETIME NULL COMMENT '設為客戶未下訂的人員與時間',
+            bound_by INT NULL, bound_by_name VARCHAR(60) NULL, bound_at DATETIME NULL COMMENT '最後一次綁定／修改報價單的人員與時間',
+            KEY idx_quote (quote_no)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='刀具詢價—客戶未下訂'");
+    }
+    $done = true;
+}
+/** 這張詢價單的料號可綁定的報價單（同料號主檔、非草稿） */
+function ti_nobuy_quotes(PDO $db, int $inqId): array {
+    $st = $db->prepare("SELECT part_id, part_no_text FROM tool_inq WHERE id=?"); $st->execute([$inqId]);
+    $i = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$i) return [];
+    $pid = (int)$i['part_id'];
+    if ($pid <= 0 && trim((string)$i['part_no_text']) !== '') {
+        $f = $db->prepare("SELECT d_id FROM d_setting WHERE D_Setting_Id=? ORDER BY d_id DESC LIMIT 1"); $f->execute([trim((string)$i['part_no_text'])]);
+        $pid = (int)$f->fetchColumn();
+    }
+    if ($pid <= 0) return [];
+    $q = $db->prepare("SELECT q.quote_id, q.quote_no, q.quote_date, q.client_name, q.approval_status, q.created_by,
+                              MAX(it.quantity) qty, MAX(it.unit_price) unit_price, MAX(it.specification) spec
+                       FROM quotation_item it JOIN quotation_list q ON q.quote_id=it.quote_id
+                       WHERE it.d_setting_d_id=? AND (q.is_draft IS NULL OR q.is_draft=0) AND (q.is_temp_save IS NULL OR q.is_temp_save=0)
+                       GROUP BY q.quote_id, q.quote_no, q.quote_date, q.client_name, q.approval_status, q.created_by
+                       ORDER BY q.quote_date DESC, q.quote_id DESC LIMIT 100");
+    $q->execute([$pid]);
+    return $q->fetchAll(PDO::FETCH_ASSOC);
+}
+/** 設為客戶未下訂／修改綁定的報價單。回 [ok, 訊息] */
+function ti_nobuy_set(PDO $db, int $inqId, int $quoteId, array $perm, int $uid, string $uname): array {
+    ti_nobuy_ensure($db);
+    $st = $db->prepare("SELECT * FROM tool_inq WHERE id=?"); $st->execute([$inqId]);
+    $inq = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$inq) return [false, '查無此詢價單'];
+    if (!ti_can_edit($perm, $inq)) return [false, '您沒有編輯這張詢價單的權限'];
+    $qno = null;
+    if ($quoteId > 0) {
+        $ok = null;
+        foreach (ti_nobuy_quotes($db, $inqId) as $r) if ((int)$r['quote_id'] === $quoteId) { $ok = $r; break; }
+        if (!$ok) return [false, '這張報價單不在此料號的報價單清單內，請重新整理後再選'];
+        $qno = $ok['quote_no'];
+    }
+    $now = ti_now($db)['n'];
+    $db->prepare("INSERT INTO tool_inq_nobuy (inq_id, quote_id, quote_no, marked_by, marked_by_name, marked_at, bound_by, bound_by_name, bound_at)
+                  VALUES (?,?,?,?,?,?,?,?,?)
+                  ON DUPLICATE KEY UPDATE quote_id=VALUES(quote_id), quote_no=VALUES(quote_no), bound_by=VALUES(bound_by), bound_by_name=VALUES(bound_by_name), bound_at=VALUES(bound_at)")
+       ->execute([$inqId, $quoteId ?: null, $qno, $uid, $uname, $now, $quoteId ? $uid : null, $quoteId ? $uname : null, $quoteId ? $now : null]);
+    return [true, ''];
+}
+function ti_nobuy_cancel(PDO $db, int $inqId, array $perm): array {
+    ti_nobuy_ensure($db);
+    $st = $db->prepare("SELECT * FROM tool_inq WHERE id=?"); $st->execute([$inqId]);
+    $inq = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$inq) return [false, '查無此詢價單'];
+    if (!ti_can_edit($perm, $inq)) return [false, '您沒有編輯這張詢價單的權限'];
+    $db->prepare("DELETE FROM tool_inq_nobuy WHERE inq_id=?")->execute([$inqId]);
+    return [true, ''];
+}
+function ti_nobuy_list(PDO $db, array $perm, int $page, int $per): array {
+    ti_nobuy_ensure($db);
+    $total = (int)$db->query("SELECT COUNT(*) FROM tool_inq_nobuy n JOIN tool_inq i ON i.id=n.inq_id")->fetchColumn();
+    $per = max(5, min(50, $per)); $pages = max(1, (int)ceil($total / $per)); $page = max(1, min($pages, $page));
+    $rows = $db->query("SELECT n.*, i.inq_no, i.inq_date, i.qty, i.tool_type, i.created_by, i.created_by_name inq_by, COALESCE(d.D_Setting_Id,i.part_no_text) part_no, i.part_id,
+                               COALESCE(c.customer,i.customer_text,'') customer
+                        FROM tool_inq_nobuy n JOIN tool_inq i ON i.id=n.inq_id
+                        LEFT JOIN d_setting d ON d.d_id=i.part_id LEFT JOIN customer_list c ON c.customer_id=d.Customer_Id
+                        ORDER BY n.marked_at DESC, n.inq_id DESC LIMIT " . (($page - 1) * $per) . "," . $per)->fetchAll(PDO::FETCH_ASSOC);
+    foreach ($rows as &$r) $r['can_edit'] = ti_can_edit($perm, $r);
+    return ['rows' => $rows, 'total' => $total, 'page' => $page, 'pages' => $pages];
+}
+/** 某料號是否已在客戶未下訂清單內（新增詢價單選到料號時提醒用） */
+function ti_nobuy_by_part(PDO $db, int $partId): array {
+    if ($partId <= 0) return [];
+    ti_nobuy_ensure($db);
+    $st = $db->prepare("SELECT i.inq_no, n.quote_no, n.marked_by_name, n.marked_at FROM tool_inq_nobuy n JOIN tool_inq i ON i.id=n.inq_id WHERE i.part_id=? ORDER BY n.marked_at DESC LIMIT 5");
+    $st->execute([$partId]);
+    return $st->fetchAll(PDO::FETCH_ASSOC);
+}
+/** 某張報價單（OP單）被哪些刀具詢價綁定 */
+function ti_nobuy_by_quote(PDO $db, string $quoteNo): array {
+    if ($quoteNo === '') return [];
+    ti_nobuy_ensure($db);
+    $st = $db->prepare("SELECT i.id, i.inq_no, n.marked_by_name, n.marked_at FROM tool_inq_nobuy n JOIN tool_inq i ON i.id=n.inq_id WHERE n.quote_no=? ORDER BY n.marked_at DESC");
+    $st->execute([$quoteNo]);
+    return $st->fetchAll(PDO::FETCH_ASSOC);
 }
 
 } // EG_TOOL_INQ_LIB
