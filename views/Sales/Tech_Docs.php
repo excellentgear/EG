@@ -352,13 +352,13 @@ table.td-tbl { width:100%; background:#fff; border-collapse:separate; border-spa
   </div>
   <div class="td-chips" id="tdCats"></div>
   <div class="td-chips" id="tdTags"></div>
+  <div class="td-pager"><span id="tdOpenMode" style="margin-right:auto;display:flex;align-items:center;gap:6px"><span class="td-lbl">開啟方式：</span><span class="td-chip" data-m="window">新視窗</span><span class="td-chip" data-m="modal">跳窗</span></span><span id="tdInfo" style="color:var(--muted)"></span>
+    <select id="tdPer" class="form-control input-sm" style="width:auto"><option>5</option><option selected>8</option></select>
+    <button class="td-btn ghost" id="tdPrev">上一頁</button><button class="td-btn ghost" id="tdNext">下一頁</button></div>
   <table class="td-tbl">
     <thead><tr><th style="width:40%">名稱</th><th style="width:15%">大類</th><th class="c-vis" style="width:8%">可見度</th><th style="width:20%">上傳者／時間</th><th style="width:17%">操作</th></tr></thead>
     <tbody id="tdBody"><tr><td colspan="5">載入中…</td></tr></tbody>
   </table>
-  <div class="td-pager"><span id="tdOpenMode" style="margin-right:auto;display:flex;align-items:center;gap:6px"><span class="td-lbl">開啟方式：</span><span class="td-chip" data-m="window">新視窗</span><span class="td-chip" data-m="modal">跳窗</span></span><span id="tdInfo" style="color:var(--muted)"></span>
-    <select id="tdPer" class="form-control input-sm" style="width:auto"><option>5</option><option selected>8</option></select>
-    <button class="td-btn ghost" id="tdPrev">上一頁</button><button class="td-btn ghost" id="tdNext">下一頁</button></div>
 
   <div class="td-mask" id="tdMask"><div class="td-box">
     <h4 id="tdMTitle">上傳技術文件</h4>
