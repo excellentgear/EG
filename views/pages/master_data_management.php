@@ -13301,6 +13301,12 @@ $mdMakerPaytermView = _mdPerm('payterm','view', true); $mdMakerPaytermEditV = _m
         <input type="date" id="pau-issue-date" class="form-control input-sm" style="max-width:200px;">
         <div id="pau-issue-hint" style="font-size:11px;margin-top:4px;"></div>
     </div>
+    <!-- 附件日期：沒有發行章日期的附件可自填文件日期（選填，清單依此排序；多檔上傳時共用） -->
+    <div id="pau-filedate-wrap" class="form-group" style="margin-top:8px;margin-bottom:0;">
+        <label style="font-size:12px;">附件日期
+            <small style="color:#aaa;font-weight:normal;">（選填；文件上的日期，清單依發行日／附件日期排序；多檔上傳時共用）</small></label>
+        <input type="date" id="pau-file-date" class="form-control input-sm" style="max-width:200px;">
+    </div>
     <!-- 綁定報價單／廠商（2026-09-08 使用者要求）：只有標籤勾了對應開關才出現。
          放在單檔區塊之外＝多檔一起上傳時共用（同一次補傳本來就是同一張報價單、同一家廠商）。 -->
     <div id="pau-quote-wrap" class="form-group" style="display:none;margin-top:8px;margin-bottom:0;padding:8px;background:#F7F2FB;border:1px solid #E0D2EC;border-radius:4px;">
@@ -26606,6 +26612,8 @@ function _openPartAttachUploadModal(dId, partNo, preselectedFiles) {
     var _pauRev = document.getElementById('pau-revision'); if (_pauRev) _pauRev.value = '';
     var _pauIss = document.getElementById('pau-issue-date'); if (_pauIss) _pauIss.value = '';
     var _pauIw  = document.getElementById('pau-issue-wrap'); if (_pauIw) _pauIw.style.display = 'none';
+    var _pauFd  = document.getElementById('pau-file-date'); if (_pauFd) _pauFd.value = '';
+    var _pauFw  = document.getElementById('pau-filedate-wrap'); if (_pauFw) _pauFw.style.display = '';
     var _pauAw  = document.getElementById('pau-album-wrap'); if (_pauAw) _pauAw.style.display = 'none';
     var _pauAn  = document.getElementById('pau-album-name'); if (_pauAn) { _pauAn.value = ''; _pauAn.style.borderColor = ''; }
     var _pauAo  = document.getElementById('pau-album-on');   if (_pauAo) _pauAo.checked = true;
@@ -26724,6 +26732,7 @@ function refreshPauIssueRow() {
     var own = _pauOwnDrawingCatIds();
     var need = _pauSelectedCatIds().some(function(id){ return own.indexOf(String(id))>=0; });
     wrap.style.display = need ? '' : 'none';
+    var fdw = document.getElementById('pau-filedate-wrap'); if (fdw) fdw.style.display = need ? 'none' : '';
     if (!need) return;
     var inp = document.getElementById('pau-issue-date');
     if (inp && !inp.value) inp.value = _todayStr();          // 預設帶今天（上傳日），可改
@@ -27070,6 +27079,9 @@ function submitPartAttachUpload() {
     if (!validatePauAlbum()) { var _an=document.getElementById('pau-album-name'); if (_an) _an.focus(); showToast('請確認相簿名稱','error'); return; }
     var issueDate = (document.getElementById('pau-issue-wrap').style.display !== 'none')
                   ? (document.getElementById('pau-issue-date').value||'') : '';
+    var fileDateV = (document.getElementById('pau-filedate-wrap').style.display !== 'none')
+                  ? (document.getElementById('pau-file-date').value||'') : '';
+    if (fileDateV && fileDateV > _todayStr()) { document.getElementById('pau-file-date').focus(); showToast('附件日期不可以是未來日期','error'); return; }
     // 綁定報價單／廠商：欄位沒顯示出來就一律送空字串（＝不綁定／不填），
     // 不可把隱藏欄位裡的殘值一起送出去
     var bindQuoteNo = (document.getElementById('pau-quote-wrap')||{}).style && document.getElementById('pau-quote-wrap').style.display !== 'none'
@@ -27130,6 +27142,7 @@ function submitPartAttachUpload() {
         fd.append('revision', s.revision||'');
         if (s.procSel && s.procSel.length) fd.append('process_sel', JSON.stringify(s.procSel));
         fd.append('issue_stamp_date', issueDate);
+        fd.append('file_date', fileDateV);
         fd.append('album_id', albumId || 0);
         fd.append('quote_no', bindQuoteNo);
         fd.append('maker_no', bindMakerNo);

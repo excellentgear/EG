@@ -170,6 +170,11 @@ switch ($action) {
             echo json_encode(['success'=>false,'message'=>'此標籤屬於「自家出的圖」，請填發行章日期（預設帶今天，可改成圖上實際的蓋章日）']); exit;
         }
         if ($upIssue === '') $upIssue = null;
+        $upFileDate = trim($_POST['file_date'] ?? '');
+        if ($upFileDate !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $upFileDate)) {
+            echo json_encode(['success'=>false,'message'=>'附件日期格式錯誤（需 YYYY-MM-DD）']); exit;
+        }
+        if ($upFileDate === '' || $upIssue !== null) $upFileDate = null;   // 有發行章日期者不需要附件日期
         // 製程標籤（選填）：同一料號不同加工項目各自一組新舊版，留空＝共用圖。
         // 前端是下拉，這裡照樣自己擋長度（直打 API 繞不過去＝鐵律8 不做半套）。
         $upProc = trim((string)($_POST['process_tag'] ?? ''));
@@ -229,8 +234,8 @@ switch ($action) {
         require_once __DIR__ . '/../common/attach_download_perm_lib.php';
         $upDlCust = eg_adp_initial_is_customer($pdo, $catIds);
         try {
-            $pdo->prepare("INSERT INTO part_attachments (d_id,filename,original_name,category_ids,tag_var_values,file_size,note,revision,issue_stamp_date,process_tag,album_id,quote_no,maker_no,uploaded_by,uploaded_by_id,dl_is_customer) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-                ->execute([$dId, $fname, $orig, $catIds, $tagVarVals, $sz, $note, $revision, $upIssue, ($upProc !== '' ? $upProc : null), ($upAlbum ?: null), $upQuoteNo, $upMakerNo, $uploadedByName, $uploadedById, $upDlCust]);
+            $pdo->prepare("INSERT INTO part_attachments (d_id,filename,original_name,category_ids,tag_var_values,file_size,note,revision,issue_stamp_date,process_tag,album_id,quote_no,maker_no,uploaded_by,uploaded_by_id,dl_is_customer,file_date) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+                ->execute([$dId, $fname, $orig, $catIds, $tagVarVals, $sz, $note, $revision, $upIssue, ($upProc !== '' ? $upProc : null), ($upAlbum ?: null), $upQuoteNo, $upMakerNo, $uploadedByName, $uploadedById, $upDlCust, $upFileDate]);
             $newAttachId = (int)$pdo->lastInsertId();
             $revUp = dwg_sync_part_rev_from_attach($pdo, $newAttachId, $uploadedById, (string)$uploadedByName);
             if ($upProcSel) { try { eg_apc_save($pdo, $newAttachId, $upProcSel); } catch (Throwable $_ap) {} }
