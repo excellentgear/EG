@@ -531,7 +531,7 @@ function renderGearRows() {
         html += '<select class="form-control input-sm" id="spmodule-type-'+i+'" style="width:60px;flex-shrink:0;" onchange="onSplineModuleChange('+i+')" '+ro+'>';
         ['M','CP','DP'].forEach(function(t){ html += '<option value="'+t+'"'+(spMit===t?' selected':'')+'>'+t+'</option>'; });
         html += '</select>';
-        html += '<input type="text" class="form-control input-sm" id="spmodule-val-'+i+'" value="'+_gsEsc(spModVal)+'" placeholder="2　或 DP 填 20/40" data-eg-hint="DP 可填 20/40（徑節／短齒徑節）" onblur="onSplineModuleChange('+i+')" '+ro+'>';
+        html += '<input type="text" class="form-control input-sm" id="spmodule-val-'+i+'" value="'+_gsEsc(spModVal)+'" placeholder="2　或 DP 填 20/40" data-eg-hint="DP 可填 20/40（徑節／短齒徑節）" onblur="onSplineModuleChange('+i+')" oninput="updateSplineBase('+i+')" '+ro+'>';
         html += '</div>';
         html += '<div id="spmodule-m-display-'+i+'" style="font-size:10px;color:#888;margin-top:2px;display:none;"></div>';
         html += '</div></div>';
@@ -557,6 +557,11 @@ function renderGearRows() {
         html += '<select class="form-control input-sm gear-field" data-idx="'+i+'" data-field="spline_fit" '+ro+'>';
         html += _gsFitOptsHtml(g.Gear_Type, g.spline_fit);
         html += '</select>';
+        html += '</div></div>';
+        // 基圓直徑 d_b（2026-12-23：DIN 5480 內／外花鍵共用 d_b＝m·z·cosα，唯讀即時計算，不寫入資料庫）
+        html += '<div class="col-md-2 spline-inv-'+i+'" style="'+spInvDisplay+'"><div class="form-group" style="margin-bottom:6px;">';
+        html += '<label style="font-size:11px;" title="基圓直徑 d_b＝模數×鍵數×cos(壓力角)；依 DIN 5480-1 公式，內花鍵與外花鍵相同。DIN5480 壓力角未填時以 30° 計算。">基圓 d<sub>b</sub>（自動）</label>';
+        html += '<div id="spline-db-'+i+'" class="form-control input-sm" style="background:#f7f1e6;color:#6b4a1f;font-weight:600;height:30px;" data-eg-skip>—</div>';
         html += '</div></div>';
         html += '<div class="col-md-2 spline-rect-'+i+'" style="'+spRectDisplay+'"><div class="form-group" style="margin-bottom:6px;">';
         html += '<label style="font-size:11px;">鍵數</label>';
@@ -649,7 +654,7 @@ function renderGearRows() {
             el.addEventListener(ev, function() {
                 var idx = parseInt(this.dataset.idx);
                 var field = this.dataset.field;
-                if (!isNaN(idx) && gearRows[idx]) gearRows[idx][field] = this.value;
+                if (!isNaN(idx) && gearRows[idx]) { gearRows[idx][field] = this.value; if (field==='Teeth'||field==='Pressure_Angle'||field==='spec_spline_std') updateSplineBase(idx); }
             });
         });
     });
@@ -661,6 +666,7 @@ function renderGearRows() {
         if (cat === 'sprocket') _initChainSizeSelect(i, g.spec_chain_size);
         if (cat === 'timing_pulley') _initBeltProfileSelect(i, g.spec_pulley_profile);
     });
+    gearRows.forEach(function(g, i) { updateSplineBase(i); });
     _bindGearKeyNav();
 }
 
@@ -714,6 +720,7 @@ function onSplineModuleChange(idx) {
     var txt = String(inp.value || '').replace(/\s+/g,'');
     var v = parseFloat(txt.split('/')[0]);
     gearRows[idx].module_input_type = mit;
+    updateSplineBase(idx);
     if (isNaN(v) || v <= 0) {
         gearRows[idx].Module = ''; gearRows[idx].module_display = '';
         if (disp) disp.style.display = 'none';
@@ -871,6 +878,24 @@ function getGearTypeName(typeVal) {
     return found.length ? found[0].label : '';
 }
 
+function updateSplineBase(idx) {
+    var el = document.getElementById('spline-db-'+idx);
+    var g = gearRows[idx];
+    if (!el || !g) return;
+    var mitSel = document.getElementById('spmodule-type-'+idx);
+    var inp = document.getElementById('spmodule-val-'+idx);
+    var mit = mitSel ? mitSel.value : 'M';
+    var v = parseFloat(String(inp ? inp.value : '').replace(/\s+/g,'').split('/')[0]);
+    var m = isNaN(v) || v <= 0 ? 0 : (mit==='CP' ? v/Math.PI : (mit==='DP' ? 25.4/v : v));
+    var z = parseFloat(g.Teeth);
+    var a = parseFloat(String(g.Pressure_Angle||'').replace(/[^0-9.]/g,''));
+    if ((isNaN(a) || a <= 0) && g.spec_spline_std === 'DIN5480') a = 30;
+    if (!m || isNaN(z) || z <= 0 || isNaN(a) || a <= 0) { el.textContent = '—'; el.title = '需要模數、鍵數、壓力角才能計算'; return; }
+    var db = m * z * Math.cos(a * Math.PI / 180);
+    el.textContent = db.toFixed(3) + ' mm';
+    el.title = 'd_b = ' + m.toFixed(4) + ' × ' + z + ' × cos(' + a + '°)';
+}
+
 function onSplineTypeChange(idx, val) {
     gearRows[idx].spec_spline_type = val;
     var isRect = val==='矩形';
@@ -880,6 +905,7 @@ function onSplineTypeChange(idx, val) {
 
 function onSplineStdChange(idx, val) {
     gearRows[idx].spec_spline_std = val;
+    updateSplineBase(idx);
     var invStds = ['DIN5480','ISO4156','ANSI B92.1','JIS B1603'];
     var isInvStd = invStds.indexOf(val) >= 0;
     var typeBlock = document.querySelector('.spline-type-block-'+idx);

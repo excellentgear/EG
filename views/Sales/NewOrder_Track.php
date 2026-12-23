@@ -1950,6 +1950,7 @@ $OT_PAGE_FEATURES = [
     // 2026-10-19 製程中紀錄專用角色（四個功能碼；只要被指派其中任一個，製程中紀錄就改依這四項判斷，
     // 沒指派任何一個的人維持原本行為＝跟「新建/編輯訂單」同一個門檻，完全不受影響）。
     // 新增+編輯／刪除（作廢）一律限定本人建立的；回覆不限本人；可新增/刪除/回覆者一定能檢視；唯讀只能看。
+    ['group'=>'技術文件',     'code'=>'ot_tech_doc',             'label'=>'技術文件：使用（預設僅管理員與設計部門；其他人要用請在此指派）'],
     ['group'=>'製程中紀錄',   'code'=>'ot_proc_edit',            'label'=>'製程中紀錄：新增＋編輯（只能新增、編輯本人提出的問題與本人的回覆）'],
     ['group'=>'製程中紀錄',   'code'=>'ot_proc_delete',          'label'=>'製程中紀錄：刪除（作廢，只限本人建立的紀錄）'],
     ['group'=>'製程中紀錄',   'code'=>'ot_proc_reply',           'label'=>'製程中紀錄：回覆（不限本人建立的紀錄；同時管轉個人工作、標記已處理）'],
@@ -5995,6 +5996,15 @@ $stats = [
                         <button type="button" id="btnProcLogView" class="page-help-btn" style="float:right;margin:10px 0 0 8px;"
                                 onclick="window.open('Process_Log_View.php','egProcLogView')" title="另開新分頁，唯讀檢視所有製程中紀錄（依客戶／料號分組，含 BOM 編號）"><i class="fa fa-wrench"></i> 製程中紀錄</button>
                         <?php endif; ?>
+                        <?php
+                        // 技術文件（2026-12-23）：預設只有管理員與設計部門看得到；唯一權限判定在 tech_doc_lib.php
+                        try {
+                            require_once __DIR__ . '/../../src/common/tech_doc_lib.php';
+                            if (td_can_use($conn->getPDO(), (int)$id)):
+                        ?>
+                        <button type="button" id="btnTechDocs" class="page-help-btn" style="float:right;margin:10px 0 0 8px;"
+                                onclick="window.open('Tech_Docs.php','egTechDocs')" title="另開新分頁：上傳／查詢技術文件（#標籤、大類分類、共用或私人）"><i class="fa fa-folder-open"></i> 技術文件</button>
+                        <?php endif; } catch (Throwable $__eTd) {} ?>
                     </div>
                     <div class="clearfix"></div>
 

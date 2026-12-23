@@ -1,0 +1,71 @@
+<?php
+/**
+ * 技術文件（訂單追蹤工具列入口，2026-12-23）— 唯一實作
+ * 設計上傳各式技術文件，#標籤（多組）＋大類分類，共用／私人兩種可見度。
+ * 權限：全站管理員、設計部門（組織綁定 rd_dept，含子部門；未綁定則僅管理員）、或持角色功能碼 ot_tech_doc。
+ * 可見度：public＝有權限者都看得到；private＝只有上傳者本人（管理員也不例外）。
+ * 檔案放 NAS（attach_lib 根路徑\技術文件），DB 只存實體檔名。
+ */
+require_once __DIR__ . '/attach_lib.php';
+require_once __DIR__ . '/org_role_lib.php';
+require_once __DIR__ . '/role_features_helper.php';
+
+function td_ensure(PDO $db): void {
+    static $done = false; if ($done) return; $done = true;
+    $r = $db->query("SHOW TABLES LIKE 'tech_doc'")->fetchColumn();
+    if ($r) return;
+    $db->exec("CREATE TABLE IF NOT EXISTS tech_doc (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        title VARCHAR(200) NOT NULL,
+        category VARCHAR(60) NOT NULL DEFAULT '',
+        tags VARCHAR(500) NOT NULL DEFAULT '' COMMENT '以 | 分隔的 #標籤（不含#）',
+        visibility ENUM('public','private') NOT NULL DEFAULT 'public',
+        orig_name VARCHAR(255) NOT NULL,
+        stored_name VARCHAR(120) NOT NULL,
+        file_size BIGINT NOT NULL DEFAULT 0,
+        uploaded_by INT NOT NULL,
+        uploaded_at DATETIME NOT NULL,
+        modified_at DATETIME NULL,
+        deleted_at DATETIME NULL,
+        KEY k_cat (category), KEY k_by (uploaded_by), KEY k_del (deleted_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+}
+
+function td_is_admin(array $feat): bool { return in_array('all', $feat, true); }
+
+function td_can_use(PDO $db, int $uid, ?array $feat = null): bool {
+    if ($uid <= 0) return false;
+    $feat = $feat ?? rf_load_user_features_all($db, $uid);
+    if (td_is_admin($feat) || in_array('ot_tech_doc', $feat, true)) return true;
+    try {
+        $ids = eg_org_dept_ids($db, 'rd_dept');
+        if (!$ids) return false;
+        $st = $db->prepare("SELECT department_id FROM user_department_position_map WHERE user_id=?");
+        $st->execute([$uid]);
+        foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $d) if (in_array((int)$d, $ids, true)) return true;
+    } catch (Throwable $e) {}
+    return false;
+}
+
+/** 標籤字串 → 正規化陣列（去 #、去重、最多 20 組、每組 30 字） */
+function td_tags_parse($s): array {
+    $parts = preg_split('/[\s,，、|#]+/u', (string)$s, -1, PREG_SPLIT_NO_EMPTY);
+    $out = [];
+    foreach ($parts as $p) {
+        $p = mb_substr(trim($p), 0, 30);
+        if ($p !== '' && !in_array($p, $out, true)) $out[] = $p;
+        if (count($out) >= 20) break;
+    }
+    return $out;
+}
+
+function td_dir(PDO $db): string {
+    $d = eg_attach_dir($db, 'tech_doc_dir', '技術文件');
+    eg_attach_ensure_dir($d);
+    return $d;
+}
+
+/** 不可上傳的可執行／腳本副檔名 */
+function td_ext_blocked(string $ext): bool {
+    return in_array(strtolower($ext), ['php','phtml','php3','php4','php5','phar','exe','bat','cmd','com','js','vbs','ps1','sh','msi','dll','htaccess','html','htm','svg'], true);
+}
