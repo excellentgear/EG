@@ -638,19 +638,22 @@ $(document).on('change','[data-tagi]',function(){
 function unassignedListHtml(rv){
   var l=rv.unassigned_list||[]; if(!l.length) return '';
   var dirs=CFG.units.filter(function(u){return u.kind==='direct'&&!u.excl;});
-  return '<div class="notes" style="margin-top:6px"><b>無法歸屬到特定製程的製程文字（'+l.length+' 種）</b>：請在上方新增規則（指定製程），或到「單位設定」補該製程的關鍵字。<table class="bt" style="margin-top:6px"><tr><th>製程文字</th><th>筆數</th><th>金額</th><th>指定歸屬製程（選後自動加入上方規則）</th></tr>'+
+  return '<div class="notes" style="margin-top:6px"><b>無法歸屬到特定製程的製程文字（'+l.length+' 種）</b>：請在上方新增規則（指定製程），或到「單位設定」補該製程的關鍵字。<table class="bt" style="margin-top:6px"><tr><th>製程文字</th><th>筆數</th><th>金額</th><th>指定歸類（選後自動加入上方規則；全製不需選製程）</th></tr>'+
     l.map(function(x,i){
-      var cur=''; (CFG.class_rules||[]).forEach(function(r){ if(r.kw===x.text) cur=r.unit||''; });
-      var sel=x.text.charAt(0)==='（'?'<span class="muted">—</span>':'<select data-unrule="'+i+'"><option value="">（未指定）</option>'+dirs.map(function(u){return '<option value="'+esc(u.id)+'"'+(cur===u.id?' selected':'')+'>'+esc(u.name)+'</option>';}).join('')+'</select>';
+      var cur='', cc=''; (CFG.class_rules||[]).forEach(function(r){ if(r.kw===x.text){ cur=r.unit||''; cc=r.cls; } });
+      var sel=x.text.charAt(0)==='（'?'<span class="muted">—</span>':'<span data-unrow="'+i+'"><select data-unrule="'+i+'" data-k="cls"><option value="">（未指定）</option><option value="single"'+(cc==='single'?' selected':'')+'>單一</option><option value="full"'+(cc==='full'?' selected':'')+'>全製</option></select> '+
+        (cc==='single'?'<select data-unrule="'+i+'" data-k="unit"><option value="">（自動判斷）</option>'+dirs.map(function(u){return '<option value="'+esc(u.id)+'"'+(cur===u.id?' selected':'')+'>'+esc(u.name)+'</option>';}).join('')+'</select>':'')+'</span>';
       return '<tr><td>'+esc(x.text)+'</td><td>'+x.cnt+'</td><td>'+money(x.amt)+'</td><td>'+sel+'</td></tr>';}).join('')+'</table></div>';
 }
 $(document).on('change','[data-unrule]',function(){
   var x=(DATA.rev.unassigned_list||[])[+$(this).data('unrule')]; if(!x) return;
-  var v=$(this).val(), rs=CFG.class_rules, idx=-1;
+  var $row=$(this).closest('[data-unrow]'), cls=$row.find('[data-k=cls]').val(), un=$row.find('[data-k=unit]').val()||'';
+  if($(this).data('k')==='cls') un='';
+  var rs=CFG.class_rules, idx=-1;
   rs.forEach(function(r,i){ if(r.kw===x.text) idx=i; });
-  if(!v){ if(idx>=0) rs.splice(idx,1); }
-  else if(idx>=0){ rs[idx].cls='single'; rs[idx].unit=v; }
-  else rs.push({kw:x.text,ex:'',cls:'single',unit:v});
+  if(!cls){ if(idx>=0) rs.splice(idx,1); }
+  else if(idx>=0){ rs[idx].cls=cls; rs[idx].unit=cls==='single'?un:''; }
+  else rs.push({kw:x.text,ex:'',cls:cls,unit:cls==='single'?un:''});
   markDirty(); load(false);
 });
 function renderRules(){

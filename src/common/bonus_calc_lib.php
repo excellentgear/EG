@@ -439,6 +439,11 @@ function bc_revenue(PDO $db, array $cfg, string $from, string $to): array
             $out['astags'][$key]['cnt']++; $out['astags'][$key]['amt'] += $amount;
             if ($cls === 'skip') { $out['skip_cnt']++; $out['skip_amt'] += $amount; return; }
             $c = ['cls' => $cls, 'unit' => $au ?: null, 'by' => 'astag', 'src' => 'AS標籤「' . $lab . '」'];
+            // 單一但歸不到製程者，若自訂規則將其指定為全製，改列全製
+            if ($cls === 'single' && !$au && !bc_units_by_text($text, $cfg['units'])) {
+                $cc0 = bc_classify($text, $cfg, $oaRules, $oaFb);
+                if ($cc0['by'] === 'rule' && $cc0['cls'] === 'full') $c['cls'] = 'full';
+            }
         } else {
             $c = bc_classify($text, $cfg, $oaRules, $oaFb);
             if (!isset($out['tags'][$tk])) $out['tags'][$tk] = ['text' => $tk, 'cnt' => 0, 'amt' => 0.0, 'cls' => $c['cls'], 'src' => $c['src'], 'units' => []];
