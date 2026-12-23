@@ -65,10 +65,9 @@
     return '<div class="td-fr" data-i="'+i+'"><div class="td-nm"><span>'+(i+1)+'.</span><input type="text" class="form-control input-sm td-nm-in" maxlength="200" placeholder="名稱" value="'+esc(r.name)+'" title="'+esc(r.hint||r.name)+'"'+(r.lockName?' readonly style="background:#f3ece0"':'')+'>'
       + (edit ? lkBtn(i,'Name',r.lockName) : '')
       + '<input type="text" class="form-control input-sm td-nm-tag" placeholder="標籤，例：鍵槽 熱處理" autocomplete="off" value="'+esc(r.tags)+'" style="flex:0 0 26%">'
-      + '<button type="button" class="td-cbtn'+(r.cats.length?' has':'')+'" data-i="'+i+'" title="設定大類"'+(r.lockCat?' disabled style="opacity:.6;cursor:not-allowed"':'')+'>大類'+(r.cats.length?'（'+r.cats.length+'）':'')+' ▾</button>'
-      + (edit ? lkBtn(i,'Cat',r.lockCat) : '')
+      + '<button type="button" class="td-cbtn'+(r.cats.length?' has':'')+'" data-i="'+i+'" title="設定大類"'>大類'+(r.cats.length?'（'+r.cats.length+'）':'')+' ▾</button>'
       + '<button type="button" class="td-vbtn'+(r.vis==='private'?' pv':'')+'" data-i="'+i+'" title="點一下切換共用／私人">'+(r.vis==='private'?'私人':'共用')+'</button></div>'
-      + '<div class="td-fcat" data-i="'+i+'" style="display:'+(r.open && !r.lockCat?'flex':'none')+'">'+catChips(i)+'</div></div>';
+      + '<div class="td-fcat" data-i="'+i+'" style="display:'+(r.open?'flex':'none')+'">'+catChips(i)+'</div></div>';
   }
   function renderRows(){
     readRows();
@@ -90,7 +89,7 @@
     renderRows();
   });
   $('#tdVisBtns').on('click','.td-chip', function(){ var v=$(this).attr('data-v'); st.rows.forEach(function(r){ r.vis=v; }); renderRows(); });
-  $('#tdNames').on('click','.td-lk', function(){ readRows(); var r=st.rows[+$(this).attr('data-i')], k='lock'+$(this).attr('data-k'); r[k] = !r[k]; if (k==='lockCat' && r[k]) r.open=false; renderRows(); });
+  $('#tdNames').on('click','.td-lk', function(){ readRows(); var r=st.rows[+$(this).attr('data-i')], k='lock'+$(this).attr('data-k'); r[k] = !r[k]; renderRows(); });
   $('#tdNames').on('click','.td-vbtn', function(){ readRows(); var r=st.rows[+$(this).attr('data-i')]; r.vis = r.vis==='private' ? 'public' : 'private'; renderRows(); });
   $('#tdNames').on('click','.td-cbtn', function(){ readRows(); var r=st.rows[+$(this).attr('data-i')]; r.open=!r.open; renderRows(); });
   $('#tdNames').on('click','.td-fcat .td-chip', function(){ readRows(); var r=st.rows[+$(this).attr('data-i')], c=$(this).attr('data-c'), k=r.cats.indexOf(c); if (k>=0) r.cats.splice(k,1); else r.cats.push(c); renderRows(); });
@@ -126,7 +125,7 @@
     st.editId = d ? d.id : 0;
     $('#tdMTitle').text(d ? '編輯技術文件' : '上傳技術文件');
     $('#tdFileWrap').toggle(!d); $('#tdFile').val(''); $('#tdSave').text('儲存').prop('disabled', false);
-    st.rows = d ? [{name:d.title, tags:d.tags.join(' ')+(d.tags.length?' ':''), cats:d.cats.slice(), vis:d.visibility, open:false, hint:d.orig_name, lockName:true, lockCat:true}] : [];
+    st.rows = d ? [{name:d.title, tags:d.tags.join(' ')+(d.tags.length?' ':''), cats:d.cats.slice(), vis:d.visibility, open:false, hint:d.orig_name, lockName:true}] : [];
     $('#tdErr').text(''); renderRows(); renderTagSug(null); $('#tdMask').show();
   }
   $('#tdAdd').on('click', function(){ openM(null); });
@@ -243,16 +242,19 @@
   });
 
   /* ── 管理大類 ── */
+  st.catUnlock = {};
   function renderCatMgr(){
     var h = st.allCats.map(function(c){
-      var can = c.p || IS_ADMIN;
-      return '<div class="td-nm"><input type="text" class="form-control input-sm cm-in" data-old="'+esc(c.n)+'" data-scope="'+(c.p?'private':'public')+'" value="'+esc(c.n)+'" maxlength="60"'+(can?'':' readonly')+'>'
+      var can = c.p || IS_ADMIN, key = (c.p?'p:':'s:')+c.n, open = !!st.catUnlock[key];
+      return '<div class="td-nm"><input type="text" class="form-control input-sm cm-in" data-old="'+esc(c.n)+'" data-scope="'+(c.p?'private':'public')+'" data-key="'+esc(key)+'" value="'+esc(c.n)+'" maxlength="60"'+((can&&open)?'':' readonly style="background:#f3ece0"')+'>'
         + '<span style="width:auto;flex:0 0 auto;color:'+(c.p?'#DD5138':'#a08a6f')+'">'+(c.p?'<i class="td-pv">私</i>':'共用')+'</span>'
-        + (can ? '<button class="td-btn ghost cm-ren" style="padding:3px 9px">改名</button><button class="td-btn danger cm-del" style="padding:3px 9px">刪除</button>' : '') + '</div>';
+        + (can ? '<button type="button" class="td-lk cm-lk'+(open?' open':'')+'" data-key="'+esc(key)+'" title="'+(open?'修改中：點一下重新鎖定':'已鎖定（避免誤改）：點一下解鎖才能改名／刪除')+'"><i class="fa fa-'+(open?'pencil':'lock')+'"></i></button>'
+          + (open ? '<button class="td-btn ghost cm-ren" style="padding:3px 9px">改名</button><button class="td-btn danger cm-del" style="padding:3px 9px">刪除</button>' : '') : '') + '</div>';
     }).join('');
     $('#tdCatList').html(h || '<div class="td-lbl">尚無大類</div>');
   }
-  function openCatMgr(){ $('#tdCatErr').text(''); renderCatMgr(); $('#tdCatMask').show(); }
+  $('#tdCatList').on('click','.cm-lk', function(){ var k=$(this).attr('data-key'); st.catUnlock[k] = !st.catUnlock[k]; renderCatMgr(); });
+  function openCatMgr(){ st.catUnlock = {}; $('#tdCatErr').text(''); renderCatMgr(); $('#tdCatMask').show(); }
   $('#tdCatMgr,#tdCatMgrLink,.tdCatMgrOpen').on('click', function(e){ e.preventDefault(); openCatMgr(); });
   $('#tdCatClose').on('click', function(){ $('#tdCatMask').hide(); load(function(){ if ($('#tdMask').is(':visible')) renderRows(); if ($('#tdMy').is(':visible')) renderMyCats(); }); });
   function catDone(r){ if(!r.success){ $('#tdCatErr').text(r.message); return; } $('#tdCatErr').text(''); load(renderCatMgr); }
