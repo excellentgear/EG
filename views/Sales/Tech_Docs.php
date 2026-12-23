@@ -246,6 +246,10 @@ table.td-tbl { width:100%; background:#fff; border-collapse:separate; border-spa
 .td-act a { display:inline-block; padding:1px 9px; border:1px solid var(--line); border-radius:12px; background:#fff; color:var(--ink); font-size:12px; margin:1px 2px 1px 0; text-decoration:none; }
 .td-act a:hover { background:var(--amber); color:#fff; border-color:var(--amber); }
 .td-act a.dng { color:var(--coral); } .td-act a.dng:hover { background:var(--coral); color:#fff; border-color:var(--coral); }
+.td-tg { color:#1565C0; cursor:pointer; font-size:12px; margin-right:8px; white-space:nowrap; background:none; border:0; padding:0; }
+.td-tg:hover { text-decoration:underline; }
+.td-tg.on { font-weight:700; text-decoration:underline; }
+.no-vis .c-vis { display:none; }
 .vis { display:inline-block; font-size:11px; line-height:16px; padding:0 7px; border-radius:9px; }
 .vis.public { background:var(--sand); color:var(--ink); }
 .vis.private { background:var(--coral); color:#fff; }
@@ -260,14 +264,13 @@ table.td-tbl { width:100%; background:#fff; border-collapse:separate; border-spa
 .td-bar input[type=text] { flex:1 1 220px; }
 @media (max-width: 900px) {
   .td-tbl th:nth-child(2), .td-tbl td:nth-child(2) { display:none; }
-  .td-tbl th:nth-child(3), .td-tbl td:nth-child(3) { display:none; }
 }
 @media (max-width: 640px) {
   table.td-tbl, .td-tbl tbody, .td-tbl tr, .td-tbl td { display:block; width:100% !important; }
   .td-tbl thead { display:none; }
   .td-tbl tr { border-bottom:6px solid #F6F1EA; padding:4px 0; }
   .td-tbl td { border:0; padding:3px 10px; }
-  .td-tbl td:nth-child(2), .td-tbl td:nth-child(3) { display:block; }
+  .td-tbl td:nth-child(2) { display:block; }
   .td-tbl td:before { content:attr(data-l); display:inline-block; min-width:80px; color:var(--muted); font-size:12px; }
   .td-tbl td:first-child:before { display:none; }
   .td-bar select, .td-bar .td-btn { flex:1 1 100%; width:100% !important; }
@@ -305,8 +308,8 @@ table.td-tbl { width:100%; background:#fff; border-collapse:separate; border-spa
   <div class="td-chips" id="tdCats"></div>
   <div class="td-chips" id="tdTags"></div>
   <table class="td-tbl">
-    <thead><tr><th style="width:30%">名稱</th><th style="width:10%">大類</th><th style="width:20%">#標籤</th><th style="width:7%">可見度</th><th style="width:15%">上傳者／時間</th><th style="width:18%">操作</th></tr></thead>
-    <tbody id="tdBody"><tr><td colspan="6">載入中…</td></tr></tbody>
+    <thead><tr><th style="width:40%">名稱</th><th style="width:15%">大類</th><th class="c-vis" style="width:8%">可見度</th><th style="width:20%">上傳者／時間</th><th style="width:17%">操作</th></tr></thead>
+    <tbody id="tdBody"><tr><td colspan="5">載入中…</td></tr></tbody>
   </table>
   <div class="td-pager"><span id="tdInfo" style="color:var(--muted)"></span>
     <select id="tdPer" class="form-control input-sm" style="width:auto"><option selected>5</option><option>10</option><option>20</option><option>50</option></select>
@@ -362,13 +365,13 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
   function catLabel(c){ return c==='__none' ? '（未分類）' : c; }
   function load(cb){
     post({action:'list', kw:$('#tdKw').val(), cat:st.cat, tag:st.tag, scope:$('#tdScope').val(), page:st.page, per:$('#tdPer').val()}, function(r){
-      if (!r.success) { $('#tdBody').html('<tr><td colspan="6">'+esc(r.message)+'</td></tr>'); return; }
+      if (!r.success) { $('#tdBody').html('<tr><td colspan="5">'+esc(r.message)+'</td></tr>'); return; }
       st.allCats = r.all_cats; st.tags = r.tags; st.allTags = r.all_tags;
       var h = '<span class="td-lbl">大類：</span><span class="td-chip'+(st.cat===''?' on':'')+'" data-cat="">全部</span>';
       r.cats.forEach(function(c){ h += '<span class="td-chip'+(st.cat===c.c?' on':'')+'" data-cat="'+esc(c.c)+'">'+esc(catLabel(c.c))+' '+c.n+'</span>'; });
       $('#tdCats').html(h);
       var t = '<span class="td-lbl">#標籤：</span>';
-      Object.keys(r.tags).forEach(function(k){ t += '<span class="td-chip tag'+(st.tag===k?' on':'')+'" data-tag="'+esc(k)+'">#'+esc(k)+' '+r.tags[k]+'</span>'; });
+      Object.keys(r.tags).forEach(function(k){ t += '<span class="td-tg'+(st.tag===k?' on':'')+'" data-tag="'+esc(k)+'">#'+esc(k)+' <span style="color:#a08a6f">'+r.tags[k]+'</span></span>'; });
       if (Object.keys(r.tags).length===0) t += '<span class="td-lbl">（無）</span>';
       $('#tdTags').html(t);
       var rows = '';
@@ -376,16 +379,16 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
         var prev = ['pdf','jpg','jpeg','png','gif'].indexOf(d.ext)>=0;
         var ek = {pdf:'pdf',doc:'doc',docx:'doc',xls:'xls',xlsx:'xls',csv:'xls',jpg:'img',jpeg:'img',png:'img',gif:'img',tif:'img',tiff:'img'}[d.ext] || '';
         var url = 'Tech_Docs.php?action=file&id='+d.id;
-        rows += '<tr class="td-row" data-url="'+url+'"><td data-l="名稱"><a class="td-ico '+ek+'" href="'+url+'" target="_blank" title="開啟">'+esc((d.ext||'FILE').toUpperCase().slice(0,4))+'</a><div class="td-ttl"><b>'+esc(d.title)+'</b></div></td>'
+        rows += '<tr class="td-row" data-url="'+url+'"><td data-l="名稱"><a class="td-ico '+ek+'" href="'+url+'" target="_blank" title="開啟">'+esc((d.ext||'FILE').toUpperCase().slice(0,4))+'</a><div class="td-ttl"><b>'+esc(d.title)+'</b>'+(d.tags.length?'<div>'+d.tags.map(function(x){return '<span class="td-tg" data-tag="'+esc(x)+'">#'+esc(x)+'</span>';}).join('')+'</div>':'')+'</div></td>'
           + '<td data-l="大類">'+(d.cats.length?d.cats.map(esc).join('、'):'—')+'</td>'
-          + '<td data-l="#標籤">'+d.tags.map(function(x){return '<span class="td-chip tag" data-tag="'+esc(x)+'">#'+esc(x)+'</span>';}).join(' ')+'</td>'
-          + '<td data-l="可見度">'+(d.visibility==='private'?'<span class="vis private">私人</span>':'')+'</td>'
-          + '<td data-l="上傳者／時間">'+esc(d.uploader)+'<div class="td-lbl">'+esc(d.uploaded_at)+(d.modified_at?'（修改 '+esc(d.modified_at)+'）':'')+'</div></td>'
+          + '<td data-l="可見度" class="c-vis">'+(d.visibility==='private'?'<span class="vis private">私人</span>':'')+'</td>'
+          + '<td data-l="上傳者／時間">'+esc(d.uploader)+'<div class="td-lbl">'+esc(d.uploaded_at)+'</div></td>'
           + '<td data-l="操作" class="td-act">'
           + (d.can_edit ? '<a href="#" class="td-edit" data-id="'+d.id+'">編輯</a> <a href="#" class="td-del dng" data-id="'+d.id+'">刪除</a>' : '') + '</td></tr>';
         st['row'+d.id] = d;
       });
-      $('#tdBody').html(rows || '<tr><td colspan="6">沒有符合的文件</td></tr>');
+      $('table.td-tbl').toggleClass('no-vis', !r.rows.some(function(d){ return d.visibility==='private'; }));
+      $('#tdBody').html(rows || '<tr><td colspan="5">沒有符合的文件</td></tr>');
       var per = parseInt($('#tdPer').val(),10), pages = Math.max(1, Math.ceil(r.total/per));
       $('#tdInfo').text('共 '+r.total+' 筆，第 '+st.page+' / '+pages+' 頁');
       $('#tdPrev').prop('disabled', st.page<=1); $('#tdNext').prop('disabled', st.page>=pages);
@@ -397,7 +400,7 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
   $('#tdPrev').on('click', function(){ st.page--; load(); });
   $('#tdNext').on('click', function(){ st.page++; load(); });
   $('#tdCats').on('click','.td-chip', function(){ st.cat = $(this).attr('data-cat'); st.page=1; load(); });
-  $('body').on('click','#tdTags .td-chip, #tdBody .td-chip', function(){ var t=$(this).attr('data-tag'); st.tag = (st.tag===t?'':t); st.page=1; load(); });
+  $('body').on('click','#tdTags .td-tg, #tdBody .td-tg', function(){ var t=$(this).attr('data-tag'); st.tag = (st.tag===t?'':t); st.page=1; load(); });
 
   /* ── 上傳／編輯視窗 ── */
   function renderCatPick(){
@@ -453,7 +456,7 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
   $('#tdCancel').on('click', function(){ $('#tdMask').hide(); });
   // 點選資料列（名稱／圖示／空白處）＝另開新視窗開啟內容；標籤與操作按鈕不觸發
   $('#tdBody').on('click','tr.td-row', function(e){
-    if ($(e.target).closest('a,.td-chip,button').length) return;
+    if ($(e.target).closest('a,.td-chip,.td-tg,button').length) return;
     window.open($(this).attr('data-url'), '_blank');
   });
   $('#tdBody').on('click','.td-edit', function(e){ e.preventDefault(); openM(st['row'+$(this).attr('data-id')]); });
