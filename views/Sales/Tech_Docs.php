@@ -85,6 +85,12 @@ table.td-tbl { width:100%; background:#fff; border-collapse:separate; border-spa
 .td-mask { display:none; position:fixed; inset:0; background:rgba(74,53,36,.45); z-index:10050; }
 .td-box { background:#fff; width:760px; max-width:96%; margin:2vh auto 0; border-radius:8px; padding:12px 18px; }
 .td-fr .td-nm { height:auto; min-height:32px; }
+.td-lk { flex:0 0 auto; width:24px; height:24px; border-radius:12px; border:1px solid var(--line); background:#fff; color:var(--muted); padding:0; cursor:pointer; }
+.td-lk.open { background:var(--amber); border-color:var(--amber); color:#fff; }
+.td-plus { display:inline-block; margin-left:5px; padding:0 5px; border-radius:9px; background:#fff; color:var(--amber-d); font-size:13px; line-height:16px; }
+.td-plus:hover { background:var(--amber-d); color:#fff; }
+.td-pk { display:block; padding:4px 6px; border-bottom:1px solid #F0E6D6; cursor:pointer; font-weight:normal; color:var(--ink); }
+.td-pk:hover { background:#FDEFD6; }
 .td-vbtn, .td-cbtn { flex:0 0 auto; height:24px; padding:0 9px; font-size:11px; border:1px solid var(--line); border-radius:12px; background:#fff; color:var(--ink); cursor:pointer; line-height:22px; }
 .td-vbtn.pv { background:var(--coral); border-color:var(--coral); color:#fff; }
 .td-cbtn.has { border-color:var(--amber); color:var(--amber-d); font-weight:600; }
@@ -165,6 +171,14 @@ table.td-tbl { width:100%; background:#fff; border-collapse:separate; border-spa
     </div>
     <div class="td-err" id="tdErr"></div>
     <div style="text-align:right;margin-top:8px"><button class="td-btn ghost" id="tdCancel">取消</button> <button class="td-btn" id="tdSave">儲存</button></div>
+  </div></div>
+  <div class="td-mask" id="tdPick" style="z-index:10095"><div class="td-box" style="width:540px">
+    <h4 id="tdPickTtl">加入文件到大類</h4>
+    <div class="td-lbl">勾選要加入的文件（加入不是搬移，文件可以同時屬於多個大類）。自己上傳的文件直接加進大類；別人上傳的只加進「我的分類」，不影響別人。</div>
+    <input type="text" id="tdPickKw" class="form-control input-sm" style="margin-top:6px" placeholder="搜尋：文件名稱 / 標籤" autocomplete="off">
+    <div id="tdPickList" style="max-height:320px;overflow-y:auto;margin-top:6px"></div>
+    <div class="td-err" id="tdPickErr"></div>
+    <div style="text-align:right;margin-top:8px"><button class="td-btn ghost" id="tdPickCancel">取消</button> <button class="td-btn" id="tdPickOk">加入（<span id="tdPickCnt">0</span>）</button></div>
   </div></div>
   <div class="td-mask" id="tdMy" style="z-index:10070"><div class="td-box" style="width:520px">
     <h4>我的分類</h4>

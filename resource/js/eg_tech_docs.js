@@ -16,7 +16,7 @@
       if (!r.success) { $('#tdBody').html('<tr><td colspan="5">'+esc(r.message)+'</td></tr>'); return; }
       st.allCats = r.all_cats; st.tags = r.tags; st.allTags = r.all_tags; st.privTags = r.priv_tags || []; st.myTags = r.my_tags || []; setOpenMode(r.open_mode, true);
       var h = '<span class="td-lbl">大類：</span><span class="td-chip'+(st.cat===''?' on':'')+'" data-cat="">全部</span>';
-      r.cats.forEach(function(c){ h += '<span class="td-chip'+(st.cat===c.c?' on':'')+'" data-cat="'+esc(c.c)+'">'+esc(catLabel(c.c))+(c.p?'<i class="td-pv" title="私人大類">私</i>':'')+' '+c.n+'</span>'; });
+      r.cats.forEach(function(c){ h += '<span class="td-chip'+(st.cat===c.c?' on':'')+'" data-cat="'+esc(c.c)+'">'+esc(catLabel(c.c))+(c.p?'<i class="td-pv" title="私人大類">私</i>':'')+' '+c.n+(st.cat===c.c?'<b class="td-plus" title="把文件加入這個大類（文件可同時屬於多個大類）">＋</b>':'')+'</span>'; });
       $('#tdCats').html(h);
       var t = '<span class="td-lbl">#標籤：</span>';
       Object.keys(r.tags).forEach(function(k){ t += '<span class="td-tg'+(st.tag===k?' on':'')+'" data-tag="'+esc(k)+'">#'+esc(k)+' <span style="color:#a08a6f">'+r.tags[k]+'</span></span>'; });
@@ -48,7 +48,7 @@
   $('#tdScope,#tdPer').on('change', function(){ st.page=1; load(); });
   $('#tdPrev').on('click', function(){ st.page--; load(); });
   $('#tdNext').on('click', function(){ st.page++; load(); });
-  $('#tdCats').on('click','.td-chip', function(){ st.cat = $(this).attr('data-cat'); st.page=1; load(); });
+  $('#tdCats').on('click','.td-chip', function(e){ if ($(e.target).hasClass('td-plus')) { openPick(); return; } st.cat = $(this).attr('data-cat'); st.page=1; load(); });
   $('body').on('click','#tdTags .td-tg, #tdBody .td-tg', function(){ var t=$(this).attr('data-tag'); st.tag = (st.tag===t?'':t); st.page=1; load(); });
 
   /* ── 上傳／編輯視窗 ── */
@@ -59,13 +59,16 @@
       return '<span class="td-chip'+(st.rows[i].cats.indexOf(c.n)>=0?' on':'')+'" data-i="'+i+'" data-c="'+esc(c.n)+'">'+esc(c.n)+(c.p?'<i class="td-pv" title="私人大類">私</i>':'')+'</span>';
     }).join('') : '<span class="td-lbl">尚無大類，請先「管理大類」新增</span>';
   }
+  function lkBtn(i,k,locked){ return '<button type="button" class="td-lk'+(locked?'':' open')+'" data-i="'+i+'" data-k="'+k+'" title="'+(locked?'已鎖定（避免誤改）：點一下解鎖才能修改':'修改中：點一下重新鎖定')+'"><i class="fa fa-'+(locked?'lock':'pencil')+'"></i></button>'; }
   function rowHtml(i){
-    var r = st.rows[i];
-    return '<div class="td-fr" data-i="'+i+'"><div class="td-nm"><span>'+(i+1)+'.</span><input type="text" class="form-control input-sm td-nm-in" maxlength="200" placeholder="名稱" value="'+esc(r.name)+'" title="'+esc(r.hint||r.name)+'">'
-      + '<input type="text" class="form-control input-sm td-nm-tag" placeholder="標籤，例：鍵槽 熱處理" autocomplete="off" value="'+esc(r.tags)+'" style="flex:0 0 28%">'
-      + '<button type="button" class="td-cbtn'+(r.cats.length?' has':'')+'" data-i="'+i+'" title="設定大類">大類'+(r.cats.length?'（'+r.cats.length+'）':'')+' ▾</button>'
+    var r = st.rows[i], edit = (r.lockName !== undefined);
+    return '<div class="td-fr" data-i="'+i+'"><div class="td-nm"><span>'+(i+1)+'.</span><input type="text" class="form-control input-sm td-nm-in" maxlength="200" placeholder="名稱" value="'+esc(r.name)+'" title="'+esc(r.hint||r.name)+'"'+(r.lockName?' readonly style="background:#f3ece0"':'')+'>'
+      + (edit ? lkBtn(i,'Name',r.lockName) : '')
+      + '<input type="text" class="form-control input-sm td-nm-tag" placeholder="標籤，例：鍵槽 熱處理" autocomplete="off" value="'+esc(r.tags)+'" style="flex:0 0 26%">'
+      + '<button type="button" class="td-cbtn'+(r.cats.length?' has':'')+'" data-i="'+i+'" title="設定大類"'+(r.lockCat?' disabled style="opacity:.6;cursor:not-allowed"':'')+'>大類'+(r.cats.length?'（'+r.cats.length+'）':'')+' ▾</button>'
+      + (edit ? lkBtn(i,'Cat',r.lockCat) : '')
       + '<button type="button" class="td-vbtn'+(r.vis==='private'?' pv':'')+'" data-i="'+i+'" title="點一下切換共用／私人">'+(r.vis==='private'?'私人':'共用')+'</button></div>'
-      + '<div class="td-fcat" data-i="'+i+'" style="display:'+(r.open?'flex':'none')+'">'+catChips(i)+'</div></div>';
+      + '<div class="td-fcat" data-i="'+i+'" style="display:'+(r.open && !r.lockCat?'flex':'none')+'">'+catChips(i)+'</div></div>';
   }
   function renderRows(){
     readRows();
@@ -87,6 +90,7 @@
     renderRows();
   });
   $('#tdVisBtns').on('click','.td-chip', function(){ var v=$(this).attr('data-v'); st.rows.forEach(function(r){ r.vis=v; }); renderRows(); });
+  $('#tdNames').on('click','.td-lk', function(){ readRows(); var r=st.rows[+$(this).attr('data-i')], k='lock'+$(this).attr('data-k'); r[k] = !r[k]; if (k==='lockCat' && r[k]) r.open=false; renderRows(); });
   $('#tdNames').on('click','.td-vbtn', function(){ readRows(); var r=st.rows[+$(this).attr('data-i')]; r.vis = r.vis==='private' ? 'public' : 'private'; renderRows(); });
   $('#tdNames').on('click','.td-cbtn', function(){ readRows(); var r=st.rows[+$(this).attr('data-i')]; r.open=!r.open; renderRows(); });
   $('#tdNames').on('click','.td-fcat .td-chip', function(){ readRows(); var r=st.rows[+$(this).attr('data-i')], c=$(this).attr('data-c'), k=r.cats.indexOf(c); if (k>=0) r.cats.splice(k,1); else r.cats.push(c); renderRows(); });
@@ -122,7 +126,7 @@
     st.editId = d ? d.id : 0;
     $('#tdMTitle').text(d ? '編輯技術文件' : '上傳技術文件');
     $('#tdFileWrap').toggle(!d); $('#tdFile').val(''); $('#tdSave').text('儲存').prop('disabled', false);
-    st.rows = d ? [{name:d.title, tags:d.tags.join(' ')+(d.tags.length?' ':''), cats:d.cats.slice(), vis:d.visibility, open:false, hint:d.orig_name}] : [];
+    st.rows = d ? [{name:d.title, tags:d.tags.join(' ')+(d.tags.length?' ':''), cats:d.cats.slice(), vis:d.visibility, open:false, hint:d.orig_name, lockName:true, lockCat:true}] : [];
     $('#tdErr').text(''); renderRows(); renderTagSug(null); $('#tdMask').show();
   }
   $('#tdAdd').on('click', function(){ openM(null); });
@@ -189,6 +193,36 @@
         post(null, function(r){ if(!r.success) fails.push(file.name+'（'+r.message+'）'); next(); }, fd);
       })();
     }
+  });
+
+  /* ── 把文件加入目前選取的大類（加入不是搬移，文件可同時屬於多個大類）── */
+  st.pickSel = [];
+  var pickTmr = null;
+  function pickLoad(){
+    post({action:'cat_candidates', cat:st.cat, kw:$('#tdPickKw').val()}, function(r){
+      if (!r.success) { $('#tdPickList').html('<div class="td-lbl">'+esc(r.message)+'</div>'); return; }
+      $('#tdPickList').html(r.rows.length ? r.rows.map(function(d){
+        return '<label class="td-pk"><input type="checkbox" data-id="'+d.id+'"'+(st.pickSel.indexOf(d.id)>=0?' checked':'')+'> <b>'+esc(d.title)+'</b> <span class="td-lbl">'+esc(d.uploader)+'</span>'
+          + (d.tags.length?'<div>'+d.tags.map(function(x){return '<span class="td-tg">#'+esc(x)+'</span>';}).join('')+'</div>':'')+'</label>';
+      }).join('') + (r.more?'<div class="td-lbl" style="padding:4px 0">只顯示前 '+r.rows.length+' 筆，請用上方搜尋縮小範圍</div>':'') : '<div class="td-lbl">沒有可加入的文件（都已在這個大類，或沒有符合的）</div>');
+      $('#tdPickCnt').text(st.pickSel.length);
+    });
+  }
+  function openPick(){
+    st.pickSel = []; $('#tdPickKw').val(''); $('#tdPickErr').text(''); $('#tdPickTtl').text('加入文件到大類：'+catLabel(st.cat));
+    $('#tdPick').show(); pickLoad();
+  }
+  $('#tdPickKw').on('input', function(){ clearTimeout(pickTmr); pickTmr = setTimeout(pickLoad, 250); });
+  $('#tdPickList').on('change','input[type=checkbox]', function(){
+    var id=+$(this).attr('data-id'), k=st.pickSel.indexOf(id);
+    if (this.checked && k<0) st.pickSel.push(id); if (!this.checked && k>=0) st.pickSel.splice(k,1);
+    $('#tdPickCnt').text(st.pickSel.length);
+  });
+  $('#tdPickCancel').on('click', function(){ $('#tdPick').hide(); });
+  $('#tdPickOk').on('click', function(){
+    if (!st.pickSel.length) { $('#tdPickErr').text('請先勾選要加入的文件'); return; }
+    post({action:'cat_assign', cat:st.cat, ids:JSON.stringify(st.pickSel)}, function(r){
+      if (!r.success) { $('#tdPickErr').text(r.message); return; } $('#tdPick').hide(); load(); });
   });
 
   /* ── 我的分類（個人疊加，存資料庫）── */

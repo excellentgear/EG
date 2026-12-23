@@ -186,6 +186,52 @@ if (($_POST['action'] ?? '') !== '') {
             } catch (Throwable $e) { $db->rollBack(); throw $e; }
             tdOut(['success'=>true]);
         }
+        if ($act === 'cat_candidates' || $act === 'cat_assign') {
+            // 把文件「加入」某個大類（不是搬移，文件可同時屬於多個大類）：自己的文件改文件本身的大類，別人的文件只寫進「我的分類」
+            $catName = trim((string)($_POST['cat'] ?? ''));
+            $cv = $db->prepare("SELECT COUNT(*) FROM tech_doc_cat WHERE name=? AND owner_id IN (0,?)"); $cv->execute([$catName, $uid]);
+            if ($catName === '' || !$cv->fetchColumn()) tdOut(['success'=>false, 'message'=>'找不到這個大類（請重新整理）']);
+            $J = " LEFT JOIN tech_doc_user mu ON mu.doc_id=d.id AND mu.user_id=" . (int)$uid;
+            $EC = "CONCAT_WS('|',NULLIF(d.category,''),NULLIF(mu.category,''))";
+            if ($act === 'cat_candidates') {
+                $w = "d.deleted_at IS NULL AND (d.visibility='public' OR d.uploaded_by=?) AND CONCAT('|',$EC,'|') NOT LIKE ?";
+                $p = [$uid, '%|' . $catName . '|%'];
+                foreach (preg_split('/\s+/u', trim((string)($_POST['kw'] ?? '')), -1, PREG_SPLIT_NO_EMPTY) as $k) {
+                    $w .= " AND (d.title LIKE ? OR d.orig_name LIKE ? OR d.tags LIKE ?)";
+                    $like = '%' . $k . '%'; array_push($p, $like, $like, $like);
+                }
+                $q = $db->prepare("SELECT d.id, d.title, d.tags, u.user_cname uname FROM tech_doc d LEFT JOIN user u ON u.id=d.uploaded_by $J WHERE $w ORDER BY d.uploaded_at DESC, d.id DESC LIMIT 51");
+                $q->execute($p);
+                $all = $q->fetchAll(PDO::FETCH_ASSOC);
+                $rows = [];
+                foreach (array_slice($all, 0, 50) as $r) $rows[] = ['id'=>(int)$r['id'], 'title'=>$r['title'], 'tags'=>$r['tags'] === '' ? [] : explode('|', $r['tags']), 'uploader'=>$r['uname'] ?: ''];
+                tdOut(['success'=>true, 'rows'=>$rows, 'more'=>count($all) > 50]);
+            }
+            $ids = json_decode((string)($_POST['ids'] ?? '[]'), true);
+            if (!is_array($ids) || !$ids) tdOut(['success'=>false, 'message'=>'請先勾選文件']);
+            $ids = array_slice(array_values(array_unique(array_map('intval', $ids))), 0, 200);
+            $db->beginTransaction();
+            try {
+                $n = 0;
+                $sel = $db->prepare("SELECT d.id, d.category, d.uploaded_by, mu.category my_cat FROM tech_doc d $J WHERE d.id=? AND d.deleted_at IS NULL AND (d.visibility='public' OR d.uploaded_by=?)");
+                $upOwn = $db->prepare("UPDATE tech_doc SET category=?, modified_at=NOW() WHERE id=?");
+                $upMy = $db->prepare("INSERT INTO tech_doc_user (doc_id,user_id,category,tags) VALUES (?,?,?, '') ON DUPLICATE KEY UPDATE category=VALUES(category)");
+                foreach ($ids as $id) {
+                    $sel->execute([$id, $uid]);
+                    $r = $sel->fetch(PDO::FETCH_ASSOC);
+                    if (!$r) continue;
+                    if ((int)$r['uploaded_by'] === $uid) {
+                        $parts = $r['category'] === '' ? [] : explode('|', $r['category']);
+                        if (!in_array($catName, $parts, true)) { $parts[] = $catName; $upOwn->execute([implode('|', $parts), $id]); $n++; }
+                    } else {
+                        $parts = (string)$r['my_cat'] === '' ? [] : explode('|', $r['my_cat']);
+                        if (!in_array($catName, $parts, true)) { $parts[] = $catName; $upMy->execute([$id, $uid, implode('|', $parts)]); $n++; }
+                    }
+                }
+                $db->commit();
+            } catch (Throwable $e) { $db->rollBack(); throw $e; }
+            tdOut(['success'=>true, 'added'=>$n]);
+        }
         if ($act === 'upload') {
             $title = trim((string)($_POST['title'] ?? ''));
             $cat = td_cats_clean($db, $_POST['category'] ?? '', $uid);
