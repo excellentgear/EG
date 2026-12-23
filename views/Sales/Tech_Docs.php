@@ -224,9 +224,10 @@ table.td-tbl { width:100%; background:#fff; border:1px solid var(--line); border
 
   <div class="td-mask" id="tdMask"><div class="td-box">
     <h4 id="tdMTitle">上傳技術文件</h4>
-    <div id="tdFileWrap"><label>檔案（PDF、JPG、TIF、Word、Excel…皆可，單檔 100MB 內）</label>
-      <input type="file" id="tdFile" class="form-control input-sm"></div>
-    <label>名稱（留空＝用檔名）</label><input type="text" id="tdTitle" class="form-control input-sm" maxlength="200">
+    <div id="tdFileWrap"><label>檔案（可一次選多個；PDF、JPG、TIF、Word、Excel…皆可，單檔 100MB 內）</label>
+      <input type="file" id="tdFile" class="form-control input-sm" multiple>
+      <div class="td-lbl" id="tdFileInfo"></div></div>
+    <label>名稱（留空＝用檔名；一次上傳多個檔案時一律用各自檔名）</label><input type="text" id="tdTitle" class="form-control input-sm" maxlength="200">
     <label>大類分類（可直接輸入新的，或點選既有）</label>
     <input type="text" id="tdCat" class="form-control input-sm" maxlength="60" autocomplete="off">
     <div class="td-chips" id="tdCatPick"></div>
@@ -306,12 +307,13 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
   function openM(d){
     st.editId = d ? d.id : 0;
     $('#tdMTitle').text(d ? '編輯技術文件' : '上傳技術文件');
-    $('#tdFileWrap').toggle(!d); $('#tdFile').val('');
+    $('#tdFileWrap').toggle(!d); $('#tdFile').val(''); $('#tdFileInfo').text(''); $('#tdSave').text('儲存');
     $('#tdTitle').val(d?d.title:''); $('#tdCat').val(d?d.category:'');
     $('#tdTagIn').val(d? d.tags.map(function(x){return '#'+x;}).join(' ') : '');
     $('#tdVis').val(d?d.visibility:'public'); $('#tdErr').text('');
     pickers(); $('#tdMask').show();
   }
+  $('#tdFile').on('change', function(){ var n=this.files.length; $('#tdFileInfo').text(n>1?'已選 '+n+' 個檔案':''); });
   $('#tdAdd').on('click', function(){ openM(null); });
   $('#tdCancel').on('click', function(){ $('#tdMask').hide(); });
   $('#tdBody').on('click','.td-edit', function(e){ e.preventDefault(); openM(st['row'+$(this).attr('data-id')]); });
@@ -328,15 +330,23 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
       f.action='update'; f.id=st.editId;
       post(f, function(r){ if(!r.success){ $('#tdErr').text(r.message); return; } $('#tdMask').hide(); load(); });
     } else {
-      var file = $('#tdFile')[0].files[0];
-      if (!file) { $('#tdErr').text('請先選擇要上傳的檔案'); return; }
-      var fd = new FormData(); fd.append('action','upload'); fd.append('file', file);
-      Object.keys(f).forEach(function(k){ fd.append(k, f[k]); });
-      $('#tdSave').prop('disabled', true).text('上傳中…');
-      post(null, function(r){
-        $('#tdSave').prop('disabled', false).text('儲存');
-        if(!r.success){ $('#tdErr').text(r.message); return; } $('#tdMask').hide(); load();
-      }, fd);
+      var files = Array.prototype.slice.call($('#tdFile')[0].files);
+      if (!files.length) { $('#tdErr').text('請先選擇要上傳的檔案'); return; }
+      var i = 0, fails = [];
+      $('#tdSave').prop('disabled', true);
+      (function next(){
+        if (i >= files.length) {
+          $('#tdSave').prop('disabled', false).text('儲存');
+          if (fails.length) { $('#tdErr').text('有 '+fails.length+' 個檔案失敗：'+fails.join('；')); }
+          else $('#tdMask').hide();
+          load(); return;
+        }
+        var file = files[i++];
+        $('#tdSave').text('上傳中 '+i+' / '+files.length+'…');
+        var fd = new FormData(); fd.append('action','upload'); fd.append('file', file);
+        Object.keys(f).forEach(function(k){ fd.append(k, (k==='title' && files.length>1) ? '' : f[k]); });
+        post(null, function(r){ if(!r.success) fails.push(file.name+'（'+r.message+'）'); next(); }, fd);
+      })();
     }
   });
   load();
