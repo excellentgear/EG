@@ -63,7 +63,7 @@ if (($_POST['action'] ?? '') !== '') {
             $tag = trim((string)($_POST['tag'] ?? ''));
             $scope = (string)($_POST['scope'] ?? 'all');   // all／mine／private
             $page = max(1, (int)($_POST['page'] ?? 1));
-            $per = in_array((int)($_POST['per'] ?? 10), [5,10,20,50], true) ? (int)$_POST['per'] : 10;
+            $per = in_array((int)($_POST['per'] ?? 5), [5,10,20,50], true) ? (int)$_POST['per'] : 5;
             $base = "d.deleted_at IS NULL AND (d.visibility='public' OR d.uploaded_by=?)";
             $bp = [$uid];
             if ($scope === 'mine') { $base .= " AND d.uploaded_by=?"; $bp[] = $uid; }
@@ -74,11 +74,20 @@ if (($_POST['action'] ?? '') !== '') {
                 $w .= " AND (d.title LIKE ? OR d.orig_name LIKE ? OR d.tags LIKE ?)";
                 $like = '%' . $k . '%'; array_push($p, $like, $like, $like);
             }
-            $catSt = $db->prepare("SELECT d.category c, COUNT(*) n FROM tech_doc d WHERE $w GROUP BY d.category ORDER BY d.category");
+            // 大類按鈕：清單內全部大類（含 0 筆）＋各自在目前範圍／關鍵字下的筆數；文件可屬多個大類
+            $catSt = $db->prepare("SELECT d.category FROM tech_doc d WHERE $w");
             $catSt->execute($p);
-            $cats = $catSt->fetchAll(PDO::FETCH_ASSOC);
+            $catN = []; $noneN = 0;
+            foreach ($catSt->fetchAll(PDO::FETCH_COLUMN) as $cs) {
+                if ($cs === '') { $noneN++; continue; }
+                foreach (explode('|', $cs) as $c1) $catN[$c1] = ($catN[$c1] ?? 0) + 1;
+            }
+            $cats = [];
+            foreach ($db->query("SELECT name FROM tech_doc_cat ORDER BY sort_order, name")->fetchAll(PDO::FETCH_COLUMN) as $cn) $cats[] = ['c'=>$cn, 'n'=>$catN[$cn] ?? 0];
+            if ($noneN > 0) $cats[] = ['c'=>'__none', 'n'=>$noneN];
             $w2 = $w; $p2 = $p;
-            if ($cat !== '') { $w2 .= " AND d.category=?"; $p2[] = $cat; }
+            if ($cat === '__none') { $w2 .= " AND d.category=''"; }
+            elseif ($cat !== '') { $w2 .= " AND CONCAT('|',d.category,'|') LIKE ?"; $p2[] = '%|' . $cat . '|%'; }
             $tagSt = $db->prepare("SELECT d.tags FROM tech_doc d WHERE $w2");
             $tagSt->execute($p2);
             $tagCnt = [];
@@ -93,19 +102,59 @@ if (($_POST['action'] ?? '') !== '') {
             $rows = [];
             foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
                 $ext = strtolower(pathinfo($r['orig_name'], PATHINFO_EXTENSION));
-                $rows[] = ['id'=>(int)$r['id'], 'title'=>$r['title'], 'category'=>$r['category'],
+                $rows[] = ['id'=>(int)$r['id'], 'title'=>$r['title'], 'category'=>$r['category'], 'cats'=>$r['category'] === '' ? [] : explode('|', $r['category']),
                     'tags'=>$r['tags'] === '' ? [] : explode('|', $r['tags']), 'visibility'=>$r['visibility'],
                     'orig_name'=>$r['orig_name'], 'size'=>(int)$r['file_size'], 'ext'=>$ext,
                     'uploader'=>$r['uname'] ?: ('#' . $r['uploaded_by']), 'uploaded_at'=>tdDt($r['uploaded_at']),
                     'modified_at'=>tdDt($r['modified_at']), 'can_edit'=>($isAdmin || (int)$r['uploaded_by'] === $uid) ? 1 : 0,
                     'mine'=>(int)$r['uploaded_by'] === $uid ? 1 : 0];
             }
-            $allCats = $db->query("SELECT DISTINCT category FROM tech_doc WHERE deleted_at IS NULL AND category<>'' ORDER BY category")->fetchAll(PDO::FETCH_COLUMN);
-            tdOut(['success'=>true, 'rows'=>$rows, 'total'=>$total, 'cats'=>$cats, 'all_cats'=>$allCats, 'tags'=>array_slice($tagCnt, 0, 60, true)]);
+            $allCats = $db->query("SELECT name FROM tech_doc_cat ORDER BY sort_order, name")->fetchAll(PDO::FETCH_COLUMN);
+            // 全部可見文件的標籤（供輸入時聯想；不受目前篩選影響）
+            $atSt = $db->prepare("SELECT d.tags FROM tech_doc d WHERE d.deleted_at IS NULL AND d.tags<>'' AND (d.visibility='public' OR d.uploaded_by=?)");
+            $atSt->execute([$uid]);
+            $allTags = [];
+            foreach ($atSt->fetchAll(PDO::FETCH_COLUMN) as $s1) foreach (explode('|', $s1) as $t1) $allTags[$t1] = ($allTags[$t1] ?? 0) + 1;
+            arsort($allTags);
+            tdOut(['success'=>true, 'rows'=>$rows, 'total'=>$total, 'cats'=>$cats, 'all_cats'=>$allCats, 'tags'=>array_slice($tagCnt, 0, 60, true), 'all_tags'=>array_slice(array_keys($allTags), 0, 300)]);
+        }
+        if ($act === 'cat_add') {
+            $n = mb_substr(trim((string)($_POST['name'] ?? '')), 0, 60);
+            if ($n === '' || strpbrk($n, '|,，、') !== false) tdOut(['success'=>false, 'message'=>'大類名稱不可空白，且不可含 | , ， 、']);
+            $db->prepare("INSERT IGNORE INTO tech_doc_cat (name, sort_order) SELECT ?, COALESCE(MAX(sort_order),0)+1 FROM tech_doc_cat")->execute([$n]);
+            tdOut(['success'=>true]);
+        }
+        if ($act === 'cat_rename' || $act === 'cat_delete') {
+            if (!$isAdmin) tdOut(['success'=>false, 'message'=>'只有管理員可以改名或刪除大類']);
+            $old = trim((string)($_POST['name'] ?? ''));
+            $ex = $db->prepare("SELECT COUNT(*) FROM tech_doc_cat WHERE name=?"); $ex->execute([$old]);
+            if (!$ex->fetchColumn()) tdOut(['success'=>false, 'message'=>'找不到這個大類（請重新整理）']);
+            $docs = $db->prepare("SELECT id, category FROM tech_doc WHERE deleted_at IS NULL AND CONCAT('|',category,'|') LIKE ?");
+            $docs->execute(['%|' . $old . '|%']);
+            $new = '';
+            if ($act === 'cat_rename') {
+                $new = mb_substr(trim((string)($_POST['new_name'] ?? '')), 0, 60);
+                if ($new === '' || strpbrk($new, '|,，、') !== false) tdOut(['success'=>false, 'message'=>'新名稱不可空白，且不可含 | , ， 、']);
+                $dup = $db->prepare("SELECT COUNT(*) FROM tech_doc_cat WHERE name=?"); $dup->execute([$new]);
+                if ($dup->fetchColumn() && $new !== $old) tdOut(['success'=>false, 'message'=>'已有同名的大類']);
+            }
+            $db->beginTransaction();
+            try {
+                $up = $db->prepare("UPDATE tech_doc SET category=? WHERE id=?");
+                foreach ($docs->fetchAll(PDO::FETCH_ASSOC) as $d) {
+                    $parts = array_values(array_filter(explode('|', $d['category']), function($x) use ($old) { return $x !== $old; }));
+                    if ($act === 'cat_rename' && !in_array($new, $parts, true)) $parts[] = $new;
+                    $up->execute([implode('|', $parts), $d['id']]);
+                }
+                if ($act === 'cat_rename') $db->prepare("UPDATE tech_doc_cat SET name=? WHERE name=?")->execute([$new, $old]);
+                else $db->prepare("DELETE FROM tech_doc_cat WHERE name=?")->execute([$old]);
+                $db->commit();
+            } catch (Throwable $e) { $db->rollBack(); throw $e; }
+            tdOut(['success'=>true]);
         }
         if ($act === 'upload') {
             $title = trim((string)($_POST['title'] ?? ''));
-            $cat = mb_substr(trim((string)($_POST['category'] ?? '')), 0, 60);
+            $cat = td_cats_clean($db, $_POST['category'] ?? '');
             $vis = ($_POST['visibility'] ?? 'public') === 'private' ? 'private' : 'public';
             $tags = td_tags_parse($_POST['tags'] ?? '');
             $f = $_FILES['file'] ?? null;
@@ -141,7 +190,7 @@ if (($_POST['action'] ?? '') !== '') {
             if ($title === '') tdOut(['success'=>false, 'message'=>'名稱不可空白']);
             $vis = ($_POST['visibility'] ?? 'public') === 'private' ? 'private' : 'public';
             $db->prepare("UPDATE tech_doc SET title=?, category=?, tags=?, visibility=?, modified_at=NOW() WHERE id=?")
-               ->execute([mb_substr($title, 0, 200), mb_substr(trim((string)($_POST['category'] ?? '')), 0, 60), implode('|', td_tags_parse($_POST['tags'] ?? '')), $vis, $r['id']]);
+               ->execute([mb_substr($title, 0, 200), td_cats_clean($db, $_POST['category'] ?? ''), implode('|', td_tags_parse($_POST['tags'] ?? '')), $vis, $r['id']]);
             tdOut(['success'=>true]);
         }
         tdOut(['success'=>false, 'message'=>'未知的操作']);
@@ -181,10 +230,19 @@ body { background:#F6F1EA; }
 .td-chip.tag { background:var(--sand); border-color:#EBCB98; }
 .td-chip.tag.on { background:var(--amber-d); color:#fff; }
 .td-lbl { color:var(--muted); font-size:12px; margin-right:2px; }
-table.td-tbl { width:100%; background:#fff; border:1px solid var(--line); border-collapse:collapse; table-layout:fixed; }
-.td-tbl th { background:var(--sand); color:var(--ink); padding:7px 8px; text-align:left; font-weight:600; border-bottom:1px solid var(--line); }
-.td-tbl td { padding:7px 8px; border-bottom:1px solid #F0E6D6; color:var(--ink); vertical-align:top; word-break:break-all; line-height:20px; }
+table.td-tbl { width:100%; background:#fff; border-collapse:separate; border-spacing:0; table-layout:fixed; border:1px solid var(--line); border-radius:8px; overflow:hidden; box-shadow:0 1px 4px rgba(74,53,36,.08); }
+.td-tbl th { background:var(--sand); color:var(--ink); padding:9px 10px; text-align:left; font-weight:600; font-size:12px; letter-spacing:.5px; border-bottom:2px solid #EBCB98; }
+.td-tbl td { padding:10px; border-bottom:1px solid #F0E6D6; color:var(--ink); vertical-align:middle; word-break:break-all; line-height:20px; }
+.td-tbl tbody tr:nth-child(even) td { background:#FCF8F1; }
+.td-tbl tbody tr:hover td { background:#FDEFD6; }
+.td-tbl tbody tr:last-child td { border-bottom:0; }
 .td-tbl td span, .td-tbl td a { line-height:20px; }
+.td-ico { display:inline-block; width:30px; height:30px; line-height:30px; text-align:center; border-radius:6px; background:var(--sand); color:var(--amber-d); margin-right:9px; float:left; font-size:15px; }
+.td-ttl { overflow:hidden; }
+.td-ttl b { font-size:14px; }
+.td-act a { display:inline-block; padding:1px 9px; border:1px solid var(--line); border-radius:12px; background:#fff; color:var(--ink); font-size:12px; margin:1px 2px 1px 0; text-decoration:none; }
+.td-act a:hover { background:var(--amber); color:#fff; border-color:var(--amber); }
+.td-act a.dng { color:var(--coral); } .td-act a.dng:hover { background:var(--coral); color:#fff; border-color:var(--coral); }
 .vis { display:inline-block; font-size:11px; line-height:16px; padding:0 7px; border-radius:9px; }
 .vis.public { background:var(--sand); color:var(--ink); }
 .vis.private { background:var(--coral); color:#fff; }
@@ -212,6 +270,9 @@ table.td-tbl { width:100%; background:#fff; border:1px solid var(--line); border
   .td-pager { flex-wrap:wrap; justify-content:center; }
   .td-box { margin-top:2vh; }
 }
+.td-nm { display:flex; gap:6px; align-items:center; margin-top:4px; }
+.td-nm span { flex:0 0 auto; width:22px; color:var(--muted); font-size:12px; }
+.td-nm input { flex:1; }
 .td-err { color:var(--coral); font-size:12px; margin-top:4px; min-height:16px; }
 <?php if ($embed): ?>.right_col{margin-left:0 !important;padding-top:6px !important;min-height:0 !important;} body{background:#F6F1EA;}<?php endif; ?>
 </style>
@@ -220,9 +281,11 @@ table.td-tbl { width:100%; background:#fff; border:1px solid var(--line); border
 <div class="container body"><div class="main_container">
 <?php if (!$embed) include '../partPage/sideAndTopBarMenu.html'; ?>
 <div class="right_col" role="main">
+<?php if (!$embed): ?>
   <div class="page-title"><h3>技術文件
     <small><?= $isAdmin ? '管理員' : '設計' ?>｜共用文件全體有權限者可見，私人文件只有上傳者本人可見</small></h3></div>
   <div class="clearfix"></div>
+<?php endif; ?>
 <?php if (!$canUse): ?>
   <div class="warm-panel">您沒有使用技術文件的權限（預設僅管理員與設計部門），請洽管理員於訂單追蹤「角色設定」開通。</div>
 <?php else: ?>
@@ -232,6 +295,7 @@ table.td-tbl { width:100%; background:#fff; border:1px solid var(--line); border
       <option value="all">全部（共用＋我的私人）</option><option value="mine">只看我上傳的</option><option value="private">只看我的私人</option>
     </select>
     <button class="td-btn" id="tdAdd"><i class="fa fa-upload"></i> 上傳文件</button>
+    <button class="td-btn ghost" id="tdCatMgr"><i class="fa fa-th-list"></i> 管理大類</button>
   </div>
   <div class="td-chips" id="tdCats"></div>
   <div class="td-chips" id="tdTags"></div>
@@ -240,25 +304,34 @@ table.td-tbl { width:100%; background:#fff; border:1px solid var(--line); border
     <tbody id="tdBody"><tr><td colspan="6">載入中…</td></tr></tbody>
   </table>
   <div class="td-pager"><span id="tdInfo" style="color:var(--muted)"></span>
-    <select id="tdPer" class="form-control input-sm" style="width:auto"><option>10</option><option>20</option><option>50</option></select>
+    <select id="tdPer" class="form-control input-sm" style="width:auto"><option selected>5</option><option>10</option><option>20</option><option>50</option></select>
     <button class="td-btn ghost" id="tdPrev">上一頁</button><button class="td-btn ghost" id="tdNext">下一頁</button></div>
 
   <div class="td-mask" id="tdMask"><div class="td-box">
     <h4 id="tdMTitle">上傳技術文件</h4>
     <div id="tdFileWrap"><label>檔案（可一次選多個；PDF、JPG、TIF、Word、Excel…皆可，單檔 100MB 內）</label>
       <input type="file" id="tdFile" class="form-control input-sm" multiple>
-      <div class="td-lbl" id="tdFileInfo"></div></div>
-    <label>名稱（留空＝用檔名；一次上傳多個檔案時一律用各自檔名）</label><input type="text" id="tdTitle" class="form-control input-sm" maxlength="200">
-    <label>大類分類（可直接輸入新的，或點選既有）</label>
-    <input type="text" id="tdCat" class="form-control input-sm" maxlength="60" autocomplete="off">
+      <div id="tdNames"></div></div>
+    <div id="tdTitleWrap"><label>名稱</label><input type="text" id="tdTitle" class="form-control input-sm" maxlength="200"></div>
+    <label>大類分類（可多選；點按鈕選取／取消）<a href="#" id="tdCatMgrLink" style="margin-left:8px">管理大類</a></label>
     <div class="td-chips" id="tdCatPick"></div>
-    <label>#標籤（可多組，以空白或逗號分隔，例：#鍵槽 #熱處理）</label>
-    <input type="text" id="tdTagIn" class="form-control input-sm" autocomplete="off">
-    <div class="td-chips" id="tdTagPick"></div>
+    <label>標籤（可多組，空白或逗號分隔，不需輸入 #；輸入時會提示已存在的相似標籤）</label>
+    <input type="text" id="tdTagIn" class="form-control input-sm" autocomplete="off" placeholder="例：鍵槽 熱處理">
+    <div class="td-chips" id="tdTagSug"></div>
     <label>可見度</label>
-    <select id="tdVis" class="form-control input-sm"><option value="public">共用（有技術文件權限者都看得到）</option><option value="private">私人（只有我看得到）</option></select>
+    <div class="td-chips" id="tdVisBtns">
+      <span class="td-chip on" data-v="public">共用（有權限者都看得到）</span><span class="td-chip" data-v="private">私人（只有我看得到）</span>
+    </div>
     <div class="td-err" id="tdErr"></div>
     <div style="text-align:right;margin-top:8px"><button class="td-btn ghost" id="tdCancel">取消</button> <button class="td-btn" id="tdSave">儲存</button></div>
+  </div></div>
+  <div class="td-mask" id="tdCatMask" style="z-index:10060"><div class="td-box" style="width:460px">
+    <h4>管理大類</h4>
+    <div class="td-lbl" style="margin-bottom:6px">新增人人可用；改名／刪除限管理員（改名或刪除會同步更新已歸類的文件）。</div>
+    <div id="tdCatList"></div>
+    <div style="display:flex;gap:6px;margin-top:8px"><input type="text" id="tdCatNew" class="form-control input-sm" maxlength="60" placeholder="新大類名稱"><button class="td-btn" id="tdCatAdd">新增</button></div>
+    <div class="td-err" id="tdCatErr"></div>
+    <div style="text-align:right;margin-top:8px"><button class="td-btn ghost" id="tdCatClose">關閉</button></div>
   </div></div>
 <?php endif; ?>
 </div></div></div>
@@ -273,7 +346,8 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
 <?php if ($canUse): ?>
 (function(){
   var CSRF = <?= json_encode($_SESSION['td_csrf']) ?>;
-  var st = {cat:'', tag:'', page:1, editId:0, allCats:[], tags:{}};
+  var IS_ADMIN = <?= $isAdmin ? 'true' : 'false' ?>;
+  var st = {cat:'', tag:'', page:1, editId:0, allCats:[], allTags:[], tags:{}, selCats:[], vis:'public'};
   function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
   function post(d, cb, fd){
     if (fd) fd.append('csrf', CSRF); else d.csrf = CSRF;
@@ -281,12 +355,13 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
      .done(cb).fail(function(x){ alert('連線失敗（' + x.status + '）'); });
   }
   var tmr = null;
-  function load(){
+  function catLabel(c){ return c==='__none' ? '（未分類）' : c; }
+  function load(cb){
     post({action:'list', kw:$('#tdKw').val(), cat:st.cat, tag:st.tag, scope:$('#tdScope').val(), page:st.page, per:$('#tdPer').val()}, function(r){
       if (!r.success) { $('#tdBody').html('<tr><td colspan="6">'+esc(r.message)+'</td></tr>'); return; }
-      st.allCats = r.all_cats; st.tags = r.tags;
+      st.allCats = r.all_cats; st.tags = r.tags; st.allTags = r.all_tags;
       var h = '<span class="td-lbl">大類：</span><span class="td-chip'+(st.cat===''?' on':'')+'" data-cat="">全部</span>';
-      r.cats.forEach(function(c){ h += '<span class="td-chip'+(st.cat===c.c?' on':'')+'" data-cat="'+esc(c.c)+'">'+esc(c.c||'（未分類）')+' '+c.n+'</span>'; });
+      r.cats.forEach(function(c){ h += '<span class="td-chip'+(st.cat===c.c?' on':'')+'" data-cat="'+esc(c.c)+'">'+esc(catLabel(c.c))+' '+c.n+'</span>'; });
       $('#tdCats').html(h);
       var t = '<span class="td-lbl">#標籤：</span>';
       Object.keys(r.tags).forEach(function(k){ t += '<span class="td-chip tag'+(st.tag===k?' on':'')+'" data-tag="'+esc(k)+'">#'+esc(k)+' '+r.tags[k]+'</span>'; });
@@ -295,19 +370,21 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
       var rows = '';
       r.rows.forEach(function(d){
         var prev = ['pdf','jpg','jpeg','png','gif'].indexOf(d.ext)>=0;
-        rows += '<tr><td data-l="名稱"><b>'+esc(d.title)+'</b><div class="td-lbl">'+esc(d.orig_name)+' · '+(d.size/1048576).toFixed(2)+' MB</div></td>'
-          + '<td data-l="大類">'+esc(d.category||'—')+'</td>'
+        var ic = {pdf:'fa-file-pdf-o',jpg:'fa-file-image-o',jpeg:'fa-file-image-o',png:'fa-file-image-o',gif:'fa-file-image-o',tif:'fa-file-image-o',tiff:'fa-file-image-o',doc:'fa-file-word-o',docx:'fa-file-word-o',xls:'fa-file-excel-o',xlsx:'fa-file-excel-o',csv:'fa-file-excel-o',zip:'fa-file-archive-o',rar:'fa-file-archive-o',dwg:'fa-file-o',dxf:'fa-file-o'}[d.ext] || 'fa-file-o';
+        rows += '<tr><td data-l="名稱"><span class="td-ico"><i class="fa '+ic+'"></i></span><div class="td-ttl"><b>'+esc(d.title)+'</b><div class="td-lbl">'+esc(d.orig_name)+' · '+(d.size/1048576).toFixed(2)+' MB</div></div></td>'
+          + '<td data-l="大類">'+(d.cats.length?d.cats.map(esc).join('、'):'—')+'</td>'
           + '<td data-l="#標籤">'+d.tags.map(function(x){return '<span class="td-chip tag" data-tag="'+esc(x)+'">#'+esc(x)+'</span>';}).join(' ')+'</td>'
           + '<td data-l="可見度"><span class="vis '+d.visibility+'">'+(d.visibility==='private'?'私人':'共用')+'</span></td>'
           + '<td data-l="上傳者／時間">'+esc(d.uploader)+'<div class="td-lbl">'+esc(d.uploaded_at)+(d.modified_at?'（修改 '+esc(d.modified_at)+'）':'')+'</div></td>'
-          + '<td data-l="操作"><a href="Tech_Docs.php?action=file&id='+d.id+'" target="_blank">'+(prev?'開啟':'下載')+'</a>'
-          + (d.can_edit ? ' ｜ <a href="#" class="td-edit" data-id="'+d.id+'">編輯</a> ｜ <a href="#" class="td-del" data-id="'+d.id+'" style="color:#DD5138">刪除</a>' : '') + '</td></tr>';
+          + '<td data-l="操作" class="td-act"><a href="Tech_Docs.php?action=file&id='+d.id+'" target="_blank">'+(prev?'開啟':'下載')+'</a>'
+          + (d.can_edit ? ' <a href="#" class="td-edit" data-id="'+d.id+'">編輯</a> <a href="#" class="td-del dng" data-id="'+d.id+'">刪除</a>' : '') + '</td></tr>';
         st['row'+d.id] = d;
       });
       $('#tdBody').html(rows || '<tr><td colspan="6">沒有符合的文件</td></tr>');
       var per = parseInt($('#tdPer').val(),10), pages = Math.max(1, Math.ceil(r.total/per));
       $('#tdInfo').text('共 '+r.total+' 筆，第 '+st.page+' / '+pages+' 頁');
       $('#tdPrev').prop('disabled', st.page<=1); $('#tdNext').prop('disabled', st.page>=pages);
+      if (cb) cb();
     });
   }
   $('#tdKw').on('input', function(){ clearTimeout(tmr); tmr = setTimeout(function(){ st.page=1; load(); }, 250); });
@@ -316,25 +393,49 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
   $('#tdNext').on('click', function(){ st.page++; load(); });
   $('#tdCats').on('click','.td-chip', function(){ st.cat = $(this).attr('data-cat'); st.page=1; load(); });
   $('body').on('click','#tdTags .td-chip, #tdBody .td-chip', function(){ var t=$(this).attr('data-tag'); st.tag = (st.tag===t?'':t); st.page=1; load(); });
-  function pickers(){
-    $('#tdCatPick').html(st.allCats.map(function(c){return '<span class="td-chip" data-c="'+esc(c)+'">'+esc(c)+'</span>';}).join(''));
-    $('#tdTagPick').html(Object.keys(st.tags).map(function(k){return '<span class="td-chip tag" data-t="'+esc(k)+'">#'+esc(k)+'</span>';}).join(''));
+
+  /* ── 上傳／編輯視窗 ── */
+  function renderCatPick(){
+    $('#tdCatPick').html(st.allCats.length ? st.allCats.map(function(c){
+      return '<span class="td-chip'+(st.selCats.indexOf(c)>=0?' on':'')+'" data-c="'+esc(c)+'">'+esc(c)+'</span>';
+    }).join('') : '<span class="td-lbl">尚無大類，請先「管理大類」新增</span>');
   }
-  $('#tdCatPick').on('click','.td-chip', function(){ $('#tdCat').val($(this).attr('data-c')); });
-  $('#tdTagPick').on('click','.td-chip', function(){
-    var v = $('#tdTagIn').val().trim(), t = '#'+$(this).attr('data-t');
-    if ((' '+v.replace(/,|，/g,' ')+' ').indexOf(' '+t+' ')<0) $('#tdTagIn').val((v?v+' ':'')+t);
+  $('#tdCatPick').on('click','.td-chip', function(){
+    var c=$(this).attr('data-c'), i=st.selCats.indexOf(c);
+    if (i>=0) st.selCats.splice(i,1); else st.selCats.push(c); renderCatPick();
+  });
+  function setVis(v){ st.vis=v; $('#tdVisBtns .td-chip').each(function(){ $(this).toggleClass('on', $(this).attr('data-v')===v); }); }
+  $('#tdVisBtns').on('click','.td-chip', function(){ setVis($(this).attr('data-v')); });
+  // 標籤聯想：取游標所在（最後一個）片段，列出已存在、包含該片段的標籤；沒輸入時列出最常用的
+  function tagTokens(v){ return v.replace(/[#,，、]/g,' ').split(/\s+/).filter(Boolean); }
+  function renderTagSug(){
+    var v = $('#tdTagIn').val(), toks = tagTokens(v), endsSpace = /[\s,，、]$/.test(v);
+    var cur = (!endsSpace && toks.length) ? toks[toks.length-1] : '';
+    var have = toks.slice(0, endsSpace ? toks.length : Math.max(0,toks.length-1));
+    var list = st.allTags.filter(function(t){ return have.indexOf(t)<0 && (cur==='' || t.toLowerCase().indexOf(cur.toLowerCase())>=0) && t!==cur; }).slice(0, 14);
+    $('#tdTagSug').html(list.length ? '<span class="td-lbl">'+(cur?'相似標籤：':'常用標籤：')+'</span>'+list.map(function(t){return '<span class="td-chip tag" data-t="'+esc(t)+'">'+esc(t)+'</span>';}).join('') : '');
+  }
+  $('#tdTagIn').on('input focus', renderTagSug);
+  $('#tdTagSug').on('click','.td-chip', function(){
+    var v=$('#tdTagIn').val(), t=$(this).attr('data-t'), endsSpace=/[\s,，、]$/.test(v), toks=tagTokens(v);
+    if (!endsSpace && toks.length) toks.pop();
+    toks.push(t); $('#tdTagIn').val(toks.join(' ')+' ').focus(); renderTagSug();
+  });
+  // 多檔：每個檔案一個名稱欄，自動帶入檔名（去副檔名），可逐一修改
+  $('#tdFile').on('change', function(){
+    var h='', fs=this.files;
+    if (fs.length>1) { for (var i=0;i<fs.length;i++) h += '<div class="td-nm"><span>'+(i+1)+'.</span><input type="text" class="form-control input-sm td-nm-in" maxlength="200" value="'+esc(fs[i].name.replace(/\.[^.\/\\]+$/,''))+'" title="'+esc(fs[i].name)+'"></div>'; }
+    $('#tdNames').html(h); $('#tdTitleWrap').toggle(fs.length<=1);
+    if (fs.length===1) $('#tdTitle').val(fs[0].name.replace(/\.[^.\/\\]+$/,''));
   });
   function openM(d){
     st.editId = d ? d.id : 0;
     $('#tdMTitle').text(d ? '編輯技術文件' : '上傳技術文件');
-    $('#tdFileWrap').toggle(!d); $('#tdFile').val(''); $('#tdFileInfo').text(''); $('#tdSave').text('儲存');
-    $('#tdTitle').val(d?d.title:''); $('#tdCat').val(d?d.category:'');
-    $('#tdTagIn').val(d? d.tags.map(function(x){return '#'+x;}).join(' ') : '');
-    $('#tdVis').val(d?d.visibility:'public'); $('#tdErr').text('');
-    pickers(); $('#tdMask').show();
+    $('#tdFileWrap').toggle(!d); $('#tdFile').val(''); $('#tdNames').html(''); $('#tdTitleWrap').show(); $('#tdSave').text('儲存').prop('disabled', false);
+    $('#tdTitle').val(d?d.title:''); st.selCats = d ? d.cats.slice() : [];
+    $('#tdTagIn').val(d? d.tags.join(' ')+' ' : ''); setVis(d?d.visibility:'public'); $('#tdErr').text('');
+    renderCatPick(); renderTagSug(); $('#tdMask').show();
   }
-  $('#tdFile').on('change', function(){ var n=this.files.length; $('#tdFileInfo').text(n>1?'已選 '+n+' 個檔案':''); });
   $('#tdAdd').on('click', function(){ openM(null); });
   $('#tdCancel').on('click', function(){ $('#tdMask').hide(); });
   $('#tdBody').on('click','.td-edit', function(e){ e.preventDefault(); openM(st['row'+$(this).attr('data-id')]); });
@@ -345,14 +446,17 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
   });
   $('#tdSave').on('click', function(){
     $('#tdErr').text('');
-    var f = {title:$('#tdTitle').val(), category:$('#tdCat').val(), tags:$('#tdTagIn').val(), visibility:$('#tdVis').val()};
+    var f = {category:st.selCats.join('|'), tags:$('#tdTagIn').val(), visibility:st.vis};
     if (st.editId) {
+      f.title = $('#tdTitle').val();
       if (!f.title.trim()) { $('#tdErr').text('名稱不可空白'); return; }
       f.action='update'; f.id=st.editId;
       post(f, function(r){ if(!r.success){ $('#tdErr').text(r.message); return; } $('#tdMask').hide(); load(); });
     } else {
       var files = Array.prototype.slice.call($('#tdFile')[0].files);
       if (!files.length) { $('#tdErr').text('請先選擇要上傳的檔案'); return; }
+      var names = files.length>1 ? $('.td-nm-in').map(function(){return $(this).val().trim();}).get() : [$('#tdTitle').val().trim()];
+      for (var k=0;k<files.length;k++) if (!names[k]) { $('#tdErr').text('第 '+(k+1)+' 個檔案的名稱不可空白'); return; }
       var i = 0, fails = [];
       $('#tdSave').prop('disabled', true);
       (function next(){
@@ -362,14 +466,35 @@ $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); })
           else $('#tdMask').hide();
           load(); return;
         }
-        var file = files[i++];
+        var idx = i++, file = files[idx];
         $('#tdSave').text('上傳中 '+i+' / '+files.length+'…');
-        var fd = new FormData(); fd.append('action','upload'); fd.append('file', file);
-        Object.keys(f).forEach(function(k){ fd.append(k, (k==='title' && files.length>1) ? '' : f[k]); });
+        var fd = new FormData(); fd.append('action','upload'); fd.append('file', file); fd.append('title', names[idx]);
+        Object.keys(f).forEach(function(k2){ fd.append(k2, f[k2]); });
         post(null, function(r){ if(!r.success) fails.push(file.name+'（'+r.message+'）'); next(); }, fd);
       })();
     }
   });
+
+  /* ── 管理大類 ── */
+  function renderCatMgr(){
+    var h = st.allCats.map(function(c){
+      return '<div class="td-nm"><input type="text" class="form-control input-sm cm-in" data-old="'+esc(c)+'" value="'+esc(c)+'" maxlength="60"'+(IS_ADMIN?'':' readonly')+'>'
+        + (IS_ADMIN ? '<button class="td-btn ghost cm-ren" style="padding:3px 9px">改名</button><button class="td-btn danger cm-del" style="padding:3px 9px">刪除</button>' : '') + '</div>';
+    }).join('');
+    $('#tdCatList').html(h || '<div class="td-lbl">尚無大類</div>');
+  }
+  function openCatMgr(){ $('#tdCatErr').text(''); renderCatMgr(); $('#tdCatMask').show(); }
+  $('#tdCatMgr,#tdCatMgrLink').on('click', function(e){ e.preventDefault(); openCatMgr(); });
+  $('#tdCatClose').on('click', function(){ $('#tdCatMask').hide(); load(function(){ if ($('#tdMask').is(':visible')) renderCatPick(); }); });
+  function catDone(r){ if(!r.success){ $('#tdCatErr').text(r.message); return; } $('#tdCatErr').text(''); load(renderCatMgr); }
+  $('#tdCatAdd').on('click', function(){ var n=$('#tdCatNew').val().trim(); if(!n){ $('#tdCatErr').text('請輸入大類名稱'); return; }
+    post({action:'cat_add', name:n}, function(r){ if(r.success) $('#tdCatNew').val(''); catDone(r); }); });
+  $('#tdCatNew').on('keydown', function(e){ if(e.key==='Enter'){ e.preventDefault(); $('#tdCatAdd').click(); } });
+  $('#tdCatList').on('click','.cm-ren', function(){ var inp=$(this).siblings('.cm-in'); var nn=inp.val().trim();
+    if (nn===inp.attr('data-old')) return; post({action:'cat_rename', name:inp.attr('data-old'), new_name:nn}, catDone); });
+  $('#tdCatList').on('click','.cm-del', function(){ var o=$(this).siblings('.cm-in').attr('data-old');
+    if (!confirm('刪除大類「'+o+'」？已歸入此大類的文件會移除這個大類（文件本身不會刪除）。')) return;
+    post({action:'cat_delete', name:o}, catDone); });
   load();
 })();
 <?php endif; ?>

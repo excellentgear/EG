@@ -12,23 +12,46 @@ require_once __DIR__ . '/role_features_helper.php';
 
 function td_ensure(PDO $db): void {
     static $done = false; if ($done) return; $done = true;
-    $r = $db->query("SHOW TABLES LIKE 'tech_doc'")->fetchColumn();
-    if ($r) return;
-    $db->exec("CREATE TABLE IF NOT EXISTS tech_doc (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        title VARCHAR(200) NOT NULL,
-        category VARCHAR(60) NOT NULL DEFAULT '',
-        tags VARCHAR(500) NOT NULL DEFAULT '' COMMENT '以 | 分隔的 #標籤（不含#）',
-        visibility ENUM('public','private') NOT NULL DEFAULT 'public',
-        orig_name VARCHAR(255) NOT NULL,
-        stored_name VARCHAR(120) NOT NULL,
-        file_size BIGINT NOT NULL DEFAULT 0,
-        uploaded_by INT NOT NULL,
-        uploaded_at DATETIME NOT NULL,
-        modified_at DATETIME NULL,
-        deleted_at DATETIME NULL,
-        KEY k_cat (category), KEY k_by (uploaded_by), KEY k_del (deleted_at)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    if (!$db->query("SHOW TABLES LIKE 'tech_doc'")->fetchColumn()) {
+        $db->exec("CREATE TABLE IF NOT EXISTS tech_doc (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            title VARCHAR(200) NOT NULL,
+            category VARCHAR(300) NOT NULL DEFAULT '' COMMENT '以 | 分隔的大類名稱（可多個）',
+            tags VARCHAR(500) NOT NULL DEFAULT '' COMMENT '以 | 分隔的 #標籤（不含#）',
+            visibility ENUM('public','private') NOT NULL DEFAULT 'public',
+            orig_name VARCHAR(255) NOT NULL,
+            stored_name VARCHAR(120) NOT NULL,
+            file_size BIGINT NOT NULL DEFAULT 0,
+            uploaded_by INT NOT NULL,
+            uploaded_at DATETIME NOT NULL,
+            modified_at DATETIME NULL,
+            deleted_at DATETIME NULL,
+            KEY k_cat (category(60)), KEY k_by (uploaded_by), KEY k_del (deleted_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    } else {
+        $len = (int)$db->query("SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='tech_doc' AND COLUMN_NAME='category'")->fetchColumn();
+        if ($len > 0 && $len < 300) $db->exec("ALTER TABLE tech_doc MODIFY category VARCHAR(300) NOT NULL DEFAULT ''");
+    }
+    if (!$db->query("SHOW TABLES LIKE 'tech_doc_cat'")->fetchColumn()) {
+        $db->exec("CREATE TABLE IF NOT EXISTS tech_doc_cat (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            name VARCHAR(60) NOT NULL,
+            sort_order INT NOT NULL DEFAULT 0,
+            UNIQUE KEY u_name (name)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        // 既有文件用過的大類自動收進清單
+        $db->exec("INSERT IGNORE INTO tech_doc_cat (name) SELECT DISTINCT category FROM tech_doc WHERE category<>'' AND category NOT LIKE '%|%' AND deleted_at IS NULL");
+    }
+}
+
+/** 大類字串（| 分隔）→ 只保留大類清單內存在的名稱（去重），回傳 | 分隔字串 */
+function td_cats_clean(PDO $db, $s): string {
+    $want = array_filter(array_map('trim', explode('|', str_replace(['，', ',', '、'], '|', (string)$s))), 'strlen');
+    if (!$want) return '';
+    $ok = $db->query("SELECT name FROM tech_doc_cat")->fetchAll(PDO::FETCH_COLUMN);
+    $out = [];
+    foreach ($want as $w) if (in_array($w, $ok, true) && !in_array($w, $out, true)) $out[] = $w;
+    return implode('|', $out);
 }
 
 function td_is_admin(array $feat): bool { return in_array('all', $feat, true); }
