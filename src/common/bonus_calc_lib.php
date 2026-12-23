@@ -117,6 +117,7 @@ function bc_default_config(): array
         'titles' => array_map(fn($t) => ['name' => $t[0], 'score' => $t[1], 'part' => 0.5], $titles),
         'skills' => ['solo' => 20, 'fault' => 5, 'minor' => 3, 'setup' => 5, 'load' => 2],
         'machine_mult' => new stdClass(),    // {machine_id: 倍數}
+        'qa_ded' => ['on' => 0, 'base_n' => 100, 'max_pct' => 50, 'mode' => 'sum', 'default_pct' => 0, 'cause' => [], 'opt' => []],  // 異常扣積分設定
         'machine_skill' => new stdClass(),   // {machine_id: [可勾選的技能key]}（未設＝全部可勾）
         'machine_ov' => new stdClass(),      // {machine_id: {excl:0|1, unit:單位id}} 機台排除／改歸其他製程
         'abilities' => [['id' => 'a1', 'name' => '堆高機', 'score' => 5, 'units' => [], 'ratios' => ['guide' => 100, 'operate' => 70, 'cert' => 50, 'can' => 30]]],
@@ -260,6 +261,11 @@ function bc_config_sanitize(array $in): array
     $mm = [];
     foreach ((array)($in['machine_mult'] ?? []) as $k => $v) { if (preg_match('/^\d+$/', (string)$k)) $mm[(string)$k] = $num($v, 0, 100, 1); }
     $o['machine_mult'] = $mm ?: new stdClass();
+    $qd = (array)($in['qa_ded'] ?? []);
+    $cm = []; foreach ((array)($qd['cause'] ?? []) as $k => $v) if (preg_match('/^\d+$/', (string)$k) && is_numeric($v) && (float)$v > 0) $cm[(string)$k] = $num($v, 0, 100, 0);
+    $om = []; foreach ((array)($qd['opt'] ?? []) as $k => $v) if (preg_match('/^\d+$/', (string)$k) && is_numeric($v) && (float)$v > 0) $om[(string)$k] = $num($v, 0, 100, 0);
+    $o['qa_ded'] = ['on' => !empty($qd['on']) ? 1 : 0, 'base_n' => $num($qd['base_n'] ?? 100, 1, 1000000, 100), 'max_pct' => $num($qd['max_pct'] ?? 50, 0, 100, 50),
+                    'mode' => (($qd['mode'] ?? '') === 'max') ? 'max' : 'sum', 'default_pct' => $num($qd['default_pct'] ?? 0, 0, 100, 0), 'cause' => $cm ?: new stdClass(), 'opt' => $om ?: new stdClass()];
     $msk = [];
     foreach ((array)($in['machine_skill'] ?? []) as $k => $v) {
         if (!preg_match('/^\d+$/', (string)$k) || !is_array($v)) continue;
@@ -802,6 +808,66 @@ function bc_people(PDO $db, array $cfg, string $from, string $to): array
 }
 
 /** 全部資料（一次回給前端） */
+/** 自動建立的品質異常單：由報工紀錄追到實際時段的加工人員（供異常扣積分；比例由前端依設定即時算） */
+function bc_qa_abnormal(PDO $db, array $cfg, string $from, string $to): array
+{
+    $out = ['orders' => [], 'unit_reports' => new stdClass(), 'cats' => [], 'opts' => []];
+    try {
+        require_once __DIR__ . '/qa_abnormal_lib.php';
+        $cmap = qab_cause_map($db);
+        foreach ($cmap as $c) if ($c['is_active']) $out['cats'][] = ['id' => $c['cat_id'], 'parent' => $c['parent_id'], 'lv' => $c['lv'], 'path' => $c['path']];
+        usort($out['cats'], fn($a, $b) => strcmp($a['path'], $b['path']));
+        $omap = qab_option_map($db);
+        foreach ($omap as $o) if ($o['is_active']) $out['opts'][] = ['id' => $o['opt_id'], 'name' => $o['name'], 'kind' => $o['kind']];
+        $st = $db->prepare("SELECT o.id, o.abnormal_order_no no, COALESCE(o.fill_date, o.occurrence_date, DATE(o.created_at)) d, o.bom_no
+                              FROM qa_abnormal_order o
+                             WHERE o.deleted_at IS NULL AND o.auto_opened = 1
+                               AND COALESCE(o.fill_date, o.occurrence_date, DATE(o.created_at)) BETWEEN ? AND ?
+                               AND NOT EXISTS (SELECT 1 FROM qa_abnormal_order c WHERE c.parent_order_id = o.id)
+                             ORDER BY d, o.id");
+        $st->execute([$from, $to]);
+        $orders = $st->fetchAll(PDO::FETCH_ASSOC);
+        $unitOfPno = function ($pno) use ($db, $cfg) {
+            static $pt = []; $k = (string)$pno;
+            if (!array_key_exists($k, $pt)) { $q = $db->prepare("SELECT process_type_id FROM process_no WHERE ProcessNo = ?"); $q->execute([$pno]); $pt[$k] = $q->fetchColumn(); }
+            foreach ($cfg['units'] as $u) if (bc_unit_match($u, $pt[$k], $pno)) return $u['id'];
+            return '';
+        };
+        foreach ($orders as $o) {
+            $id = (int)$o['id'];
+            $q = $db->prepare("SELECT cat_id FROM qa_abnormal_cause WHERE order_id = ?"); $q->execute([$id]);
+            $cats = array_map('intval', $q->fetchAll(PDO::FETCH_COLUMN));
+            $q = $db->prepare("SELECT kind, opt_id FROM qa_abnormal_opt WHERE order_id = ?"); $q->execute([$id]);
+            $gm = []; $dp = [];
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) { if ($r['kind'] === 'gm') $gm[] = (int)$r['opt_id']; else $dp[] = (int)$r['opt_id']; }
+            $opts = $gm ?: $dp;   // 最終處置：總經理裁示優先
+            $q = $db->prepare("SELECT bom_ing_fid, MIN(report_date) d1, MAX(report_date) d2 FROM pm_process_daily_report WHERE abnormal_order_id = ? GROUP BY bom_ing_fid"); $q->execute([$id]);
+            $w = []; $qty = []; $pnoOf = [];
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $win) {
+                $q2 = $db->prepare("SELECT process_no, production_user_id pu, setup_user_id su, produced_qty qty FROM pm_process_daily_report WHERE bom_ing_fid = ? AND report_date BETWEEN ? AND ?");
+                $q2->execute([$win['bom_ing_fid'], $win['d1'], $win['d2']]);
+                foreach ($q2->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                    $uid = (int)($r['pu'] ?: $r['su']); if ($uid <= 0) continue;
+                    $un = $unitOfPno($r['process_no']); if ($un === '') continue;
+                    $k = $uid . '|' . $un;
+                    $qty[$k] = ($qty[$k] ?? 0) + max(0.0, (float)$r['qty']); $w[$k] = ($w[$k] ?? 0) + 1;
+                }
+            }
+            if (!$w) continue;
+            $tq = array_sum($qty); $tw = array_sum($w); $persons = [];
+            foreach ($w as $k => $cnt) { [$uid, $un] = explode('|', $k, 2); $persons[] = ['uid' => (int)$uid, 'unit' => $un, 'share' => $tq > 0 ? $qty[$k] / $tq : $cnt / $tw, 'qty' => $qty[$k]]; }
+            $out['orders'][] = ['id' => $id, 'no' => $o['no'], 'date' => $o['d'], 'bom' => $o['bom_no'], 'cats' => $cats, 'opts' => $opts, 'persons' => $persons];
+        }
+        // 各單位期間內報工筆數（部門報工資料越多，單張異常被稀釋越多）
+        $q = $db->prepare("SELECT r.process_no, COUNT(*) c FROM pm_process_daily_report r WHERE r.report_date BETWEEN ? AND ? GROUP BY r.process_no");
+        $q->execute([$from, $to]);
+        $ur = [];
+        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) { $un = $unitOfPno($r['process_no']); if ($un !== '') $ur[$un] = ($ur[$un] ?? 0) + (int)$r['c']; }
+        $out['unit_reports'] = $ur ?: new stdClass();
+    } catch (Throwable $e) { error_log('bc_qa_abnormal: ' . $e->getMessage()); $out['error'] = $e->getMessage(); }
+    return $out;
+}
+
 function bc_load(PDO $db, array $cfg, string $from, string $to): array
 {
     $rev = bc_revenue($db, $cfg, $from, $to);
@@ -812,5 +878,5 @@ function bc_load(PDO $db, array $cfg, string $from, string $to): array
     $ptypes = $db->query("SELECT process_type_id id, process_type name FROM process_type WHERE is_active=1 ORDER BY sort_order, process_type_id")->fetchAll(PDO::FETCH_ASSOC);
     $pnolist = [];
     try { $pnolist = $db->query("SELECT ProcessNo id, ProcessName name FROM process_no ORDER BY ProcessNo")->fetchAll(PDO::FETCH_ASSOC); } catch (Throwable $e) {}
-    return ['from' => $from, 'to' => $to, 'astag_defs' => bc_astag_variants($db, $cfg['units']), 'rev' => $rev, 'out' => $out, 'rates' => $rates, 'ppl' => $ppl, 'depts' => $depts, 'ptypes' => $ptypes, 'pnolist' => $pnolist];
+    return ['from' => $from, 'to' => $to, 'astag_defs' => bc_astag_variants($db, $cfg['units']), 'rev' => $rev, 'out' => $out, 'rates' => $rates, 'ppl' => $ppl, 'depts' => $depts, 'ptypes' => $ptypes, 'pnolist' => $pnolist, 'qa' => bc_qa_abnormal($db, $cfg, $from, $to)];
 }

@@ -197,6 +197,7 @@ table.bt td select { max-width:150px; }
   <button type="button" data-tab="unit"><i class="fa fa-sitemap"></i> 單位設定</button>
   <button type="button" data-tab="cls"><i class="fa fa-tags"></i> 訂單分類</button>
   <button type="button" data-tab="ppl"><i class="fa fa-users"></i> 人員配置</button>
+  <button type="button" data-tab="qa"><i class="fa fa-exclamation-triangle"></i> 異常扣分</button>
 </div>
 
 <div class="tp on" id="tp_res">
@@ -204,7 +205,7 @@ table.bt td select { max-width:150px; }
     <div class="card"><h4>直接人員各製程（實發 vs. 報工削弱）</h4><div id="barD"></div></div>
     <div class="card"><h4>間接人員各部門獎金池分佈</h4><div id="barI"></div></div>
   </div>
-  <div class="card"><h4><i class="fa fa-list"></i> 員工跨單位合計總表 <span class="pill" id="peopleCnt"></span></h4><div style="overflow:auto" id="peopleTbl"></div></div>
+  <div class="card"><h4><i class="fa fa-list"></i> 員工跨單位合計總表 <span class="pill" id="peopleCnt"></span></h4><div id="sumTabs" style="margin-bottom:8px"></div><div style="overflow:auto" id="peopleTbl"></div></div>
 </div>
 
 <div class="tp" id="tp_pts">
@@ -216,6 +217,11 @@ table.bt td select { max-width:150px; }
 <div class="tp" id="tp_unit"><div class="card"><h4>單位設定（製程／部門）</h4><div id="bdUnits"></div></div></div>
 
 <div class="tp" id="tp_cls"><div class="card"><h4>訂單「單一／全製」分類規則與資料來源</h4><div id="bdRules"></div></div></div>
+
+<div class="tp" id="tp_qa">
+  <div class="card"><h4><i class="fa fa-exclamation-triangle"></i> 異常扣積分設定（串聯「品質異常處理單」）</h4><div id="qaSet"></div></div>
+  <div class="card"><h4>本期自動建立的異常單與人員認定 <span class="pill" id="qaCnt"></span></h4><div id="qaList" style="overflow:auto"></div></div>
+</div>
 
 <div class="tp" id="tp_ppl">
   <p class="muted">系統已依期間內報工紀錄（直接製程）與部門組織（間接部門）帶入人員，<span class="tag auto">自動</span> 標示的是系統建議；沒有資料的單位（例如司機）請自行「加入人員」。自動帶入的人員若不屬於該單位，勾選「排除」即不列入該單位的人數與計算。</p>
@@ -313,6 +319,8 @@ function load(first){
     if(CFG.machine_mult&&Array.isArray(CFG.machine_mult)) CFG.machine_mult={};
     if(!CFG.machine_ov||Array.isArray(CFG.machine_ov)) CFG.machine_ov={};
     if(!CFG.machine_skill||Array.isArray(CFG.machine_skill)) CFG.machine_skill={};
+    CFG.qa_ded=CFG.qa_ded||{}; var qd=CFG.qa_ded; if(!qd.cause||Array.isArray(qd.cause)) qd.cause={}; if(!qd.opt||Array.isArray(qd.opt)) qd.opt={};
+    if(qd.on==null) qd.on=0; if(qd.base_n==null) qd.base_n=100; if(qd.max_pct==null) qd.max_pct=50; if(!qd.mode) qd.mode='sum'; if(qd.default_pct==null) qd.default_pct=0;
     if(!CFG.tag_over||Array.isArray(CFG.tag_over)) CFG.tag_over={};
     if(!CFG.astag_map||Array.isArray(CFG.astag_map)) CFG.astag_map={};
     A=(CFG.assigns||[]).map(normAssign);
@@ -414,11 +422,39 @@ function personPts(a,u){
     var lv=(a.abil||{})[x.id]||[], r=x.ratios||{};
     lv.forEach(function(k){ ab+=num(x.score)*num(r[k])/100; });
   });
-  return Math.max(0,base+mach+ab+num(a.adj));
+  var tot=Math.max(0,base+mach+ab+num(a.adj));
+  var qd=(QAD[a.uid+'|'+a.unit]||{ded:0}).ded; a._qad=qd;
+  return qd>0?tot*(1-qd/100):tot;
+}
+/* ───────── 異常扣積分 ───────── */
+var QAD={};
+function qaCatPct(id){
+  var cm=CFG.qa_ded.cause, cats=(DATA.qa&&DATA.qa.cats)||[], by={}; cats.forEach(function(c){by[c.id]=c;});
+  var cur=id, g=0; while(cur!=null&&g++<6){ if(num(cm[cur])>0) return num(cm[cur]); cur=by[cur]?by[cur].parent:null; } return 0;
+}
+function qaOrderRatio(o){
+  var q=CFG.qa_ded, cp=0, op=0;
+  (o.cats||[]).forEach(function(c){ cp=Math.max(cp,qaCatPct(c)); });
+  (o.opts||[]).forEach(function(i){ op=Math.max(op,num(q.opt[i])); });
+  var r=(cp>0||op>0)?(q.mode==='max'?Math.max(cp,op):cp+op):num(q.default_pct);
+  return {cp:cp,op:op,ratio:Math.min(100,r)};
+}
+function computeQa(){
+  QAD={}; var q=CFG.qa_ded; if(!q||!+q.on||!DATA.qa) return;
+  var ur=DATA.qa.unit_reports||{};
+  (DATA.qa.orders||[]).forEach(function(o){
+    var rr=qaOrderRatio(o); o._r=rr;
+    (o.persons||[]).forEach(function(p){
+      var n=num(ur[p.unit]), dil=n>0?Math.min(1,num(q.base_n,100)/n):1, d=rr.ratio*p.share*dil, k=p.uid+'|'+p.unit;
+      p._dil=dil; p._ded=d;
+      var x=QAD[k]=QAD[k]||{ded:0,items:[]}; x.ded=Math.min(num(q.max_pct,50),x.ded+d); x.items.push({no:o.no,d:d});
+    });
+  });
 }
 function capTotalMax(){ return Math.min(num(CFG.cap_total),Math.max(num(CFG.cap_s),num(CFG.cap_f))); }
 function capTotalLimit(){ return Math.max(num(CFG.cap_s),num(CFG.cap_f)); }
 function compute(){
+  computeQa();
   var c=CFG, rv=DATA.rev;
   var S=c.rev_override.on?num(c.rev_override.single):rv.single, F=c.rev_override.on?num(c.rev_override.full):rv.full;
   var out=c.out_override.on?num(c.out_override.amount):DATA.out.amount;
@@ -466,7 +502,7 @@ function compute(){
     else if(u.qc&&c.qc_weaken){rate=DATA.rates.qc.rate;src='系統';}
     x.rate=rate; x.rsrc=src; x.actual=x.orig*rate/100; x.weak=x.orig-x.actual;
     tot.orig+=x.orig; tot.actual+=x.actual; tot.weak+=x.weak; if(u.kind==='direct') tot.direct+=x.actual; else tot.indirect+=x.actual;
-    x.rows.forEach(function(a){a._bonus=x.pts>0?x.actual*a._pts/x.pts:0;});
+    x.rows.forEach(function(a){a._bonus=x.pts>0?x.actual*a._pts/x.pts:0; a._weak=x.pts>0?x.weak*a._pts/x.pts:0; a._orig=x.pts>0?x.orig*a._pts/x.pts:0;});
   });
   var poolAll=Ps+Pf; tot.unalloc=poolAll-tot.orig;
   return {S:S,F:F,out:out,totalRev:totalRev,Bs:Bs,Bf:Bf,effS:effS,effF:effF,Ps:Ps,Pf:Pf,poolAll:poolAll,scaled:scaled,add:add,plantHit:plantHit,over:over,active:active,U:U,tot:tot,pool:pool};
@@ -1001,23 +1037,93 @@ function recalc(){
         '<div class="bar" style="width:'+Math.max(2,w)+'%"><i class="a" style="width:'+(a*100)+'%"></i><i class="w" style="width:'+((1-a)*100)+'%"></i></div></div>';}).join('');
   }
   $('#barD').html(bars('direct')); $('#barI').html(bars('indirect'));
-  // 員工總表
-  var P={};
-  A.forEach(function(a){if(a.off||!R.U[a.unit]||R.U[a.unit].u.excl)return; var p=P[a.uid]=P[a.uid]||{name:a.name,list:[],pts:0,bon:0}; var u=unitOf(a.unit); p.list.push({u:u,a:a}); p.pts+=a._pts||0; p.bon+=a._bonus||0;});
+  renderSummary(R);
+  if($('#tp_qa').hasClass('on')||true) renderQaList();
+}
+/* ───────── 員工跨單位合計總表（區域內分頁） ───────── */
+var SUMTAB='all', SUMDIR='desc', WKDIR='desc';
+function renderSummary(R){
+  var P={}, usedU={};
+  A.forEach(function(a){ if(a.off||!R.U[a.unit]||R.U[a.unit].u.excl) return; var p=P[a.uid]=P[a.uid]||{name:a.name,list:[],pts:0,bon:0,weak:0,orig:0}; var u=unitOf(a.unit); p.list.push({u:u,a:a}); p.pts+=a._pts||0; p.bon+=a._bonus||0; p.weak+=a._weak||0; p.orig+=a._orig||0; usedU[a.unit]=1; });
   var plist=Object.keys(P).map(function(k){return P[k];});
   var order={}; CFG.units.forEach(function(u,i){order[u.id]=(u.kind==='direct'?0:1000)+i;});
-  plist.sort(function(x,y){return order[x.list[0].u.id]-order[y.list[0].u.id]||y.bon-x.bon;});
-  var th='<table class="bt"><tr><th>姓名</th><th>所屬單位（有效積分）</th><th>累計有效積分</th><th>各單位實領</th><th>總實領獎金</th></tr>';
-  plist.forEach(function(p){
-    p.list.sort(function(a,b){return order[a.u.id]-order[b.u.id];});
-    var multi=p.list.length>1;
-    th+='<tr><td><b>'+esc(p.name)+'</b>'+(multi?' <span class="tag">跨單位</span>':'')+'</td><td>'+p.list.map(function(x){return esc(x.u.name)+' '+r1(x.a._pts)+'分'+(x.a.part?'(兼)':'');}).join(' / ')+'</td>'+
-        '<td>'+r1(p.pts)+'</td><td>'+(multi?p.list.map(function(x){return esc(x.u.name)+' '+money(x.a._bonus);}).join(' / '):'—')+'</td><td><b>'+money(p.bon)+'</b></td></tr>';
-  });
-  $('#peopleTbl').html(th+'</table>'); $('#peopleCnt').text(plist.length+' 人');
+  plist.forEach(function(p){ p.list.sort(function(a,b){return order[a.u.id]-order[b.u.id];}); });
+  if(SUMTAB!=='all'&&SUMTAB!=='weak'&&!usedU[SUMTAB]) SUMTAB='all';
+  var uts=CFG.units.filter(function(u){return !u.excl&&usedU[u.id];});
+  var tabs='<span class="seg">'+['all','weak'].map(function(k){return '<button type="button" class="'+(SUMTAB===k?'on':'')+'" data-sumtab="'+k+'">'+(k==='all'?'全部人員':'削弱金額排序')+'</button>';}).join('')+'</span> <span class="muted" style="margin:0 4px">依部門看：</span>'+
+    uts.map(function(u){return '<button type="button" class="chip'+(SUMTAB===u.id?' on':'')+'" data-sumtab="'+esc(u.id)+'">'+esc(u.name)+'<span class="n">'+R.U[u.id].heads+'</span></button>';}).join('');
+  $('#sumTabs').html(tabs);
+  var h='', cnt=plist.length;
+  var sortBtn=function(lbl,dirVar,key){ return '<button type="button" class="bc-btn sm" data-sumsort="'+key+'">'+lbl+(dirVar==='desc'?' ▼ 高→低':' ▲ 低→高')+'</button>'; };
+  if(SUMTAB==='all'){
+    plist.sort(function(x,y){return SUMDIR==='desc'?y.bon-x.bon:x.bon-y.bon;});
+    h='<div style="margin-bottom:6px">'+sortBtn('依總實領獎金排序',SUMDIR,'sum')+'</div><table class="bt"><tr><th>#</th><th>姓名</th><th>所屬單位（有效積分）</th><th>累計有效積分</th><th>各單位實領</th><th>總實領獎金</th></tr>';
+    plist.forEach(function(p,i){ var multi=p.list.length>1;
+      h+='<tr><td>'+(i+1)+'</td><td><b>'+esc(p.name)+'</b>'+(multi?' <span class="tag">跨單位</span>':'')+'</td><td>'+p.list.map(function(x){return esc(x.u.name)+' '+r1(x.a._pts)+'分'+(x.a.part?'(兼)':'')+(x.a._qad>0?'<span class="tag warn" title="異常扣積分">−'+r1(x.a._qad)+'%</span>':'');}).join(' / ')+'</td>'+
+        '<td>'+r1(p.pts)+'</td><td>'+(multi?p.list.map(function(x){return esc(x.u.name)+' '+money(x.a._bonus);}).join(' / '):'—')+'</td><td><b>'+money(p.bon)+'</b></td></tr>'; });
+    h+='</table>';
+  } else if(SUMTAB==='weak'){
+    var wl=plist.filter(function(p){return p.weak>0.5;}); cnt=wl.length;
+    wl.sort(function(x,y){return WKDIR==='desc'?y.weak-x.weak:x.weak-y.weak;});
+    h='<div style="margin-bottom:6px">'+sortBtn('依削弱金額排序',WKDIR,'weak')+' <span class="muted">削弱＝依報工率／未檢驗率扣減的獎金，預設削弱多的在上</span></div><table class="bt"><tr><th>#</th><th>姓名</th><th>各單位削弱</th><th>削弱合計</th><th>削弱前應得</th><th>實領</th><th>削弱比</th></tr>';
+    wl.forEach(function(p,i){
+      h+='<tr><td>'+(i+1)+'</td><td><b>'+esc(p.name)+'</b></td><td>'+p.list.filter(function(x){return x.a._weak>0.5;}).map(function(x){return esc(x.u.name)+' '+money(x.a._weak)+'（'+(R.U[x.u.id].rsrc||'')+'率 '+r1(R.U[x.u.id].rate)+'%）';}).join(' / ')+'</td><td style="color:#DD5138"><b>'+money(p.weak)+'</b></td><td>'+money(p.orig)+'</td><td>'+money(p.bon)+'</td><td>'+(p.orig>0?r1(p.weak/p.orig*100):0)+'%</td></tr>'; });
+    h+='</table>'+(wl.length?'':'<p class="muted">目前沒有任何人被削弱。</p>');
+  } else {
+    var u=unitOf(SUMTAB), x=R.U[SUMTAB], rows=plist.filter(function(p){return p.list.some(function(y){return y.u.id===SUMTAB;});}); cnt=rows.length;
+    rows.forEach(function(p){ p._here=p.list.filter(function(y){return y.u.id===SUMTAB;})[0].a; });
+    rows.sort(function(a,b){return SUMDIR==='desc'?b._here._bonus-a._here._bonus:a._here._bonus-b._here._bonus;});
+    h='<div class="notes" style="margin-bottom:8px"><b>'+esc(u.name)+'</b>　部門總金額：池 '+money(x.orig)+' → <b>實發 '+money(x.actual)+'</b>'+(x.weak>1?'（削弱 −'+money(x.weak)+'）':'')+'　人數 '+x.heads+'　總有效積分 '+r1(x.pts)+'</div>'+
+      '<div style="margin-bottom:6px">'+sortBtn('依本部門金額排序',SUMDIR,'sum')+'</div><table class="bt"><tr><th>#</th><th>姓名</th><th>職稱</th><th>本部門有效積分</th><th>本部門金額</th><th>跨單位總金額</th><th>其他單位金額</th></tr>';
+    rows.forEach(function(p,i){ var a=p._here, others=p.list.filter(function(y){return y.u.id!==SUMTAB;});
+      h+='<tr><td>'+(i+1)+'</td><td><b>'+esc(p.name)+'</b>'+(others.length?' <span class="tag">跨單位</span>':'')+'</td><td>'+esc(a.title)+(a.part?'（兼）':'')+'</td><td>'+r1(a._pts)+(a._qad>0?' <span class="tag warn">異常−'+r1(a._qad)+'%</span>':'')+'</td><td><b>'+money(a._bonus)+'</b></td><td>'+(others.length?'<b>'+money(p.bon)+'</b>':'—')+'</td><td>'+(others.length?others.map(function(y){return esc(y.u.name)+' '+money(y.a._bonus);}).join(' / '):'—')+'</td></tr>'; });
+    h+='</table>';
+  }
+  $('#peopleTbl').html(h); $('#peopleCnt').text(cnt+' 人');
 }
+$(document).on('click','[data-sumtab]',function(){ SUMTAB=String($(this).data('sumtab')); if(LASTRES) renderSummary(LASTRES); });
+$(document).on('click','[data-sumsort]',function(){ if($(this).data('sumsort')==='weak') WKDIR=WKDIR==='desc'?'asc':'desc'; else SUMDIR=SUMDIR==='desc'?'asc':'desc'; if(LASTRES) renderSummary(LASTRES); });
+/* ───────── 異常扣分分頁 ───────── */
+function renderQa(){
+  var q=CFG.qa_ded, qa=DATA.qa||{cats:[],opts:[]};
+  var h='<p class="muted">串聯「品質異常處理單」：只計<b>自動建立</b>的異常單（報工 NG 累積開立），系統追蹤該異常報工紀錄上<b>實際時段、同製程站別的加工人員</b>認定異常。每張異常的扣積分比例＝依「異常原因分類」與「最終處置（總經理裁示優先）」所設比例，再乘以<b>該人員在該時段的報工量占比</b>，並依單位報工資料量稀釋（單位期間報工筆數越多，單張異常扣得越少）。</p>'+
+    '<div class="row2"><label>啟用</label><label style="min-width:0;font-weight:400"><input type="checkbox" data-path="qa_ded.on" data-type="chk" '+(+q.on?'checked':'')+'> 將異常扣積分納入試算</label></div>'+
+    '<div class="row2"><label>比例合併方式</label><select data-path="qa_ded.mode" data-type="str"><option value="sum"'+(q.mode==='sum'?' selected':'')+'>原因比例＋處置比例（相加，上限100%）</option><option value="max"'+(q.mode==='max'?' selected':'')+'>取兩者較大者</option></select></div>'+
+    '<div class="row2"><label>未設定時預設比例</label><input type="number" min="0" max="100" step="0.5" class="bc-in" data-path="qa_ded.default_pct" data-type="num" value="'+num(q.default_pct)+'"> % <span class="muted">原因與處置都沒設定比例時採用</span></div>'+
+    '<div class="row2"><label>稀釋基準報工筆數</label><input type="number" min="1" step="10" class="bc-in" data-path="qa_ded.base_n" data-type="num" value="'+num(q.base_n,100)+'"> 筆 <span class="muted">單位期間報工筆數 ≤ 此值不稀釋；超過則比例×（基準÷實際筆數）</span></div>'+
+    '<div class="row2"><label>單人扣分上限</label><input type="number" min="0" max="100" step="1" class="bc-in" data-path="qa_ded.max_pct" data-type="num" value="'+num(q.max_pct,50)+'"> % <span class="muted">同一人本期各異常合計扣積分比例的上限</span></div>'+
+    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:8px"><div><h5 style="margin:6px 0">異常原因分類扣分比例（上層設定，下層自動沿用）</h5><div style="max-height:none"><table class="bt"><tr><th>分類</th><th>扣積分 %</th></tr>'+
+    qa.cats.map(function(c){return '<tr><td style="padding-left:'+(8+(c.lv-1)*16)+'px">'+esc(c.path.split(' → ').pop())+(c.lv===1?'':' <span class="muted" style="font-size:11px">'+esc(c.path)+'</span>')+'</td><td><input type="number" min="0" max="100" step="0.5" style="width:70px" data-qac="'+c.id+'" value="'+(num(q.cause[c.id])||'')+'" placeholder="0"></td></tr>';}).join('')+'</table></div></div>'+
+    '<div><h5 style="margin:6px 0">最終處置／裁示扣分比例</h5><table class="bt"><tr><th>處置／裁示</th><th>類型</th><th>扣積分 %</th></tr>'+
+    qa.opts.map(function(o){return '<tr><td>'+esc(o.name)+'</td><td class="muted">'+(o.kind==='gm'?'裁示':'處置')+'</td><td><input type="number" min="0" max="100" step="0.5" style="width:70px" data-qao="'+o.id+'" value="'+(num(q.opt[o.id])||'')+'" placeholder="0"></td></tr>';}).join('')+'</table></div></div>';
+  $('#qaSet').html(h);
+}
+function renderQaList(){
+  if(!DATA||!DATA.qa||!CFG.qa_ded) return;
+  var qa=DATA.qa, q=CFG.qa_ded, nm={}; (DATA.ppl.people||[]).forEach(function(p){nm[p.id]=p.name;}); A.forEach(function(a){nm[a.uid]=a.name;});
+  var pathOf={}; qa.cats.forEach(function(c){pathOf[c.id]=c.path;}); var onm={}; qa.opts.forEach(function(o){onm[o.id]=o.name;});
+  var h='<table class="bt"><tr><th>異常單</th><th>日期</th><th>原因分類</th><th>最終處置</th><th>基礎比例</th><th>認定人員（報工量占比 × 稀釋 → 扣積分）</th></tr>';
+  (qa.orders||[]).forEach(function(o){
+    var rr=qaOrderRatio(o);
+    h+='<tr><td><a href="../QA/qa_abnormal_form.php?id='+o.id+'" target="_blank">'+esc(o.no)+'</a><div class="muted" style="font-size:11px">'+esc(o.bom||'')+'</div></td><td>'+esc(o.date)+'</td><td>'+((o.cats||[]).map(function(c){return esc(pathOf[c]||c);}).join('<br>')||'<span class="muted">未選</span>')+'</td><td>'+((o.opts||[]).map(function(i){return esc(onm[i]||i);}).join('、')||'<span class="muted">尚未決策</span>')+'</td>'+
+      '<td><b>'+r1(rr.ratio)+'%</b><div class="muted" style="font-size:11px">原因 '+r1(rr.cp)+'／處置 '+r1(rr.op)+'</div></td><td>'+(o.persons||[]).map(function(p){var n=num((qa.unit_reports||{})[p.unit]), dil=n>0?Math.min(1,num(q.base_n,100)/n):1, d=rr.ratio*p.share*dil, u=unitOf(p.unit);
+        return esc(nm[p.uid]||p.uid)+'（'+esc(u?u.name:p.unit)+'）占比 '+r1(p.share*100)+'% × 稀釋 '+r1(dil*100)+'% → <b style="color:#DD5138">−'+r1(d)+'%</b>';}).join('<br>')+'</td></tr>';
+  });
+  h+='</table>'+((qa.orders||[]).length?'':'<p class="muted">本期沒有自動建立且追得到報工人員的異常單。</p>')+(+q.on?'':'<p class="muted"><b>目前未啟用</b>，上表僅供查看，不影響積分。</p>');
+  var keys=Object.keys(QAD);
+  if(keys.length){
+    h+='<h5 style="margin:12px 0 6px">各人員異常扣積分合計</h5><table class="bt"><tr><th>姓名</th><th>單位</th><th>扣積分 %</th><th>異常單</th></tr>'+keys.sort(function(a,b){return QAD[b].ded-QAD[a].ded;}).map(function(k){var pr=k.split('|'), u=unitOf(pr[1]); return '<tr><td><b>'+esc(nm[pr[0]]||pr[0])+'</b></td><td>'+esc(u?u.name:pr[1])+'</td><td style="color:#DD5138"><b>−'+r1(QAD[k].ded)+'%</b></td><td>'+QAD[k].items.map(function(i){return esc(i.no)+'（−'+r1(i.d)+'%）';}).join('、')+'</td></tr>';}).join('')+'</table>';
+  }
+  $('#qaList').html(h); $('#qaCnt').text((qa.orders||[]).length+' 張');
+}
+$(document).on('input change','[data-qac],[data-qao]',function(){
+  var q=CFG.qa_ded, isC=$(this).is('[data-qac]'), id=isC?$(this).data('qac'):$(this).data('qao'), v=Math.max(0,Math.min(100,num($(this).val())));
+  var m=isC?q.cause:q.opt; if(v>0) m[id]=v; else delete m[id];
+  markDirty(); recalc();
+});
+$(document).on('change','[data-path^="qa_ded."]',function(){ renderQaList(); });
 function renderAll(){
-  renderClassCards(); renderDed(); renderBoost(); renderTitles(); renderSkills(); renderAbil(); renderUnits(); renderRules(); renderPeople(); recalc();
+  renderClassCards(); renderDed(); renderBoost(); renderTitles(); renderSkills(); renderAbil(); renderUnits(); renderRules(); renderPeople(); renderQa(); recalc();
   if(DIRTY) markDirty(); else $('#saveState').text('');
   $('#basisBox').toggle(CFG.rev_source==='order');
 }
