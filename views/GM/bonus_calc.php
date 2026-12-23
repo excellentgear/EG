@@ -312,6 +312,7 @@ function load(first){
     CFG=r.cfg; DATA=r.data; CSRF=r.csrf;
     if(CFG.machine_mult&&Array.isArray(CFG.machine_mult)) CFG.machine_mult={};
     if(!CFG.machine_ov||Array.isArray(CFG.machine_ov)) CFG.machine_ov={};
+    if(!CFG.machine_skill||Array.isArray(CFG.machine_skill)) CFG.machine_skill={};
     if(!CFG.tag_over||Array.isArray(CFG.tag_over)) CFG.tag_over={};
     if(!CFG.astag_map||Array.isArray(CFG.astag_map)) CFG.astag_map={};
     A=(CFG.assigns||[]).map(normAssign);
@@ -343,13 +344,14 @@ function normAssign(s){
 function cleanAssign(a){return {uid:a.uid,name:a.name,unit:a.unit,title:a.title,ref:a.ref,label:a.label,part:a.part,part_ov:a.part_ov?1:0,machines:a.machines,abil:a.abil,manual:a.manual?1:0,adj:a.adj,off:a.off};}
 
 /* ───────── 公式（對應規格書） ───────── */
+function mskOk(mid,k){ var a=(CFG.machine_skill||{})[mid]; return !a||a.indexOf(k)>=0; }
 function personPts(a,u){
   var t=titleOf(a.ref||a.title), base=t.score*(a.part?num(t.part,0.5):1), mach=0, ab=0, sk=CFG.skills;
   if(u.kind==='direct'){
     for(var mid in a.machines){
       var s=a.machines[mid]; if(!s) continue;
       var mov=(CFG.machine_ov||{})[mid]; if(mov&&mov.excl) continue;
-      var sum=s.solo?num(sk.solo):(s.fault?num(sk.fault):0)+(s.minor?num(sk.minor):0)+(s.setup?num(sk.setup):0)+(s.load?num(sk.load):0);
+      var sum=(s.solo&&mskOk(mid,'solo'))?num(sk.solo):((s.fault&&mskOk(mid,'fault'))?num(sk.fault):0)+((s.minor&&mskOk(mid,'minor'))?num(sk.minor):0)+((s.setup&&mskOk(mid,'setup'))?num(sk.setup):0)+((s.load&&mskOk(mid,'load'))?num(sk.load):0);
       var mm=(CFG.machine_mult&&CFG.machine_mult[mid]!=null)?num(CFG.machine_mult[mid],1):1;
       var tu=(mov&&mov.unit&&unitOf(mov.unit))||u;
       mach+=sum*mm*num(tu.proc_mult,1);
@@ -481,13 +483,21 @@ function machDetail(u,list){
       units.filter(function(x){return x.id!==m.orig;}).map(function(x){return '<option value="'+esc(x.id)+'"'+(m.moved_from&&x.id===u.id?' selected':'')+'>改歸「'+esc(x.name)+'」</option>';}).join('');
     return '<tr'+(m.excl?' style="opacity:.55"':'')+'><td><b>'+esc(m.field_no||m.name)+'</b></td><td>'+esc(m.cname||'')+'</td><td>'+esc(m.model||'')+'</td><td>'+esc(m.asset_no||'')+'</td><td><select data-mov="'+esc(m.id)+'">'+opts+'</select>'+(m.excl?' <span class="tag">已排除</span>':'')+(m.moved_from?' <span class="tag">由「'+esc((unitOf(m.moved_from)||{name:'?'}).name)+'」移入</span>':'')+'</td></tr>';}).join('')+'</table>';
 }
+$(document).on('change','[data-msk]',function(){
+  var pr=String($(this).data('msk')).split('|'), key=pr[0]+'|'+pr[1], k=pr[2], ids=MG[key]||[]; if(!ids.length) return;
+  var cur=((CFG.machine_skill||{})[ids[0]]||['solo','fault','minor','setup','load']).slice(), ix=cur.indexOf(k);
+  if($(this).prop('checked')){ if(ix<0) cur.push(k); } else if(ix>=0) cur.splice(ix,1);
+  CFG.machine_skill=CFG.machine_skill||{};
+  ids.forEach(function(id){ if(cur.length>=5) delete CFG.machine_skill[id]; else CFG.machine_skill[id]=cur.slice(); });
+  markDirty(); renderPeople(); recalc();
+});
 $(document).on('change','[data-mov]',function(){
   var id=String($(this).data('mov')), v=$(this).val(); CFG.machine_ov=CFG.machine_ov||{};
   if(!v) delete CFG.machine_ov[id]; else if(v==='__x') CFG.machine_ov[id]={excl:1,unit:''}; else CFG.machine_ov[id]={excl:0,unit:v};
   markDirty(); load(false);
 });
 function renderSkills(){
-  var sk=CFG.skills, lab={solo:'全獨立作業（單選，勾選後取消其餘四項）',fault:'故障排除',minor:'簡易異常排除',setup:'架機',load:'上下料'};
+  var sk=CFG.skills, lab={solo:'全獨立作業（單選，勾選後取消其餘四項）',fault:'故障排除',minor:'簡易異常排除',setup:'架機',load:'上下料/操作'};
   var h='<div class="row2" style="gap:14px">';
   ['solo','fault','minor','setup','load'].forEach(function(k){h+='<div><label style="display:block;min-width:0">'+lab[k]+'</label><input type="number" min="0" class="bc-in" data-path="skills.'+k+'" data-type="num" value="'+num(sk[k])+'"></div>';});
   h+='</div><p class="muted">個人機台技能分＝該機台勾選技能積分合計 × 機台倍數 × 所屬製程倍數。「全獨立作業」建議積分大於其餘四項加總。機台依「機台型號」歸類，同型號的機台共用同一個倍數。</p>'+
@@ -503,7 +513,7 @@ function renderSkills(){
     order.forEach(function(key,gi){
       var ids=g[key].map(function(m){return m.id;}), mk=u.id+'|'+gi; MG[mk]=ids;
       var v=(CFG.machine_mult&&CFG.machine_mult[ids[0]]!=null)?CFG.machine_mult[ids[0]]:1;
-      h+='<span class="mchip" title="'+esc(g[key].map(function(m){return mLabel(m);}).join('、'))+'"><b>'+esc(key)+'</b> <span class="muted">'+ids.length+' 台</span> ×<input type="number" step="0.1" min="0" style="width:56px" data-mgm="'+esc(mk)+'" value="'+v+'"></span>';
+      h+='<span class="mchip" title="'+esc(g[key].map(function(m){return mLabel(m);}).join('、'))+'"><b>'+esc(key)+'</b> <span class="muted">'+ids.length+' 台</span> ×<input type="number" step="0.1" min="0" style="width:56px" data-mgm="'+esc(mk)+'" value="'+v+'"><span class="muted" style="margin-left:6px;font-size:11px">可勾技能</span> '+[['solo','獨立'],['fault','故障'],['minor','簡易'],['setup','架機'],['load','上下料']].map(function(z){return '<label style="margin:0 3px 0 0;font-weight:400;font-size:11px;white-space:nowrap"><input type="checkbox" data-msk="'+esc(mk)+'|'+z[0]+'" '+(mskOk(ids[0],z[0])?'checked':'')+'>'+z[1]+'</label>';}).join('')+'</span>';
     });
     if(msAll.length) h+='<details data-mu="'+esc(u.id)+'"'+(opn[u.id]?' open':'')+' style="margin-top:6px"><summary class="adv-sum">機台明細／排除／改歸其他製程（'+msAll.length+' 台）</summary>'+machDetail(u,msAll)+'</details>';
     h+='</td></tr>';
@@ -826,13 +836,14 @@ function detailHtml(a,u){
   var k=akey(a), h='';
   if(u.kind==='direct'){
     var ms=DATA.ppl.machines[u.id]||[];
-    h+='<div style="margin-bottom:6px"><b>機台技能</b>（依機台勾選本人會的項目；系統預設：架機人員＝架機、生產人員＝上下料）</div><div class="mach-grid">';
+    h+='<div style="margin-bottom:6px"><b>機台技能</b>（依機台勾選本人會的項目；系統預設：架機人員＝架機、生產人員＝上下料/操作）</div><div class="mach-grid">';
     if(!ms.length) h+='<span class="muted">此製程沒有機台資料</span>';
-    ms.forEach(function(m){
+    ms.filter(function(m){return !m.excl;}).forEach(function(m){
       var s=a.machines[m.id]||{};
       h+='<div class="mach"><div class="mn">'+esc(m.name)+'</div>'+
-        [['solo','全獨立'],['fault','故障排除'],['minor','簡易異常'],['setup','架機'],['load','上下料']].map(function(x){
-          return '<label><input type="checkbox" data-a="'+esc(k)+'" data-m="'+m.id+'" data-s="'+x[0]+'" '+(s[x[0]]?'checked':'')+'> '+x[1]+'</label>';}).join('')+'</div>';
+        [['solo','全獨立'],['fault','故障排除'],['minor','簡易異常'],['setup','架機'],['load','上下料/操作']].map(function(x){
+          var okk=mskOk(m.id,x[0]);
+          return '<label'+(okk?'':' style="opacity:.4" title="此機台型號未開放此技能"')+'><input type="checkbox" data-a="'+esc(k)+'" data-m="'+m.id+'" data-s="'+x[0]+'" '+(s[x[0]]&&okk?'checked':'')+(okk?'':' disabled')+'> '+x[1]+'</label>';}).join('')+'</div>';
     });
     h+='</div>';
   }
@@ -861,7 +872,7 @@ function unitCapInfo(u){
   var mach=0;
   if(u.kind==='direct'){
     (DATA.ppl.machines[u.id]||[]).filter(function(m){return !m.excl;}).forEach(function(m){
-      var best=Math.max(num(sk.solo), num(sk.fault)+num(sk.minor)+num(sk.setup)+num(sk.load));
+      var best=Math.max(mskOk(m.id,'solo')?num(sk.solo):0, (mskOk(m.id,'fault')?num(sk.fault):0)+(mskOk(m.id,'minor')?num(sk.minor):0)+(mskOk(m.id,'setup')?num(sk.setup):0)+(mskOk(m.id,'load')?num(sk.load):0));
       var mm=(CFG.machine_mult&&CFG.machine_mult[m.id]!=null)?num(CFG.machine_mult[m.id],1):1;
       mach+=best*mm*num(u.proc_mult,1);
     });

@@ -117,6 +117,7 @@ function bc_default_config(): array
         'titles' => array_map(fn($t) => ['name' => $t[0], 'score' => $t[1], 'part' => 0.5], $titles),
         'skills' => ['solo' => 20, 'fault' => 5, 'minor' => 3, 'setup' => 5, 'load' => 2],
         'machine_mult' => new stdClass(),    // {machine_id: 倍數}
+        'machine_skill' => new stdClass(),   // {machine_id: [可勾選的技能key]}（未設＝全部可勾）
         'machine_ov' => new stdClass(),      // {machine_id: {excl:0|1, unit:單位id}} 機台排除／改歸其他製程
         'abilities' => [['id' => 'a1', 'name' => '堆高機', 'score' => 5, 'units' => [], 'ratios' => ['guide' => 100, 'operate' => 70, 'cert' => 50, 'can' => 30]]],
         'units'  => bc_default_units(),
@@ -259,6 +260,13 @@ function bc_config_sanitize(array $in): array
     $mm = [];
     foreach ((array)($in['machine_mult'] ?? []) as $k => $v) { if (preg_match('/^\d+$/', (string)$k)) $mm[(string)$k] = $num($v, 0, 100, 1); }
     $o['machine_mult'] = $mm ?: new stdClass();
+    $msk = [];
+    foreach ((array)($in['machine_skill'] ?? []) as $k => $v) {
+        if (!preg_match('/^\d+$/', (string)$k) || !is_array($v)) continue;
+        $ks = array_values(array_intersect(['solo', 'fault', 'minor', 'setup', 'load'], array_map('strval', $v)));
+        if (count($ks) < 5) $msk[(string)$k] = $ks;
+    }
+    $o['machine_skill'] = $msk ?: new stdClass();
     $mo = [];
     foreach ((array)($in['machine_ov'] ?? []) as $k => $v) {
         if (!preg_match('/^\d+$/', (string)$k) || !is_array($v)) continue;
