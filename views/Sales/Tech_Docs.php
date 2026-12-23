@@ -212,7 +212,7 @@ table.td-tbl { width:100%; background:#fff; border-collapse:separate; border-spa
   </div></div>
   <div class="td-mask" id="tdCatMask" style="z-index:10090"><div class="td-box" style="width:460px">
     <h4>管理大類</h4>
-    <div class="td-lbl" style="margin-bottom:6px">共用大類：人人可新增、可改名，刪除限管理員；私人大類只有建立者本人看得到，本人可任意改名／刪除。改名或刪除會同步更新已歸類的文件（含大家的「我的分類」）。</div>
+    <div class="td-lbl" style="margin-bottom:6px">共用大類：人人可新增、可改名，刪除限管理員；私人大類只有建立者本人看得到，本人可任意改名／刪除，也可改成共用（共用不能再改回私人）。改名或刪除會同步更新已歸類的文件（含大家的「我的分類」）。</div>
     <div id="tdCatList"></div>
     <div class="td-chips" id="tdCatVis" style="margin-top:8px"><span class="td-lbl">新增為：</span><span class="td-chip on" data-v="public">共用</span><span class="td-chip" data-v="private">私人（只有我看得到）</span></div>
     <div style="display:flex;gap:6px;margin-top:4px"><input type="text" id="tdCatNew" class="form-control input-sm" maxlength="60" placeholder="新大類名稱"><button class="td-btn" id="tdCatAdd">新增</button></div>

@@ -202,6 +202,16 @@ if (($_POST['action'] ?? '') !== '') {
             $db->prepare("INSERT INTO tech_doc_cat (name, sort_order, owner_id) SELECT ?, COALESCE(MAX(sort_order),0)+1, ? FROM tech_doc_cat")->execute([$n, $owner]);
             tdOut(['success'=>true]);
         }
+        if ($act === 'cat_publish') {
+            // 私人大類 → 共用大類（單向：共用不可改回私人）；只有建立者本人
+            $nm = trim((string)($_POST['name'] ?? ''));
+            $ex = $db->prepare("SELECT COUNT(*) FROM tech_doc_cat WHERE name=? AND owner_id=?"); $ex->execute([$nm, $uid]);
+            if (!$ex->fetchColumn()) tdOut(['success'=>false, 'message'=>'找不到這個私人大類（請重新整理）']);
+            $dup = $db->prepare("SELECT COUNT(*) FROM tech_doc_cat WHERE name=? AND owner_id=0"); $dup->execute([$nm]);
+            if ($dup->fetchColumn()) tdOut(['success'=>false, 'message'=>'已有同名的共用大類，請先把這個私人大類改名再轉為共用']);
+            $db->prepare("UPDATE tech_doc_cat SET owner_id=0 WHERE name=? AND owner_id=?")->execute([$nm, $uid]);
+            tdOut(['success'=>true]);
+        }
         if ($act === 'cat_rename' || $act === 'cat_delete') {
             $old = trim((string)($_POST['name'] ?? ''));
             $priv = ($_POST['scope'] ?? 'public') === 'private';

@@ -325,7 +325,7 @@
       return '<div class="td-nm"><input type="text" class="form-control input-sm cm-in" data-old="'+esc(c.n)+'" data-scope="'+(c.p?'private':'public')+'" data-key="'+esc(key)+'" value="'+esc(c.n)+'" maxlength="60"'+((can&&open)?'':' readonly style="background:#f3ece0"')+'>'
         + '<span style="width:auto;flex:0 0 auto;color:'+(c.p?'#DD5138':'#a08a6f')+'">'+(c.p?'<i class="td-pv">私</i>':'共用')+'</span>'
         + (can ? '<button type="button" class="td-lk cm-lk'+(open?' open':'')+'" data-key="'+esc(key)+'" title="'+(open?'修改中：點一下重新鎖定':'已鎖定（避免誤改）：點一下解鎖才能改名／刪除')+'"><i class="fa fa-'+(open?'pencil':'lock')+'"></i></button>'
-          + (open ? '<button class="td-btn ghost cm-ren" style="padding:3px 9px">改名</button>'+(canDel?'<button class="td-btn danger cm-del" style="padding:3px 9px">刪除</button>':'') : '') : '') + '</div>';
+          + (open ? '<button class="td-btn ghost cm-ren" style="padding:3px 9px">改名</button>'+(c.p?'<button class="td-btn ghost cm-pub" style="padding:3px 9px" title="改成共用後所有人都看得到，且不能再改回私人">改為共用</button>':'')+(canDel?'<button class="td-btn danger cm-del" style="padding:3px 9px">刪除</button>':'') : '') : '') + '</div>';
     }).join('');
     $('#tdCatList').html(h || '<div class="td-lbl">尚無大類</div>');
   }
@@ -340,6 +340,9 @@
   $('#tdCatNew').on('keydown', function(e){ if(e.key==='Enter'){ e.preventDefault(); $('#tdCatAdd').click(); } });
   $('#tdCatList').on('click','.cm-ren', function(){ var inp=$(this).siblings('.cm-in'); var nn=inp.val().trim();
     if (nn===inp.attr('data-old')) return; post({action:'cat_rename', name:inp.attr('data-old'), scope:inp.attr('data-scope'), new_name:nn}, catDone); });
+  $('#tdCatList').on('click','.cm-pub', function(){ var inp=$(this).siblings('.cm-in'), o=inp.attr('data-old');
+    if (!confirm('把私人大類「'+o+'」改成共用？\n改成共用後所有人都看得到這個大類，而且不能再改回私人。')) return;
+    post({action:'cat_publish', name:o}, catDone); });
   $('#tdCatList').on('click','.cm-del', function(){ var inp=$(this).siblings('.cm-in'), o=inp.attr('data-old');
     if (!confirm('刪除大類「'+o+'」？已歸入此大類的文件會移除這個大類（文件本身不會刪除）。')) return;
     post({action:'cat_delete', name:o, scope:inp.attr('data-scope')}, catDone); });
