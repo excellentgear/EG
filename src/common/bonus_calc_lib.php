@@ -786,5 +786,7 @@ function bc_load(PDO $db, array $cfg, string $from, string $to): array
     $ppl = bc_people($db, $cfg, $from, $to);
     $depts = $db->query("SELECT id, name FROM department ORDER BY sort_order")->fetchAll(PDO::FETCH_ASSOC);
     $ptypes = $db->query("SELECT process_type_id id, process_type name FROM process_type WHERE is_active=1 ORDER BY sort_order, process_type_id")->fetchAll(PDO::FETCH_ASSOC);
-    return ['from' => $from, 'to' => $to, 'astag_defs' => bc_astag_variants($db, $cfg['units']), 'rev' => $rev, 'out' => $out, 'rates' => $rates, 'ppl' => $ppl, 'depts' => $depts, 'ptypes' => $ptypes];
+    $pnolist = [];
+    try { $pnolist = $db->query("SELECT ProcessNo id, ProcessName name FROM process_no ORDER BY ProcessNo")->fetchAll(PDO::FETCH_ASSOC); } catch (Throwable $e) {}
+    return ['from' => $from, 'to' => $to, 'astag_defs' => bc_astag_variants($db, $cfg['units']), 'rev' => $rev, 'out' => $out, 'rates' => $rates, 'ppl' => $ppl, 'depts' => $depts, 'ptypes' => $ptypes, 'pnolist' => $pnolist];
 }

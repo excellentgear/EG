@@ -559,6 +559,25 @@ function shareLayout(seg,slider,numHtml,note,fix){
          '<div>'+(numHtml||'')+(fix?'<div style="margin-top:8px">'+fix+'</div>':'')+'</div></div>';
 }
 function shareCell(i,u,field){ var p=shareParts(i,u,field); return shareLayout('',p.slider,p.num,'',''); }
+function pnoName(id){ var l=DATA.pnolist||[]; for(var k=0;k<l.length;k++) if(+l[k].id===+id) return l[k].name; return '（查無此代號）'; }
+function pnoChips(i,u){
+  var a=(u.pnos||[]);
+  return a.length?a.map(function(id){return '<span class="chip on" style="padding:0 7px;font-size:11px;margin:1px 2px 1px 0;cursor:default">'+esc(id+' '+pnoName(id))+' <a href="javascript:void(0)" data-pdel="'+i+':'+id+'" style="color:#fff;margin-left:3px" title="移除">×</a></span>';}).join(''):'<span class="muted" style="font-size:11px">尚未加入</span>';
+}
+function pnoPicker(i,u){
+  return '<div data-pchips="'+i+'" style="max-width:300px;line-height:1.5">'+pnoChips(i,u)+'</div>'+
+    '<input type="text" data-pq="'+i+'" placeholder="輸入代號或名稱…" style="width:170px;margin-top:3px"><div data-pres="'+i+'" style="max-width:300px;line-height:1.5"></div>';
+}
+function pnoRefresh(i){
+  var u=CFG.units[i], q=String($('[data-pq="'+i+'"]').val()||'').toLowerCase().trim().split(/\s+/).filter(Boolean), have=(u.pnos||[]).map(Number), res=[];
+  $('[data-pchips="'+i+'"]').html(pnoChips(i,u));
+  if(q.length) (DATA.pnolist||[]).forEach(function(p){
+    if(res.length>=14||have.indexOf(+p.id)>=0) return;
+    var hay=(p.id+' '+p.name).toLowerCase();
+    if(q.every(function(w){return hay.indexOf(w)>=0;})) res.push(p);
+  });
+  $('[data-pres="'+i+'"]').html(res.map(function(p){return '<button type="button" class="chip" style="padding:0 7px;font-size:11px;margin:1px 2px 1px 0" data-padd="'+i+':'+p.id+'">＋'+esc(p.id+' '+p.name)+'</button>';}).join('')+(q.length&&!res.length?'<span class="muted" style="font-size:11px">沒有符合的製程</span>':''));
+}
 function chipSel(i,field,list,cur){
   var c=(cur||[]).map(Number);
   return '<div style="max-width:300px;line-height:1.5">'+list.map(function(p){
@@ -602,7 +621,7 @@ function renderUnits(){
     if(u.kind==='direct'){
       map='<details><summary class="adv-sum">⚙ 進階對應 ▾</summary>'+
           '<div class="muted" style="margin:4px 0 2px">製程大類（可多選，點按切換）</div>'+chipSel(i,'ptypes',DATA.ptypes,u.ptypes)+
-          '<br><span class="muted">另含製程代號</span> <input type="text" style="width:80px" data-path="units.'+i+'.pnos" data-type="ints" value="'+esc((u.pnos||[]).join(','))+'">'+
+          '<div class="muted" style="margin-top:6px">另含製程代號（輸入代號或中文名稱搜尋，可多選）</div>'+pnoPicker(i,u)+
           '<br><span class="muted">機台類型</span> <input type="text" style="width:80px" data-path="units.'+i+'.mtypes" data-type="ints" value="'+esc((u.mtypes||[]).join(','))+'">'+
           '<br><span class="muted">訂單關鍵字</span> <input type="text" style="width:100px" data-path="units.'+i+'.kw" data-type="str" value="'+esc(u.kw||'')+'"></details>';
     } else {
@@ -1043,6 +1062,18 @@ $(document).on('click','[data-uex]',function(){
 });
 $(document).on('click','[data-uauto]',function(){
   CFG.units[+$(this).data('uauto')].auto_s=+$(this).data('v'); markDirty(); renderUnits(); recalc();
+});
+$(document).on('input','[data-pq]',function(){ pnoRefresh(+$(this).data('pq')); });
+$(document).on('keydown','[data-pq]',function(e){ if(e.which===13){ e.preventDefault(); $('[data-pres="'+$(this).data('pq')+'"] [data-padd]').first().trigger('click'); } });
+$(document).on('click','[data-padd]',function(){
+  var pr=String($(this).data('padd')).split(':'), i=+pr[0], id=+pr[1], u=CFG.units[i];
+  u.pnos=(u.pnos||[]).map(Number); if(u.pnos.indexOf(id)<0) u.pnos.push(id);
+  markDirty(); pnoRefresh(i); recalc();
+});
+$(document).on('click','[data-pdel]',function(){
+  var pr=String($(this).data('pdel')).split(':'), i=+pr[0], id=+pr[1], u=CFG.units[i];
+  u.pnos=(u.pnos||[]).map(Number).filter(function(x){return x!==id;});
+  markDirty(); pnoRefresh(i); recalc();
 });
 $(document).on('click','[data-uchip]',function(){
   var pr=String($(this).data('uchip')).split(':'), u=CFG.units[+pr[0]], f=pr[1], id=+pr[2];
