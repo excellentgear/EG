@@ -347,6 +347,20 @@ if ($permission_code) {
     }
 }
 
+// 1b. 角色退路：舊版「人員權限設定」查無時，若已被指派 BOM 總表（oready）角色（含唯讀），至少給 R 檢視。
+//     （角色指派不會寫 user_module_permissions，只靠舊表會讓「已指派角色卻被擋」）
+if (is_null($permission_code) && $id > 0) {
+    try {
+        require_once '../../src/common/role_features_helper.php';
+        $_gate_feats = rf_load_user_features($db, $id);
+        foreach ($_gate_feats as $_gf) {
+            if ($_gf === 'all' || strpos((string)$_gf, 'oready_') === 0) { $permission_code = 'R'; break; }
+        }
+        $display_permission_code = ($permission_code === 'R') ? 'R' : $display_permission_code;
+        if ($permission_code === 'R') { $permission_display_text = 'R 檢視'; }
+    } catch (Throwable $e) { error_log('oready role gate: ' . $e->getMessage()); }
+}
+
 // 2. 判斷權限並導向
 if (is_null($permission_code)) {
     // NULL → 無權限，自動跳回主頁
