@@ -23,6 +23,7 @@ $uid = (int)($_SESSION['id'] ?? 0);
 $feat = rf_load_user_features_all($db, $uid);
 $isAdmin = td_is_admin($feat);
 $canUse  = td_can_use($db, $uid, $feat);
+$embed = !empty($_GET['embed']);   // 訂單追蹤跳窗內嵌：不載入側欄／頂列
 if (empty($_SESSION['td_csrf'])) $_SESSION['td_csrf'] = bin2hex(random_bytes(16));
 
 function tdOut($a) { header('Content-Type: application/json; charset=utf-8'); echo json_encode($a, JSON_UNESCAPED_UNICODE); exit; }
@@ -193,11 +194,12 @@ table.td-tbl { width:100%; background:#fff; border:1px solid var(--line); border
 .td-box label { display:block; font-size:12px; color:var(--muted); margin:8px 0 2px; }
 .td-pager { display:flex; justify-content:flex-end; gap:8px; align-items:center; margin:8px 0; }
 .td-err { color:var(--coral); font-size:12px; margin-top:4px; min-height:16px; }
+<?php if ($embed): ?>.right_col{margin-left:0 !important;padding-top:6px !important;min-height:0 !important;} body{background:#F6F1EA;}<?php endif; ?>
 </style>
 </head>
-<body class="nav-sm">
+<body class="<?= $embed ? '' : 'nav-sm' ?>">
 <div class="container body"><div class="main_container">
-<?php include '../partPage/sideAndTopBarMenu.html'; ?>
+<?php if (!$embed) include '../partPage/sideAndTopBarMenu.html'; ?>
 <div class="right_col" role="main">
   <div class="page-title"><h3>技術文件
     <small><?= $isAdmin ? '管理員' : '設計' ?>｜共用文件全體有權限者可見，私人文件只有上傳者本人可見</small></h3></div>

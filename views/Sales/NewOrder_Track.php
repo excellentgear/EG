@@ -6003,7 +6003,19 @@ $stats = [
                             if (td_can_use($conn->getPDO(), (int)$id)):
                         ?>
                         <button type="button" id="btnTechDocs" class="page-help-btn" style="float:right;margin:10px 0 0 8px;"
-                                onclick="window.open('Tech_Docs.php','egTechDocs')" title="另開新分頁：上傳／查詢技術文件（#標籤、大類分類、共用或私人）"><i class="fa fa-folder-open"></i> 技術文件</button>
+                                onclick="openTechDocsModal()" title="開啟技術文件跳窗：上傳／查詢（#標籤、大類分類、共用或私人）"><i class="fa fa-folder-open"></i> 技術文件</button>
+                        <div id="techDocsMask" style="display:none;position:fixed;inset:0;background:rgba(74,53,36,.5);z-index:10600;" onclick="if(event.target===this)closeTechDocsModal()">
+                            <div style="background:#F6F1EA;width:1200px;max-width:calc(100% - 40px);height:88vh;margin:3vh auto 0;border-radius:8px;display:flex;flex-direction:column;overflow:hidden;">
+                                <div style="display:flex;align-items:center;padding:8px 14px;background:#F7E0BD;color:#4A3524;font-weight:600;"><span style="flex:1"><i class="fa fa-folder-open"></i> 技術文件</span>
+                                    <button type="button" onclick="closeTechDocsModal()" style="border:0;background:#DD5138;color:#fff;border-radius:4px;padding:3px 12px;">關閉</button></div>
+                                <iframe id="techDocsFrame" style="flex:1;border:0;width:100%;background:#F6F1EA;"></iframe>
+                            </div>
+                        </div>
+                        <script>
+                        function openTechDocsModal(){ var f=document.getElementById('techDocsFrame'); if(!f.getAttribute('src')) f.setAttribute('src','Tech_Docs.php?embed=1'); document.getElementById('techDocsMask').style.display='block'; }
+                        function closeTechDocsModal(){ document.getElementById('techDocsMask').style.display='none'; }
+                        document.addEventListener('keydown',function(e){ if(e.key==='Escape'&&document.getElementById('techDocsMask')&&document.getElementById('techDocsMask').style.display==='block') closeTechDocsModal(); });
+                        </script>
                         <?php endif; } catch (Throwable $__eTd) {} ?>
                     </div>
                     <div class="clearfix"></div>
