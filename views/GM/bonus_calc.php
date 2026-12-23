@@ -593,8 +593,8 @@ function renderUnits(){
       var hasAuto=num((DATA.rev.by_unit||{})[u.id])>0;
       var fixOn=num(u.fix_s)>0, canAutoS=num(u.share_s)>0&&!fixOn;
       var segS=(hasAuto&&!fixOn?'<span class="seg sm"><button type="button" class="'+(+u.auto_s!==0&&canAutoS?'on':'')+'" data-uauto="'+i+'" data-v="1"'+(canAutoS?'':' disabled title="請先切到手動並設定比例，才能使用自動（避免無自動資料時比例是未設定的值）"')+'>自動</button><button type="button" class="'+(+u.auto_s===0||!canAutoS?'on':'')+'" data-uauto="'+i+'" data-v="0">手動</button></span>':'');
-      var fixH=u.excl?'':'<span class="muted">強制占比</span> <input type="number" min="0" max="100" step="1" style="width:54px" data-fx="'+i+'" value="'+num(u.fix_s)+'"> %';
-      if(fixOn) ssCell=shareLayout(segS,'','<b>'+r1(AS.base[u.id]||0)+'%</b>','強制',fixH);
+      var fixH=u.excl?'':'<span class="muted">強制比</span> <input type="number" min="0" max="100" step="1" style="width:54px" data-fx="'+i+'" value="'+num(u.fix_s)+'"> %';
+      if(fixOn) ssCell=shareLayout('','',fixH,'','');
       else if(hasAuto&&+u.auto_s!==0&&canAutoS) ssCell=shareLayout(segS,'','<b>'+r1(AS.base[u.id]||0)+'%</b>','依訂單金額',fixH);
       else { var ps=shareParts(i,u,'share_s'); ssCell=shareLayout(segS,ps.slider,ps.num,u.excl?'':'手動權重；實際 '+r1(AS.base[u.id]||0)+'%',fixH); }
     } else ssCell=shareCell(i,u,'share_s');
