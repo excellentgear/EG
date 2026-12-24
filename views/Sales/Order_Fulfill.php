@@ -489,7 +489,7 @@ function renderInh(){
   h += '<div style="font-weight:700;margin:14px 0 4px">設定單價</div><div class="filters" style="margin-bottom:4px">'+
     '<label style="margin:0"><input type="radio" name="inhScope" value="part" '+(INH.pid>0?'checked':'disabled')+'> 只用於此料號</label>'+
     '<label style="margin:0"><input type="radio" name="inhScope" value="default" '+(INH.pid>0?'':'checked')+'> 此製程所有料號的預設</label>'+
-    '<select id="inhMode" class="form-control"><option value="fixed">固定單價（元/顆）</option><option value="hourly">時薪 × 每顆加工分鐘</option><option value="gear">依齒輪資料：基本價 ＋ 係數 × 欄位</option><option value="mult">BOM 內某製程大類單價 × 倍數</option></select></div>'+
+    '<select id="inhMode" class="form-control"><option value="fixed">固定單價（元/顆）</option><option value="hourly">時薪 × 每顆加工分鐘</option><option value="gear">依齒輪資料：基本價 ＋ 係數 × 欄位</option><option value="mult">BOM 內某製程大類單價 × 倍數</option><option value="tag">此料號標籤（數量×尺寸）× 倍數</option></select></div>'+
     '<div class="filters" id="inhFields" style="margin-bottom:4px"></div>'+
     '<div class="filters"><input id="inhNote" class="form-control" placeholder="備註（選填）" style="width:320px"></div>'+
     '<div id="inhCalc" style="padding:8px 10px;background:#FFF3DC;border:1px solid var(--amber);border-radius:6px"></div>';
@@ -505,20 +505,23 @@ function renderInh(){
     if(m==='gear') f = '基本價 <input id="inhGb" class="form-control" style="width:90px" value="'+(v.gear_base!=null?parseFloat(v.gear_base):'')+'"> ＋ 係數 <input id="inhGc" class="form-control" style="width:90px" value="'+(v.gear_coef!=null?parseFloat(v.gear_coef):'')+'"> × <select id="inhGf" class="form-control">'+gearOpts+'</select>';
     if(m==='mult'){ var to=''; (r.types||[]).forEach(function(t){ to += '<option value="'+t.id+'">'+esc(t.name)+'</option>'; });
       f = '同一張 BOM 內「<select id="inhMt" class="form-control">'+to+'</select>」製程大類的單價 × <input id="inhMk" class="form-control" style="width:90px" value="'+(v.gear_coef!=null?parseFloat(v.gear_coef):'')+'"> 倍'; }
-    $('#inhFields').html(f); if(m==='mult' && v.gear_field) $('#inhMt').val(v.gear_field); if(m==='gear' && v.gear_field) $('#inhGf').val(v.gear_field);
+    if(m==='tag'){ var to2=''; (r.tags||[]).forEach(function(t){ to2 += '<option value="'+t.key+'">'+esc(t.name)+(t.sum!=null?'（此料號 '+t.sum+'）':'（此料號無）')+'</option>'; });
+      f = '標籤 <select id="inhTg" class="form-control" style="max-width:320px">'+to2+'</select> 的「數量×尺寸」合計 × <input id="inhTk" class="form-control" style="width:90px" value="'+(v.gear_coef!=null?parseFloat(v.gear_coef):'')+'"> 倍'; }
+    $('#inhFields').html(f); if(m==='tag' && v.gear_field) $('#inhTg').val(v.gear_field); if(m==='mult' && v.gear_field) $('#inhMt').val(v.gear_field); if(m==='gear' && v.gear_field) $('#inhGf').val(v.gear_field);
   }
   function unit(){
     var m = $('#inhMode').val(), n = function(id){ var x = parseFloat($(id).val()); return isNaN(x) ? null : x; };
     if(m==='fixed') return n('#inhUnit');
     if(m==='hourly'){ var a=n('#inhHr'), b=n('#inhMin'); return (a==null||b==null) ? null : a*b/60; }
     if(m==='mult') return null;
+    if(m==='tag'){ var tk=n('#inhTk'), tt=null; (r.tags||[]).forEach(function(t){ if(t.key===$('#inhTg').val()) tt=t; }); return (tk==null || !tt || tt.sum==null) ? null : tk*tt.sum; }
     var gb=n('#inhGb')||0, gc=n('#inhGc')||0, val=gv[$('#inhGf').val()];
     return val==null ? null : gb + gc*val;
   }
   function calc(){
     var u = unit(), pph = st.pph, h = '';
     if($('#inhMode').val()==='mult'){ var k=parseFloat($('#inhMk').val()); h = isNaN(k)||k<=0 ? '<span class="muted">請選擇製程大類並輸入倍數。</span>' : '單價＝同一張 BOM 內「'+esc($('#inhMt option:selected').text())+'」製程的單價合計 × <b>'+k+'</b>（每張訂單依各自 BOM 的實際單價即時算出；BOM 內找不到該大類單價就標「未計價」）'; $('#inhCalc').html(h); return; }
-    if(u==null) h = '<span class="muted">請輸入設定值。</span>';
+    if(u==null){ var tg=null; (r.tags||[]).forEach(function(t){ if(t.key===$('#inhTg').val()) tg=t; }); h = ($('#inhMode').val()==='tag' && tg && tg.sum==null) ? '<span class="muted">此料號沒有這個標籤，無法計算。</span>' : '<span class="muted">請輸入設定值。</span>'; }
     else { h = '單價 <b>'+(Math.round(u*100)/100)+'</b> 元/顆';
       if(INH.qty>0) h += '　× 訂單數量 '+INH.qty+' ＝ <b>'+money(u*INH.qty)+'</b> 元';
       if(pph) h += '<br>依去極值報工 '+pph+' 件/小時，約等於每小時加工金額 <b>'+money(u*pph)+'</b> 元　<span class="muted">（請對照機台時薪／外包行情判斷是否合理）</span>';
@@ -534,7 +537,7 @@ function renderInh(){
 function inhPost(action){
   var scope = $('input[name=inhScope]:checked').val(), m = $('#inhMode').val();
   var data = { action:action, csrf:CSRF, scope:scope, part_id:INH.pid, pno:INH.pno, mode:m, note:$('#inhNote').val(),
-    unit_price:$('#inhUnit').val(), hourly_rate:$('#inhHr').val(), minutes_per_pc:$('#inhMin').val(), gear_base:$('#inhGb').val(), gear_coef:(m==='mult' ? $('#inhMk').val() : $('#inhGc').val()), gear_field:(m==='mult' ? $('#inhMt').val() : $('#inhGf').val()) };
+    unit_price:$('#inhUnit').val(), hourly_rate:$('#inhHr').val(), minutes_per_pc:$('#inhMin').val(), gear_base:$('#inhGb').val(), gear_coef:(m==='mult' ? $('#inhMk').val() : m==='tag' ? $('#inhTk').val() : $('#inhGc').val()), gear_field:(m==='mult' ? $('#inhMt').val() : m==='tag' ? $('#inhTg').val() : $('#inhGf').val()) };
   $('#inhMsg').text('儲存中…');
   $.post(API, data, null, 'json').done(function(r){
     if(!r.ok){ $('#inhMsg').text(r.error||'失敗'); return; }

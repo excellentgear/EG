@@ -80,6 +80,10 @@ function ofi_unit_from_rule(PDO $db, array $rule, int $partId): ?float
         if ($rule['hourly_rate'] === null || $rule['minutes_per_pc'] === null) return null;
         return round((float)$rule['hourly_rate'] * (float)$rule['minutes_per_pc'] / 60, 4);
     }
+    if ($mode === 'tag') {
+        $v = ofi_tag_value($db, $partId, (string)$rule['gear_field']);
+        return ($v === null || $rule['gear_coef'] === null) ? null : round((float)$rule['gear_coef'] * $v['sum'], 4);
+    }
     if ($mode === 'mult') return null;      // 依同張 BOM 內某製程大類的單價算，要有 BOM 才算得出（見 order_fulfill_lib 的後處理）
     if ($mode === 'gear') {
         $g = ofi_gear_values($db, $partId);
@@ -115,6 +119,52 @@ function ofi_old_prices(PDO $db): array
         }
     } catch (Throwable $e) { error_log('ofi_old_prices: ' . $e->getMessage()); }
     return $out;
+}
+
+/** 「不顯示於前端」的標籤候選：L<label_id>＝標籤本身（值即尺寸），S<sub_id>＝該標籤底下的子標籤（數量＋尺寸） */
+function ofi_tag_options(PDO $db): array
+{
+    $out = [];
+    try {
+        foreach ($db->query("SELECT label_id, label_name, input_type FROM dict_label WHERE is_hidden_frontend = 1 AND is_active = 1 ORDER BY sort_order, label_id")->fetchAll(PDO::FETCH_ASSOC) as $l) {
+            if ($l['input_type'] !== 'none') $out[] = ['key' => 'L' . $l['label_id'], 'name' => $l['label_name']];   // 沒有輸入值的標籤只當容器，只列它的子標籤
+            $st = $db->prepare("SELECT sub_id, sub_name FROM dict_label_sub WHERE label_id = ? AND is_active = 1 ORDER BY sort_order, sub_id"); $st->execute([$l['label_id']]);
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $s) $out[] = ['key' => 'S' . $s['sub_id'], 'name' => $l['label_name'] . '／' . $s['sub_name']];
+        }
+    } catch (Throwable $e) {}
+    return $out;
+}
+
+/**
+ * 此料號某標籤的「數量 × 尺寸」合計。每一筆標籤資料＝(數量，預設 1) × (尺寸，預設 1)；尺寸取數字（M6→6、⌀8→8，分數 1/4 → 0.25）。
+ * 例：標籤 2-M6、4-M8 → 2×6 + 4×8 = 44。沒有這個標籤回 null。
+ * @return array|null ['sum'=>float,'items'=>[['qty','size']]]
+ */
+function ofi_tag_value(PDO $db, int $partId, string $key): ?array
+{
+    if ($partId <= 0 || !preg_match('/^([LS])(\d+)$/', $key, $m)) return null;
+    $id = (int)$m[2];
+    try {
+        if ($m[1] === 'L') $st = $db->prepare("SELECT input_value AS iv, value_min AS vmin, qty FROM item_label_map WHERE d_id = ? AND label_id = ?");
+        else $st = $db->prepare("SELECT sm.input_value AS iv, sm.value_min AS vmin, sm.qty FROM item_sub_label_map sm JOIN item_label_map m ON m.map_id = sm.parent_map_id WHERE m.d_id = ? AND sm.sub_id = ?");
+        $st->execute([$partId, $id]);
+        $rows = $st->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Throwable $e) { return null; }
+    if (!$rows) return null;
+    $sum = 0.0; $items = [];
+    foreach ($rows as $r) {
+        $qty = ($r['qty'] !== null && (float)$r['qty'] > 0) ? (float)$r['qty'] : 1.0;
+        $size = null;
+        if ($r['vmin'] !== null && (float)$r['vmin'] > 0) $size = (float)$r['vmin'];
+        elseif ($r['iv'] !== null && $r['iv'] !== '') {
+            $iv = (string)$r['iv'];
+            if (preg_match('~(\d+)\s*/\s*(\d+)~', $iv, $f) && (float)$f[2] > 0) $size = (float)$f[1] / (float)$f[2];
+            elseif (preg_match('~\d+(?:\.\d+)?~', $iv, $f)) $size = (float)$f[0];
+        }
+        $sz = ($size !== null && $size > 0) ? $size : 1.0;
+        $sum += $qty * $sz; $items[] = ['qty' => $qty, 'size' => $size];
+    }
+    return ['sum' => $sum, 'items' => $items];
 }
 
 /** 倍數設定的暫定結果（unit 尚未知，由呼叫端依同張 BOM 的參照製程大類單價 × k 補上） */
