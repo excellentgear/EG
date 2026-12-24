@@ -341,16 +341,19 @@ if (eg_ui_lang($db, (int)$_SESSION['id']) === 'vi') {
             function span(it) { return it.k === 'lv' ? dIdx(it.src.e) - dIdx(it.src.s) : it.e - it.s; }
             segs.sort(function (x, y) {
                 return (rk[x.it.k] - rk[y.it.k])
-                    || (x.it.k === 'lv' ? (span(y.it) - span(x.it)) || (x.it.src.s < y.it.src.s ? -1 : x.it.src.s > y.it.src.s ? 1 : 0) || String(x.it.src.h).localeCompare(String(y.it.src.h)) : 0)
+                    || (x.it.k === 'lv' ? (span(y.it) - span(x.it)) || ((x.it.src.h ? 1 : 0) - (y.it.src.h ? 1 : 0)) || (x.it.src.s < y.it.src.s ? -1 : x.it.src.s > y.it.src.s ? 1 : 0) || String(x.it.src.h).localeCompare(String(y.it.src.h)) : 0)
                     || x.a - y.a || (y.b - y.a) - (x.b - x.a);
             });
             var lanes = [];                                   // 每條車道的 7 欄佔用情形（不能只記最後一欄，排序不是依欄位先後）
+            var placedLv = [];                                // 已排好的請假條：後面的請假不可排到與它重疊欄位的更上面（長假在最上、其次多天、整天、時段）
             segs.forEach(function (sg) {
-                for (var i = 0; i < lanes.length; i++) {
+                var minLane = 0;
+                if (sg.it.k === 'lv') placedLv.forEach(function (p) { if (p.a <= sg.b && p.b >= sg.a && p.lane + 1 > minLane) minLane = p.lane + 1; });
+                for (var i = minLane; i < lanes.length; i++) {
                     var free = true; for (var q = sg.a; q <= sg.b; q++) if (lanes[i][q]) { free = false; break; }
-                    if (free) { sg.lane = i; for (var q2 = sg.a; q2 <= sg.b; q2++) lanes[i][q2] = 1; return; }
+                    if (free) { sg.lane = i; for (var q2 = sg.a; q2 <= sg.b; q2++) lanes[i][q2] = 1; if (sg.it.k === 'lv') placedLv.push(sg); return; }
                 }
-                sg.lane = lanes.length; var arr = []; for (var q3 = sg.a; q3 <= sg.b; q3++) arr[q3] = 1; lanes.push(arr);
+                sg.lane = lanes.length; var arr = []; for (var q3 = sg.a; q3 <= sg.b; q3++) arr[q3] = 1; lanes.push(arr); if (sg.it.k === 'lv') placedLv.push(sg);
             });
             var rows = lanes.length + 1;
             h += '<div class="wk" data-w="' + r + '" style="grid-template-rows:22px repeat(' + Math.max(lanes.length, 3) + ',20px) 4px;">';
