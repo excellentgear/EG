@@ -144,7 +144,7 @@ function ofMergeSets(PDO $db, array $rows): array {
                 if (!$g['final']) $m['final'] = false;
                 if ($g['no_price']) $m['no_price'] = true;
                 $m['tags'] += $g['tags'];
-                $m['members'][] = ['part' => $g['part'], 'part_id' => $g['part_id'], 'process' => $g['process'], 'qty' => $g['qty'], 'rev' => $g['rev'], 'mat' => $g['mat'], 'out' => $g['out'], 'inh' => $g['inh'], 'inh_no' => $g['inh_no'], 'missing' => $g['missing'], 'steps_total' => $g['steps_total'], 'cost' => $g['cost'], 'has_cost' => $g['has_cost'], 'profit' => $g['profit'], 'rate' => $g['rate'], 'final' => $g['final'], 'no_price' => $g['no_price']];
+                $m['members'][] = ['key' => $g['key'], 'steps' => $g['steps'], 'boms' => $g['boms'], 'bom_info' => $g['bom_info'], 'part' => $g['part'], 'part_id' => $g['part_id'], 'process' => $g['process'], 'qty' => $g['qty'], 'rev' => $g['rev'], 'mat' => $g['mat'], 'out' => $g['out'], 'inh' => $g['inh'], 'inh_no' => $g['inh_no'], 'missing' => $g['missing'], 'steps_total' => $g['steps_total'], 'cost' => $g['cost'], 'has_cost' => $g['has_cost'], 'profit' => $g['profit'], 'rate' => $g['rate'], 'final' => $g['final'], 'no_price' => $g['no_price']];
                 foreach (($g['steps'] ?? []) as $sx) { $sx['part'] = $g['part']; $sx['part_id'] = $g['part_id']; $sx['mqty'] = $g['qty']; $m['steps'][] = $sx; }
                 foreach (($g['boms'] ?? []) as $bx) if (!in_array($bx, $m['boms'], true)) $m['boms'][] = $bx;
                 foreach (($g['bom_info'] ?? []) as $bi) $m['bom_info'][] = $bi;

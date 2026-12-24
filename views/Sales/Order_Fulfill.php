@@ -340,7 +340,7 @@ function unitTxt(amt, qty){ if(!qty || amt==null || amt===0) return ''; var u = 
 function mu(amt, qty){ return money(amt) + unitTxt(amt, qty); }
 function inhCell(g){
   var h = (g.inh ? mu(g.inh, g.qty) : '<span class="muted">—</span>');
-  if(g.inh_no>0) h += '<br><span class="muted" title="這些廠內製程還沒有設定單價，也沒有可代入的舊價，所以沒有估算（不是 0 元）">'+g.inh_no+' 道未計價</span>';
+  if(g.inh_no>0) h += '<br><span style="color:var(--coral);font-weight:700" title="這些廠內製程還沒有設定單價，也沒有可代入的舊價，所以沒有估算（不是 0 元）">'+g.inh_no+' 道未計價</span>';
   return h;
 }
 function outCell(g){
@@ -391,14 +391,15 @@ function bomHtml(g){
   return h + '<div class="muted" style="margin-top:4px">外發、材料與未指定廠商的製程都需有移轉憑單金額（顯示為單價，滑過可看本單金額與憑單實際總額；本單金額＝單價 × 本單分配數量），紅色＝無金額（不能當 0 元）；灰色＝廠內／客供料，不需金額。</div>';
 }
 function toggleBom(key, want){      // want: true 展開／false 收合／undefined 切換
-  var g = null; (CUR.rows||[]).forEach(function(r){ if(r.key===key) g = r; });
+  var g = null, parentKey = '', $main;
+  (CUR.rows||[]).forEach(function(r){ if(r.key===key) g = r; (r.members||[]).forEach(function(m,i){ if(r.key+'#'+i===key){ g = m; parentKey = r.key; } }); });
   if(!g) return;
-  var $main = $('#tbl tbody tr.main').filter(function(){ return $(this).data('key')===key; }).first();
+  $main = parentKey ? $('#tbl tbody tr.sub').filter(function(){ return $(this).data('mkey')===key; }).first() : $('#tbl tbody tr.main').filter(function(){ return $(this).data('key')===key; }).first();
   var $ex = $('#tbl tbody tr.bomrow').filter(function(){ return $(this).data('for')===key; });
   if($ex.length){ if(want!==true) $ex.remove(); return; }
   if(want===false) return;
   var cols = $main.children('td').length;
-  $main.after('<tr class="bomrow" data-for="'+esc(key)+'"><td colspan="'+cols+'" style="background:#FFF8EA">'+bomHtml(g)+'</td></tr>');
+  $main.after('<tr class="bomrow" data-parent="'+esc(parentKey)+'" data-for="'+esc(key)+'"><td colspan="'+cols+'" style="background:#FFF8EA">'+bomHtml(g)+'</td></tr>');
 }
 $(document).on('click','a.miss,a.bomv',function(e){ e.preventDefault(); e.stopPropagation(); toggleBom($(this).data('key')); });
 $(document).on('dblclick','td.outc',function(e){ e.preventDefault(); toggleBom($(this).data('key')); });
@@ -679,17 +680,17 @@ function stHtml(g){
 }
 function memberRows(g){
   var h='';
-  (g.members||[]).forEach(function(m){
+  (g.members||[]).forEach(function(m,mi){
+    m.key = g.key+'#'+mi;
     var pr = m.has_cost ? money(m.profit) : '<span class="muted">查無成本</span>', rt = m.has_cost ? pct(m.rate) : '—';
     if(m.no_price){ pr='<span class="muted">未開價</span>'; rt='—'; }
     var dim = (m.final && !(m.missing>0)) ? '' : ' style="color:var(--muted)"';
-    var outc = mu(m.out, m.qty) + (m.missing>0 ? '<br><span class="muted">無金額 '+m.missing+'/'+m.steps_total+'</span>' : '');
-    var inhc = (m.inh ? mu(m.inh, m.qty) : '<span class="muted">—</span>') + (m.inh_no>0 ? '<br><span class="muted">'+m.inh_no+' 道未計價</span>' : '');
-    h += '<tr class="sub" style="display:none;background:#FFF8EA" data-for="'+esc(g.key)+'"><td><span class="muted">↳ 合併成員</span></td>'+
-      '<td>'+esc(m.part)+(m.process?'<br><span class="muted">'+esc(m.process)+'</span>':'')+'</td><td class="n">'+m.qty+'</td><td class="n">'+mu(m.rev, m.qty)+'</td><td class="n">'+mu(m.mat, m.qty)+'</td>'+
+    var outc = outCell(m), inhc = inhCell(m);
+    h += '<tr class="sub" style="display:none;background:#FFF8EA" data-for="'+esc(g.key)+'" data-mkey="'+esc(m.key)+'"><td><span class="muted">↳ 合併成員</span></td>'+
+      '<td>'+pn(m)+(m.process?'<br><span class="muted">'+esc(m.process)+'</span>':'')+'</td><td class="n">'+m.qty+'</td><td class="n">'+mu(m.rev, m.qty)+'</td><td class="n">'+mu(m.mat, m.qty)+'</td>'+
       '<td class="n">'+outc+'</td><td class="n">'+inhc+'</td><td class="n">'+mu(m.cost, m.qty)+'</td><td class="n"'+dim+'><b>'+pr+'</b></td><td class="n"'+dim+'><b>'+rt+'</b></td><td></td></tr>';
   });
-  return h + '<tr class="sub" style="display:none" data-for="'+esc(g.key)+'"><td colspan="11"><a class="bomv" data-key="'+esc(g.key)+'">看全部成員的 BOM 製程（可設定廠商）</a></td></tr>';
+  return h + '';
 }
 function linesHtml(g, cols){
   if(g.merged_set && cols===11) return memberRows(g);
@@ -701,7 +702,7 @@ function linesHtml(g, cols){
   });
   return h;
 }
-function toggleSub(e){ var k=$(e.currentTarget).data('key'); $('tr.sub').filter(function(){return $(this).data('for')===k;}).toggle(); }
+function toggleSub(e){ var k=$(e.currentTarget).data('key'); var $s=$('tr.sub').filter(function(){return $(this).data('for')===k;}); if($s.first().is(':visible')) $('tr.bomrow').filter(function(){return $(this).data('parent')===k;}).remove(); $s.toggle(); }
 
 function renderTrack(slice){
   $('#tbl thead').html('<tr><th>訂單號／客戶</th><th>料號</th><th>製程</th><th class="n">訂量</th><th class="n">已出</th><th class="n">未出</th><th>交期</th><th>狀態</th><th>比對依據／說明</th></tr>');
