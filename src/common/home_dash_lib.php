@@ -138,6 +138,19 @@ if (!function_exists('hd_registry')) {
         return $out;
     }
 
+    /** 病假／事假的全年度上限與「接近上限」比例（管理員可改，法規調整時不用改程式）。 */
+    function hd_leave_limits(PDO $db): array {
+        $d = ['sick' => 14.0, 'personal' => 30.0, 'warn' => 80.0];
+        try {
+            $st = $db->prepare("SELECT setting_value FROM system_settings WHERE setting_key = 'home_leave_limits'");
+            $st->execute();
+            $j = json_decode((string)$st->fetchColumn(), true);
+            if (is_array($j)) foreach ($d as $k => $v) if (isset($j[$k]) && is_numeric($j[$k]) && (float)$j[$k] > 0) $d[$k] = (float)$j[$k];
+        } catch (Throwable $e) {}
+        if ($d['warn'] > 100) $d['warn'] = 100.0;
+        return $d;
+    }
+
     function hd_kpi(string $label, $value, string $tone = '', string $key = ''): array {
         return ['label' => $label, 'value' => $value, 'tone' => $tone, 'key' => $key];
     }
@@ -440,16 +453,25 @@ if (!function_exists('hd_registry')) {
         }
         $lc = $db->query("SELECT color FROM event_category WHERE id = 1")->fetchColumn();   // 行事曆「休假」類別的顏色
         $depts = $db->query("SELECT id, name FROM department ORDER BY sort_order, id")->fetchAll(PDO::FETCH_ASSOC);
-        // 我自己的請假天數（本月／今年）：預設「病假 ? 天　事假+特休 ? 天」，管理員開啟特休明細後改成「事假 ? 天　特休 ? 天」
-        $my = hd_my_leave_days($db, $uid); $split = hd_leave_detail_on($db);
-        $fmt = function (array $a) use ($split) {
-            $n = fn($v) => rtrim(rtrim(number_format($v, 2, '.', ''), '0'), '.') ?: '0';
-            return $split ? '病假 ' . $n($a['病假']) . ' 天　事假 ' . $n($a['事假']) . ' 天　特休 ' . $n($a['特休']) . ' 天'
-                          : '病假 ' . $n($a['病假']) . ' 天　事假+特休 ' . $n($a['事假'] + $a['特休']) . ' 天';
+        // 我自己的請假天數（本月／今年度）：預設 病假／事假+特休，管理員開啟特休明細後 事假、特休分開；全年度病假、事假超過上限標色
+        $my = hd_my_leave_days($db, $uid); $split = hd_leave_detail_on($db); $lim = hd_leave_limits($db);
+        $n = fn($v) => rtrim(rtrim(number_format($v, 2, '.', ''), '0'), '.') ?: '0';
+        $st = function (float $v, float $limit) use ($lim) { return $v > $limit ? 'over' : ($v >= $limit * $lim['warn'] / 100 ? 'near' : ''); };
+        $cells = function (array $a, bool $year) use ($split, $n, $st, $lim) {
+            $c = [['l' => '病假', 'v' => $n($a['病假']), 's' => $year ? $st($a['病假'], $lim['sick']) : '', 'tip' => $year ? '全年度上限 ' . $n($lim['sick']) . ' 天' : '']];
+            if ($split) {
+                $c[] = ['l' => '事假', 'v' => $n($a['事假']), 's' => $year ? $st($a['事假'], $lim['personal']) : '', 'tip' => $year ? '全年度上限 ' . $n($lim['personal']) . ' 天' : ''];
+                $c[] = ['l' => '特休', 'v' => $n($a['特休']), 's' => '', 'tip' => ''];
+            } else {
+                $c[] = ['l' => '事假+特休', 'v' => $n($a['事假'] + $a['特休']), 's' => $year ? $st($a['事假'], $lim['personal']) : '',
+                        'tip' => $year ? '標色依「事假」天數（全年度上限 ' . $n($lim['personal']) . ' 天）；事假 ' . $n($a['事假']) . ' 天、特休 ' . $n($a['特休']) . ' 天' : ''];
+            }
+            return $c;
         };
+        $mine = ['m' => ['t' => '本月', 'c' => $cells($my['m'], false)], 'y' => ['t' => '本年', 'c' => $cells($my['y'], true)],
+                 'can_set' => !empty($ctx['is_admin']), 'lim' => ['sick' => $lim['sick'], 'personal' => $lim['personal'], 'warn' => $lim['warn']]];
         return ['kpis' => [hd_kpi('今天請假', count($todayPeople) . ' 人', $todayPeople ? 'warn' : 'ok'),
-                           hd_kpi('本週有請假', count($weekPeople) . ' 人'), hd_kpi('4 週內行事曆事件', $evCnt . ' 筆'),
-                           hd_kpi('我的本月請假', $fmt($my['m'])), hd_kpi('我的今年度請假', $fmt($my['y']))],
+                           hd_kpi('本週有請假', count($weekPeople) . ' 人'), hd_kpi('4 週內行事曆事件', $evCnt . ' 筆')], 'mine' => $mine,
                 'cal' => ['start' => $first, 'end' => $last, 'days' => (object)$days, 'events' => (object)$events, 'leaves' => $leaves, 'evs' => $evs, 'hol' => (object)$hol, 'leave_color' => (string)$lc, 'depts' => $depts, 'today' => $today]];
     }
 

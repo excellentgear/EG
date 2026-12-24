@@ -79,4 +79,21 @@ if ($action === 'set_leave_detail') {
     hdOut(['ok' => true, 'on' => $on === '1']);
 }
 
+// 管理員：病假／事假全年度上限與「接近上限」比例
+if ($action === 'set_leave_limits') {
+    if (!$isAdmin) hdOut(['ok' => false, 'error' => '只有全站管理員可以設定'], 403);
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') hdOut(['ok' => false, 'error' => '參數錯誤'], 400);
+    $v = [];
+    foreach (['sick' => [0.5, 366, '病假上限'], 'personal' => [0.5, 366, '事假上限'], 'warn' => [1, 100, '接近上限比例']] as $k => [$mn, $mx, $nm]) {
+        $x = $_POST[$k] ?? '';
+        if (!is_numeric($x) || (float)$x < $mn || (float)$x > $mx) hdOut(['ok' => false, 'error' => $nm . '請填 ' . $mn . '～' . $mx . ' 的數字'], 400);
+        $v[$k] = round((float)$x, 2);
+    }
+    $un = (string)$db->query("SELECT user_cname FROM `user` WHERE id = " . (int)$uid)->fetchColumn();
+    $db->prepare("INSERT INTO system_settings (setting_key, setting_value, updated_by_id, updated_by, updated_at) VALUES ('home_leave_limits', ?, ?, ?, NOW())
+                  ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_by_id = VALUES(updated_by_id), updated_by = VALUES(updated_by), updated_at = NOW()")
+       ->execute([json_encode($v), $uid, $un]);
+    hdOut(['ok' => true]);
+}
+
 hdOut(['ok' => false, 'error' => '無效的操作'], 400);

@@ -55,6 +55,14 @@ $db = (new DBConnection())->getPDO();
         .hd-cb { padding:10px 12px; font-size:13px; }
         .hd-kpis { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:8px; }
         .hd-kpi { border-radius:6px; padding:5px 12px; min-width:92px; background:#f3ede3; color:#4a3520; line-height:1.25; }
+        .hd-my { margin-left:auto; display:flex; gap:8px; align-items:stretch; flex-wrap:wrap; justify-content:flex-end; }
+        .hd-myb { display:flex; align-items:stretch; border-radius:6px; background:#f3ede3; color:#4a3520; padding:4px 8px 4px 6px; }
+        .hd-myb .vt { writing-mode:vertical-rl; letter-spacing:3px; font-size:12px; font-weight:bold; padding-right:6px; margin-right:6px; border-right:1px solid #d9c9aa; display:flex; align-items:center; justify-content:center; }
+        .hd-myc { text-align:right; min-width:74px; padding:2px 8px; border-radius:5px; line-height:1.25; }
+        .hd-myc b { display:block; font-size:20px; line-height:1.2; } .hd-myc span { font-size:12px; }
+        .hd-myc.near { background:#FFF1C9; } .hd-myc.over { background:#F9D6CF; }
+        .hd-mylim { display:none; margin:0 0 8px; padding:6px 10px; background:#fff; border:1px solid #ecdcbc; border-radius:6px; font-size:12px; text-align:right; }
+        .hd-mylim input { width:64px; text-align:right; }
         .hd-kpi b { display:block; font-size:20px; line-height:1.2; }
         .hd-kpi span { font-size:12px; }
         .hd-kpi.ok   { background:#F7E0BD; }
@@ -227,12 +235,25 @@ if (eg_ui_lang($db, (int)$_SESSION['id']) === 'vi') {
     var GRP_VI = { '生管': 'Quản lý SX', '業務': 'Kinh doanh', '技術': 'Kỹ thuật', '生產': 'Sản xuất', '品管': 'QC', '管理課': 'Phòng hành chính', '總經理': 'Tổng giám đốc', '管理員': 'Quản trị viên' };
 
     var kfState = {};                                   // 各卡片目前選到的數字卡（點同一張再點一次＝取消）
-    function kpis(list, kf) {
+    function kpis(list, kf, extra) {
         if (!list || !list.length) return '';
         return '<div class="hd-kpis">' + list.map(function (k) {
             var can = k.key ? ' data-kf="' + esc(k.key) + '" title="' + esc(TX('點一下只看這一類，再點一次取消', 'Bấm để lọc, bấm lần nữa để bỏ')) + '"' : '';
             return '<div class="hd-kpi ' + esc(k.tone || '') + (k.key && k.key === kf ? ' sel' : '') + '"' + can + '><b>' + esc(kv(k.value)) + '</b><span>' + esc(tk(k.label)) + '</span></div>';
-        }).join('') + '</div>';
+        }).join('') + (extra || '') + '</div>';
+    }
+    function myBlock(m) {                               // 我的請假天數：本月／本年（直式標籤＋大數字＋下方假別），靠右；年度病假／事假接近上限淺黃、超過淺紅
+        if (!m) return '';
+        function blk(o) {
+            return '<div class="hd-myb"><div class="vt">' + esc(tk(o.t)) + '</div>' + o.c.map(function (c) {
+                return '<div class="hd-myc ' + esc(c.s) + '"' + (c.tip ? ' title="' + esc(c.tip) + '"' : '') + '><b>' + esc(c.v) + ' ' + esc(TX('天', 'ngày')) + '</b><span>' + esc(tk(c.l)) + '</span></div>';
+            }).join('') + '</div>';
+        }
+        return '<div class="hd-my">' + blk(m.m) + blk(m.y) + (m.can_set ? '<button class="hd-btn" id="hdLimBtn" title="設定病假、事假全年度上限（僅管理員）">上限設定</button>' : '') + '</div>';
+    }
+    function limPanel(m) {
+        if (!m || !m.can_set || !calState.lim) return '';
+        return '<div class="hd-mylim">病假上限 <input type="number" step="0.5" id="limSick" value="' + m.lim.sick + '"> 天　事假上限 <input type="number" step="0.5" id="limPer" value="' + m.lim.personal + '"> 天　達 <input type="number" step="1" id="limWarn" value="' + m.lim.warn + '"> % 顯示淺黃（超過上限顯示淺紅）　<button class="hd-btn" id="hdLimSave">儲存</button></div>';
     }
     function TX(zh, vi) { return (typeof VI !== 'undefined' && VI) ? vi : zh; }
     function cell(v) {
@@ -371,7 +392,7 @@ if (eg_ui_lang($db, (int)$_SESSION['id']) === 'vi') {
         }
         return h + '<div class="lc-day" id="lcDay">' + dayDetail(pick) + '</div>';
     }
-    function redrawCal() { $('#hdc-leave_status .hd-cb').html(kpis(calData.kpis) + renderCal()); }
+    function redrawCal() { $('#hdc-leave_status .hd-cb').html(kpis(calData.kpis, '', myBlock(calData.mine)) + limPanel(calData.mine) + renderCal()); }
 
     function render(key, d) {
         var h = kpis(d.kpis, d.kf);
@@ -388,9 +409,9 @@ if (eg_ui_lang($db, (int)$_SESSION['id']) === 'vi') {
                 });
             });
         } else if (key === 'leave_status') {
-            calData = { kpis: d.kpis, start: d.cal.start, end: d.cal.end, days: d.cal.days, events: d.cal.events, leaves: d.cal.leaves, evs: d.cal.evs, hol: d.cal.hol, leave_color: d.cal.leave_color, depts: d.cal.depts, today: d.cal.today };
-            calState.start = d.cal.start;
-            return kpis(d.kpis) + renderCal();
+            calData = { kpis: d.kpis, start: d.cal.start, end: d.cal.end, days: d.cal.days, events: d.cal.events, leaves: d.cal.leaves, evs: d.cal.evs, hol: d.cal.hol, leave_color: d.cal.leave_color, depts: d.cal.depts, today: d.cal.today, mine: d.mine };
+            calState.start = d.cal.start; calState.lim = !!(d.mine && d.mine.can_set);
+            return kpis(d.kpis, '', myBlock(d.mine)) + limPanel(d.mine) + renderCal();
         } else if (key === 'annual_leave') {
             if (d.can_set) h += '<label class="hd-note" style="display:block;margin:0 0 6px;cursor:pointer;"><input type="checkbox" id="hdLeaveDetail"' + (d.detail_on ? ' checked' : '') + '> 顯示特休「已休／送審中／剩餘」，並讓「我的請假」分開顯示事假與特休（目前仍人工送假單，假別可能不正確，預設關閉；僅管理員看得到此選項）</label>';
             (d.tables || []).forEach(function (t) { h += '<div class="hd-sub">' + esc(t.dept) + '</div>' + (t.rows.length ? table(t.cols, t.rows) : '<div class="hd-empty">這個部門目前沒有在職人員</div>'); });
@@ -485,6 +506,12 @@ if (eg_ui_lang($db, (int)$_SESSION['id']) === 'vi') {
         });
     });
 
+    $(document).on('click', '#hdLimBtn', function () { $('.hd-mylim').toggle(); });
+    $(document).on('click', '#hdLimSave', function () {
+        $.post(API, { action: 'set_leave_limits', sick: $('#limSick').val(), personal: $('#limPer').val(), warn: $('#limWarn').val() }).done(function (r) {
+            if (r && r.ok) loadWidget(W.filter(function (w) { return w.key === 'leave_status'; })[0]); else alert((r && r.error) || '設定失敗');
+        }).fail(function () { alert('設定失敗'); });
+    });
     $(document).on('change', '#hdLeaveDetail', function () {
         var on = this.checked ? 1 : 0;
         $.post(API, { action: 'set_leave_detail', on: on }).done(function (r) {
