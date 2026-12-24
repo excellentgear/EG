@@ -672,15 +672,17 @@ switch ($action) {
                 if ($pkIn > 0) { $dIds = [$pkIn]; $ownDids = [$pkIn]; }
             }
         }
-        // quote_nos 為空但有 d_id → 直接撈此料號所有報價單號
-        if (empty($quoteNos) && !empty($dIds)) {
+        // 有 d_id 就一律併入「此料號所有報價單號」（不只在 quote_nos 為空時）：
+        // 料號附件跳窗傳進來的 quote_nos 只含「有附件檔的報價單」，
+        // 沒有附件的正式報價單（例：快速轉移轉正的 OP1150601001）會整張漏掉。
+        if (!empty($dIds)) {
             try {
                 $phD = implode(',', array_fill(0, count($dIds), '?'));
                 // pending_review=1 是「報價單快速轉移」頁尚待確認補件的匯入舊資料，還不是正式報價單，
                 // 確認轉正之後才該出現在料號的報價紀錄裡
                 $qnStmt = $pdo->prepare("SELECT DISTINCT ql.quote_no FROM quotation_item qi JOIN quotation_list ql ON ql.quote_id = qi.quote_id WHERE qi.d_setting_d_id IN ($phD) AND ql.pending_review = 0");
                 $qnStmt->execute($dIds);
-                $quoteNos = $qnStmt->fetchAll(PDO::FETCH_COLUMN);
+                $quoteNos = array_values(array_unique(array_merge($quoteNos, $qnStmt->fetchAll(PDO::FETCH_COLUMN))));
             } catch(Throwable $e) {}
         }
         if (empty($quoteNos)) { echo json_encode(['success'=>true,'data'=>[]]); exit; }
