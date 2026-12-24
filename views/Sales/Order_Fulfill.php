@@ -25,6 +25,7 @@ $feat    = rf_load_user_features_all($db, $uid);
 $isAdmin = in_array('all', $feat, true);
 $canView = $isAdmin || in_array('ot_analysis', $feat, true);
 $canCost = $isAdmin || rf_has_module_role($db, $uid, 'order_profit');
+$canMdPart = $isAdmin || in_array('mdata_part_edit', $feat, true);      // 主檔管理的「修改料號」權限（主檔頁本身也會再擋）
 if (empty($_SESSION['of_csrf'])) $_SESSION['of_csrf'] = bin2hex(random_bytes(16));
 $CSRF = $_SESSION['of_csrf'];
 ?>
@@ -87,6 +88,8 @@ a.shipv { color:var(--amber-d); cursor:pointer; font-size:12.5px; white-space:no
 .chip { display:inline-block; padding:2px 8px; border-radius:4px; background:#EADBC0; color:#4A3524; white-space:nowrap; }
 .chip i { font-style:normal; font-weight:700; }
 .chip.lack { background:var(--coral); color:#fff; }
+.pn-gear { color:var(--amber-d); margin-left:2px; font-size:13px; text-decoration:none; }
+.pn-gear:hover { color:var(--ink); }
 .chip .mk-edit { cursor:pointer; margin-left:4px; color:var(--amber-d); font-weight:700; }
 .chip.lack .mk-edit { color:#fff; }
 .chip.inh { cursor:pointer; border:1px dashed var(--amber-d); }
@@ -233,6 +236,7 @@ table.ft tr.sub td { background:#FBF6EC; color:var(--brown); font-size:13px; }
 $(document).ready(function(){ $('#sidebar-menu').css('visibility','visible'); });
 var API = '../../src/store/OrderFulfill_API.php';
 var CAN_COST = <?= $canCost ? 'true' : 'false' ?>;
+var CAN_MD_PART = <?= json_encode($canMdPart) ?>;
 var CSRF = '<?= htmlspecialchars($CSRF, ENT_QUOTES) ?>';
 var tab = 'track', SUM = null, page = 1, CUR = null, CACHE = {}, GEN = 0, TAGS = {}, TAGOPTS = [];
 function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
@@ -300,7 +304,8 @@ function goPage(p){
 function load(){ reload(); }
 
 function pn(g){
-  if(g.part_id>0) return '<a href="#" class="pn pnx" data-part="'+esc(g.part)+'" data-pid="'+g.part_id+'" title="單擊開啟圖面；快速點兩下＝以此料號篩選">'+esc(g.part)+'</a>';
+  if(g.part_id>0) return '<a href="#" class="pn pnx" data-part="'+esc(g.part)+'" data-pid="'+g.part_id+'" title="單擊開啟圖面；快速點兩下＝以此料號篩選">'+esc(g.part)+'</a>'+
+    (CAN_MD_PART ? ' <a class="pn-gear" target="_blank" rel="noopener" href="../pages/master_data_management.php?open_part='+g.part_id+'&part_search='+encodeURIComponent(g.part)+'" title="在新視窗開啟此料號的主檔編輯畫面（料號主檔 #'+g.part_id+'）"><i class="fa fa-gear"></i></a>' : '');
   return '<span class="pnx" data-part="'+esc(g.part)+'" title="快速點兩下＝以此料號篩選">'+esc(g.part)+'</span> <span class="muted" title="沒有綁定料號主檔，無法開圖面">（未綁主檔）</span>';
 }
 function tagsHtml(g){
