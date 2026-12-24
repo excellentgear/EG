@@ -112,6 +112,32 @@ if (!function_exists('hd_registry')) {
                 LEFT JOIN process_no pn ON pn.ProcessNo = bi.process_no";
     }
 
+    /** 管理員是否開啟「特休已休／送審中／剩餘」（預設關閉：目前仍是人工送假單，假別不一定正確）。 */
+    function hd_leave_detail_on(PDO $db): bool {
+        try {
+            $st = $db->prepare("SELECT setting_value FROM system_settings WHERE setting_key = 'home_leave_detail_on'");
+            $st->execute();
+            return (string)$st->fetchColumn() === '1';
+        } catch (Throwable $e) { return false; }
+    }
+
+    /** 這個人本月／今年（以請假起日歸屬）已核准的病假、事假、特休天數。 */
+    function hd_my_leave_days(PDO $db, int $uid): array {
+        $out = ['m' => ['病假' => 0.0, '事假' => 0.0, '特休' => 0.0], 'y' => ['病假' => 0.0, '事假' => 0.0, '特休' => 0.0]];
+        try {
+            $st = $db->prepare("SELECT lt.leave_name n, DATE_FORMAT(lr.start_datetime, '%Y-%m') ym, YEAR(lr.start_datetime) y, COALESCE(SUM(lr.total_days),0) d
+                FROM leave_request lr JOIN leave_type lt ON lt.id = lr.leave_type_id
+                WHERE lr.employee_id = ? AND lr.status = 'approved' AND lt.leave_name IN ('病假','事假','特休') AND YEAR(lr.start_datetime) = ?
+                GROUP BY lt.leave_name, ym, y");
+            $st->execute([$uid, (int)date('Y')]);
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $out['y'][$r['n']] += (float)$r['d'];
+                if ($r['ym'] === date('Y-m')) $out['m'][$r['n']] += (float)$r['d'];
+            }
+        } catch (Throwable $e) { error_log('hd_my_leave_days: ' . $e->getMessage()); }
+        return $out;
+    }
+
     function hd_kpi(string $label, $value, string $tone = '', string $key = ''): array {
         return ['label' => $label, 'value' => $value, 'tone' => $tone, 'key' => $key];
     }
@@ -414,8 +440,16 @@ if (!function_exists('hd_registry')) {
         }
         $lc = $db->query("SELECT color FROM event_category WHERE id = 1")->fetchColumn();   // 行事曆「休假」類別的顏色
         $depts = $db->query("SELECT id, name FROM department ORDER BY sort_order, id")->fetchAll(PDO::FETCH_ASSOC);
+        // 我自己的請假天數（本月／今年）：預設「病假 ? 天　事假+特休 ? 天」，管理員開啟特休明細後改成「事假 ? 天　特休 ? 天」
+        $my = hd_my_leave_days($db, $uid); $split = hd_leave_detail_on($db);
+        $fmt = function (array $a) use ($split) {
+            $n = fn($v) => rtrim(rtrim(number_format($v, 2, '.', ''), '0'), '.') ?: '0';
+            return $split ? '病假 ' . $n($a['病假']) . ' 天　事假 ' . $n($a['事假']) . ' 天　特休 ' . $n($a['特休']) . ' 天'
+                          : '病假 ' . $n($a['病假']) . ' 天　事假+特休 ' . $n($a['事假'] + $a['特休']) . ' 天';
+        };
         return ['kpis' => [hd_kpi('今天請假', count($todayPeople) . ' 人', $todayPeople ? 'warn' : 'ok'),
-                           hd_kpi('本週有請假', count($weekPeople) . ' 人'), hd_kpi('4 週內行事曆事件', $evCnt . ' 筆')],
+                           hd_kpi('本週有請假', count($weekPeople) . ' 人'), hd_kpi('4 週內行事曆事件', $evCnt . ' 筆'),
+                           hd_kpi('我的本月請假', $fmt($my['m'])), hd_kpi('我的今年度請假', $fmt($my['y']))],
                 'cal' => ['start' => $first, 'end' => $last, 'days' => (object)$days, 'events' => (object)$events, 'leaves' => $leaves, 'evs' => $evs, 'hol' => (object)$hol, 'leave_color' => (string)$lc, 'depts' => $depts, 'today' => $today]];
     }
 
@@ -740,6 +774,7 @@ if (!function_exists('hd_registry')) {
         require_once __DIR__ . '/annual_leave_lib.php';
         require_once __DIR__ . '/leave_lib.php';
         $y = (int)date('Y');
+        $detail = hd_leave_detail_on($db);     // 已休／送審中／剩餘 預設隱藏，管理員可開啟
         $out = [];
         foreach ($ctx['depts'] as $did) {
             $dn = $db->prepare("SELECT name FROM department WHERE id = ?"); $dn->execute([$did]);
@@ -752,10 +787,12 @@ if (!function_exists('hd_registry')) {
             $rows = [];
             foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
                 $s = eg_leave_annual_summary($db, (int)$r['id'], $y);
-                $rows[] = [(string)$r['pos'], $r['user_cname'], hd_d($s['hire']), $s['entitlement'] + 0, $s['used'] + 0, $s['pending'] + 0, $s['remaining'] + 0];
+                $row = [(string)$r['pos'], $r['user_cname'], hd_d($s['hire']), $s['entitlement'] + 0];
+                if ($detail) { $row[] = $s['used'] + 0; $row[] = $s['pending'] + 0; $row[] = $s['remaining'] + 0; }
+                $rows[] = $row;
             }
-            $out[] = ['dept' => $dname, 'cols' => ['職稱', '姓名', '入職日', "{$y} 特休", '已休', '送審中', '剩餘'], 'rows' => $rows];
+            $out[] = ['dept' => $dname, 'cols' => $detail ? ['職稱', '姓名', '入職日', "{$y} 特休", '已休', '送審中', '剩餘'] : ['職稱', '姓名', '入職日', "{$y} 特休"], 'rows' => $rows];
         }
-        return ['kpis' => [hd_kpi('我的部門數', count($out))], 'tables' => $out, 'note' => $out ? '依「請假系統」同一套特休規則計算；實際天數以管理課公告為主' : '尚未設定所屬部門'];
+        return ['kpis' => [hd_kpi('我的部門數', count($out))], 'tables' => $out, 'detail_on' => $detail, 'can_set' => !empty($ctx['is_admin']), 'note' => $out ? '依「請假系統」同一套特休規則計算；實際天數以管理課公告為主' : '尚未設定所屬部門'];
     }
 }

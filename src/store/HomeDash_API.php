@@ -67,4 +67,16 @@ if ($action === 'notice_read') {
     hdOut(['ok' => true]);
 }
 
+// 管理員：開啟／關閉首頁「員工特休」的已休／送審中／剩餘（以及個人請假卡片改成分開顯示事假、特休）
+if ($action === 'set_leave_detail') {
+    if (!$isAdmin) hdOut(['ok' => false, 'error' => '只有全站管理員可以設定'], 403);
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') hdOut(['ok' => false, 'error' => '參數錯誤'], 400);
+    $on = ((string)($_POST['on'] ?? '0') === '1') ? '1' : '0';
+    $un = (string)$db->query("SELECT user_cname FROM `user` WHERE id = " . (int)$uid)->fetchColumn();
+    $db->prepare("INSERT INTO system_settings (setting_key, setting_value, updated_by_id, updated_by, updated_at) VALUES ('home_leave_detail_on', ?, ?, ?, NOW())
+                  ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_by_id = VALUES(updated_by_id), updated_by = VALUES(updated_by), updated_at = NOW()")
+       ->execute([$on, $uid, $un]);
+    hdOut(['ok' => true, 'on' => $on === '1']);
+}
+
 hdOut(['ok' => false, 'error' => '無效的操作'], 400);
