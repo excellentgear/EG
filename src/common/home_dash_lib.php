@@ -459,13 +459,8 @@ if (!function_exists('hd_registry')) {
         $st = function (float $v, float $limit) use ($lim) { return $v > $limit ? 'over' : ($v >= $limit * $lim['warn'] / 100 ? 'near' : ''); };
         $cells = function (array $a, bool $year) use ($split, $n, $st, $lim) {
             $c = [['l' => '病假', 'v' => $n($a['病假']), 's' => $year ? $st($a['病假'], $lim['sick']) : '', 'tip' => $year ? '全年度上限 ' . $n($lim['sick']) . ' 天' : '']];
-            if ($split) {
-                $c[] = ['l' => '事假', 'v' => $n($a['事假']), 's' => $year ? $st($a['事假'], $lim['personal']) : '', 'tip' => $year ? '全年度上限 ' . $n($lim['personal']) . ' 天' : ''];
-                $c[] = ['l' => '特休', 'v' => $n($a['特休']), 's' => '', 'tip' => ''];
-            } else {
-                $c[] = ['l' => '事假+特休', 'v' => $n($a['事假'] + $a['特休']), 's' => $year ? $st($a['事假'], $lim['personal']) : '',
-                        'tip' => $year ? '標色依「事假」天數（全年度上限 ' . $n($lim['personal']) . ' 天）；事假 ' . $n($a['事假']) . ' 天、特休 ' . $n($a['特休']) . ' 天' : ''];
-            }
+            $c[] = ['l' => '事假', 'v' => $n($a['事假']), 's' => $year ? $st($a['事假'], $lim['personal']) : '', 'tip' => $year ? '全年度上限 ' . $n($lim['personal']) . ' 天' : ''];
+            if ($split) $c[] = ['l' => '特休', 'v' => $n($a['特休']), 's' => '', 'tip' => ''];   // 管理員開啟特休明細時才另外顯示
             return $c;
         };
         $mine = ['m' => ['t' => '本月', 'c' => $cells($my['m'], false)], 'y' => ['t' => '本年', 'c' => $cells($my['y'], true)],

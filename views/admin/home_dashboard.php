@@ -413,7 +413,7 @@ if (eg_ui_lang($db, (int)$_SESSION['id']) === 'vi') {
             calState.start = d.cal.start; calState.lim = !!(d.mine && d.mine.can_set);
             return kpis(d.kpis, '', myBlock(d.mine)) + limPanel(d.mine) + renderCal();
         } else if (key === 'annual_leave') {
-            if (d.can_set) h += '<label class="hd-note" style="display:block;margin:0 0 6px;cursor:pointer;"><input type="checkbox" id="hdLeaveDetail"' + (d.detail_on ? ' checked' : '') + '> 顯示特休「已休／送審中／剩餘」，並讓「我的請假」分開顯示事假與特休（目前仍人工送假單，假別可能不正確，預設關閉；僅管理員看得到此選項）</label>';
+            if (d.can_set) h += '<label class="hd-note" style="display:block;margin:0 0 6px;cursor:pointer;"><input type="checkbox" id="hdLeaveDetail"' + (d.detail_on ? ' checked' : '') + '> 顯示特休「已休／送審中／剩餘」（僅管理員看得到此選項）</label>';
             (d.tables || []).forEach(function (t) { h += '<div class="hd-sub">' + esc(t.dept) + '</div>' + (t.rows.length ? table(t.cols, t.rows) : '<div class="hd-empty">這個部門目前沒有在職人員</div>'); });
         } else if (d.rows && d.rows.length) {
             h += table(d.cols, d.rows);
