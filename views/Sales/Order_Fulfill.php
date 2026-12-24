@@ -353,7 +353,7 @@ function bomHtml(g){
   if(!order.length) h = '<span class="muted">這張訂單沒有找到綁定的製令（BOM）。</span>';
   order.forEach(function(b){
     var bi = null; (g.bom_info||[]).forEach(function(x){ if(x.bom===b) bi = x; });
-    h += '<div class="bomline"><b>'+esc(b)+'</b>'+(bi ? ' <span class="muted" title="BOM 有時多批合併或多做庫存，所以數量可能大於本單；成本只算本單分配的數量">BOM數量 '+bi.qty.toLocaleString('en-US')+(bi.alloc!==bi.qty?'（本單分配 '+bi.alloc.toLocaleString('en-US')+'）':'')+'</span>' : '');
+    h += '<div class="bomline"><b><a href="Order_Fulfill_bom.php?bom='+encodeURIComponent(b)+'" target="_blank" rel="noopener" title="另開新視窗查看此製令（未完工開 BOM 總覽，已完工開已完工查詢）" onclick="event.stopPropagation()">'+esc(b)+'</a></b>'+(bi ? ' <span class="muted" title="BOM 有時多批合併或多做庫存，所以數量可能大於本單；成本只算本單分配的數量">BOM數量 '+bi.qty.toLocaleString('en-US')+(bi.alloc!==bi.qty?'（本單分配 '+bi.alloc.toLocaleString('en-US')+'）':'')+'</span>' : '');
     by[b].forEach(function(s){
       var mkb = mkBtn(g, s, bi);
       var need = (s.kind==='out'||s.kind==='mat'||s.kind==='nomaker');
@@ -609,7 +609,7 @@ function linesHtml(g, cols){
   if(!g.lines || g.lines.length<2) return '';
   var h = '';
   g.lines.forEach(function(l){
-    h += '<tr class="sub" style="display:none" data-for="'+esc(g.key)+'"><td colspan="'+cols+'">↳ '+(g.merged_set?'合併成員：':'同單同料號的其中一筆訂單明細：')+'+esc(l.process||'（未填製程）')+
+    h += '<tr class="sub" style="display:none" data-for="'+esc(g.key)+'"><td colspan="'+cols+'">↳ '+(g.merged_set?'合併成員：':'同單同料號的其中一筆訂單明細：')+esc(l.process||'（未填製程）')+
          '　數量 '+l.qty+'　'+(l.price>0?('單價 '+money(l.price)+'　小計 '+money(l.rev)):'<span style="color:var(--coral)">未開價</span>')+'</td></tr>';
   });
   return h;

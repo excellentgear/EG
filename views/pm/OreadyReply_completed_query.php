@@ -3377,6 +3377,11 @@ $('#ocqTbody').on('dblclick', '.ocq-fillable', function(){
     else if (field === 'bom') $('#fBom').val(val);
     applyFilters();
 });
+// 由其他頁面帶入 ?bom=製令號碼 時自動篩選
+$(function(){
+    var qb = new URLSearchParams(location.search).get('bom');
+    if (qb) { $('#fBom').val(qb); applyFilters(); }
+});
 
 // 點料號 → 開啟圖面查閱（bom_viewer.php?d_id=…）
 $('#ocqTbody').on('click', '.ocq-part-link', function(e){
