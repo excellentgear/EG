@@ -677,7 +677,22 @@ function stHtml(g){
   if(g.late_days>0) h += ' <span class="st late">逾期 '+g.late_days+' 天</span>';
   return h;
 }
+function memberRows(g){
+  var h='';
+  (g.members||[]).forEach(function(m){
+    var pr = m.has_cost ? money(m.profit) : '<span class="muted">查無成本</span>', rt = m.has_cost ? pct(m.rate) : '—';
+    if(m.no_price){ pr='<span class="muted">未開價</span>'; rt='—'; }
+    var dim = (m.final && !(m.missing>0)) ? '' : ' style="color:var(--muted)"';
+    var outc = mu(m.out, m.qty) + (m.missing>0 ? '<br><span class="muted">無金額 '+m.missing+'/'+m.steps_total+'</span>' : '');
+    var inhc = (m.inh ? mu(m.inh, m.qty) : '<span class="muted">—</span>') + (m.inh_no>0 ? '<br><span class="muted">'+m.inh_no+' 道未計價</span>' : '');
+    h += '<tr class="sub" style="display:none;background:#FFF8EA" data-for="'+esc(g.key)+'"><td><span class="muted">↳ 合併成員</span></td>'+
+      '<td>'+esc(m.part)+(m.process?'<br><span class="muted">'+esc(m.process)+'</span>':'')+'</td><td class="n">'+m.qty+'</td><td class="n">'+mu(m.rev, m.qty)+'</td><td class="n">'+mu(m.mat, m.qty)+'</td>'+
+      '<td class="n">'+outc+'</td><td class="n">'+inhc+'</td><td class="n">'+mu(m.cost, m.qty)+'</td><td class="n"'+dim+'><b>'+pr+'</b></td><td class="n"'+dim+'><b>'+rt+'</b></td><td></td></tr>';
+  });
+  return h + '<tr class="sub" style="display:none" data-for="'+esc(g.key)+'"><td colspan="11"><a class="bomv" data-key="'+esc(g.key)+'">看全部成員的 BOM 製程（可設定廠商）</a></td></tr>';
+}
 function linesHtml(g, cols){
+  if(g.merged_set && cols===11) return memberRows(g);
   if(!g.lines || g.lines.length<2) return '';
   var h = '';
   g.lines.forEach(function(l){

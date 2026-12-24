@@ -50,7 +50,7 @@ function ofSlim(array $g, bool $cost): array {
         'key' => $g['key'], 'oo' => $g['oo'], 'part' => $g['part'], 'part_id' => $g['part_id'], 'tags' => array_map(function ($k, $l) { return ['key' => $k, 'label' => $l]; }, array_keys($g['tags']), array_values($g['tags'])), 'client' => $g['client'], 'c_order' => $g['c_order'],
         'order_date' => $g['order_date'], 'dd' => $g['dd'], 'qty' => $g['qty'], 'process' => $g['process'],
         'status' => $g['status'], 'status_text' => $g['status_text'], 'shipped' => $g['shipped'], 'left' => $g['left'],
-        'late_days' => $g['late_days'], 'soon' => $g['soon'], 'note' => $g['note'], 'split' => $g['split'], 'merged_set' => !empty($g['merged_set']),
+        'late_days' => $g['late_days'], 'soon' => $g['soon'], 'note' => $g['note'], 'split' => $g['split'], 'merged_set' => !empty($g['merged_set']), 'members' => $g['members'] ?? [],
         'lines' => array_map(function ($l) { return ['process' => $l['process'], 'qty' => $l['qty'], 'price' => $l['price'], 'rev' => $l['rev']]; }, $g['lines']),
     ];
     if ($cost) {
@@ -134,7 +134,7 @@ function ofMergeSets(PDO $db, array $rows): array {
             $m['part_id'] = 0; $m['process'] = '';
             $m['mat'] = $m['out'] = $m['inh'] = $m['cost'] = $m['rev'] = 0; $m['missing'] = 0; $m['steps_total'] = 0; $m['inh_no'] = 0;
             $m['has_cost'] = true; $m['final'] = true; $m['no_price'] = false; $m['shipped'] = 0; $m['left'] = 0;
-            $m['lines'] = []; $m['steps'] = []; $m['boms'] = []; $m['bom_info'] = []; $m['tags'] = [];
+            $m['lines'] = []; $m['members'] = []; $m['steps'] = []; $m['boms'] = []; $m['bom_info'] = []; $m['tags'] = [];
             $qtyMain = null; $qtyMax = 0; $stRank = ['none' => 0, 'part' => 1, 'confirm' => 2, 'done' => 3]; $worst = null;
             foreach ($idx as $i) {
                 $g = $rows[$i];
@@ -144,6 +144,7 @@ function ofMergeSets(PDO $db, array $rows): array {
                 if (!$g['final']) $m['final'] = false;
                 if ($g['no_price']) $m['no_price'] = true;
                 $m['tags'] += $g['tags'];
+                $m['members'][] = ['part' => $g['part'], 'part_id' => $g['part_id'], 'process' => $g['process'], 'qty' => $g['qty'], 'rev' => $g['rev'], 'mat' => $g['mat'], 'out' => $g['out'], 'inh' => $g['inh'], 'inh_no' => $g['inh_no'], 'missing' => $g['missing'], 'steps_total' => $g['steps_total'], 'cost' => $g['cost'], 'has_cost' => $g['has_cost'], 'profit' => $g['profit'], 'rate' => $g['rate'], 'final' => $g['final'], 'no_price' => $g['no_price']];
                 foreach (($g['steps'] ?? []) as $sx) { $sx['part'] = $g['part']; $sx['part_id'] = $g['part_id']; $sx['mqty'] = $g['qty']; $m['steps'][] = $sx; }
                 foreach (($g['boms'] ?? []) as $bx) if (!in_array($bx, $m['boms'], true)) $m['boms'][] = $bx;
                 foreach (($g['bom_info'] ?? []) as $bi) $m['bom_info'][] = $bi;
