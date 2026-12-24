@@ -336,24 +336,24 @@ if (eg_ui_lang($db, (int)$_SESSION['id']) === 'vi') {
                 if (it.e < lo || it.s > hi) return;
                 segs.push({ it: it, a: Math.max(it.s, lo) - lo, b: Math.min(it.e, hi) - lo, l: it.s < lo, r: it.e > hi });
             });
-            // 排序：假日 → 行事曆事件 → 請假；請假裡「整段假期最長」的在最上面，其次依請假時段（起日、時間）由早到晚
+            // 排序規則與行事曆頁（FullCalendar）完全相同：事件與請假混在一起，先比「這一週可見的長度」（長的在上），
+            // 再比開始時間（整天＝00:00 排在時段假前面，時段依時間早晚）；都一樣時假日 → 事件 → 請假
             var rk = { hol: 0, ev: 1, lv: 2 };
-            function span(it) { return it.k === 'lv' ? dIdx(it.src.e) - dIdx(it.src.s) : it.e - it.s; }
+            function startKey(sg) {
+                var h = sg.it.k === 'hol' ? '' : String(sg.it.k === 'lv' ? (sg.it.src.h || '') : (sg.it.src.h || ''));
+                var m = /^(\d{1,2}):(\d{2})/.exec(h);
+                return sg.it.s * 10000 + (m ? (+m[1]) * 60 + (+m[2]) : 0);
+            }
             segs.sort(function (x, y) {
-                return (rk[x.it.k] - rk[y.it.k])
-                    || (x.it.k === 'lv' ? (span(y.it) - span(x.it)) || ((x.it.src.h ? 1 : 0) - (y.it.src.h ? 1 : 0)) || (x.it.src.s < y.it.src.s ? -1 : x.it.src.s > y.it.src.s ? 1 : 0) || String(x.it.src.h).localeCompare(String(y.it.src.h)) : 0)
-                    || x.a - y.a || (y.b - y.a) - (x.b - x.a);
+                return ((y.b - y.a) - (x.b - x.a)) || (startKey(x) - startKey(y)) || (rk[x.it.k] - rk[y.it.k]);
             });
-            var lanes = [];                                   // 每條車道的 7 欄佔用情形（不能只記最後一欄，排序不是依欄位先後）
-            var placedLv = [];                                // 已排好的請假條：後面的請假不可排到與它重疊欄位的更上面（長假在最上、其次多天、整天、時段）
+            var lanes = [];                                   // 每條車道的 7 欄佔用情形（與 FullCalendar 一樣：依序放進第一條放得下的車道）
             segs.forEach(function (sg) {
-                var minLane = 0;
-                if (sg.it.k === 'lv') placedLv.forEach(function (p) { if (p.a <= sg.b && p.b >= sg.a && p.lane + 1 > minLane) minLane = p.lane + 1; });
-                for (var i = minLane; i < lanes.length; i++) {
+                for (var i = 0; i < lanes.length; i++) {
                     var free = true; for (var q = sg.a; q <= sg.b; q++) if (lanes[i][q]) { free = false; break; }
-                    if (free) { sg.lane = i; for (var q2 = sg.a; q2 <= sg.b; q2++) lanes[i][q2] = 1; if (sg.it.k === 'lv') placedLv.push(sg); return; }
+                    if (free) { sg.lane = i; for (var q2 = sg.a; q2 <= sg.b; q2++) lanes[i][q2] = 1; return; }
                 }
-                sg.lane = lanes.length; var arr = []; for (var q3 = sg.a; q3 <= sg.b; q3++) arr[q3] = 1; lanes.push(arr); if (sg.it.k === 'lv') placedLv.push(sg);
+                sg.lane = lanes.length; var arr = []; for (var q3 = sg.a; q3 <= sg.b; q3++) arr[q3] = 1; lanes.push(arr);
             });
             var rows = lanes.length + 1;
             h += '<div class="wk" data-w="' + r + '" style="grid-template-rows:22px repeat(' + Math.max(lanes.length, 3) + ',20px) 4px;">';
