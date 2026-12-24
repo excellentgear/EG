@@ -273,6 +273,19 @@ function fetchPage(p){
   }, function(x){ var m='載入失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){} return m; });
 }
 function reload(){ CACHE = {}; GEN++; goPage(1); }
+/* 局部更新：留在目前頁、已展開的 BOM 與捲動位置維持不變（改廠商／改廠內單價後用） */
+function reloadKeep(){
+  var keys = []; $('#tbl tbody tr.bomrow').each(function(){ keys.push($(this).data('for')); });
+  var y = window.pageYOffset, gen = ++GEN; CACHE = {};
+  $('#loadMsg').text('更新中…');
+  fetchPage(page).done(function(r){
+    if(gen!==GEN) return;
+    $('#loadMsg').text('');
+    CUR = r; page = r.page; SUM = r.sum; render();
+    keys.forEach(function(k){ toggleBom(k, true); });
+    window.scrollTo(0, y);
+  }).fail(function(m){ if(gen===GEN) $('#loadMsg').text(m); });
+}
 function goPage(p){
   var gen = GEN;
   $('#loadMsg').text(CACHE[sig(p)] ? '' : '載入中…');
@@ -435,7 +448,7 @@ $('#mkSave').on('click',function(){
   $.post(API,{action:'set_maker',csrf:CSRF,fid:MK.fid,maker_id_no:mid},function(r){
     $b.prop('disabled',false);
     if(!r.ok){ $('#mkMsg').text(r.error||'失敗').css('color','#DD5138'); return; }
-    $('#mkMask').hide(); reload();
+    $('#mkMask').hide(); reloadKeep();
   },'json').fail(function(x){ $b.prop('disabled',false); var m='儲存失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){} $('#mkMsg').text(m).css('color','#DD5138'); });
 });
 $(document).on('click','.chip.inh',function(e){
@@ -525,7 +538,7 @@ function inhPost(action){
   $('#inhMsg').text('儲存中…');
   $.post(API, data, null, 'json').done(function(r){
     if(!r.ok){ $('#inhMsg').text(r.error||'失敗'); return; }
-    $('#inhMask').hide(); reload();      // 成本快取已作廢，重新載入
+    $('#inhMask').hide(); reloadKeep();      // 成本快取已作廢，重新載入
   }).fail(function(x){ var m2='失敗'; try{ m2=JSON.parse(x.responseText).error||m2; }catch(e){} $('#inhMsg').text(m2); });
 }
 $('#inhSave').on('click', function(){ inhPost('inh_save'); });
