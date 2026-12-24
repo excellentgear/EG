@@ -183,6 +183,32 @@ while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
     }
 }
  
+ // 連續請假（全天、跨多天的休假）：標出「這個人不上班」的日子（依排班；沒排班依公司行事曆，含國定假日），
+ // 前端據此把長條切成只畫在上班日。只多一個欄位 off_days，既有欄位完全不動；任何一步失敗就維持原樣。
+ try {
+    require_once dirname(__DIR__) . '/common/person_workday_lib.php';
+    $cand = []; $minD = null; $maxD = null; $uidAll = [];
+    foreach ($events as $i => $evx) {
+        if ((int)($evx['category_id'] ?? 0) !== 1 || empty($evx['allDay']) || empty($evx['end'])) continue;
+        $sd = substr((string)$evx['start'], 0, 10); $ed = substr((string)$evx['end'], 0, 10);
+        if ($ed <= $sd) continue;
+        $cand[$i] = [$sd, $ed];
+        if ($minD === null || $sd < $minD) $minD = $sd;
+        if ($maxD === null || $ed > $maxD) $maxD = $ed;
+        foreach (($evx['actors'] ?? []) as $ac) { if (!empty($ac['id'])) $uidAll[] = (int)$ac['id']; }
+    }
+    if ($cand) {
+        $calSets = eg_pwd_cal_sets($db, $minD, $maxD);
+        $rosters = eg_pwd_rosters($db, $uidAll, $minD, $maxD);
+        foreach ($cand as $i => [$sd, $ed]) {
+            $ids = [];
+            foreach (($events[$i]['actors'] ?? []) as $ac) { if (!empty($ac['id'])) $ids[] = (int)$ac['id']; }
+            $off = eg_pwd_off_days($calSets, $rosters, $ids, $sd, $ed);
+            if ($off) $events[$i]['off_days'] = $off;
+        }
+    }
+ } catch (Throwable $e) { error_log('events.php off_days: ' . $e->getMessage()); }
+
  // envoi du résultat au success
  echo json_encode($events);
  

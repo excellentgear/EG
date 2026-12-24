@@ -310,14 +310,30 @@ if (!function_exists('hd_registry')) {
             $deptOf[(int)$r['user_id']][] = (int)$r['department_id'];
         }
         $days = []; $todayPeople = []; $weekPeople = []; $leaves = []; $evs = [];
-        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $l) {
+        $leaveRows = $st->fetchAll(PDO::FETCH_ASSOC);
+        // 連續請假只畫在這個人的上班日（依排班；沒排班依公司行事曆），週六日、國定假日不畫（見 person_workday_lib.php）
+        $pwdCal = []; $pwdRoster = [];
+        try {
+            require_once __DIR__ . '/person_workday_lib.php';
+            $pwdCal = eg_pwd_cal_sets($db, $first, $last);
+            $pwdRoster = eg_pwd_rosters($db, array_column($leaveRows, 'employee_id'), $first, $last);
+        } catch (Throwable $e) { error_log('hd leave pwd: ' . $e->getMessage()); $pwdCal = []; }
+        foreach ($leaveRows as $l) {
             $s = substr($l['start_datetime'], 0, 10); $e = substr($l['end_datetime'], 0, 10);
             $partial = ($s === $e) && (substr($l['start_datetime'], 11, 5) !== '00:00' || substr($l['end_datetime'], 11, 5) !== '23:59')
                        && !(substr($l['start_datetime'], 11, 5) === '00:00' && substr($l['end_datetime'], 11, 5) === '00:00');
             $h = $partial ? substr($l['start_datetime'], 11, 5) . '-' . substr($l['end_datetime'], 11, 5) : '';
-            $leaves[] = ['n' => $l['user_cname'], 't' => $l['leave_name'], 'h' => $h, 's' => $s, 'e' => $e, 'd' => $deptOf[(int)$l['employee_id']] ?? [0]];
+            $off = [];
+            if ($pwdCal && $s !== $e) {
+                try { $off = eg_pwd_off_days($pwdCal, $pwdRoster, [(int)$l['employee_id']], max($s, $first), min($e, $last)); } catch (Throwable $x) { $off = []; }
+            }
+            $offSet = array_flip($off);
+            $lv = ['n' => $l['user_cname'], 't' => $l['leave_name'], 'h' => $h, 's' => $s, 'e' => $e, 'd' => $deptOf[(int)$l['employee_id']] ?? [0]];
+            if ($off) $lv['x'] = $off;                       // 這段假裡不上班的日子（前端據此把長條切開）
+            $leaves[] = $lv;
             for ($t = strtotime(max($s, $first)); $t <= strtotime(min($e, $last)); $t += 86400) {
                 $d = date('Y-m-d', $t);
+                if (isset($offSet[$d])) continue;            // 不上班的日子不算請假
                 $days[$d][] = ['n' => $l['user_cname'], 't' => $l['leave_name'], 'h' => $h, 'd' => $deptOf[(int)$l['employee_id']] ?? [0]];
                 if ($d === $today) $todayPeople[(int)$l['employee_id']] = 1;
                 if ($d >= $first && $d <= date('Y-m-d', strtotime('+6 days', $ts))) $weekPeople[(int)$l['employee_id']] = 1;
@@ -325,6 +341,7 @@ if (!function_exists('hd_registry')) {
         }
 
         // 行事曆事件（可見範圍同 events.php）
+        require_once __DIR__ . '/person_workday_lib.php';
         $special = false;
         $q = $db->prepare("SELECT 1 FROM user_department_position_map WHERE user_id = ? AND position_id = 99 LIMIT 1");
         $q->execute([$uid]);
@@ -334,25 +351,34 @@ if (!function_exists('hd_registry')) {
         $viewUids = [$uid];
         try { require_once __DIR__ . '/shared_account_lib.php'; $viewUids = eg_shared_view_uids($db, $uid) ?: [$uid]; } catch (Throwable $e) {}
         $vIn = implode(',', array_map('intval', $viewUids));
-        $sql = "SELECT e.id, e.title, e.start, e.end, e.allday, e.remark, ec.category_name, ec.color
+        $sql = "SELECT e.id, e.title, e.start, e.end, e.allday, e.remark, e.recurrence_type, e.recurrence_count, ec.category_name, ec.color
                 FROM evenement e LEFT JOIN event_category ec ON ec.id = e.category_id "
              . ($special ? "WHERE 1=1" : "LEFT JOIN evenement_recipient_cache erc ON erc.event_id = e.id AND erc.user_id IN ($vIn)
                                           LEFT JOIN evenement_target et ON et.event_id = e.id AND et.target_type = 'all'
                                           WHERE (erc.user_id IS NOT NULL OR et.event_id IS NOT NULL)")
-             . " AND IFNULL(e.category_id, 0) <> 1 AND IFNULL(ec.day_type, '') NOT IN ('s','m') AND DATE(e.start) <= :b AND DATE(IFNULL(e.end, e.start)) >= :a GROUP BY e.id ORDER BY e.start";
+             . " AND IFNULL(e.category_id, 0) <> 1 AND IFNULL(ec.day_type, '') NOT IN ('s','m') AND ((DATE(e.start) <= :b AND DATE(IFNULL(e.end, e.start)) >= :a)
+                   OR (e.recurrence_type IS NOT NULL AND IFNULL(e.recurrence_count, 0) > 0 AND DATE(e.start) <= :b2)) GROUP BY e.id ORDER BY e.start";
         $q = $db->prepare($sql);
-        $bind = [':a' => $first, ':b' => $last];
+        $bind = [':a' => $first, ':b' => $last, ':b2' => $last];
         $q->execute($bind);
         $events = []; $evCnt = 0;
-        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $e) {
-            $s = substr($e['start'], 0, 10);
-            $en = $e['end'] ? substr($e['end'], 0, 10) : $s;
-            if ((int)$e['allday'] === 1 && $e['end'] && $en > $s) $en = date('Y-m-d', strtotime('-1 day', strtotime($en)));   // 全天事件的結束日不含當天
-            $time = ((int)$e['allday'] === 1 || substr($e['start'], 11, 5) === '00:00') ? '' : substr($e['start'], 11, 5);
-            $evCnt++;
-            $evs[] = ['t' => (string)$e['title'], 'c' => (string)$e['category_name'], 'h' => $time, 'k' => (string)$e['color'], 's' => $s, 'e' => $en, 'id' => (int)$e['id'], 'r' => (string)$e['remark']];
-            for ($t = strtotime(max($s, $first)); $t <= strtotime(min($en, $last)); $t += 86400) {
-                $events[date('Y-m-d', $t)][] = ['t' => (string)$e['title'], 'c' => (string)$e['category_name'], 'h' => $time, 'k' => (string)$e['color']];
+        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $e0) {
+            // 重複事件（每週的會議等）要展開成實際落在這 4 週裡的每一次，與行事曆頁 events.php 同一套規則
+            $insts = [];
+            try { require_once __DIR__ . '/person_workday_lib.php'; $insts = eg_pwd_instances($e0, $first, $last); } catch (Throwable $x) { $insts = []; }
+            if (!$insts) $insts = [['s' => substr($e0['start'], 0, 10), 'e' => $e0['end'] ? substr($e0['end'], 0, 10) : substr($e0['start'], 0, 10), 'sdt' => $e0['start'], 'edt' => $e0['end']]];
+            foreach ($insts as $in) {
+                $e = $e0; $e['start'] = $in['sdt']; $e['end'] = $in['edt'];
+                $s = $in['s'];
+                $en = $e['end'] ? substr($e['end'], 0, 10) : $s;
+                if ((int)$e['allday'] === 1 && $e['end'] && $en > $s) $en = date('Y-m-d', strtotime('-1 day', strtotime($en)));   // 全天事件的結束日不含當天
+                if ($en < $first || $s > $last) continue;
+                $time = ((int)$e['allday'] === 1 || substr($e['start'], 11, 5) === '00:00') ? '' : substr($e['start'], 11, 5);
+                $evCnt++;
+                $evs[] = ['t' => (string)$e['title'], 'c' => (string)$e['category_name'], 'h' => $time, 'k' => (string)$e['color'], 's' => $s, 'e' => $en, 'id' => (int)$e['id'], 'r' => (string)$e['remark']];
+                for ($t = strtotime(max($s, $first)); $t <= strtotime(min($en, $last)); $t += 86400) {
+                    $events[date('Y-m-d', $t)][] = ['t' => (string)$e['title'], 'c' => (string)$e['category_name'], 'h' => $time, 'k' => (string)$e['color']];
+                }
             }
         }
         if ($evs) {
@@ -374,15 +400,16 @@ if (!function_exists('hd_registry')) {
         }
         // 假日(s)／補班日(m)：與行事曆頁、請假系統判定工作日同一份資料（event_category.day_type），全公司共通
         $hol = [];
-        $hq = $db->prepare("SELECT e.title, DATE(e.start) AS d1, DATE(COALESCE(e.end, e.start)) AS d2, e.allday, ec.day_type, ec.color
+        $hq = $db->prepare("SELECT e.title, e.start, e.end, e.recurrence_type, e.recurrence_count, ec.day_type, ec.color
                             FROM evenement e JOIN event_category ec ON ec.id = e.category_id
-                            WHERE ec.day_type IN ('s','m') AND DATE(e.start) <= ? AND DATE(COALESCE(e.end, e.start)) >= ?");
-        $hq->execute([$last, $first]);
+                            WHERE ec.day_type IN ('s','m')");
+        $hq->execute();
         foreach ($hq->fetchAll(PDO::FETCH_ASSOC) as $x) {
-            $en = $x['d2'];
-            if ((int)$x['allday'] === 1 && $en > $x['d1']) $en = date('Y-m-d', strtotime('-1 day', strtotime($en)));
-            for ($t = strtotime(max($x['d1'], $first)); $t <= strtotime(min($en, $last)); $t += 86400) {
-                $hol[date('Y-m-d', $t)][] = ['t' => (string)$x['title'], 'k' => ($x['day_type'] === 'm' ? 'm' : 's'), 'c' => (string)$x['color']];
+            // 國定假日常只存第一年那一筆、靠「每年重複」帶到之後的年份，所以一定要展開重複規則；起迄日都算（與行事曆頁上班日計算一致）
+            foreach (eg_pwd_instances($x, $first, $last) as $in) {
+                for ($t = strtotime(max($in['s'], $first)); $t <= strtotime(min($in['e'], $last)); $t += 86400) {
+                    $hol[date('Y-m-d', $t)][] = ['t' => (string)$x['title'], 'k' => ($x['day_type'] === 'm' ? 'm' : 's'), 'c' => (string)$x['color']];
+                }
             }
         }
         $lc = $db->query("SELECT color FROM event_category WHERE id = 1")->fetchColumn();   // 行事曆「休假」類別的顏色

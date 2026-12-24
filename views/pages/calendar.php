@@ -986,7 +986,29 @@ foreach (['userid', 'schdule_title', 'schdule_start', 'schdule_end', 'schdule_ca
 
             var calendar = $('#calendar').fullCalendar({
                 editable: false,
-                events: '../../src/store/events.php',
+                // 連續休假只畫在上班日：events.php 對跨多天的休假附上 off_days（該人不上班的日子），這裡把長條切成多段。
+                // 切出來的每一段都帶 _orig（原事件），點下去編輯／刪除一律用原事件，不會把日期改成片段的日期。
+                events: function(start, end, callback) {
+                    $.ajax({ url: '../../src/store/events.php', dataType: 'json' }).done(function(list) {
+                        var out = [];
+                        (list || []).forEach(function(ev) {
+                            if (!ev || !ev.off_days || !ev.off_days.length || !ev.allDay || !ev.end) { out.push(ev); return; }
+                            var off = {}; ev.off_days.forEach(function(d) { off[d] = 1; });
+                            var cur = moment(ev.start), last = moment(ev.end), run = null, prev = null, k = 0;
+                            var flush = function() {
+                                if (run) { out.push($.extend({}, ev, { id: ev.id + '~s' + (k++), start: run, end: prev, off_days: null, _orig: ev })); run = null; }
+                            };
+                            var guard = 0;
+                            while (!cur.isAfter(last, 'day') && guard++ < 1500) {
+                                var d = cur.format('YYYY-MM-DD');
+                                if (off[d]) flush(); else { if (!run) run = d; prev = d; }
+                                cur.add(1, 'days');
+                            }
+                            flush();
+                        });
+                        callback(out);
+                    }).fail(function() { callback([]); });
+                },
                 displayEventTime: true,
                 timeFormat: 'HH:mm',
                 header: {
@@ -1312,6 +1334,11 @@ foreach (['userid', 'schdule_title', 'schdule_start', 'schdule_end', 'schdule_ca
 
                 // 當事件被點擊時觸發
                 eventClick: function(event) {
+                    // 連續休假被切成多段時，點任何一段都等於點原事件（編輯表單要帶原本完整的起訖日）
+                    if (event && event._orig) {
+                        var _o = event._orig;
+                        event = $.extend({}, _o, { start: moment(_o.start).toDate(), end: _o.end ? moment(_o.end).toDate() : null, _element: event._element });
+                    }
                     // 將頁面平滑捲動到表單位置，方便使用者編輯
                     $('html, body').animate({ scrollTop: $('.x_panel').first().offset().top }, 500);
 

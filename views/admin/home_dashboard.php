@@ -305,6 +305,16 @@ if (eg_ui_lang($db, (int)$_SESSION['id']) === 'vi') {
         (c.leaves || []).forEach(function (l) {
             if (calState.dept && l.d.indexOf(calState.dept) < 0) return;
             var t = l.n + '・' + tk(l.t) + (l.h ? ' ' + l.h : '');
+            if (l.x && l.x.length) {
+                // 連續請假只畫在上班日：不上班的日子（週六日、國定假日，依排班）切開，每一段各畫一條，點哪一條都看得到完整期間
+                var off = {}; l.x.forEach(function (d) { off[dIdx(d)] = 1; });
+                var a = Math.max(dIdx(l.s), 0), z = Math.min(dIdx(l.e), 27), run = null;
+                for (var di = a; di <= z + 1; di++) {
+                    if (di <= z && !off[di]) { if (run === null) run = di; continue; }
+                    if (run !== null) { items.push({ i: items.length, src: l, k: 'lv', s: run, e: di - 1, color: c.leave_color, text: t, title: t, part: !!l.h }); run = null; }
+                }
+                return;
+            }
             items.push({ i: items.length, src: l, k: 'lv', s: dIdx(l.s), e: dIdx(l.e), color: c.leave_color, text: t, title: t, part: !!l.h });
         });
         calItems = items;
