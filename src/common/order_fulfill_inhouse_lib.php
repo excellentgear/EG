@@ -80,6 +80,7 @@ function ofi_unit_from_rule(PDO $db, array $rule, int $partId): ?float
         if ($rule['hourly_rate'] === null || $rule['minutes_per_pc'] === null) return null;
         return round((float)$rule['hourly_rate'] * (float)$rule['minutes_per_pc'] / 60, 4);
     }
+    if ($mode === 'mult') return null;      // 依同張 BOM 內某製程大類的單價算，要有 BOM 才算得出（見 order_fulfill_lib 的後處理）
     if ($mode === 'gear') {
         $g = ofi_gear_values($db, $partId);
         $val = $g[$rule['gear_field']] ?? null;
@@ -116,12 +117,26 @@ function ofi_old_prices(PDO $db): array
     return $out;
 }
 
+/** 倍數設定的暫定結果（unit 尚未知，由呼叫端依同張 BOM 的參照製程大類單價 × k 補上） */
+function ofi_mult_result(array $rule, string $note): array
+{
+    return ['unit' => null, 'src' => 'mult', 'note' => $note, 'mult' => ['type' => (int)$rule['gear_field'], 'k' => (float)$rule['gear_coef']]];
+}
+
+/** 製程大類清單（設定畫面下拉用） */
+function ofi_process_types(PDO $db): array
+{
+    try { return $db->query("SELECT process_type_id AS id, process_type AS name FROM process_type WHERE is_active = 1 OR is_active IS NULL ORDER BY sort_order, process_type_id")->fetchAll(PDO::FETCH_ASSOC); }
+    catch (Throwable $e) { return []; }
+}
+
 /**
  * 單一廠內製程估價
  * @return array|null ['unit','src'(rule|old|default),'note']
  */
 function ofi_estimate(PDO $db, array $rules, array $old, int $partId, string $part, int $pno, int $qty): ?array
 {
+    if ($partId > 0 && isset($rules[$partId . '|' . $pno]) && ($rules[$partId . '|' . $pno]['mode'] ?? '') === 'mult') return ofi_mult_result($rules[$partId . '|' . $pno], '此料號設定');
     if ($partId > 0 && isset($rules[$partId . '|' . $pno])) {
         $u = ofi_unit_from_rule($db, $rules[$partId . '|' . $pno], $partId);
         if ($u !== null) return ['unit' => round($u, 2), 'src' => 'rule', 'note' => '此料號設定'];
@@ -133,6 +148,7 @@ function ofi_estimate(PDO $db, array $rules, array $old, int $partId, string $pa
             }
         }
     }
+    if (isset($rules['0|' . $pno]) && ($rules['0|' . $pno]['mode'] ?? '') === 'mult') return ofi_mult_result($rules['0|' . $pno], '此製程預設設定');
     if (isset($rules['0|' . $pno])) {
         $u = ofi_unit_from_rule($db, $rules['0|' . $pno], $partId);
         if ($u !== null) return ['unit' => round($u, 2), 'src' => 'default', 'note' => '此製程預設設定'];

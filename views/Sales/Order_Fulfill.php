@@ -340,7 +340,7 @@ function bomHtml(g){
       var tail = need ? (s.ok ? ('單價 '+(s.unit!=null?money(s.unit):'—')) : '無金額') : (KIND[s.kind]||s.kind);
       var tip = need && s.ok ? ' title="本單金額 '+Math.round(s.amt)+'（單價 × 本單分配數量 '+s.alloc+'）；憑單實際總額 '+Math.round(s.amt_actual)+'"' : '';
       if(s.kind==='inhouse'){
-        var srcL = {rule:'設定', old:'自動(舊價)', 'default':'預設'};
+        var srcL = {mult:'倍數', rule:'設定', old:'自動(舊價)', 'default':'預設'};
         tail = s.est ? ('廠內 單價 '+money(s.unit)+' <u>'+srcL[s.src]+'</u>') : '廠內 未計價';
         tip = ' title="'+esc(s.est ? (s.srcnote+'；總計 '+Math.round(s.amt)+'（點一下設定廠內單價）') : '點一下設定廠內單價')+'"';
         h += '<span class="chip inh'+(s.est?'':' dim')+'" data-pno="'+s.pno+'" data-part="'+esc(g.part)+'" data-pid="'+(g.part_id||0)+'" data-qty="'+g.qty+'"'+tip+'>'+s.sn+' '+esc(s.process)+(s.maker?'・'+esc(s.maker):'')+' <i>'+tail+'</i> ⚙'+mkb+'</span>';
@@ -476,7 +476,7 @@ function renderInh(){
   h += '<div style="font-weight:700;margin:14px 0 4px">設定單價</div><div class="filters" style="margin-bottom:4px">'+
     '<label style="margin:0"><input type="radio" name="inhScope" value="part" '+(INH.pid>0?'checked':'disabled')+'> 只用於此料號</label>'+
     '<label style="margin:0"><input type="radio" name="inhScope" value="default" '+(INH.pid>0?'':'checked')+'> 此製程所有料號的預設</label>'+
-    '<select id="inhMode" class="form-control"><option value="fixed">固定單價（元/顆）</option><option value="hourly">時薪 × 每顆加工分鐘</option><option value="gear">依齒輪資料：基本價 ＋ 係數 × 欄位</option></select></div>'+
+    '<select id="inhMode" class="form-control"><option value="fixed">固定單價（元/顆）</option><option value="hourly">時薪 × 每顆加工分鐘</option><option value="gear">依齒輪資料：基本價 ＋ 係數 × 欄位</option><option value="mult">BOM 內某製程大類單價 × 倍數</option></select></div>'+
     '<div class="filters" id="inhFields" style="margin-bottom:4px"></div>'+
     '<div class="filters"><input id="inhNote" class="form-control" placeholder="備註（選填）" style="width:320px"></div>'+
     '<div id="inhCalc" style="padding:8px 10px;background:#FFF3DC;border:1px solid var(--amber);border-radius:6px"></div>';
@@ -490,17 +490,21 @@ function renderInh(){
     if(m==='fixed') f = '單價 <input id="inhUnit" class="form-control" style="width:110px" value="'+(v.unit_price!=null?parseFloat(v.unit_price):'')+'"> 元/顆';
     if(m==='hourly') f = '時薪 <input id="inhHr" class="form-control" style="width:100px" value="'+(v.hourly_rate!=null?parseFloat(v.hourly_rate):'')+'"> 元/小時　每顆 <input id="inhMin" class="form-control" style="width:90px" value="'+(v.minutes_per_pc!=null?parseFloat(v.minutes_per_pc):'')+'"> 分鐘 <button type="button" class="btn btn-xs btn-warm-o" id="inhUsePph">用報工件/小時帶入</button>';
     if(m==='gear') f = '基本價 <input id="inhGb" class="form-control" style="width:90px" value="'+(v.gear_base!=null?parseFloat(v.gear_base):'')+'"> ＋ 係數 <input id="inhGc" class="form-control" style="width:90px" value="'+(v.gear_coef!=null?parseFloat(v.gear_coef):'')+'"> × <select id="inhGf" class="form-control">'+gearOpts+'</select>';
-    $('#inhFields').html(f); if(m==='gear' && v.gear_field) $('#inhGf').val(v.gear_field);
+    if(m==='mult'){ var to=''; (r.types||[]).forEach(function(t){ to += '<option value="'+t.id+'">'+esc(t.name)+'</option>'; });
+      f = '同一張 BOM 內「<select id="inhMt" class="form-control">'+to+'</select>」製程大類的單價 × <input id="inhMk" class="form-control" style="width:90px" value="'+(v.gear_coef!=null?parseFloat(v.gear_coef):'')+'"> 倍'; }
+    $('#inhFields').html(f); if(m==='mult' && v.gear_field) $('#inhMt').val(v.gear_field); if(m==='gear' && v.gear_field) $('#inhGf').val(v.gear_field);
   }
   function unit(){
     var m = $('#inhMode').val(), n = function(id){ var x = parseFloat($(id).val()); return isNaN(x) ? null : x; };
     if(m==='fixed') return n('#inhUnit');
     if(m==='hourly'){ var a=n('#inhHr'), b=n('#inhMin'); return (a==null||b==null) ? null : a*b/60; }
+    if(m==='mult') return null;
     var gb=n('#inhGb')||0, gc=n('#inhGc')||0, val=gv[$('#inhGf').val()];
     return val==null ? null : gb + gc*val;
   }
   function calc(){
     var u = unit(), pph = st.pph, h = '';
+    if($('#inhMode').val()==='mult'){ var k=parseFloat($('#inhMk').val()); h = isNaN(k)||k<=0 ? '<span class="muted">請選擇製程大類並輸入倍數。</span>' : '單價＝同一張 BOM 內「'+esc($('#inhMt option:selected').text())+'」製程的單價合計 × <b>'+k+'</b>（每張訂單依各自 BOM 的實際單價即時算出；BOM 內找不到該大類單價就標「未計價」）'; $('#inhCalc').html(h); return; }
     if(u==null) h = '<span class="muted">請輸入設定值。</span>';
     else { h = '單價 <b>'+(Math.round(u*100)/100)+'</b> 元/顆';
       if(INH.qty>0) h += '　× 訂單數量 '+INH.qty+' ＝ <b>'+money(u*INH.qty)+'</b> 元';
@@ -517,7 +521,7 @@ function renderInh(){
 function inhPost(action){
   var scope = $('input[name=inhScope]:checked').val(), m = $('#inhMode').val();
   var data = { action:action, csrf:CSRF, scope:scope, part_id:INH.pid, pno:INH.pno, mode:m, note:$('#inhNote').val(),
-    unit_price:$('#inhUnit').val(), hourly_rate:$('#inhHr').val(), minutes_per_pc:$('#inhMin').val(), gear_base:$('#inhGb').val(), gear_coef:$('#inhGc').val(), gear_field:$('#inhGf').val() };
+    unit_price:$('#inhUnit').val(), hourly_rate:$('#inhHr').val(), minutes_per_pc:$('#inhMin').val(), gear_base:$('#inhGb').val(), gear_coef:(m==='mult' ? $('#inhMk').val() : $('#inhGc').val()), gear_field:(m==='mult' ? $('#inhMt').val() : $('#inhGf').val()) };
   $('#inhMsg').text('儲存中…');
   $.post(API, data, null, 'json').done(function(r){
     if(!r.ok){ $('#inhMsg').text(r.error||'失敗'); return; }

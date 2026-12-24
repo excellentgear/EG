@@ -231,7 +231,7 @@ switch ($action) {
         $cur = ofi_estimate($db, $rules, $old, $partId, $part, $pno, $qty);
         ofOut(['process' => $pname, 'part' => $part, 'rule_part' => $rules[$partId . '|' . $pno] ?? null, 'rule_default' => $rules['0|' . $pno] ?? null,
                'reports' => $rep['rows'], 'stat' => $rep['stat'], 'old' => array_slice($old[$part . '|' . $pno] ?? [], 0, 8),
-               'gear' => ofi_gear_values($db, $partId), 'gear_fields' => ofi_gear_fields(), 'current' => $cur]);
+               'gear' => ofi_gear_values($db, $partId), 'gear_fields' => ofi_gear_fields(), 'types' => ofi_process_types($db), 'current' => $cur]);
     }
     case 'inh_save': case 'inh_del': {
         if (!$canCost) ofErr('沒有權限', 403);
@@ -246,19 +246,26 @@ switch ($action) {
             $db->prepare("DELETE FROM of_inhouse_price WHERE part_id = ? AND process_no = ?")->execute([$partId, $pno]);
         } else {
             $mode = (string)($_POST['mode'] ?? 'fixed');
-            if (!in_array($mode, ['fixed', 'hourly', 'gear'], true)) ofErr('設定方式不正確');
+            if (!in_array($mode, ['fixed', 'hourly', 'gear', 'mult'], true)) ofErr('設定方式不正確');
             $num = function ($k, $lo = 0, $hi = 10000000) { $v = trim((string)($_POST[$k] ?? '')); if ($v === '') return null; if (!is_numeric($v) || (float)$v < $lo || (float)$v > $hi) ofErr('欄位 ' . $k . ' 數值不正確'); return (float)$v; };
             $unit = $num('unit_price'); $hr = $num('hourly_rate'); $mpp = $num('minutes_per_pc'); $gb = $num('gear_base'); $gc = $num('gear_coef', -1000000, 1000000);
             $gf = (string)($_POST['gear_field'] ?? ''); if ($mode === 'gear' && !isset(ofi_gear_fields()[$gf])) ofErr('請選擇齒輪欄位');
             if ($mode === 'fixed' && $unit === null) ofErr('請輸入固定單價');
             if ($mode === 'hourly' && ($hr === null || $mpp === null)) ofErr('請輸入時薪與每顆加工分鐘');
             if ($mode === 'gear' && ($gb === null && $gc === null)) ofErr('請輸入基本價或係數');
+            if ($mode === 'mult') {
+                $tid = (int)($_POST['gear_field'] ?? 0);
+                $chk = $db->prepare("SELECT COUNT(*) FROM process_type WHERE process_type_id = ?"); $chk->execute([$tid]);
+                if ($tid <= 0 || !(int)$chk->fetchColumn()) ofErr('請選擇參照的製程大類');
+                if ($gc === null || $gc <= 0 || $gc > 1000) ofErr('請輸入倍數（大於 0）');
+                $gf = (string)$tid; $unit = null; $hr = null; $mpp = null; $gb = null;
+            }
             $note = mb_substr(trim((string)($_POST['note'] ?? '')), 0, 200);
             $db->prepare("INSERT INTO of_inhouse_price (part_id, process_no, mode, unit_price, hourly_rate, minutes_per_pc, gear_field, gear_base, gear_coef, note, updated_by, updated_at)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,NOW())
                 ON DUPLICATE KEY UPDATE mode=VALUES(mode), unit_price=VALUES(unit_price), hourly_rate=VALUES(hourly_rate), minutes_per_pc=VALUES(minutes_per_pc),
                     gear_field=VALUES(gear_field), gear_base=VALUES(gear_base), gear_coef=VALUES(gear_coef), note=VALUES(note), updated_by=VALUES(updated_by), updated_at=NOW()")
-               ->execute([$partId, $pno, $mode, $unit, $hr, $mpp, $mode === 'gear' ? $gf : null, $gb, $gc, $note, $uid]);
+               ->execute([$partId, $pno, $mode, $unit, $hr, $mpp, in_array($mode, ['gear', 'mult'], true) ? $gf : null, $gb, $gc, $note, $uid]);
         }
         foreach (glob(sys_get_temp_dir() . '/of_cache_cost_*.ser') ?: [] as $f) @unlink($f);     // 設定改了，成本快取作廢
         ofOut(['saved' => true]);

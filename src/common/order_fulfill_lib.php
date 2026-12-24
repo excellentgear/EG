@@ -402,7 +402,7 @@ function of_cost(PDO $db, array $opt = []): array
     $allBoms = array_keys($allBoms);
     $stepRows = [];
     foreach (array_chunk($allBoms, 1000) as $part) {
-        $st = $db->prepare("SELECT bi.bom, bi.bom_ing_fid, bi.bom_sn, bi.process_no, pn.ProcessName AS pname, bi.maker_id_no, ml.maker_id AS mname, ml.internal AS mint
+        $st = $db->prepare("SELECT bi.bom, bi.bom_ing_fid, bi.bom_sn, bi.process_no, pn.ProcessName AS pname, pn.process_type_id AS ptype, bi.maker_id_no, ml.maker_id AS mname, ml.internal AS mint
             FROM bom_ing bi LEFT JOIN process_no pn ON pn.ProcessNo = bi.process_no
             LEFT JOIN maker_list ml ON ml.maker_id_no = bi.maker_id_no
             WHERE bi.bom IN (" . of_ph($part) . ") ORDER BY bi.bom, bi.bom_sn");
@@ -417,6 +417,7 @@ function of_cost(PDO $db, array $opt = []): array
         $st->execute($part);
         foreach ($st->fetchAll(PDO::FETCH_NUM) as $r) { $bomQty[$r[0]] = (int)$r[1]; $bomClosed[$r[0]] = ((string)$r[2] === '1'); }
     }
+    $typeNames = []; foreach (ofi_process_types($db) as $pt) $typeNames[(int)$pt['id']] = $pt['name'];
     ofi_ensure($db);
     $iRules = ofi_rules($db);
     $iOld = ofi_old_prices($db);
@@ -435,6 +436,7 @@ function of_cost(PDO $db, array $opt = []): array
         foreach ($g['boms'] as $bm) $g['bom_info'][] = ['bom' => $bm, 'qty' => (int)($bomQty[$bm] ?? 0), 'alloc' => $alloc[$bm], 'closed' => ($gFinal || !empty($bomClosed[$bm]))];
         $steps = []; $missing = 0; $inh = 0.0; $inhNo = 0; $mat = 0.0; $out = 0.0;
         foreach ($g['boms'] as $bm) {
+            $bomStart = count($steps);
             // 連續同廠商的製程分成一組：通常整組只有第一道或最後一道有金額（一個價格包含後面接續的製程）
             $runOk = []; $cur = []; $curMk = null;
             $flush = function () use (&$cur, &$runOk, &$stepAmt, $bm) {
@@ -489,7 +491,7 @@ function of_cost(PDO $db, array $opt = []): array
                     else { $share = $bq > 0 ? min(1, $al / $bq) : 1; $mine = (float)$amtS * $share; $uShow = $al > 0 ? $mine / $al : null; }
                 }
                 $st = ['bom' => $bm, 'fid' => (int)$sr['bom_ing_fid'], 'sn' => (int)$sr['bom_sn'], 'process' => (string)$sr['pname'], 'pno' => $pn, 'maker' => (string)$sr['mname'], 'mid' => (string)$sr['maker_id_no'],
-                       'kind' => $kind, 'amt' => $mine !== null ? round($mine) : null, 'amt_actual' => ($need && $amtS !== null) ? round($amtS) : null, 'ok' => $ok,
+                       'ptype' => (int)$sr['ptype'], 'kind' => $kind, 'amt' => $mine !== null ? round($mine) : null, 'amt_actual' => ($need && $amtS !== null) ? round($amtS) : null, 'ok' => $ok,
                        'unit' => $uShow !== null ? round($uShow, 2) : null, 'alloc' => $al];
                 if ($merged) { $st['merged'] = true; $st['amt'] = null; $st['unit'] = null; }
                 if ($autoOld) {
@@ -499,10 +501,27 @@ function of_cost(PDO $db, array $opt = []): array
                 if ($mine !== null) { if ($kind === 'mat') $mat += $mine; else $out += $mine; }
                 if ($kind === 'inhouse') {     // 廠內製程：估價（設定／舊價自動代入／預設），估不出來就標未計價，不當 0 元
                     $e = ofi_estimate($db, $iRules, $iOld, (int)$g['part_id'], (string)$g['part'], $pn, (int)$alloc[$bm]);
-                    if ($e) { $st['est'] = true; $st['unit'] = $e['unit']; $st['amt'] = round($e['unit'] * $alloc[$bm]); $st['src'] = $e['src']; $st['srcnote'] = $e['note']; $inh += $st['amt']; }
+                    if ($e && isset($e['mult'])) { $st['est'] = false; $st['mult'] = $e['mult']; $st['src'] = 'mult'; $st['srcnote'] = $e['note']; }
+                    elseif ($e) { $st['est'] = true; $st['unit'] = $e['unit']; $st['amt'] = round($e['unit'] * $alloc[$bm]); $st['src'] = $e['src']; $st['srcnote'] = $e['note']; $inh += $st['amt']; }
                     else { $st['est'] = false; $inhNo++; }
                 }
                 $steps[] = $st;
+            }
+            // 倍數設定的廠內製程：同一張 BOM 內「參照製程大類」的單價合計 × 倍數
+            for ($i = $bomStart; $i < count($steps); $i++) {
+                if (empty($steps[$i]['mult'])) continue;
+                $mu = $steps[$i]['mult']; $ref = 0.0; $hit = false;
+                for ($j = $bomStart; $j < count($steps); $j++) {
+                    $x = $steps[$j];
+                    if ($j === $i || $x['ptype'] !== $mu['type'] || !in_array($x['kind'], ['out', 'mat', 'nomaker'], true) || $x['unit'] === null) continue;
+                    $ref += (float)$x['unit']; $hit = true;
+                }
+                if ($hit) {
+                    $u = round($ref * $mu['k'], 2);
+                    $steps[$i]['est'] = true; $steps[$i]['unit'] = $u; $steps[$i]['amt'] = round($u * $steps[$i]['alloc']);
+                    $steps[$i]['srcnote'] = $steps[$i]['srcnote'] . '：同張 BOM「' . ($typeNames[$mu['type']] ?? $mu['type']) . '」大類單價合計 ' . round($ref, 2) . ' × ' . $mu['k'];
+                    $inh += $steps[$i]['amt'];
+                } else { $steps[$i]['srcnote'] .= '：同張 BOM 內找不到參照製程大類的單價'; $inhNo++; }
             }
         }
         $mat = round($mat); $out = round($out);
