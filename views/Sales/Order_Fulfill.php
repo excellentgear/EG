@@ -469,7 +469,7 @@ $(document).on('click','.chip.inh',function(e){
 function renderInh(){
   var r = INH.r, st = r.stat||{}, h = '';
   $('#inhTitle').text('廠內製程計價：'+INH.part+'　'+(r.process||''));
-  h += '<div style="margin-bottom:8px">目前估價：'+(r.current ? '<b>'+money(r.current.unit)+' 元/顆</b> <span class="muted">（'+esc(r.current.note)+'）</span>' : '<span class="muted">尚未計價（沒有設定、也沒有數量相近的外包舊價）</span>')+'</div>';
+  h += '<div style="margin-bottom:8px">目前估價：'+(r.current ? '<b>'+(r.current.unit!=null?money(r.current.unit)+' 元/顆':'依 BOM 內單價換算')+'</b> <span class="muted">（'+((r.current.src==='default'||r.current.src==='rule') ? '<a href="#" class="inh-src" data-scope="'+(r.current.src==='default'?'default':'part')+'" title="點一下開啟這個設定修改">'+esc(r.current.note)+' ✎</a>' : esc(r.current.note))+'）</span>' : '<span class="muted">尚未計價（沒有設定、也沒有數量相近的外包舊價）</span>')+'</div>';
   // 報工
   h += '<div style="font-weight:700;margin:6px 0 4px">此料號相同製程大類的報工資料（件/小時＝報工數量 ÷ 加工時數；極值以 IQR 自動剔除，不納入平均）</div>';
   if(!(r.reports||[]).length) h += '<div class="muted">沒有此料號同製程大類的報工資料。</div>';
@@ -538,6 +538,13 @@ function renderInh(){
   $('#inhBody').on('change','input[name=inhScope]',loadRule).on('change','#inhMode',function(){ fields(null); calc(); })
     .on('input change','#inhFields input,#inhFields select',calc)
     .on('click','#inhUsePph',function(){ if(st.pph){ $('#inhMin').val(Math.round(60/st.pph*100)/100); calc(); } });
+  $('#inhBody').off('click','.inh-src').on('click','.inh-src',function(e){      // 點「目前估價」的來源＝切到該設定直接修改
+    e.preventDefault();
+    var $rd = $('input[name=inhScope][value='+$(this).data('scope')+']');
+    if($rd.prop('disabled')) return;
+    $rd.prop('checked',true).trigger('change');
+    $('#inhMode')[0].scrollIntoView({block:'center'});
+  });
   loadRule();
 }
 function inhPost(action){
