@@ -510,7 +510,8 @@ function renderInh(){
     if(m==='gear') f = '基本價 <input id="inhGb" class="form-control" style="width:90px" value="'+(v.gear_base!=null?parseFloat(v.gear_base):'')+'"> ＋ 係數 <input id="inhGc" class="form-control" style="width:90px" value="'+(v.gear_coef!=null?parseFloat(v.gear_coef):'')+'"> × <select id="inhGf" class="form-control">'+gearOpts+'</select>';
     if(m==='mult'){ var to=''; (r.types||[]).forEach(function(t){ to += '<option value="'+t.id+'">'+esc(t.name)+'</option>'; });
       f = '同一張 BOM 內「<select id="inhMt" class="form-control">'+to+'</select>」製程大類的單價 × <input id="inhMk" class="form-control" style="width:90px" value="'+(v.gear_coef!=null?parseFloat(v.gear_coef):'')+'"> 倍'; }
-    if(m==='tag'){ var to2=''; (r.tags||[]).forEach(function(t){ to2 += '<option value="'+t.key+'">'+esc(t.name)+(t.sum!=null?'（此料號 '+t.sum+'）':'（此料號無）')+'</option>'; });
+    if(m==='tag'){ var to2=''; (r.tags||[]).forEach(function(t){ if(t.sum==null && t.key!==v.gear_field) return; to2 += '<option value="'+t.key+'">'+esc(t.name)+(t.sum!=null?'（此料號 '+t.sum+'）':'（此料號無）')+'</option>'; });
+      if(!to2) { f = '<span class="muted">此料號沒有可用的標籤（鍵、中心牙孔、孔加工、零件等不顯示於前端的標籤）。</span>'; } else
       f = '標籤 <select id="inhTg" class="form-control" style="max-width:320px">'+to2+'</select> 的「數量×尺寸」合計 × <input id="inhTk" class="form-control" style="width:90px" value="'+(v.gear_coef!=null?parseFloat(v.gear_coef):'')+'"> 倍'; }
     $('#inhFields').html(f); if(m==='tag' && v.gear_field) $('#inhTg').val(v.gear_field); if(m==='mult' && v.gear_field) $('#inhMt').val(v.gear_field); if(m==='gear' && v.gear_field) $('#inhGf').val(v.gear_field);
   }
