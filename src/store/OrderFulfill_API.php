@@ -144,6 +144,9 @@ function ofMergeSets(PDO $db, array $rows): array {
                 if (!$g['final']) $m['final'] = false;
                 if ($g['no_price']) $m['no_price'] = true;
                 $m['tags'] += $g['tags'];
+                foreach (($g['steps'] ?? []) as $sx) { $sx['part'] = $g['part']; $sx['part_id'] = $g['part_id']; $sx['mqty'] = $g['qty']; $m['steps'][] = $sx; }
+                foreach (($g['boms'] ?? []) as $bx) if (!in_array($bx, $m['boms'], true)) $m['boms'][] = $bx;
+                foreach (($g['bom_info'] ?? []) as $bi) $m['bom_info'][] = $bi;
                 $m['lines'][] = ['process' => $g['part'] . ($g['process'] !== '' ? '　' . $g['process'] : ''), 'qty' => $g['qty'], 'price' => $g['qty'] > 0 ? round($g['rev'] / $g['qty'], 2) : 0, 'rev' => $g['rev']];
                 $qtyMax = max($qtyMax, $g['qty']);
                 if ($c['main'] && $g['part_id'] === $c['main']) $qtyMain = $g['qty'];
@@ -365,6 +368,41 @@ switch ($action) {
                ->execute([$partId, $pno, $mode, $unit, $hr, $mpp, in_array($mode, ['gear', 'mult', 'tag'], true) ? $gf : null, $gb, $gc, $note, $uid]);
         }
         foreach (glob(sys_get_temp_dir() . '/of_cache_cost_*.ser') ?: [] as $f) @unlink($f);     // 設定改了，成本快取作廢
+        ofOut(['saved' => true]);
+    }
+    case 'inh_maker_get': {     // 廠內製程自動帶入廠商：設定清單（?pno=製程編號 則只回該製程對應的廠商）
+        if (!$canCost) ofErr('沒有權限', 403);
+        $st = $db->prepare("SELECT param_value FROM system_parameters WHERE param_group='ORDER_FULFILL' AND param_key='inh_maker_map' LIMIT 1");
+        $st->execute(); $v = json_decode((string)$st->fetchColumn(), true); if (!is_array($v)) $v = [];
+        $nm = $db->query("SELECT maker_id_no, maker_id FROM maker_list")->fetchAll(PDO::FETCH_KEY_PAIR);
+        foreach ($v as &$e) $e['maker_name'] = $nm[$e['maker_id_no']] ?? '';
+        unset($e);
+        if (isset($_GET['pno'])) {
+            $pn = (int)$_GET['pno']; $hit = null;
+            foreach ($v as $e) if (in_array($pn, array_map('intval', $e['process_nos'] ?? []), true) && $e['maker_name'] !== '') { $hit = ['maker_id_no' => $e['maker_id_no'], 'maker_name' => $e['maker_name']]; break; }
+            ofOut(['hit' => $hit]);
+        }
+        ofOut(['map' => $v, 'is_admin' => $isAdmin]);
+    }
+    case 'inh_maker_save': {
+        if (!$isAdmin) ofErr('只有管理員可以設定', 403);
+        if (empty($_SESSION['of_csrf']) || !hash_equals((string)$_SESSION['of_csrf'], (string)($_POST['csrf'] ?? ''))) ofErr('連線憑證失效，請重新整理頁面後再試 (CSRF)', 403);
+        $in = json_decode((string)($_POST['map'] ?? '[]'), true); if (!is_array($in)) ofErr('資料格式錯誤');
+        $out = []; $seen = [];
+        foreach ($in as $e) {
+            $mid = trim((string)($e['maker_id_no'] ?? '')); $ps = [];
+            foreach ((array)($e['process_nos'] ?? []) as $p) { $p = (int)$p; if ($p > 0) $ps[$p] = $p; }
+            if ($mid === '' && !$ps) continue;
+            if ($mid === '' || !$ps) ofErr('每一列都要選廠商並填至少一個製程編號');
+            $c = $db->prepare("SELECT COUNT(*) FROM maker_list WHERE maker_id_no = ?"); $c->execute([$mid]);
+            if (!(int)$c->fetchColumn()) ofErr('廠商 ' . $mid . ' 不在廠商主檔內，請從清單挑選');
+            foreach ($ps as $p) { if (isset($seen[$p])) ofErr('製程編號 ' . $p . ' 重複設定在不同廠商'); $seen[$p] = 1; }
+            $out[] = ['maker_id_no' => $mid, 'process_nos' => array_values($ps)];
+        }
+        $json = json_encode($out, JSON_UNESCAPED_UNICODE);
+        $ex = $db->prepare("SELECT id FROM system_parameters WHERE param_group='ORDER_FULFILL' AND param_key='inh_maker_map' LIMIT 1"); $ex->execute(); $id = $ex->fetchColumn();
+        if ($id) $db->prepare("UPDATE system_parameters SET param_value=?, updated_by=? WHERE id=?")->execute([$json, (string)$uid, $id]);
+        else $db->prepare("INSERT INTO system_parameters (param_group, param_key, param_value, description, updated_by) VALUES ('ORDER_FULFILL','inh_maker_map',?,'廠內製程自動帶入廠商',?)")->execute([$json, (string)$uid]);
         ofOut(['saved' => true]);
     }
     case 'set_maker': {     // 已結案 BOM 的製程廠商更正（供後續成本判定與計算）；只准改已結案(processing_state=1)的製令

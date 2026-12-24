@@ -195,9 +195,18 @@ table.ft tr.sub td { background:#FBF6EC; color:var(--brown); font-size:13px; }
   <div class="m-head"><span id="mkTitle">更改廠商</span> <span class="x" onclick="$('#mkMask').hide()">✕</span></div>
   <div class="m-body">
     <div class="muted" style="margin-bottom:8px">此製令（或所屬訂單）已結案，可直接更正這道製程的廠商，成本與毛利會依新廠商重新判定。打廠商代號、簡稱或全名搜尋後點選；清空後儲存＝改為未指定廠商。</div>
-    <input id="mkInput" class="form-control" placeholder="廠商代號／簡稱／全名" autocomplete="off">
+    <div style="display:flex;gap:6px"><input id="mkInput" class="form-control" placeholder="廠商代號／簡稱／全名" autocomplete="off"><button class="btn btn-warm-o" id="mkInh" type="button" title="依管理員的設定，自動帶入這個製程編號對應的廠內廠商">廠內</button><button class="btn btn-warm-o" id="mkCfg" type="button" style="display:none" title="設定製程編號對應的廠內廠商">⚙ 設定</button></div>
   </div>
   <div class="m-foot"><span id="mkMsg" class="muted" style="margin-right:12px"></span><button class="btn btn-warm" id="mkSave">儲存</button> <button class="btn btn-warm-o" onclick="$('#mkMask').hide()">關閉</button></div>
+</div></div>
+
+<div class="m-mask" id="cfgMask"><div class="m-win" style="width:620px">
+  <div class="m-head">廠內製程對應廠商 <span class="x" onclick="$('#cfgMask').hide()">✕</span></div>
+  <div class="m-body">
+    <div class="muted" style="margin-bottom:8px">設定「哪些製程編號算廠內加工、對應到哪個廠商」。一個廠商可填多個製程編號（逗號分隔），同一個製程編號只能對應一個廠商。更改廠商視窗按「廠內」就會依此自動帶入。</div>
+    <div id="cfgRows"></div><button class="btn btn-warm-o" id="cfgAdd" type="button">＋ 新增一列</button>
+  </div>
+  <div class="m-foot"><span id="cfgMsg" class="muted" style="margin-right:12px"></span><button class="btn btn-warm" id="cfgSave">儲存</button> <button class="btn btn-warm-o" onclick="$('#cfgMask').hide()">關閉</button></div>
 </div></div>
 
 <div class="m-mask" id="helpUseMask"><div class="m-win">
@@ -239,6 +248,7 @@ var API = '../../src/store/OrderFulfill_API.php';
 var CAN_COST = <?= $canCost ? 'true' : 'false' ?>;
 var CAN_MD_PART = <?= json_encode($canMdPart) ?>;
 var CSRF = '<?= htmlspecialchars($CSRF, ENT_QUOTES) ?>';
+var IS_ADMIN = <?= $isAdmin ? 'true' : 'false' ?>;
 var tab = 'track', SUM = null, page = 1, CUR = null, CACHE = {}, GEN = 0, TAGS = {}, TAGOPTS = [];
 function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
 function d(s){ return s ? (window.egFmtDate ? egFmtDate(s) : s) : ''; }
@@ -334,7 +344,6 @@ function inhCell(g){
   return h;
 }
 function outCell(g){
-  if(g.merged_set) return (g.out?mu(g.out,g.qty):'<span class="muted">—</span>')+(g.missing>0?'<br><span class="muted">無金額 '+g.missing+'/'+g.steps_total+'</span>':'');
   var t = g.steps_total||0, m = g.missing||0, h = '';
   if(m>0 && !(g.out)) h += '<a class="miss" data-key="'+esc(g.key)+'" title="這些製程沒有移轉憑單金額（含未指定廠商），不能當 0 元">無金額 '+m+'/'+t+'</a>';
   else { h += mu(g.out, g.qty); if(m>0) h += '<br><a class="miss" data-key="'+esc(g.key)+'" title="這些製程沒有移轉憑單金額（含未指定廠商）">無金額 '+m+'/'+t+'</a>'; }
@@ -342,7 +351,7 @@ function outCell(g){
   else h += '<br><span class="muted">無 BOM</span>';
   return h;
 }
-function mkBtn(g, s, bi){ return (bi && bi.closed && s.fid) ? ' <span class="mk-edit" data-fid="'+s.fid+'" data-mid="'+esc(s.mid||'')+'" data-name="'+esc(s.maker||'')+'" data-bom="'+esc(s.bom)+'" data-sn="'+s.sn+'" data-proc="'+esc(s.process)+'" title="此製令已結案，點一下更改這道製程的廠商">✎</span>' : ''; }
+function mkBtn(g, s, bi){ return (bi && bi.closed && s.fid) ? ' <span class="mk-edit" data-pno="'+(s.pno||0)+'" data-fid="'+s.fid+'" data-mid="'+esc(s.mid||'')+'" data-name="'+esc(s.maker||'')+'" data-bom="'+esc(s.bom)+'" data-sn="'+s.sn+'" data-proc="'+esc(s.process)+'" title="此製令已結案，點一下更改這道製程的廠商">✎</span>' : ''; }
 var KIND = { out:'外發', mat:'材料', inhouse:'廠內', free:'客供料', nomaker:'未指定廠商' };
 /* 點「無金額／✓ BOM」（或在外發加工欄快速點兩下）→ 在該訂單下方就地展開 BOM 製程，再點一次收合 */
 function bomHtml(g){
@@ -363,7 +372,7 @@ function bomHtml(g){
         var srcL = {mult:'倍數', rule:'設定', old:'自動(舊價)', 'default':'預設'};
         tail = s.est ? ('廠內 單價 '+money(s.unit)+' <u>'+srcL[s.src]+'</u>') : '廠內 未計價';
         tip = ' title="'+esc(s.est ? (s.srcnote+'；總計 '+Math.round(s.amt)+'（點一下設定廠內單價）') : '點一下設定廠內單價')+'"';
-        h += '<span class="chip inh'+(s.est?'':' dim')+'" data-pno="'+s.pno+'" data-part="'+esc(g.part)+'" data-pid="'+(g.part_id||0)+'" data-qty="'+g.qty+'"'+tip+'>'+s.sn+' '+esc(s.process)+(s.maker?'・'+esc(s.maker):'')+' <i>'+tail+'</i> ⚙'+mkb+'</span>';
+        h += '<span class="chip inh'+(s.est?'':' dim')+'" data-pno="'+s.pno+'" data-part="'+esc(s.part||g.part)+'" data-pid="'+(s.part_id!==undefined?s.part_id:(g.part_id||0))+'" data-qty="'+(s.mqty!==undefined?s.mqty:g.qty)+'"'+tip+'>'+s.sn+' '+esc(s.process)+(s.maker?'・'+esc(s.maker):'')+' <i>'+tail+'</i> ⚙'+mkb+'</span>';
         return;
       }
       if(s.merged){
@@ -429,9 +438,9 @@ var INH = null;
 var MK = null;
 $(document).on('click','.mk-edit',function(e){
   e.stopPropagation();
-  var $e = $(this); MK = { fid:+$e.data('fid'), mid:String($e.data('mid')||''), picked:null };
+  var $e = $(this); MK = { pno:+$e.data('pno')||0, fid:+$e.data('fid'), mid:String($e.data('mid')||''), picked:null };
   $('#mkTitle').text('更改廠商：'+$e.data('bom')+' 第'+$e.data('sn')+'站 '+$e.data('proc'));
-  $('#mkInput').val($e.data('name')||''); $('#mkMsg').text(''); $('#mkMask').show();
+  $('#mkCfg').toggle(IS_ADMIN); $('#mkInput').val($e.data('name')||''); $('#mkMsg').text(''); $('#mkMask').show();
   if(!MK.bound){ MK.bound = true; }
   setTimeout(function(){ $('#mkInput').focus().select(); }, 50);
 });
@@ -444,6 +453,46 @@ $(document).on('click','.mk-edit',function(e){
       onInput:function(){ if(MK) MK.picked = null; } });
   });
 })();
+$('#mkInh').on('click',function(){
+  if(!MK) return;
+  $.getJSON(API,{action:'inh_maker_get',pno:MK.pno}).done(function(r){
+    if(r.ok && r.hit){ $('#mkInput').val(r.hit.maker_name); MK.picked = r.hit.maker_id_no; MK.nameShown = r.hit.maker_name; $('#mkMsg').text('已帶入廠內廠商：'+r.hit.maker_name).css('color','#2E8B57'); }
+    else $('#mkMsg').text('尚未設定製程 '+MK.pno+' 的廠內廠商，請人工選擇'+(IS_ADMIN?'（可按「⚙ 設定」）':'，或請管理員設定')).css('color','#DD5138');
+  });
+});
+$('#mkCfg').on('click',function(){
+  $.getJSON(API,{action:'inh_maker_get'}).done(function(r){
+    if(!r.ok) return;
+    var h='';
+    (r.map||[]).forEach(function(e){ h += cfgRow(e.maker_name, e.maker_id_no, (e.process_nos||[]).join(',')); });
+    $('#cfgRows').html(h || cfgRow('','',''));
+    $('#cfgMsg').text(''); $('#cfgMask').show();
+  });
+});
+function cfgRow(name,mid,pns){
+  return '<div class="cfg-row" style="display:flex;gap:6px;margin-bottom:6px"><input class="form-control cfg-v" data-mid="'+esc(mid)+'" value="'+esc(name)+'" placeholder="廠商（搜尋後點選）" autocomplete="off" style="flex:1">'+
+    '<input class="form-control cfg-p" value="'+esc(pns)+'" placeholder="製程編號，多個用逗號" style="flex:1"><button class="btn btn-warm-o cfg-del" type="button">✕</button></div>';
+}
+$(document).on('focus','.cfg-v',function(){
+  if(this._pk || !window.EGVendorPicker) return; this._pk = 1; var $i = $(this);
+  EGVendorPicker.attach(this,{apiUrl:'../../src/store/VendorPicker_API.php',onSelect:function(row){ $i.attr('data-mid',row.maker_id_no); },onInput:function(){ $i.attr('data-mid',''); }});
+});
+$(document).on('click','.cfg-del',function(){ $(this).closest('.cfg-row').remove(); });
+$('#cfgAdd').on('click',function(){ $('#cfgRows').append(cfgRow('','','')); });
+$('#cfgSave').on('click',function(){
+  var map=[], bad='';
+  $('#cfgRows .cfg-row').each(function(){
+    var mid=String($(this).find('.cfg-v').attr('data-mid')||''), nm=$.trim($(this).find('.cfg-v').val()), ps=$.trim($(this).find('.cfg-p').val());
+    if(!nm && !ps) return;
+    if(!mid){ bad='「'+nm+'」要從清單點選廠商'; return; }
+    map.push({maker_id_no:mid, process_nos:ps.split(/[,，\s]+/).filter(Boolean)});
+  });
+  if(bad){ $('#cfgMsg').text(bad).css('color','#DD5138'); return; }
+  $.post(API,{action:'inh_maker_save',csrf:CSRF,map:JSON.stringify(map)},function(r){
+    if(!r.ok){ $('#cfgMsg').text(r.error||'失敗').css('color','#DD5138'); return; }
+    $('#cfgMask').hide(); $('#mkMsg').text('已儲存設定').css('color','#2E8B57');
+  },'json').fail(function(x){ var m='儲存失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){} $('#cfgMsg').text(m).css('color','#DD5138'); });
+});
 $('#mkSave').on('click',function(){
   if(!MK) return;
   var txt = $.trim($('#mkInput').val()), mid;
