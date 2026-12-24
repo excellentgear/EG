@@ -263,5 +263,35 @@ switch ($action) {
         foreach (glob(sys_get_temp_dir() . '/of_cache_cost_*.ser') ?: [] as $f) @unlink($f);     // 設定改了，成本快取作廢
         ofOut(['saved' => true]);
     }
+    case 'set_maker': {     // 已結案 BOM 的製程廠商更正（供後續成本判定與計算）；只准改已結案(processing_state=1)的製令
+        if (!$canCost) ofErr('沒有權限', 403);
+        if (empty($_SESSION['of_csrf']) || !hash_equals((string)$_SESSION['of_csrf'], (string)($_POST['csrf'] ?? ''))) ofErr('連線憑證失效，請重新整理頁面後再試 (CSRF)', 403);
+        $fid = (int)($_POST['fid'] ?? 0); $mid = trim((string)($_POST['maker_id_no'] ?? ''));
+        if ($fid <= 0) ofErr('缺少製程');
+        $st = $db->prepare("SELECT bi.bom, bi.bom_sn, bi.maker_id_no, bi.maker_id, b.processing_state FROM bom_ing bi JOIN bom b ON b.bom = bi.bom WHERE bi.bom_ing_fid = ?");
+        $st->execute([$fid]); $cur = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$cur) ofErr('找不到這道製程');
+        $okClosed = ((string)$cur['processing_state'] === '1');
+        if (!$okClosed) {      // ERP 沒結案，但所屬訂單已出齊／結案者也可改（與畫面同一份判定）
+            $r = ofCache('cost', $opt['since'], function () use ($db, $opt) { return of_cost($db, $opt); });
+            foreach ($r['rows'] as $g) { foreach ($g['bom_info'] as $bi) { if ($bi['bom'] === $cur['bom'] && !empty($bi['closed'])) { $okClosed = true; break 2; } } }
+        }
+        if (!$okClosed) ofErr('這張製令尚未結案，請到 BOM 總表修改廠商');
+        $newNo = null; $newName = null;
+        if ($mid !== '') {
+            $m = $db->prepare("SELECT maker_id_no, maker_id FROM maker_list WHERE maker_id_no = ?"); $m->execute([$mid]); $mk = $m->fetch(PDO::FETCH_ASSOC);
+            if (!$mk) ofErr('廠商不在廠商主檔內，請從清單挑選');
+            $newNo = $mk['maker_id_no']; $newName = $mk['maker_id'];
+        }
+        if ((string)$cur['maker_id_no'] === (string)$newNo) ofErr('廠商沒有變更');
+        $db->prepare("UPDATE bom_ing SET maker_id_no = ?, maker_id = ?, Modified_At = NOW() WHERE bom_ing_fid = ?")->execute([$newNo, $newName, $fid]);
+        try {
+            $who = $db->prepare("SELECT user_cname FROM `user` WHERE id = ?"); $who->execute([$uid]);
+            $db->prepare("INSERT INTO audit_log (action_type, target_type, target_id, target_name, changes, user_id, operator) VALUES (?,?,?,?,?,?,?)")
+               ->execute(['update', 'bom_ing_maker', (string)$fid, $cur['bom'] . ' 第' . $cur['bom_sn'] . '站', '廠商 ' . ($cur['maker_id'] ?: '（未指定）') . ' → ' . ($newName ?: '（未指定）') . '（已結案BOM，履約與成本頁更正）', $uid, (string)$who->fetchColumn()]);
+        } catch (Throwable $e) { error_log('OrderFulfill set_maker audit: ' . $e->getMessage()); }
+        foreach (glob(sys_get_temp_dir() . '/of_cache_*.ser') ?: [] as $f) @unlink($f);
+        ofOut(['saved' => true, 'maker' => $newName]);
+    }
     default: ofErr('無效的操作');
 }

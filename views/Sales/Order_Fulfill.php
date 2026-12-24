@@ -87,6 +87,8 @@ a.shipv { color:var(--amber-d); cursor:pointer; font-size:12.5px; white-space:no
 .chip { display:inline-block; padding:2px 8px; border-radius:4px; background:#EADBC0; color:#4A3524; white-space:nowrap; }
 .chip i { font-style:normal; font-weight:700; }
 .chip.lack { background:var(--coral); color:#fff; }
+.chip .mk-edit { cursor:pointer; margin-left:4px; color:var(--amber-d); font-weight:700; }
+.chip.lack .mk-edit { color:#fff; }
 .chip.inh { cursor:pointer; border:1px dashed var(--amber-d); }
 .chip.inh u { text-decoration:none; background:var(--amber); color:var(--ink); border-radius:3px; padding:0 4px; font-weight:700; }
 .ihm label { font-size:12.5px; color:var(--muted); display:block; margin-top:6px; }
@@ -186,6 +188,15 @@ table.ft tr.sub td { background:#FBF6EC; color:var(--brown); font-size:13px; }
     <button class="btn btn-warm-o" id="inhDel">刪除此設定</button> <button class="btn btn-warm" id="inhSave">儲存</button> <button class="btn btn-warm-o" onclick="$('#inhMask').hide()">關閉</button></div>
 </div></div>
 
+<div class="m-mask" id="mkMask"><div class="m-win" style="width:520px">
+  <div class="m-head"><span id="mkTitle">更改廠商</span> <span class="x" onclick="$('#mkMask').hide()">✕</span></div>
+  <div class="m-body">
+    <div class="muted" style="margin-bottom:8px">此製令（或所屬訂單）已結案，可直接更正這道製程的廠商，成本與毛利會依新廠商重新判定。打廠商代號、簡稱或全名搜尋後點選；清空後儲存＝改為未指定廠商。</div>
+    <input id="mkInput" class="form-control" placeholder="廠商代號／簡稱／全名" autocomplete="off">
+  </div>
+  <div class="m-foot"><span id="mkMsg" class="muted" style="margin-right:12px"></span><button class="btn btn-warm" id="mkSave">儲存</button> <button class="btn btn-warm-o" onclick="$('#mkMask').hide()">關閉</button></div>
+</div></div>
+
 <div class="m-mask" id="helpUseMask"><div class="m-win">
   <div class="m-head">訂單履約與成本 — 使用說明 <span class="x" onclick="$('#helpUseMask').hide()">✕</span></div>
   <div class="m-body help-doc">
@@ -215,6 +226,7 @@ table.ft tr.sub td { background:#FBF6EC; color:var(--brown); font-size:13px; }
 <script src="../../resource/js/nprogress.js"></script>
 <script src="../../resource/js/custom.min.js"></script>
 <script src="../../resource/js/eg_date_fmt.js?v=<?= @filemtime(__DIR__.'/../../resource/js/eg_date_fmt.js') ?>"></script>
+<script src="../../resource/js/eg_vendor_picker.js?v=<?= @filemtime(__DIR__.'/../../resource/js/eg_vendor_picker.js') ?>"></script>
 <script src="../../resource/js/eg_input_rules.js?v=<?= @filemtime(__DIR__.'/../../resource/js/eg_input_rules.js') ?>"></script>
 <?php if ($canView): ?>
 <script>
@@ -310,6 +322,7 @@ function outCell(g){
   else h += '<br><span class="muted">無 BOM</span>';
   return h;
 }
+function mkBtn(g, s, bi){ return (bi && bi.closed && s.fid) ? ' <span class="mk-edit" data-fid="'+s.fid+'" data-mid="'+esc(s.mid||'')+'" data-name="'+esc(s.maker||'')+'" data-bom="'+esc(s.bom)+'" data-sn="'+s.sn+'" data-proc="'+esc(s.process)+'" title="此製令已結案，點一下更改這道製程的廠商">✎</span>' : ''; }
 var KIND = { out:'外發', mat:'材料', inhouse:'廠內', free:'客供料', nomaker:'未指定廠商' };
 /* 點「無金額／✓ BOM」（或在外發加工欄快速點兩下）→ 在該訂單下方就地展開 BOM 製程，再點一次收合 */
 function bomHtml(g){
@@ -322,6 +335,7 @@ function bomHtml(g){
     var bi = null; (g.bom_info||[]).forEach(function(x){ if(x.bom===b) bi = x; });
     h += '<div class="bomline"><b>'+esc(b)+'</b>'+(bi ? ' <span class="muted" title="BOM 有時多批合併或多做庫存，所以數量可能大於本單；成本只算本單分配的數量">BOM數量 '+bi.qty.toLocaleString('en-US')+(bi.alloc!==bi.qty?'（本單分配 '+bi.alloc.toLocaleString('en-US')+'）':'')+'</span>' : '');
     by[b].forEach(function(s){
+      var mkb = mkBtn(g, s, bi);
       var need = (s.kind==='out'||s.kind==='mat'||s.kind==='nomaker');
       var tail = need ? (s.ok ? ('單價 '+(s.unit!=null?money(s.unit):'—')) : '無金額') : (KIND[s.kind]||s.kind);
       var tip = need && s.ok ? ' title="本單金額 '+Math.round(s.amt)+'（單價 × 本單分配數量 '+s.alloc+'）；憑單實際總額 '+Math.round(s.amt_actual)+'"' : '';
@@ -329,19 +343,19 @@ function bomHtml(g){
         var srcL = {rule:'設定', old:'自動(舊價)', 'default':'預設'};
         tail = s.est ? ('廠內 單價 '+money(s.unit)+' <u>'+srcL[s.src]+'</u>') : '廠內 未計價';
         tip = ' title="'+esc(s.est ? (s.srcnote+'；總計 '+Math.round(s.amt)+'（點一下設定廠內單價）') : '點一下設定廠內單價')+'"';
-        h += '<span class="chip inh'+(s.est?'':' dim')+'" data-pno="'+s.pno+'" data-part="'+esc(g.part)+'" data-pid="'+(g.part_id||0)+'" data-qty="'+g.qty+'"'+tip+'>'+s.sn+' '+esc(s.process)+(s.maker?'・'+esc(s.maker):'')+' <i>'+tail+'</i> ⚙</span>';
+        h += '<span class="chip inh'+(s.est?'':' dim')+'" data-pno="'+s.pno+'" data-part="'+esc(g.part)+'" data-pid="'+(g.part_id||0)+'" data-qty="'+g.qty+'"'+tip+'>'+s.sn+' '+esc(s.process)+(s.maker?'・'+esc(s.maker):'')+' <i>'+tail+'</i> ⚙'+mkb+'</span>';
         return;
       }
       if(s.merged){
-        h += '<span class="chip dim" title="同廠商連續製程，第一道或最後一道已有金額，通常一個價格包含這些接續製程，所以不算缺金額">'+s.sn+' '+esc(s.process)+(s.maker?'・'+esc(s.maker):'')+' <i>忽略?（含在同廠商報價內）</i></span>';
+        h += '<span class="chip dim" title="同廠商連續製程，第一道或最後一道已有金額，通常一個價格包含這些接續製程，所以不算缺金額">'+s.sn+' '+esc(s.process)+(s.maker?'・'+esc(s.maker):'')+' <i>忽略?（含在同廠商報價內）</i>'+mkb+'</span>';
         return;
       }
       if(s.auto_old){
-        h += '<span class="chip" title="'+esc(s.srcnote+'；本單金額 '+Math.round(s.amt))+'">'+s.sn+' '+esc(s.process)+(s.maker?'・'+esc(s.maker):'')+' <i>'+(KIND[s.kind]||'')+' 單價 '+money(s.unit)+' <u>自動(舊價)</u></i></span>';
+        h += '<span class="chip" title="'+esc(s.srcnote+'；本單金額 '+Math.round(s.amt))+'">'+s.sn+' '+esc(s.process)+(s.maker?'・'+esc(s.maker):'')+' <i>'+(KIND[s.kind]||'')+' 單價 '+money(s.unit)+' <u>自動(舊價)</u></i>'+mkb+'</span>';
         return;
       }
       h += '<span class="chip'+(need&&!s.ok?' lack':'')+(s.kind==='free'?' dim':'')+'"'+tip+'>'+s.sn+' '+esc(s.process)+(s.maker?'・'+esc(s.maker):'')+
-           ' <i>'+(need?(KIND[s.kind]+' '):'')+tail+'</i></span>';
+           ' <i>'+(need?(KIND[s.kind]+' '):'')+tail+'</i>'+mkb+'</span>';
     });
     h += '</div>';
   });
@@ -392,6 +406,38 @@ $(document).on('click','a.shipv',function(e){
 
 /* ===== 廠內製程計價設定（點 BOM 展開列裡的廠內製程標籤） ===== */
 var INH = null;
+var MK = null;
+$(document).on('click','.mk-edit',function(e){
+  e.stopPropagation();
+  var $e = $(this); MK = { fid:+$e.data('fid'), mid:String($e.data('mid')||''), picked:null };
+  $('#mkTitle').text('更改廠商：'+$e.data('bom')+' 第'+$e.data('sn')+'站 '+$e.data('proc'));
+  $('#mkInput').val($e.data('name')||''); $('#mkMsg').text(''); $('#mkMask').show();
+  if(!MK.bound){ MK.bound = true; }
+  setTimeout(function(){ $('#mkInput').focus().select(); }, 50);
+});
+(function(){
+  var inited = false;
+  $(document).on('focus','#mkInput',function(){
+    if(inited || !window.EGVendorPicker) return; inited = true;
+    EGVendorPicker.attach(this, { apiUrl:'../../src/store/VendorPicker_API.php',
+      onSelect:function(row){ if(MK) MK.picked = row.maker_id_no; },
+      onInput:function(){ if(MK) MK.picked = null; } });
+  });
+})();
+$('#mkSave').on('click',function(){
+  if(!MK) return;
+  var txt = $.trim($('#mkInput').val()), mid;
+  if(txt==='') mid = '';
+  else if(MK.picked) mid = MK.picked;
+  else if(txt===(MK.nameShown||'') ) mid = MK.mid;
+  else { $('#mkMsg').text('請從清單點選廠商（不能只打字）').css('color','#DD5138'); return; }
+  var $b = $(this).prop('disabled',true);
+  $.post(API,{action:'set_maker',csrf:CSRF,fid:MK.fid,maker_id_no:mid},function(r){
+    $b.prop('disabled',false);
+    if(!r.ok){ $('#mkMsg').text(r.error||'失敗').css('color','#DD5138'); return; }
+    $('#mkMask').hide(); reload();
+  },'json').fail(function(x){ $b.prop('disabled',false); var m='儲存失敗'; try{ m=JSON.parse(x.responseText).error||m; }catch(e){} $('#mkMsg').text(m).css('color','#DD5138'); });
+});
 $(document).on('click','.chip.inh',function(e){
   e.stopPropagation();
   var d0 = $(this).data();

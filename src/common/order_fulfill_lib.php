@@ -402,7 +402,7 @@ function of_cost(PDO $db, array $opt = []): array
     $allBoms = array_keys($allBoms);
     $stepRows = [];
     foreach (array_chunk($allBoms, 1000) as $part) {
-        $st = $db->prepare("SELECT bi.bom, bi.bom_sn, bi.process_no, pn.ProcessName AS pname, bi.maker_id_no, ml.maker_id AS mname, ml.internal AS mint
+        $st = $db->prepare("SELECT bi.bom, bi.bom_ing_fid, bi.bom_sn, bi.process_no, pn.ProcessName AS pname, bi.maker_id_no, ml.maker_id AS mname, ml.internal AS mint
             FROM bom_ing bi LEFT JOIN process_no pn ON pn.ProcessNo = bi.process_no
             LEFT JOIN maker_list ml ON ml.maker_id_no = bi.maker_id_no
             WHERE bi.bom IN (" . of_ph($part) . ") ORDER BY bi.bom, bi.bom_sn");
@@ -411,11 +411,11 @@ function of_cost(PDO $db, array $opt = []): array
     }
 
     // BOM 數量（有時多批合併或多做庫存）：成本一律「單價 × 本單分配數量」，不是整張 BOM 的總金額
-    $bomQty = [];
+    $bomQty = []; $bomClosed = [];
     foreach (array_chunk($allBoms, 1000) as $part) {
-        $st = $db->prepare("SELECT bom, sqty FROM bom WHERE bom IN (" . of_ph($part) . ")");
+        $st = $db->prepare("SELECT bom, sqty, processing_state FROM bom WHERE bom IN (" . of_ph($part) . ")");
         $st->execute($part);
-        foreach ($st->fetchAll(PDO::FETCH_NUM) as $r) $bomQty[$r[0]] = (int)$r[1];
+        foreach ($st->fetchAll(PDO::FETCH_NUM) as $r) { $bomQty[$r[0]] = (int)$r[1]; $bomClosed[$r[0]] = ((string)$r[2] === '1'); }
     }
     ofi_ensure($db);
     $iRules = ofi_rules($db);
@@ -431,7 +431,8 @@ function of_cost(PDO $db, array $opt = []): array
             $alloc[$bm] = $sumQ > 0 ? (int)round((int)$g['qty'] * max(0, $bomQty[$bm] ?? 0) / $sumQ) : ($nb > 0 ? (int)round((int)$g['qty'] / $nb) : 0);
         }
         $g['bom_info'] = [];
-        foreach ($g['boms'] as $bm) $g['bom_info'][] = ['bom' => $bm, 'qty' => (int)($bomQty[$bm] ?? 0), 'alloc' => $alloc[$bm]];
+        $gFinal = ($g['status'] === 'done');      // 訂單已出齊／結案：其製令視同已結案，可更正廠商
+        foreach ($g['boms'] as $bm) $g['bom_info'][] = ['bom' => $bm, 'qty' => (int)($bomQty[$bm] ?? 0), 'alloc' => $alloc[$bm], 'closed' => ($gFinal || !empty($bomClosed[$bm]))];
         $steps = []; $missing = 0; $inh = 0.0; $inhNo = 0; $mat = 0.0; $out = 0.0;
         foreach ($g['boms'] as $bm) {
             // 連續同廠商的製程分成一組：通常整組只有第一道或最後一道有金額（一個價格包含後面接續的製程）
@@ -487,7 +488,7 @@ function of_cost(PDO $db, array $opt = []): array
                     if ($unitS !== null && ($bq <= 0 || ($sq >= max(3, 0.1 * $bq) && $sq <= 3 * $bq))) { $mine = $unitS * $al; }
                     else { $share = $bq > 0 ? min(1, $al / $bq) : 1; $mine = (float)$amtS * $share; $uShow = $al > 0 ? $mine / $al : null; }
                 }
-                $st = ['bom' => $bm, 'sn' => (int)$sr['bom_sn'], 'process' => (string)$sr['pname'], 'pno' => $pn, 'maker' => (string)$sr['mname'], 'mid' => (string)$sr['maker_id_no'],
+                $st = ['bom' => $bm, 'fid' => (int)$sr['bom_ing_fid'], 'sn' => (int)$sr['bom_sn'], 'process' => (string)$sr['pname'], 'pno' => $pn, 'maker' => (string)$sr['mname'], 'mid' => (string)$sr['maker_id_no'],
                        'kind' => $kind, 'amt' => $mine !== null ? round($mine) : null, 'amt_actual' => ($need && $amtS !== null) ? round($amtS) : null, 'ok' => $ok,
                        'unit' => $uShow !== null ? round($uShow, 2) : null, 'alloc' => $al];
                 if ($merged) { $st['merged'] = true; $st['amt'] = null; $st['unit'] = null; }
