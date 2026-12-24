@@ -153,7 +153,7 @@ table.ft tr.sub td { background:#FBF6EC; color:var(--brown); font-size:13px; }
       <option value="confirm">只看待確認</option><option value="soon">7 天內到期</option><option value="done">只看已出齊</option>
     </select>
     <select id="fView" class="form-control" style="display:none">
-      <option value="group">依訂單</option><option value="part">依「料號＋製程」彙總</option>
+      <option value="group">依訂單</option><option value="set">依訂單（整組／組合件合併）</option><option value="part">依「料號＋製程」彙總</option>
     </select>
     <select id="fCostSt" class="form-control" style="display:none">
       <option value="final">只看已出齊（毛利才算數）</option><option value="">全部（含進行中暫估）</option><option value="nocost">只看查無成本</option>
@@ -209,6 +209,7 @@ table.ft tr.sub td { background:#FBF6EC; color:var(--brown); font-size:13px; }
     <h4>訂單群組（毛利怎麼算才不會混在一起）</h4>
     <ul><li>一列＝<b>同一個 ERP 訂單號＋同一個料號</b>。不同訂單的同料號各自獨立，所以「同料號不同製程」（單價與成本都不同）不會被混算。</li>
         <li>同單同料號有多筆明細、數量相同但製程（或單價）不同（例：製程B×20、製程C×20 實際只有 20pcs、一張 BOM）：訂單金額兩筆都算（製程、單價、數量完全相同的重複明細只算一筆）、件數只算一份，點開該列可看各筆明細。</li>
+        <li>「依訂單（整組／組合件合併）」：同一張訂單內，屬於同一「整組」（主檔管理）或同一組合件（主件＋子件）的料號合併成一列，訂單金額、材料、外發、廠內、成本、毛利與毛利率一起算；各項下方的 /pc 以主件數量（整組則取成員最大量）為基準，展開可看各成員。沒有成對出現的料號維持原列。</li>
         <li>「依料號＋製程彙總」會把相同料號、相同製程的多張訂單合併，看單一製程的平均毛利。</li></ul>
     <h4>狀態</h4>
     <ul><li><b>待確認</b>：同料號同時有製程不同的未出訂單，出貨是靠自動比對配的，可能配錯製程，請對照出貨單確認。</li>
@@ -333,6 +334,7 @@ function inhCell(g){
   return h;
 }
 function outCell(g){
+  if(g.merged_set) return (g.out?mu(g.out,g.qty):'<span class="muted">—</span>')+(g.missing>0?'<br><span class="muted">無金額 '+g.missing+'/'+g.steps_total+'</span>':'');
   var t = g.steps_total||0, m = g.missing||0, h = '';
   if(m>0 && !(g.out)) h += '<a class="miss" data-key="'+esc(g.key)+'" title="這些製程沒有移轉憑單金額（含未指定廠商），不能當 0 元">無金額 '+m+'/'+t+'</a>';
   else { h += mu(g.out, g.qty); if(m>0) h += '<br><a class="miss" data-key="'+esc(g.key)+'" title="這些製程沒有移轉憑單金額（含未指定廠商）">無金額 '+m+'/'+t+'</a>'; }
@@ -607,7 +609,7 @@ function linesHtml(g, cols){
   if(!g.lines || g.lines.length<2) return '';
   var h = '';
   g.lines.forEach(function(l){
-    h += '<tr class="sub" style="display:none" data-for="'+esc(g.key)+'"><td colspan="'+cols+'">↳ 同單同料號的其中一筆訂單明細：'+esc(l.process||'（未填製程）')+
+    h += '<tr class="sub" style="display:none" data-for="'+esc(g.key)+'"><td colspan="'+cols+'">↳ '+(g.merged_set?'合併成員：':'同單同料號的其中一筆訂單明細：')+'+esc(l.process||'（未填製程）')+
          '　數量 '+l.qty+'　'+(l.price>0?('單價 '+money(l.price)+'　小計 '+money(l.rev)):'<span style="color:var(--coral)">未開價</span>')+'</td></tr>';
   });
   return h;
@@ -652,9 +654,9 @@ function renderCost(slice){
       var dim = (g.final && !(g.missing>0)) ? '' : ' style="color:var(--muted)"';
       if(g.has_cost && g.missing>0) rt += '<br><span class="muted" style="font-weight:400">成本不完整</span>';
       h2 += '<tr class="main" data-key="'+esc(g.key)+'"><td><b>'+esc(g.oo)+'</b><br><span class="muted">'+esc(g.client)+'</span></td>'+
-        '<td>'+pn(g)+'<br><span class="muted">'+esc(g.process)+'</span>'+tagsHtml(g)+'</td><td class="n">'+g.qty+'</td><td class="n">'+mu(g.rev, g.qty)+
+        '<td>'+(g.merged_set?'<b>'+esc(g.part)+'</b><br><span class="muted">'+esc(g.note)+'</span>':pn(g)+'<br><span class="muted">'+esc(g.process)+'</span>')+tagsHtml(g)+'</td><td class="n">'+g.qty+'</td><td class="n">'+mu(g.rev, g.qty)+
         '</td><td class="n">'+mu(g.mat, g.qty)+'</td><td class="n outc" data-key="'+esc(g.key)+'">'+outCell(g)+'</td><td class="n">'+inhCell(g)+'</td><td class="n">'+mu(g.cost, g.qty)+
-        '</td><td class="n"'+dim+'><b>'+pr+'</b></td><td class="n"'+dim+'><b>'+rt+'</b></td><td>'+stHtml(g)+(g.final?'':'<br><span class="muted">進行中，成本未齊</span>')+'<br><a class="shipv" data-key="'+esc(g.key)+'">看出貨</a></td></tr>'+linesHtml(g,11);
+        '</td><td class="n"'+dim+'><b>'+pr+'</b></td><td class="n"'+dim+'><b>'+rt+'</b></td><td>'+stHtml(g)+(g.final?'':'<br><span class="muted">進行中，成本未齊</span>')+''+(g.merged_set?'':'<br><a class="shipv" data-key="'+esc(g.key)+'">看出貨</a>')+'</td></tr>'+linesHtml(g,11);
     });
     $('#tbl tbody').html(h2 || '<tr><td colspan="11" class="muted" style="text-align:center;padding:20px">沒有符合的資料</td></tr>');
     $('#tbl tr.main').off('click').on('click', toggleSub);

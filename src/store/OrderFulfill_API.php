@@ -50,7 +50,7 @@ function ofSlim(array $g, bool $cost): array {
         'key' => $g['key'], 'oo' => $g['oo'], 'part' => $g['part'], 'part_id' => $g['part_id'], 'tags' => array_map(function ($k, $l) { return ['key' => $k, 'label' => $l]; }, array_keys($g['tags']), array_values($g['tags'])), 'client' => $g['client'], 'c_order' => $g['c_order'],
         'order_date' => $g['order_date'], 'dd' => $g['dd'], 'qty' => $g['qty'], 'process' => $g['process'],
         'status' => $g['status'], 'status_text' => $g['status_text'], 'shipped' => $g['shipped'], 'left' => $g['left'],
-        'late_days' => $g['late_days'], 'soon' => $g['soon'], 'note' => $g['note'], 'split' => $g['split'],
+        'late_days' => $g['late_days'], 'soon' => $g['soon'], 'note' => $g['note'], 'split' => $g['split'], 'merged_set' => !empty($g['merged_set']),
         'lines' => array_map(function ($l) { return ['process' => $l['process'], 'qty' => $l['qty'], 'price' => $l['price'], 'rev' => $l['rev']]; }, $g['lines']),
     ];
     if ($cost) {
@@ -78,6 +78,95 @@ function ofFilterCost(array $rows, string $c): array {
         if ($c === 'nocost') return !$g['has_cost'];
         return true;
     }));
+}
+/**
+ * 整組／組合件合併（view=set）：同一張訂單(Order_oo)內，屬於同一個「整組」（主檔管理 d_setting_part_set）
+ * 或同一個「組合件」（主件＋子件，d_setting_bom）的各料號合併成一列，金額與成本逐項加總。
+ * 一個料號只歸入一組（成員多的優先）；湊不到 2 個以上的維持原列。
+ * /pc 基準：組合件＝主件的數量（沒有主件就取成員最大量）；整組＝成員中最大的數量。
+ */
+function ofMergeSets(PDO $db, array $rows): array {
+    $byOo = [];
+    foreach ($rows as $i => $g) { if ($g['part_id'] > 0) $byOo[$g['oo']][$g['part_id']][] = $i; }
+    $dids = []; foreach ($byOo as $m) foreach ($m as $d => $_) $dids[$d] = 1;
+    if (!$dids) return $rows;
+    $ids = array_keys($dids); $ph = implode(',', array_fill(0, count($ids), '?'));
+    $setsOf = [];   // d_id => [set_id,...]
+    $setName = [];
+    try {
+        $q = $db->prepare("SELECT i.set_id, i.d_id FROM d_setting_part_set_item i WHERE i.d_id IN ($ph) OR i.set_id IN (SELECT set_id FROM d_setting_part_set_item WHERE d_id IN ($ph))");
+        $q->execute(array_merge($ids, $ids));
+        $members = [];
+        foreach ($q->fetchAll(PDO::FETCH_NUM) as $r) { $members[(int)$r[0]][(int)$r[1]] = 1; }
+        foreach ($members as $sid => $m) foreach ($m as $d => $_) $setsOf[$d][] = $sid;
+        $names = $db->query("SELECT set_id, set_name FROM d_setting_part_set")->fetchAll(PDO::FETCH_KEY_PAIR);
+        foreach ($members as $sid => $_) $setName[$sid] = ($names[$sid] ?? '') !== '' ? $names[$sid] : '整組#' . $sid;
+    } catch (Throwable $e) { $members = []; }
+    $kids = [];     // parent d_id => [child d_id,...]
+    try {
+        $q = $db->prepare("SELECT parent_d_id, child_d_id FROM d_setting_bom WHERE parent_d_id IN ($ph) OR child_d_id IN ($ph)");
+        $q->execute(array_merge($ids, $ids));
+        foreach ($q->fetchAll(PDO::FETCH_NUM) as $r) $kids[(int)$r[0]][(int)$r[1]] = 1;
+    } catch (Throwable $e) {}
+    $merged = []; $drop = [];
+    foreach ($byOo as $oo => $parts) {
+        $cand = [];
+        foreach ($kids as $par => $ch) {
+            $mem = array_values(array_filter(array_merge([$par], array_keys($ch)), function ($d) use ($parts) { return isset($parts[$d]); }));
+            if (count($mem) >= 2) $cand[] = ['type' => '組合件', 'main' => isset($parts[$par]) ? $par : 0, 'mem' => $mem, 'label' => ''];
+        }
+        foreach ($members as $sid => $m) {
+            $mem = array_values(array_filter(array_keys($m), function ($d) use ($parts) { return isset($parts[$d]); }));
+            if (count($mem) >= 2) $cand[] = ['type' => '整組', 'main' => 0, 'mem' => $mem, 'label' => $setName[$sid]];
+        }
+        usort($cand, function ($a, $b) { return count($b['mem']) <=> count($a['mem']); });
+        $used = [];
+        foreach ($cand as $c) {
+            $mem = array_values(array_filter($c['mem'], function ($d) use ($used) { return !isset($used[$d]); }));
+            if (count($mem) < 2) continue;
+            foreach ($mem as $d) $used[$d] = 1;
+            $idx = []; foreach ($mem as $d) foreach ($parts[$d] as $i) $idx[] = $i;
+            $first = $rows[$idx[0]];
+            $m = $first;
+            $m['set_type'] = $c['type'];
+            $m['key'] = 'set|' . $oo . '|' . implode('-', $mem);
+            $m['part'] = ($c['type'] === '組合件' ? '組合件 ' : '整組 ') . implode(' ＋ ', array_slice(array_map(function ($i) use ($rows) { return $rows[$i]['part']; }, $idx), 0, 3)) . (count($idx) > 3 ? ' …等 ' . count($idx) . ' 個' : '');
+            $m['part_id'] = 0; $m['process'] = '';
+            $m['mat'] = $m['out'] = $m['inh'] = $m['cost'] = $m['rev'] = 0; $m['missing'] = 0; $m['steps_total'] = 0; $m['inh_no'] = 0;
+            $m['has_cost'] = true; $m['final'] = true; $m['no_price'] = false; $m['shipped'] = 0; $m['left'] = 0;
+            $m['lines'] = []; $m['steps'] = []; $m['boms'] = []; $m['bom_info'] = []; $m['tags'] = [];
+            $qtyMain = null; $qtyMax = 0; $stRank = ['none' => 0, 'part' => 1, 'confirm' => 2, 'done' => 3]; $worst = null;
+            foreach ($idx as $i) {
+                $g = $rows[$i];
+                foreach (['mat', 'out', 'inh', 'cost', 'rev', 'missing', 'steps_total', 'shipped', 'left'] as $f) $m[$f] += (float)($g[$f] ?? 0);
+                $m['inh_no'] += (float)($g['inh_no'] ?? 0);
+                if (!$g['has_cost']) $m['has_cost'] = false;
+                if (!$g['final']) $m['final'] = false;
+                if ($g['no_price']) $m['no_price'] = true;
+                $m['tags'] += $g['tags'];
+                $m['lines'][] = ['process' => $g['part'] . ($g['process'] !== '' ? '　' . $g['process'] : ''), 'qty' => $g['qty'], 'price' => $g['qty'] > 0 ? round($g['rev'] / $g['qty'], 2) : 0, 'rev' => $g['rev']];
+                $qtyMax = max($qtyMax, $g['qty']);
+                if ($c['main'] && $g['part_id'] === $c['main']) $qtyMain = $g['qty'];
+                $r = $stRank[$g['status']] ?? 0;
+                if ($worst === null || $r < $worst[0]) $worst = [$r, $g['status'], $g['status_text']];
+                if (!empty($g['late_days']) && $g['late_days'] > ($m['late_days'] ?? 0)) $m['late_days'] = $g['late_days'];
+            }
+            $m['qty'] = $qtyMain ?? $qtyMax;
+            if ($worst) { $m['status'] = $worst[1]; $m['status_text'] = $worst[2]; }
+            $m['client'] = $first['client'];
+            $m['note'] = $c['type'] . ($c['label'] !== '' ? '「' . $c['label'] . '」' : '') . '：' . count($idx) . ' 個料號合併計算，/pc 以 ' . ($qtyMain !== null ? '主件' : '成員最大') . '數量 ' . $m['qty'] . ' 為基準';
+            $m['profit'] = $m['has_cost'] && $m['rev'] > 0 ? round($m['rev'] - $m['cost'], 2) : null;
+            $m['rate'] = $m['profit'] !== null ? round($m['profit'] / $m['rev'] * 100, 1) : null;
+            $m['split'] = true; $m['merged_set'] = true;
+            $merged[$idx[0]] = $m; foreach ($idx as $i) $drop[$i] = 1;
+        }
+    }
+    $out = [];
+    foreach ($rows as $i => $g) {
+        if (isset($merged[$i])) $out[] = $merged[$i];
+        elseif (!isset($drop[$i])) $out[] = $g;
+    }
+    return $out;
 }
 function ofAggPart(array $rows): array {
     $m = [];
@@ -200,8 +289,10 @@ switch ($action) {
         $base = of_filter_rows($r['rows'], array_diff_key($flt, ['tags' => 1]));
         $tagOpts = of_tag_opts($base);
         $rows = of_filter_rows($base, ['tags' => $flt['tags']]);
+        $insights0 = null;
+        if (($_GET['view'] ?? 'group') === 'set') { $insights0 = ofInsights(ofFilterCost($rows, (string)($_GET['costst'] ?? 'final')), $rlo, $rhi); $rows = ofMergeSets($db, $rows); }
         $rows = ofFilterCost($rows, (string)($_GET['costst'] ?? 'final'));
-        $insights = ofInsights($rows, $rlo, $rhi);           // 建議不受毛利率篩選影響（才看得到偏低的）
+        $insights = $insights0 ?? ofInsights($rows, $rlo, $rhi);           // 建議不受毛利率篩選影響（才看得到偏低的）
         $rows = ofRateFilter($rows, $rf, $rlo, $rhi);
         $rows = ofSort($rows, $sortBy);
         $sum = of_cost_sum($rows) + ['unattr' => $r['sum']['unattr'], 'unattr_amt' => $r['sum']['unattr_amt']];
