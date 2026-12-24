@@ -283,6 +283,8 @@ if (eg_ui_lang($db, (int)$_SESSION['id']) === 'vi') {
               + '<div>參與人員：' + (x.p && x.p.length ? x.p.map(esc).join('、') : '（未指定）') + '</div>'
               + (x.g && x.g.length ? '<div>廣播對象：' + x.g.map(esc).join('、') + '</div>' : '')
               + '<div style="white-space:pre-wrap;">內容：' + (x.r ? esc(x.r) : '（無）') + '</div>';
+        } else if (it.k === 'hol') {
+            h = '<b>' + esc(x.t) + '</b>　' + fd(x.s) + (x.e !== x.s ? ' ～ ' + fd(x.e) : '') + '　' + (x.m ? '補班日' : '假日');
         } else {
             var dn = (x.d || []).map(function (id) { var f = (calData.depts || []).filter(function (d) { return d.id == id; })[0]; return f ? f.name : ''; }).filter(Boolean).join('、');
             h = '<b>' + esc(x.n) + '</b>' + (dn ? '（' + esc(dn) + '）' : '') + '　' + esc(tk(x.t))
@@ -317,6 +319,16 @@ if (eg_ui_lang($db, (int)$_SESSION['id']) === 'vi') {
             }
             items.push({ i: items.length, src: l, k: 'lv', s: dIdx(l.s), e: dIdx(l.e), color: c.leave_color, text: t, title: t, part: !!l.h });
         });
+        // 國定假日／補班日也畫成一條（像請假那樣顯示在日期下方），連續同名的日子併成一條
+        var hk = Object.keys(c.hol || {}).sort(), hrun = null;
+        function holFlush() { if (hrun) { items.push({ i: items.length, src: hrun, k: 'hol', s: dIdx(hrun.s), e: dIdx(hrun.e), color: hrun.c, text: (hrun.m ? tk('補班') + '・' : '') + tk(hrun.t), title: (hrun.m ? '補班日：' : '假日：') + hrun.t, part: false }); hrun = null; } }
+        hk.forEach(function (d) {
+            (c.hol[d] || []).forEach(function (x) {
+                if (hrun && hrun.t === x.t && hrun.k === x.k && hrun.e === shiftDate(d, -1)) { hrun.e = d; return; }
+                holFlush(); hrun = { s: d, e: d, t: x.t, k: x.k, c: x.c, m: x.k === 'm' };
+            });
+        });
+        holFlush();
         calItems = items;
         for (var r = 0; r < 4; r++) {
             var lo = r * 7, hi = lo + 6, segs = [];
@@ -324,11 +336,21 @@ if (eg_ui_lang($db, (int)$_SESSION['id']) === 'vi') {
                 if (it.e < lo || it.s > hi) return;
                 segs.push({ it: it, a: Math.max(it.s, lo) - lo, b: Math.min(it.e, hi) - lo, l: it.s < lo, r: it.e > hi });
             });
-            segs.sort(function (x, y) { return (x.it.k === y.it.k ? 0 : (x.it.k === 'ev' ? -1 : 1)) || x.a - y.a || (y.b - y.a) - (x.b - x.a); });
-            var lanes = [];                                   // 每一條車道最後佔用到第幾欄
+            // 排序：假日 → 行事曆事件 → 請假；請假裡「整段假期最長」的在最上面，其次依請假時段（起日、時間）由早到晚
+            var rk = { hol: 0, ev: 1, lv: 2 };
+            function span(it) { return it.k === 'lv' ? dIdx(it.src.e) - dIdx(it.src.s) : it.e - it.s; }
+            segs.sort(function (x, y) {
+                return (rk[x.it.k] - rk[y.it.k])
+                    || (x.it.k === 'lv' ? (span(y.it) - span(x.it)) || (x.it.src.s < y.it.src.s ? -1 : x.it.src.s > y.it.src.s ? 1 : 0) || String(x.it.src.h).localeCompare(String(y.it.src.h)) : 0)
+                    || x.a - y.a || (y.b - y.a) - (x.b - x.a);
+            });
+            var lanes = [];                                   // 每條車道的 7 欄佔用情形（不能只記最後一欄，排序不是依欄位先後）
             segs.forEach(function (sg) {
-                for (var i = 0; i < lanes.length; i++) if (lanes[i] < sg.a) { sg.lane = i; lanes[i] = sg.b; return; }
-                sg.lane = lanes.length; lanes.push(sg.b);
+                for (var i = 0; i < lanes.length; i++) {
+                    var free = true; for (var q = sg.a; q <= sg.b; q++) if (lanes[i][q]) { free = false; break; }
+                    if (free) { sg.lane = i; for (var q2 = sg.a; q2 <= sg.b; q2++) lanes[i][q2] = 1; return; }
+                }
+                sg.lane = lanes.length; var arr = []; for (var q3 = sg.a; q3 <= sg.b; q3++) arr[q3] = 1; lanes.push(arr);
             });
             var rows = lanes.length + 1;
             h += '<div class="wk" data-w="' + r + '" style="grid-template-rows:22px repeat(' + Math.max(lanes.length, 3) + ',20px) 4px;">';
@@ -337,7 +359,7 @@ if (eg_ui_lang($db, (int)$_SESSION['id']) === 'vi') {
                 var cls = (w % 6 === 0 ? 'we ' : '') + (hol.some(function (x) { return x.k === 's'; }) ? 'holi ' : '') + (ds === c.today ? 'today ' : '') + (ds === pick ? 'pick' : '');
                 h += '<div class="bg ' + cls + '" data-day="' + ds + '" style="grid-column:' + (w + 1) + ';grid-row:1 / span ' + (Math.max(lanes.length, 3) + 2) + ';"></div>';
                 h += '<div class="dn' + (ds === c.today ? ' td' : '') + '" style="grid-column:' + (w + 1) + ';grid-row:1;">' + (+dp[1]) + '/' + (+dp[2])
-                   + hol.map(function (x) { return ' <span class="hl" style="background:' + esc(x.c) + ';color:' + tc(x.c) + ';" title="' + esc((x.k === 'm' ? '補班日：' : '假日：') + x.t) + '">' + esc((x.k === 'm' ? tk('補班') + '・' : '') + tk(x.t)) + '</span>'; }).join('') + '</div>';
+                   + '</div>';
             }
             segs.forEach(function (sg) {
                 h += '<div class="bar' + (sg.it.part ? ' part' : '') + (sg.l ? ' cl' : '') + (sg.r ? ' cr' : '') + '" data-i="' + sg.it.i + '" style="grid-column:' + (sg.a + 1) + ' / ' + (sg.b + 2) + ';grid-row:' + (sg.lane + 2) + ';background:' + esc(sg.it.color) + ';color:' + tc(sg.it.color) + ';" title="' + esc(sg.it.title) + '">' + esc(sg.it.text) + '</div>';
