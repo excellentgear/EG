@@ -362,7 +362,7 @@ function bomHtml(g){
   if(!order.length) h = '<span class="muted">這張訂單沒有找到綁定的製令（BOM）。</span>';
   order.forEach(function(b){
     var bi = null; (g.bom_info||[]).forEach(function(x){ if(x.bom===b) bi = x; });
-    h += '<div class="bomline"><b><a href="Order_Fulfill_bom.php?bom='+encodeURIComponent(b)+'" target="_blank" rel="noopener" title="另開新視窗查看此製令（未完工開 BOM 總覽，已完工開已完工查詢）" onclick="event.stopPropagation()">'+esc(b)+'</a></b>'+(bi ? ' <span class="muted" title="BOM 有時多批合併或多做庫存，所以數量可能大於本單；成本只算本單分配的數量">BOM數量 '+bi.qty.toLocaleString('en-US')+(bi.alloc!==bi.qty?'（本單分配 '+bi.alloc.toLocaleString('en-US')+'）':'')+'</span>' : '');
+    h += '<div class="bomline">'+(g.merged_set&&by[b][0]&&by[b][0].part?'<span class="muted">'+esc(by[b][0].part)+'　</span>':'')+'<b><a href="Order_Fulfill_bom.php?bom='+encodeURIComponent(b)+'" target="_blank" rel="noopener" title="另開新視窗查看此製令（未完工開 BOM 總覽，已完工開已完工查詢）" onclick="event.stopPropagation()">'+esc(b)+'</a></b>'+(bi ? ' <span class="muted" title="BOM 有時多批合併或多做庫存，所以數量可能大於本單；成本只算本單分配的數量">BOM數量 '+bi.qty.toLocaleString('en-US')+(bi.alloc!==bi.qty?'（本單分配 '+bi.alloc.toLocaleString('en-US')+'）':'')+'</span>' : '');
     by[b].forEach(function(s){
       var mkb = mkBtn(g, s, bi);
       var need = (s.kind==='out'||s.kind==='mat'||s.kind==='nomaker');
@@ -460,32 +460,55 @@ $('#mkInh').on('click',function(){
     else $('#mkMsg').text('尚未設定製程 '+MK.pno+' 的廠內廠商，請人工選擇'+(IS_ADMIN?'（可按「⚙ 設定」）':'，或請管理員設定')).css('color','#DD5138');
   });
 });
+var PROCS = [];
 $('#mkCfg').on('click',function(){
   $.getJSON(API,{action:'inh_maker_get'}).done(function(r){
     if(!r.ok) return;
+    PROCS = r.processes||[];
     var h='';
-    (r.map||[]).forEach(function(e){ h += cfgRow(e.maker_name, e.maker_id_no, (e.process_nos||[]).join(',')); });
-    $('#cfgRows').html(h || cfgRow('','',''));
+    (r.map||[]).forEach(function(e){ h += cfgRow(e.maker_name, e.maker_id_no, e.process_nos||[]); });
+    $('#cfgRows').html(h || cfgRow('','',[]));
     $('#cfgMsg').text(''); $('#cfgMask').show();
   });
 });
+function procName(n){ var nm=''; PROCS.forEach(function(p){ if(+p.ProcessNo===+n) nm=p.ProcessName; }); return nm; }
+function chipHtml(n){ return '<span class="cfg-chip" data-n="'+n+'" style="display:inline-block;background:#F7E0BD;border-radius:10px;padding:1px 8px;margin:2px 3px 2px 0">'+n+' '+esc(procName(n))+' <a class="cfg-chipx" style="cursor:pointer">✕</a></span>'; }
 function cfgRow(name,mid,pns){
-  return '<div class="cfg-row" style="display:flex;gap:6px;margin-bottom:6px"><input class="form-control cfg-v" data-mid="'+esc(mid)+'" value="'+esc(name)+'" placeholder="廠商（搜尋後點選）" autocomplete="off" style="flex:1">'+
-    '<input class="form-control cfg-p" value="'+esc(pns)+'" placeholder="製程編號，多個用逗號" style="flex:1"><button class="btn btn-warm-o cfg-del" type="button">✕</button></div>';
+  return '<div class="cfg-row" style="display:flex;gap:6px;margin-bottom:8px;align-items:flex-start"><input class="form-control cfg-v" data-mid="'+esc(mid)+'" value="'+esc(name)+'" placeholder="廠商（搜尋後點選）" autocomplete="off" style="flex:1">'+
+    '<div class="cfg-pbox" style="flex:1.3;position:relative"><div class="cfg-chips">'+(pns||[]).map(chipHtml).join('')+'</div><input class="form-control cfg-pin" placeholder="輸入製程編號或名稱，從清單選取" autocomplete="off"><div class="cfg-plist" style="display:none;position:absolute;left:0;right:0;z-index:50;background:#fff;border:1px solid #ccc;max-height:180px;overflow:auto"></div></div>'+
+    '<button class="btn btn-warm-o cfg-del" type="button">✕</button></div>';
 }
+$(document).on('input focus','.cfg-pin',function(){
+  var $b=$(this).closest('.cfg-pbox'), kws=$.trim($(this).val()).toLowerCase().split(/\s+/).filter(Boolean), have={};
+  $b.find('.cfg-chip').each(function(){ have[$(this).data('n')]=1; });
+  var h=''; var n=0;
+  PROCS.forEach(function(p){
+    if(have[p.ProcessNo] || n>=40) return;
+    var t=(p.ProcessNo+' '+p.ProcessName).toLowerCase();
+    if(kws.every(function(k){ return t.indexOf(k)>=0; })){ n++; h+='<div class="cfg-popt" data-n="'+p.ProcessNo+'" style="padding:4px 8px;cursor:pointer">'+p.ProcessNo+' '+esc(p.ProcessName)+'</div>'; }
+  });
+  $b.find('.cfg-plist').html(h||'<div class="muted" style="padding:4px 8px">沒有符合的製程</div>').show();
+});
+$(document).on('mousedown','.cfg-popt',function(e){
+  e.preventDefault(); var $b=$(this).closest('.cfg-pbox'); $b.find('.cfg-chips').append(chipHtml($(this).data('n')));
+  $b.find('.cfg-pin').val('').trigger('input');
+});
+$(document).on('click','.cfg-chipx',function(){ $(this).closest('.cfg-chip').remove(); });
+$(document).on('blur','.cfg-pin',function(){ var $l=$(this).closest('.cfg-pbox').find('.cfg-plist'); setTimeout(function(){ $l.hide(); },150); });
 $(document).on('focus','.cfg-v',function(){
-  if(this._pk || !window.EGVendorPicker) return; this._pk = 1; var $i = $(this);
-  EGVendorPicker.attach(this,{apiUrl:'../../src/store/VendorPicker_API.php',onSelect:function(row){ $i.attr('data-mid',row.maker_id_no); },onInput:function(){ $i.attr('data-mid',''); }});
+  if(this._pk || !window.EGVendorPicker) return; this._pk = 1; var $i = $(this), el=this;
+  EGVendorPicker.attach(this,{apiUrl:'../../src/store/VendorPicker_API.php',onSelect:function(row){ $i.attr('data-mid',row.maker_id_no); setTimeout(function(){ el.value = row.maker_id || row.maker_id_all || row.maker_id_no; },0); },onInput:function(){ $i.attr('data-mid',''); }});
 });
 $(document).on('click','.cfg-del',function(){ $(this).closest('.cfg-row').remove(); });
-$('#cfgAdd').on('click',function(){ $('#cfgRows').append(cfgRow('','','')); });
+$('#cfgAdd').on('click',function(){ $('#cfgRows').append(cfgRow('','',[])); });
 $('#cfgSave').on('click',function(){
   var map=[], bad='';
   $('#cfgRows .cfg-row').each(function(){
-    var mid=String($(this).find('.cfg-v').attr('data-mid')||''), nm=$.trim($(this).find('.cfg-v').val()), ps=$.trim($(this).find('.cfg-p').val());
-    if(!nm && !ps) return;
+    var mid=String($(this).find('.cfg-v').attr('data-mid')||''), nm=$.trim($(this).find('.cfg-v').val()), ps=[];
+    $(this).find('.cfg-chip').each(function(){ ps.push($(this).data('n')); });
+    if(!nm && !ps.length) return;
     if(!mid){ bad='「'+nm+'」要從清單點選廠商'; return; }
-    map.push({maker_id_no:mid, process_nos:ps.split(/[,，\s]+/).filter(Boolean)});
+    map.push({maker_id_no:mid, process_nos:ps});
   });
   if(bad){ $('#cfgMsg').text(bad).css('color','#DD5138'); return; }
   $.post(API,{action:'inh_maker_save',csrf:CSRF,map:JSON.stringify(map)},function(r){
@@ -658,7 +681,7 @@ function linesHtml(g, cols){
   if(!g.lines || g.lines.length<2) return '';
   var h = '';
   g.lines.forEach(function(l){
-    h += '<tr class="sub" style="display:none" data-for="'+esc(g.key)+'"><td colspan="'+cols+'">↳ '+(g.merged_set?'合併成員：':'同單同料號的其中一筆訂單明細：')+esc(l.process||'（未填製程）')+
+    h += '<tr class="sub" style="display:none" data-for="'+esc(g.key)+'"><td colspan="'+cols+'">↳ '+(g.merged_set?'合併成員：':'同單同料號的其中一筆訂單明細：')+esc(l.process||'（未填製程）')+(g.merged_set?' <a class="bomv" data-key="'+esc(g.key)+'">看BOM製程（可設定廠商）</a>':'')+
          '　數量 '+l.qty+'　'+(l.price>0?('單價 '+money(l.price)+'　小計 '+money(l.rev)):'<span style="color:var(--coral)">未開價</span>')+'</td></tr>';
   });
   return h;

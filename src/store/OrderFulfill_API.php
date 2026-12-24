@@ -382,7 +382,8 @@ switch ($action) {
             foreach ($v as $e) if (in_array($pn, array_map('intval', $e['process_nos'] ?? []), true) && $e['maker_name'] !== '') { $hit = ['maker_id_no' => $e['maker_id_no'], 'maker_name' => $e['maker_name']]; break; }
             ofOut(['hit' => $hit]);
         }
-        ofOut(['map' => $v, 'is_admin' => $isAdmin]);
+        $pl = $db->query("SELECT ProcessNo, ProcessName FROM process_no ORDER BY ProcessNo")->fetchAll(PDO::FETCH_ASSOC);
+        ofOut(['map' => $v, 'is_admin' => $isAdmin, 'processes' => $pl]);
     }
     case 'inh_maker_save': {
         if (!$isAdmin) ofErr('只有管理員可以設定', 403);
