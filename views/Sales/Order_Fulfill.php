@@ -491,7 +491,7 @@ function renderInh(){
   // 設定
   var gf = r.gear_fields||{}, gv = r.gear||{};
   var gearOpts = ''; Object.keys(gf).forEach(function(k){ gearOpts += '<option value="'+k+'">'+gf[k]+(gv[k]!=null?'（此料號 '+Math.round(gv[k]*100)/100+'）':'（無資料）')+'</option>'; });
-  h += '<div style="font-weight:700;margin:14px 0 4px">設定單價</div><div class="filters" style="margin-bottom:4px">'+
+  h += '<div style="font-weight:700;margin:14px 0 4px">設定單價</div>'+(r.rule_default ? '<div class="muted" style="margin-bottom:6px">此製程已有「所有料號的預設」設定；兩者都有時<b>以此製程預設為準</b>，只用於此料號的單價會在預設被刪除或算不出來時才生效。</div>' : '')+'<div class="filters" style="margin-bottom:4px">'+
     '<label style="margin:0"><input type="radio" name="inhScope" value="part" '+(INH.pid>0?'checked':'disabled')+'> 只用於此料號</label>'+
     '<label style="margin:0"><input type="radio" name="inhScope" value="default" '+(INH.pid>0?'':'checked')+'> 此製程所有料號的預設</label>'+
     '<select id="inhMode" class="form-control"><option value="fixed">固定單價（元/顆）</option><option value="hourly">時薪 × 每顆加工分鐘</option><option value="gear">依齒輪資料：基本價 ＋ 係數 × 欄位</option><option value="mult">BOM 內某製程大類單價 × 倍數</option><option value="tag">此料號標籤（數量×尺寸）× 倍數</option></select></div>'+
