@@ -341,7 +341,7 @@ switch ($action) {
             $db->prepare("DELETE FROM of_inhouse_price WHERE part_id = ? AND process_no = ?")->execute([$partId, $pno]);
         } else {
             $mode = (string)($_POST['mode'] ?? 'fixed');
-            if (!in_array($mode, ['fixed', 'hourly', 'gear', 'mult', 'tag'], true)) ofErr('設定方式不正確');
+            if (!in_array($mode, ['fixed', 'hourly', 'gear', 'mult', 'tag', 'tags'], true)) ofErr('設定方式不正確');
             $num = function ($k, $lo = 0, $hi = 10000000) { $v = trim((string)($_POST[$k] ?? '')); if ($v === '') return null; if (!is_numeric($v) || (float)$v < $lo || (float)$v > $hi) ofErr('欄位 ' . $k . ' 數值不正確'); return (float)$v; };
             $unit = $num('unit_price'); $hr = $num('hourly_rate'); $mpp = $num('minutes_per_pc'); $gb = $num('gear_base'); $gc = $num('gear_coef', -1000000, 1000000);
             $gf = (string)($_POST['gear_field'] ?? ''); if ($mode === 'gear' && !isset(ofi_gear_fields()[$gf])) ofErr('請選擇齒輪欄位');
@@ -361,12 +361,26 @@ switch ($action) {
                 if ($gc === null || $gc <= 0 || $gc > 1000000) ofErr('請輸入倍數（大於 0）');
                 $unit = null; $hr = null; $mpp = null; $gb = null;
             }
+            $tagsJson = null;
+            if ($mode === 'tags') {
+                $okKeys = array_column(ofi_tag_options($db), 'key'); $lst = []; $seenK = [];
+                foreach ((array)json_decode((string)($_POST['tags'] ?? '[]'), true) as $e) {
+                    $k = (string)($e['key'] ?? ''); $c = (float)($e['k'] ?? 0);
+                    if ($k === '') continue;
+                    if (!in_array($k, $okKeys, true)) ofErr('標籤不正確');
+                    if ($c <= 0 || $c > 1000000) ofErr('每個標籤都要輸入倍數（大於 0）');
+                    if (isset($seenK[$k])) ofErr('同一個標籤不能重複');
+                    $seenK[$k] = 1; $lst[] = ['key' => $k, 'k' => $c];
+                }
+                if (!$lst) ofErr('請至少設定一個標籤');
+                $tagsJson = json_encode($lst, JSON_UNESCAPED_UNICODE); $unit = null; $hr = null; $mpp = null; $gf = ''; $gc = null;
+            }
             $note = mb_substr(trim((string)($_POST['note'] ?? '')), 0, 200);
-            $db->prepare("INSERT INTO of_inhouse_price (part_id, process_no, mode, unit_price, hourly_rate, minutes_per_pc, gear_field, gear_base, gear_coef, note, updated_by, updated_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,NOW())
+            $db->prepare("INSERT INTO of_inhouse_price (part_id, process_no, mode, unit_price, hourly_rate, minutes_per_pc, gear_field, gear_base, gear_coef, note, updated_by, updated_at, tags_json)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,NOW(),?)
                 ON DUPLICATE KEY UPDATE mode=VALUES(mode), unit_price=VALUES(unit_price), hourly_rate=VALUES(hourly_rate), minutes_per_pc=VALUES(minutes_per_pc),
-                    gear_field=VALUES(gear_field), gear_base=VALUES(gear_base), gear_coef=VALUES(gear_coef), note=VALUES(note), updated_by=VALUES(updated_by), updated_at=NOW()")
-               ->execute([$partId, $pno, $mode, $unit, $hr, $mpp, in_array($mode, ['gear', 'mult', 'tag'], true) ? $gf : null, $gb, $gc, $note, $uid]);
+                    gear_field=VALUES(gear_field), gear_base=VALUES(gear_base), gear_coef=VALUES(gear_coef), note=VALUES(note), updated_by=VALUES(updated_by), updated_at=NOW(), tags_json=VALUES(tags_json)")
+               ->execute([$partId, $pno, $mode, $unit, $hr, $mpp, in_array($mode, ['gear', 'mult', 'tag'], true) ? $gf : null, $gb, $gc, $note, $uid, $tagsJson]);
         }
         foreach (glob(sys_get_temp_dir() . '/of_cache_cost_*.ser') ?: [] as $f) @unlink($f);     // 設定改了，成本快取作廢
         ofOut(['saved' => true]);

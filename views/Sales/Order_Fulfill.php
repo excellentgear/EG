@@ -569,7 +569,7 @@ function renderInh(){
   h += '<div style="font-weight:700;margin:14px 0 4px">設定單價</div>'+(r.rule_default ? '<div class="muted" style="margin-bottom:6px">此製程已有「所有料號的預設」設定；兩者都有時<b>以此製程預設為準</b>，只用於此料號的單價會在預設被刪除或算不出來時才生效。</div>' : '')+'<div class="filters" style="margin-bottom:4px">'+
     '<label style="margin:0"><input type="radio" name="inhScope" value="part" '+(INH.pid>0?'checked':'disabled')+'> 只用於此料號</label>'+
     '<label style="margin:0"><input type="radio" name="inhScope" value="default" '+(INH.pid>0?'':'checked')+'> 此製程所有料號的預設</label>'+
-    '<select id="inhMode" class="form-control"><option value="fixed">固定單價（元/顆）</option><option value="hourly">時薪 × 每顆加工分鐘</option><option value="gear">依齒輪資料：基本價 ＋ 係數 × 欄位</option><option value="mult">BOM 內某製程大類單價 × 倍數</option><option value="tag">此料號標籤（數量×尺寸）× 倍數</option></select></div>'+
+    '<select id="inhMode" class="form-control"><option value="fixed">固定單價（元/顆）</option><option value="hourly">時薪 × 每顆加工分鐘</option><option value="gear">依齒輪資料：基本價 ＋ 係數 × 欄位</option><option value="mult">BOM 內某製程大類單價 × 倍數</option><option value="tag">此料號標籤（數量×尺寸）× 倍數</option><option value="tags">多個標籤各自倍數（此料號有哪個就算哪個）</option></select></div>'+
     '<div class="filters" id="inhFields" style="margin-bottom:4px"></div>'+
     '<div class="filters"><input id="inhNote" class="form-control" placeholder="備註（選填）" style="width:320px"></div>'+
     '<div id="inhCalc" style="padding:8px 10px;background:#FFF3DC;border:1px solid var(--amber);border-radius:6px"></div>';
@@ -588,13 +588,28 @@ function renderInh(){
     if(m==='tag'){ var to2=''; (r.tags||[]).forEach(function(t){ if(t.sum==null && t.key!==v.gear_field) return; to2 += '<option value="'+t.key+'">'+esc(t.name)+(t.sum!=null?'（此料號 '+t.sum+'）':'（此料號無）')+'</option>'; });
       if(!to2) { f = '<span class="muted">此料號沒有可用的標籤（鍵、中心牙孔、孔加工、零件等不顯示於前端的標籤）。</span>'; } else
       f = '標籤 <select id="inhTg" class="form-control" style="max-width:320px">'+to2+'</select> 的「數量×尺寸」合計 × <input id="inhTk" class="form-control" style="width:90px" value="'+(v.gear_coef!=null?parseFloat(v.gear_coef):'')+'"> 倍'; }
+    if(m==='tags'){
+      var list = []; try{ list = JSON.parse(v.tags_json||'[]'); }catch(e){}
+      if(!list.length) list = [{key:'',k:''}];
+      f = '基本價 <input id="inhTb" class="form-control" style="width:90px" value="'+(v.gear_base!=null?parseFloat(v.gear_base):'')+'"> 元　<span class="muted">＋ 下列標籤（此料號有的才計入，沒有的略過）：</span><div id="inhTgList" style="margin-top:6px">';
+      list.forEach(function(e){ f += tagRow(e); });
+      f += '</div><button class="btn btn-warm-o" id="inhTgAdd" type="button" style="margin-top:4px">＋ 新增標籤</button>';
+    }
     $('#inhFields').html(f); if(m==='tag' && v.gear_field) $('#inhTg').val(v.gear_field); if(m==='mult' && v.gear_field) $('#inhMt').val(v.gear_field); if(m==='gear' && v.gear_field) $('#inhGf').val(v.gear_field);
   }
+  function tagRow(e){
+    var to = '<option value="">（選擇標籤）</option>'; (r.tags||[]).forEach(function(t){ to += '<option value="'+t.key+'"'+(t.key===e.key?' selected':'')+'>'+esc(t.name)+(t.sum!=null?'（此料號 '+t.sum+'）':'（此料號無）')+'</option>'; });
+    return '<div class="inh-tgrow" style="display:flex;gap:6px;align-items:center;margin-bottom:4px"><select class="form-control inh-tg" style="max-width:340px">'+to+'</select> 的「數量×尺寸」合計 × <input class="form-control inh-tk" style="width:90px" value="'+(e.k!==''&&e.k!=null?parseFloat(e.k):'')+'"> 倍 <button class="btn btn-warm-o inh-tgdel" type="button">✕</button></div>';
+  }
+  function tagsList(){ var o=[]; $('#inhTgList .inh-tgrow').each(function(){ var k=$(this).find('.inh-tg').val(), c=$(this).find('.inh-tk').val(); if(k||c) o.push({key:k,k:c}); }); return o; }
+  window.inhTagsList = tagsList;
+  $('#inhBody').on('click','#inhTgAdd',function(){ $('#inhTgList').append(tagRow({key:'',k:''})); }).on('click','.inh-tgdel',function(){ $(this).closest('.inh-tgrow').remove(); calc(); });
   function unit(){
     var m = $('#inhMode').val(), n = function(id){ var x = parseFloat($(id).val()); return isNaN(x) ? null : x; };
     if(m==='fixed') return n('#inhUnit');
     if(m==='hourly'){ var a=n('#inhHr'), b=n('#inhMin'); return (a==null||b==null) ? null : a*b/60; }
     if(m==='mult') return null;
+    if(m==='tags'){ var tot=n('#inhTb')||0, any=false; tagsList().forEach(function(e){ var tt=null; (r.tags||[]).forEach(function(t){ if(t.key===e.key) tt=t; }); var c=parseFloat(e.k); if(tt && tt.sum!=null && !isNaN(c)){ any=true; tot+=c*tt.sum; } }); return any ? tot : null; }
     if(m==='tag'){ var tk=n('#inhTk'), tt=null; (r.tags||[]).forEach(function(t){ if(t.key===$('#inhTg').val()) tt=t; }); return (tk==null || !tt || tt.sum==null) ? null : tk*tt.sum; }
     var gb=n('#inhGb')||0, gc=n('#inhGc')||0, val=gv[$('#inhGf').val()];
     return val==null ? null : gb + gc*val;
@@ -625,7 +640,7 @@ function renderInh(){
 function inhPost(action){
   var scope = $('input[name=inhScope]:checked').val(), m = $('#inhMode').val();
   var data = { action:action, csrf:CSRF, scope:scope, part_id:INH.pid, pno:INH.pno, mode:m, note:$('#inhNote').val(),
-    unit_price:$('#inhUnit').val(), hourly_rate:$('#inhHr').val(), minutes_per_pc:$('#inhMin').val(), gear_base:$('#inhGb').val(), gear_coef:(m==='mult' ? $('#inhMk').val() : m==='tag' ? $('#inhTk').val() : $('#inhGc').val()), gear_field:(m==='mult' ? $('#inhMt').val() : m==='tag' ? $('#inhTg').val() : $('#inhGf').val()) };
+    unit_price:$('#inhUnit').val(), hourly_rate:$('#inhHr').val(), minutes_per_pc:$('#inhMin').val(), gear_base:(m==='tags' ? $('#inhTb').val() : $('#inhGb').val()), tags:(m==='tags' ? JSON.stringify(window.inhTagsList()) : ''), gear_coef:(m==='mult' ? $('#inhMk').val() : m==='tag' ? $('#inhTk').val() : $('#inhGc').val()), gear_field:(m==='mult' ? $('#inhMt').val() : m==='tag' ? $('#inhTg').val() : $('#inhGf').val()) };
   $('#inhMsg').text('儲存中…');
   $.post(API, data, null, 'json').done(function(r){
     if(!r.ok){ $('#inhMsg').text(r.error||'失敗'); return; }

@@ -33,6 +33,8 @@ function ofi_ensure(PDO $db): void
             updated_by INT NULL, updated_at DATETIME NULL,
             UNIQUE KEY uk_part_proc (part_id, process_no)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $c = $db->query("SHOW COLUMNS FROM of_inhouse_price LIKE 'tags_json'")->fetch();
+        if (!$c) $db->exec("ALTER TABLE of_inhouse_price ADD COLUMN tags_json TEXT NULL COMMENT 'mode=tags：[{key,k}] 多個標籤各自倍數，單價＝基本價＋Σ(倍數×標籤數量×尺寸合計)，此料號沒有的標籤略過'");
     } catch (Throwable $e) { error_log('ofi_ensure: ' . $e->getMessage()); }
 }
 
@@ -83,6 +85,12 @@ function ofi_unit_from_rule(PDO $db, array $rule, int $partId): ?float
     if ($mode === 'tag') {
         $v = ofi_tag_value($db, $partId, (string)$rule['gear_field']);
         return ($v === null || $rule['gear_coef'] === null) ? null : round((float)$rule['gear_coef'] * $v['sum'], 4);
+    }
+    if ($mode === 'tags') {
+        $list = json_decode((string)($rule['tags_json'] ?? ''), true); if (!is_array($list)) return null;
+        $sum = 0.0; $found = false;
+        foreach ($list as $e) { $v = ofi_tag_value($db, $partId, (string)($e['key'] ?? '')); if ($v === null) continue; $found = true; $sum += (float)($e['k'] ?? 0) * $v['sum']; }
+        return $found ? round((float)($rule['gear_base'] ?? 0) + $sum, 4) : null;
     }
     if ($mode === 'mult') return null;      // 依同張 BOM 內某製程大類的單價算，要有 BOM 才算得出（見 order_fulfill_lib 的後處理）
     if ($mode === 'gear') {
