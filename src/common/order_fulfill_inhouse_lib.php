@@ -4,8 +4,8 @@
  * 建立：2026-12-22（使用者交辦）
  *
  * 廠內製程沒有移轉憑單金額，報工又不確實，所以成本用「估算」並明確標示來源：
- *   優先序 ① 此製程的預設設定（part_id=0；兩者都有時以此製程預設為準，2026-12-24 使用者指定）
- *          ② 此料號＋此製程的個別設定（rule）
+ *   優先序 ① 此料號＋此製程的專用設定（rule；兩者都有時以料號專用為準，2026-12-28 使用者改指定）
+ *          ② 此製程的預設設定（part_id=0）
  *          ③ 舊價自動代入：同料號、同製程、數量差不多(0.5～2 倍)的外包移轉憑單單價（最近一筆）→ 標「自動(舊價)」
  *   都沒有 → 不估（畫面標「廠內 未計價」，不當 0 元）。
  * 設定模式：fixed 固定單價／hourly 時薪×每顆分鐘／gear 基本價＋係數×齒輪欄位。
@@ -194,15 +194,15 @@ function ofi_process_types(PDO $db): array
  */
 function ofi_estimate(PDO $db, array $rules, array $old, int $partId, string $part, int $pno, int $qty): ?array
 {
-    if (isset($rules['0|' . $pno]) && ($rules['0|' . $pno]['mode'] ?? '') === 'mult') return ofi_mult_result($rules['0|' . $pno], '此製程預設設定');
-    if (isset($rules['0|' . $pno])) {
-        $u = ofi_unit_from_rule($db, $rules['0|' . $pno], $partId);
-        if ($u !== null) return ['unit' => round($u, 2), 'src' => 'default', 'note' => '此製程預設設定'];
-    }
     if ($partId > 0 && isset($rules[$partId . '|' . $pno]) && ($rules[$partId . '|' . $pno]['mode'] ?? '') === 'mult') return ofi_mult_result($rules[$partId . '|' . $pno], '此料號設定');
     if ($partId > 0 && isset($rules[$partId . '|' . $pno])) {
         $u = ofi_unit_from_rule($db, $rules[$partId . '|' . $pno], $partId);
         if ($u !== null) return ['unit' => round($u, 2), 'src' => 'rule', 'note' => '此料號設定'];
+    }
+    if (isset($rules['0|' . $pno]) && ($rules['0|' . $pno]['mode'] ?? '') === 'mult') return ofi_mult_result($rules['0|' . $pno], '此製程預設設定');
+    if (isset($rules['0|' . $pno])) {
+        $u = ofi_unit_from_rule($db, $rules['0|' . $pno], $partId);
+        if ($u !== null) return ['unit' => round($u, 2), 'src' => 'default', 'note' => '此製程預設設定'];
     }
     if ($qty > 0 && !empty($old[$part . '|' . $pno])) {
         foreach ($old[$part . '|' . $pno] as $o) {
