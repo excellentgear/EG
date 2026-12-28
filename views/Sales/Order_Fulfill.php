@@ -200,7 +200,7 @@ table.ft tr.sub td { background:#FBF6EC; color:var(--brown); font-size:13px; }
   <div class="m-foot"><span id="mkMsg" class="muted" style="margin-right:12px"></span><button class="btn btn-warm" id="mkSave">儲存</button> <button class="btn btn-warm-o" onclick="$('#mkMask').hide()">關閉</button></div>
 </div></div>
 
-<div class="m-mask" id="cfgMask"><div class="m-win" style="width:620px">
+<div class="m-mask" id="cfgMask"><div class="m-win" style="width:780px;min-height:80vh">
   <div class="m-head">廠內製程對應廠商 <span class="x" onclick="$('#cfgMask').hide()">✕</span></div>
   <div class="m-body">
     <div class="muted" style="margin-bottom:8px">設定「哪些製程編號算廠內加工、對應到哪個廠商」。一個廠商可填多個製程編號（逗號分隔），同一個製程編號只能對應一個廠商。更改廠商視窗按「廠內」就會依此自動帶入。</div>
@@ -476,7 +476,7 @@ function procName(n){ var nm=''; PROCS.forEach(function(p){ if(+p.ProcessNo===+n
 function chipHtml(n){ return '<span class="cfg-chip" data-n="'+n+'" style="display:inline-block;background:#F7E0BD;border-radius:10px;padding:1px 8px;margin:2px 3px 2px 0">'+n+' '+esc(procName(n))+' <a class="cfg-chipx" style="cursor:pointer">✕</a></span>'; }
 function cfgRow(name,mid,pns){
   return '<div class="cfg-row" style="display:flex;gap:6px;margin-bottom:8px;align-items:flex-start"><input class="form-control cfg-v" data-mid="'+esc(mid)+'" value="'+esc(name)+'" placeholder="廠商（搜尋後點選）" autocomplete="off" style="flex:1">'+
-    '<div class="cfg-pbox" style="flex:1.3;position:relative"><div class="cfg-chips">'+(pns||[]).map(chipHtml).join('')+'</div><input class="form-control cfg-pin" placeholder="輸入製程編號或名稱，從清單選取" autocomplete="off"><div class="cfg-plist" style="display:none;position:absolute;left:0;right:0;z-index:50;background:#fff;border:1px solid #ccc;max-height:180px;overflow:auto"></div></div>'+
+    '<div class="cfg-pbox" style="flex:1.3;position:relative"><div class="cfg-chips">'+(pns||[]).map(chipHtml).join('')+'</div><input class="form-control cfg-pin" placeholder="輸入製程編號或名稱，從清單選取" autocomplete="off"><div class="cfg-plist" style="display:none;background:#fff;border:1px solid #ccc;max-height:46vh;overflow:auto"></div></div>'+
     '<button class="btn btn-warm-o cfg-del" type="button">✕</button></div>';
 }
 $(document).on('input focus','.cfg-pin',function(){
@@ -488,13 +488,24 @@ $(document).on('input focus','.cfg-pin',function(){
     var t=(p.ProcessNo+' '+p.ProcessName).toLowerCase();
     if(kws.every(function(k){ return t.indexOf(k)>=0; })){ n++; h+='<div class="cfg-popt" data-n="'+p.ProcessNo+'" style="padding:4px 8px;cursor:pointer">'+p.ProcessNo+' '+esc(p.ProcessName)+'</div>'; }
   });
-  $b.find('.cfg-plist').html(h||'<div class="muted" style="padding:4px 8px">沒有符合的製程</div>').show();
+  var bar=n?'<div style="padding:4px 8px;background:#FBF3E4;position:sticky;top:0;border-bottom:1px solid #e5d3b3"><a class="cfg-all" style="cursor:pointer;font-weight:bold">＋ 全選列出的 '+n+' 項</a><span class="muted" style="margin-left:10px">點選項目可連續多選</span></div>':'';
+  $b.find('.cfg-plist').html(bar+(h||'<div class="muted" style="padding:4px 8px">沒有符合的製程</div>')).show();
+  var $c=$b.find('.cfg-chips'); $c.find('.cfg-clr').remove();
+  if($c.find('.cfg-chip').length>1) $c.append('<a class="cfg-clr" style="cursor:pointer;color:#DD5138;margin-left:6px">清除全部</a>');
 });
 $(document).on('mousedown','.cfg-popt',function(e){
   e.preventDefault(); var $b=$(this).closest('.cfg-pbox'); $b.find('.cfg-chips').append(chipHtml($(this).data('n')));
   $b.find('.cfg-pin').val('').trigger('input');
 });
-$(document).on('click','.cfg-chipx',function(){ $(this).closest('.cfg-chip').remove(); });
+$(document).on('mousedown','.cfg-all',function(e){
+  e.preventDefault(); var $b=$(this).closest('.cfg-pbox');
+  $b.find('.cfg-popt').each(function(){ $b.find('.cfg-chips').append(chipHtml($(this).data('n'))); });
+  $b.find('.cfg-pin').val('').trigger('input');
+});
+$(document).on('mousedown','.cfg-clr',function(e){
+  e.preventDefault(); var $b=$(this).closest('.cfg-pbox'); $b.find('.cfg-chip').remove(); $b.find('.cfg-pin').trigger('input');
+});
+$(document).on('click','.cfg-chipx',function(){ var $b=$(this).closest('.cfg-pbox'); $(this).closest('.cfg-chip').remove(); if($b.find('.cfg-chip').length<2) $b.find('.cfg-clr').remove(); });
 $(document).on('blur','.cfg-pin',function(){ var $l=$(this).closest('.cfg-pbox').find('.cfg-plist'); setTimeout(function(){ $l.hide(); },150); });
 $(document).on('focus','.cfg-v',function(){
   if(this._pk || !window.EGVendorPicker) return; this._pk = 1; var $i = $(this), el=this;
