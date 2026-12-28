@@ -24,27 +24,16 @@ $pdo = $db->getPDO();
 
 $uid = (int)($_SESSION['id'] ?? 0);
 
-// 訂單編輯權限：本頁目前仍是舊版 permission_code 機制在把關（$OT_USE_RBAC 尚未啟用，
-// user_roles/role_features 對大多數使用者是空的），不能用 rbac_user_features 判斷，否則一律403。
-// 沿用 NewOrder_Track222.php 寫入 session 的權限快取（_OrderChange_API.php 也是這樣沿用，見該檔 oc_perm_code）。
-function _oaPermCode(int $uid): string {
-    $key = 'perm_code_newordertrack_' . $uid;
-    return (isset($_SESSION[$key]) && is_string($_SESSION[$key])) ? $_SESSION[$key] : '';
-}
+// 訂單編輯／管理員權限（2026-12-28）：一律由「角色指派」決定，與訂單追蹤頁本身判定一致，
+// 不再讀「人員權限設定」(user_module_permissions) 產生的舊制 session 快取（perm_code_newordertrack_*）。
+// 舊寫法會讓只在人員權限設定留有 R／無 U 的使用者（已被指派 ot_edit 角色）上傳附件一律 403。
+// 唯一實作 order_track_perm_lib.php：有任何角色→純看角色；完全沒指派角色才退回舊制（過渡期相容）。
+require_once __DIR__ . '/../common/order_track_perm_lib.php';
 function _oaCanEdit(PDO $pdo, int $uid): bool {
-    $code = _oaPermCode($uid);
-    if ($code !== '') return $code === 'A' || strpos($code, 'U') !== false;
-    // 沒有快取（例如尚未開過訂單頁就直接呼叫）：退回 RBAC 判斷，仍找不到就寬鬆放行避免鎖死
-    try {
-        $feats = rbac_user_features($pdo, $uid);
-        return rbac_has($feats, 'all') || rbac_has($feats, 'ot_edit');
-    } catch (Exception $e) { return true; }
+    return ot_has_feature($pdo, $uid, 'ot_edit');
 }
 function _oaIsAdmin(PDO $pdo, int $uid): bool {
-    if (_oaPermCode($uid) === 'A') return true;
-    if (in_array((int)($_SESSION['status'] ?? 0), [9, 90], true)) return true;
-    try { return rbac_has(rbac_user_features($pdo, $uid), 'all'); }
-    catch (Exception $e) { return true; }
+    return ot_is_admin($pdo, $uid);
 }
 // 刪除他人附件（ot_attach_delete，角色設定內可另外指派）：舊制沒有這麼細的字元可對應，只能靠 RBAC 角色。
 // 查詢失敗一律當作沒有這項額外授權（跟 _oaIsAdmin/_oaCanEdit 故意放行避免鎖死的方向相反——這是新增的
