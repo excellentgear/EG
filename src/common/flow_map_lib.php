@@ -81,7 +81,7 @@ if (!function_exists('fmap_visible_page_ids')) {
             if ($r['scope'] === 'group') $perm['group'][$r['module_code']] = 1;
             elseif ($r['scope'] === 'page') $perm['page'][(string)$r['module_code']] = 1;
         }
-        $pages = $db->query("SELECT page_id, group_id FROM system_module_pages")->fetchAll(PDO::FETCH_ASSOC);
+        $pages = $db->query("SELECT page_id, group_id, page_url FROM system_module_pages")->fetchAll(PDO::FETCH_ASSOC);
         $mods  = $db->query("SELECT module_code, group_id, page_id FROM system_modules")->fetchAll(PDO::FETCH_ASSOC);
         $groupMod = []; $singleMod = [];
         foreach ($mods as $m) {
@@ -91,6 +91,8 @@ if (!function_exists('fmap_visible_page_ids')) {
         $out = [];
         foreach ($pages as $p) {
             $pid = (int)$p['page_id'];
+            require_once __DIR__ . '/role_features_helper.php';
+            if (($ro = rf_role_only_page_module((string)$p['page_url'])) !== '') { if (rf_has_module_role($db, $uid, $ro)) $out[$pid] = true; continue; }
             if (isset($perm['page'][(string)$pid])) { $out[$pid] = true; continue; }
             $gid = (int)$p['group_id'];
             if ($gid && isset($groupMod[$gid]) && isset($perm['group'][$groupMod[$gid]])) { $out[$pid] = true; continue; }

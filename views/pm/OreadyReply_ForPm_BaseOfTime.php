@@ -167,150 +167,22 @@ $id = intval($_SESSION['id'] ?? 0);
 $current_script_path = $_SERVER['PHP_SELF'];
 
 $permission_code = null;
-$page_url_editable = '';
-$page_url_readonly = '';
 $module_codes_to_check = []; // 初始化變數，確保下方 Debug 區塊能讀取
-$debug_html = ''; // For detailed debug output
 
+// 權限一律由「角色指派」決定（views/user/user_permissions.php），不再看「人員權限設定」user_module_permissions。
+// 基本層級（A／C+D+R／R+U／R）由角色功能碼推得，唯一實作 oready_role_perm_chars()；下方沿用同一組權限碼判斷。
 try {
-    // 1. 依據 URL 找到頁面，並取得其對應的模組及群組資訊
-    $sql_page_info = "
-        SELECT 
-            smp.page_id,
-            smp.page_url,
-            smp.page_url_readonly,
-            smp.group_id
-        FROM system_module_pages smp
-        WHERE (:script LIKE CONCAT('%', smp.page_url) AND smp.page_url IS NOT NULL AND smp.page_url != '')
-           OR (:script LIKE CONCAT('%', smp.page_url_readonly) AND smp.page_url_readonly IS NOT NULL AND smp.page_url_readonly != '')
-        LIMIT 1
-    ";
-    $debug_html .= '<div style="font-family: monospace; font-size: 11px; text-align: left; line-height: 1.4;">';
-    $debug_html .= '<b>Step 1: Find Page Info from URL</b><br>';
-    $debug_html .= '<b>SQL:</b> ' . htmlspecialchars($sql_page_info) . '<br>';
-    $debug_html .= '<b>Params:</b> [:script => ' . htmlspecialchars($current_script_path) . ']<br>';
-
-    $stmt_page_info = $db->prepare($sql_page_info);
-    $stmt_page_info->execute([':script' => $current_script_path]);
-    $page_info = $stmt_page_info->fetch(PDO::FETCH_ASSOC);
-
-    if (!$page_info) {
-        // 若頁面無定義，則無權限
-        $permission_code = null;
-        $debug_html .= '<b>Result:</b> ' . htmlspecialchars(json_encode($page_info, JSON_UNESCAPED_UNICODE)) . '<br><hr>';
-        $debug_html .= '<b>Step 1 Failed:</b> No matching page found in `system_module_pages`. Check `page_url` values.</div>';
-    } else {
-        $debug_html .= '<b>Result:</b> ' . htmlspecialchars(json_encode($page_info, JSON_UNESCAPED_UNICODE)) . '<br><hr>';
-        $page_url_editable = $page_info['page_url'];
-        $page_url_readonly = $page_info['page_url_readonly'];
-        $page_id = $page_info['page_id'];
-        $group_id = $page_info['group_id'];
-
-        // Step 2: Get module_code from group_id for group-level permission check
-        $group_module_code = null;
-        if (!empty($group_id)) {
-            $sql_group_module = "SELECT module_code FROM system_modules WHERE group_id = :gid LIMIT 1";
-            $debug_html .= '<b>Step 2: Find Module Code from Group ID</b><br>';
-            $debug_html .= '<b>SQL:</b> ' . htmlspecialchars($sql_group_module) . '<br>';
-            $debug_html .= '<b>Params:</b> [:gid => ' . htmlspecialchars($group_id) . ']<br>';
-
-            $stmt_group_module = $db->prepare($sql_group_module);
-            $stmt_group_module->execute([':gid' => $group_id]);
-            $group_module_code = $stmt_group_module->fetchColumn();
-
-            $debug_html .= '<b>Result:</b> ' . htmlspecialchars($group_module_code ?: 'Not Found') . '<br><hr>';
-        }
-
-        // Step 3: Find User Permissions, prioritizing 'page' scope over 'group' scope.
-        $user_perms = []; // This will hold the final permission strings to be processed.
-
-        // 3a. First, try to find a page-specific permission.
-        $sql_page_perm = "
-            SELECT permission 
-            FROM user_module_permissions 
-            WHERE user_id = :user_id AND scope = 'page' AND module_code = :page_id
-        ";
-        $debug_html .= '<b>Step 3a: Find Page-Specific Permission</b><br>';
-        $debug_html .= '<b>SQL:</b> ' . htmlspecialchars($sql_page_perm) . '<br>';
-        $page_params = [':user_id' => $id, ':page_id' => $page_id];
-        $debug_html .= '<b>Params:</b> ' . htmlspecialchars(json_encode($page_params)) . '<br>';
-
-        $stmt_page_perm = $db->prepare($sql_page_perm);
-        $stmt_page_perm->execute($page_params);
-        $page_permissions_found = $stmt_page_perm->fetchAll(PDO::FETCH_COLUMN);
-
-        // Filter out any empty/null results from the database
-        $page_permissions_found = array_filter($page_permissions_found);
-
-        if (!empty($page_permissions_found)) {
-            // If page-specific permissions exist, use them exclusively.
-            $user_perms = $page_permissions_found;
-            $debug_html .= '<b>Result:</b> ' . htmlspecialchars(json_encode($user_perms, JSON_UNESCAPED_UNICODE)) . '<br>';
-            $debug_html .= '<b>Decision:</b> Page-specific permission found. Using it exclusively.<br><hr>';
-        } else {
-            $debug_html .= '<b>Result:</b> No page-specific permission found.<br><hr>';
-            // 3b. If no page-specific permission, check for group permission.
-            if (!empty($group_module_code)) {
-                $sql_group_perm = "
-                    SELECT permission 
-                    FROM user_module_permissions 
-                    WHERE user_id = :user_id AND scope = 'group' AND module_code = :module_code
-                ";
-                $debug_html .= '<b>Step 3b: Find Group-Specific Permission</b><br>';
-                $debug_html .= '<b>SQL:</b> ' . htmlspecialchars($sql_group_perm) . '<br>';
-                $group_params = [':user_id' => $id, ':module_code' => $group_module_code];
-                $debug_html .= '<b>Params:</b> ' . htmlspecialchars(json_encode($group_params)) . '<br>';
-
-                $stmt_group_perm = $db->prepare($sql_group_perm);
-                $stmt_group_perm->execute($group_params);
-                $group_permissions_found = $stmt_group_perm->fetchAll(PDO::FETCH_COLUMN);
-                
-                // Filter out any empty/null results
-                $group_permissions_found = array_filter($group_permissions_found);
-
-                if (!empty($group_permissions_found)) {
-                    $user_perms = $group_permissions_found;
-                    $debug_html .= '<b>Result:</b> ' . htmlspecialchars(json_encode($user_perms, JSON_UNESCAPED_UNICODE)) . '<br>';
-                    $debug_html .= '<b>Decision:</b> No page-specific permission. Using group permission.<br><hr>';
-                } else {
-                    $debug_html .= '<b>Result:</b> No group-specific permission found.<br><hr>';
-                }
-            } else {
-                $debug_html .= '<b>Step 3b Skipped:</b> No group_module_code to check.<br><hr>';
-            }
-        }
-
-        $debug_html .= '<b>Permissions to Process:</b> ' . htmlspecialchars(json_encode($user_perms, JSON_UNESCAPED_UNICODE)) . '<br>';
-
-        // 4. 整合權限：拆分組合權限 (e.g., 'CR') 並以最強權限為準 (A > C/U/D > R)
-        $all_individual_perms = [];
-        foreach ($user_perms as $perm_string) {
-            // The array is already filtered for empty values, so no need for !empty check
-            $chars = str_split($perm_string);
-            $all_individual_perms = array_merge($all_individual_perms, $chars);
-        }
-        $unique_perms = array_unique($all_individual_perms);
-        
-        $debug_html .= '<b>Result (Unique Individual Perms):</b> ' . htmlspecialchars(json_encode(array_values($unique_perms))) . '<br><hr>';
-
-        if (in_array('A', $unique_perms)) {
-            $permission_code = 'A';
-        } else {
-            if (!empty($unique_perms)) {
-                sort($unique_perms); // Sort for consistent order (C, D, R, U)
-                $permission_code = implode('', $unique_perms);
-            } else {
-                $permission_code = null;
-            }
-        }
-        $debug_html .= '<b>Step 4: Final Permission Code</b><br>';
-        $debug_html .= '<b>Final Code:</b> ' . htmlspecialchars($permission_code ?: 'NULL (No Permission)') . '</div>';
+    require_once '../../src/common/role_features_helper.php';
+    $_perm_chars = $id > 0 ? oready_role_perm_chars($db, $id) : [];
+    if (in_array('A', $_perm_chars, true)) {
+        $permission_code = 'A';
+    } elseif ($_perm_chars) {
+        sort($_perm_chars);
+        $permission_code = implode('', $_perm_chars);
     }
-
-} catch (Exception $e) {
+} catch (Throwable $e) {
     error_log("Permission check error: " . $e->getMessage());
     $permission_code = null; // 出錯時一律視為無權限
-    $debug_html .= '<b>ERROR:</b> ' . htmlspecialchars($e->getMessage()) . '</div>';
 }
 
 // Format permission code for display
@@ -347,36 +219,11 @@ if ($permission_code) {
     }
 }
 
-// 1b. 角色退路：舊版「人員權限設定」查無時，若已被指派 BOM 總表（oready）角色（含唯讀），至少給 R 檢視。
-//     （角色指派不會寫 user_module_permissions，只靠舊表會讓「已指派角色卻被擋」）
-if (is_null($permission_code) && $id > 0) {
-    try {
-        require_once '../../src/common/role_features_helper.php';
-        $_gate_feats = rf_load_user_features($db, $id);
-        foreach ($_gate_feats as $_gf) {
-            if ($_gf === 'all' || strpos((string)$_gf, 'oready_') === 0) { $permission_code = 'R'; break; }
-        }
-        $display_permission_code = ($permission_code === 'R') ? 'R' : $display_permission_code;
-        if ($permission_code === 'R') { $permission_display_text = 'R 檢視'; }
-    } catch (Throwable $e) { error_log('oready role gate: ' . $e->getMessage()); }
-}
-
 // 2. 判斷權限並導向
 if (is_null($permission_code)) {
     // NULL → 無權限，自動跳回主頁
     echo "<script>alert('您無權限訪問此頁面'); window.location.href='../../index.php';</script>";
     exit;
-}
-
-if ($permission_code === 'R') {
-    // 若使用者僅有 R 權限 → 導向 system_module_pages.page_url_readonly
-    // 檢查當前是否在可編輯頁面 (避免在唯讀頁面重複導向)
-    if (!empty($page_url_editable) && substr($current_script_path, -strlen($page_url_editable)) === $page_url_editable) {
-        if (!empty($page_url_readonly)) {
-            header("Location: " . $page_url_readonly);
-            exit;
-        }
-    }
 }
 
 // 3. 設定功能操作權限變數
@@ -390,7 +237,7 @@ $can_create = (!$_is_cru && $permission_code && (strpos($permission_code, 'A') !
 $can_update = ($permission_code && (strpos($permission_code, 'A') !== false || strpos($permission_code, 'U') !== false || strpos($permission_code, 'C') !== false));
 $can_delete = ($permission_code && (strpos($permission_code, 'A') !== false || strpos($permission_code, 'D') !== false || (!$_is_cru && strpos($permission_code, 'C') !== false)));
 
-// --- 角色功能碼（新機制，與上方舊 CRUD 規則並存：舊規則 OR 新功能碼，任一成立即可）---
+// --- 角色功能碼（細項功能；與上方基本層級並存：任一成立即可）---
 require_once '../../src/common/role_features_helper.php';
 require_once '../../src/common/qc_container_lib.php'; // 容器選項與權限判定唯一實作
 require_once '../../src/common/order_bom_filter_tag_lib.php'; // BOM篩選標示（訂單輸入、BOM總覽即時帶入）
@@ -420,7 +267,7 @@ $oready_feat_batch         = rf_has_feature($_oready_features, 'oready_batch_spl
 $oready_feat_view_price    = rf_has_feature($_oready_features, 'oready_view_price');
 $oready_feat_process_settings = rf_has_feature($_oready_features, 'oready_process_settings');
 
-// 唯讀角色覆蓋：勾選後不論角色其他功能碼或舊版CRUD權限碼(user_module_permissions)為何，
+// 唯讀角色覆蓋：勾選後不論角色其他功能碼或基本層級為何，
 // 一律視為僅檢視、不可異動任何資料，用來堵住「舊版CRUD權限碼組合沒被下面各按鈕的排除清單涵蓋到」
 // 就會被誤判成可操作的漏洞（例：純 R 權限之前未被移轉按鈕的排除規則涵蓋）。
 // 注意：這裡刻意不用 rf_has_feature()（它把萬用碼 'all' 視為符合任何功能碼），
@@ -20059,6 +19906,10 @@ echo "</script>\n";
         // ══ 角色功能設定（僅權限=A者可見的按鈕會呼叫）══
         var OREADY_FEATURES = [
             {code:'oready_readonly',          label:'唯讀（僅能查看，勾選後覆蓋下方所有其他功能，一律不可異動）'},
+            {code:'oready_view',              label:'【基本層級】檢視（僅能開啟本頁）'},
+            {code:'oready_base_sales',        label:'【基本層級】業務（修改 BOM 備註／客戶／交期／燈號；無移轉、無新增製程）'},
+            {code:'oready_base_pm',           label:'【基本層級】生管（新增／修改／刪除／人工結案／移轉／查看單價）'},
+            {code:'oready_admin',             label:'【基本層級】本頁管理員（本頁所有功能，含本角色設定）'},
             {code:'oready_create',            label:'新增 BOM'},
             {code:'oready_update',             label:'修改（備註 / 更新表單 / 快速綁定料號 / 設定燈號 / 設定業務）'},
             {code:'oready_delete',             label:'刪除 BOM'},

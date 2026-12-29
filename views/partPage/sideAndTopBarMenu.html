@@ -268,6 +268,9 @@ if (!empty($user_permissions) && isset($user_permissions[0]['KPI_vw'])) {
                 // 權限檢查函式
                 if (!function_exists('checkPagePerm')) {
                     function checkPagePerm($module_code, $page_id, $perms, $ctx = null) {
+                        // 0. 只由角色指派決定的頁面（BOM 總表）：不看人員權限設定
+                        $__ro = $ctx ? rf_role_only_page_module((string)($ctx['url'][$page_id] ?? '')) : '';
+                        if ($__ro !== '') return rf_has_module_role($ctx['pdo'], $ctx['uid'], $__ro);
                         // 1. 單一頁面權限優先
                         if (isset($perms['page'][$page_id])) {
                             return true; // 只要有設定就顯示

@@ -202,6 +202,34 @@ if (!function_exists('rf_has_module_role_all')) {
     }
 }
 
+// ── BOM 總表：只看角色指派（2026-12-29 起不再看「人員權限設定」user_module_permissions）────
+if (!function_exists('rf_role_only_page_module')) {
+    /** 這個頁面是否「只由角色指派決定」；是就回模組代碼，否則回 ''。選單／首頁／連結判定共用。 */
+    function rf_role_only_page_module(string $url): string {
+        return basename((string)strtok($url, '?')) === 'OreadyReply_ForPm_BaseOfTime.php' ? 'oready' : '';
+    }
+}
+
+if (!function_exists('oready_role_perm_chars')) {
+    /**
+     * 由角色功能碼推得 BOM 總表的基本層級，回傳沿用原本的權限字元（A／C／R／U／D）。
+     *   oready_admin（或系統管理員 all）→ A　　oready_base_pm → C+D+R　　oready_base_sales → R+U
+     *   只要有任何 oready_ 功能碼 → R（可開啟檢視）；一個都沒有 → 空陣列＝無權限
+     * @return string[]
+     */
+    function oready_role_perm_chars($pdo, $user_id): array {
+        $f = rf_load_user_features($pdo, (int)$user_id);
+        if (in_array('all', $f, true) || in_array('oready_admin', $f, true)) return ['A'];
+        $chars = [];
+        if (in_array('oready_base_pm', $f, true))    $chars = array_merge($chars, ['C', 'D', 'R']);
+        if (in_array('oready_base_sales', $f, true)) $chars = array_merge($chars, ['R', 'U']);
+        if (!$chars) {
+            foreach ($f as $code) { if (strpos((string)$code, 'oready_') === 0) return ['R']; }
+        }
+        return array_values(array_unique($chars));
+    }
+}
+
 if (!function_exists('oready_resolve_can_transfer')) {
     // OreadyReply_ForPm_BaseOfTime2 專用：後端重新驗證「移轉/取消移轉/快速同步移轉/直接標記已移轉」
     // 這四個高風險寫入動作是否真的有權限，避免只靠前端按鈕隱藏就被繞過（鐵律8：前端擋+後端同規則再擋一次）。
@@ -210,37 +238,7 @@ if (!function_exists('oready_resolve_can_transfer')) {
     function oready_resolve_can_transfer($pdo, $user_id, $script_path) {
         if ($user_id <= 0 || !eg_user_is_active($pdo, $user_id)) return false;
         try {
-            $st = $pdo->prepare("
-                SELECT smp.page_id, smp.group_id
-                FROM system_module_pages smp
-                WHERE (:script LIKE CONCAT('%', smp.page_url) AND smp.page_url IS NOT NULL AND smp.page_url != '')
-                   OR (:script LIKE CONCAT('%', smp.page_url_readonly) AND smp.page_url_readonly IS NOT NULL AND smp.page_url_readonly != '')
-                LIMIT 1
-            ");
-            $st->execute([':script' => $script_path]);
-            $page = $st->fetch(PDO::FETCH_ASSOC);
-            if (!$page) return false;
-
-            $group_module_code = null;
-            if (!empty($page['group_id'])) {
-                $st2 = $pdo->prepare("SELECT module_code FROM system_modules WHERE group_id = :gid LIMIT 1");
-                $st2->execute([':gid' => $page['group_id']]);
-                $group_module_code = $st2->fetchColumn();
-            }
-
-            $st3 = $pdo->prepare("SELECT permission FROM user_module_permissions WHERE user_id=:uid AND scope='page' AND module_code=:pid");
-            $st3->execute([':uid' => $user_id, ':pid' => $page['page_id']]);
-            $perms = array_filter($st3->fetchAll(PDO::FETCH_COLUMN));
-            if (!$perms && !empty($group_module_code)) {
-                $st4 = $pdo->prepare("SELECT permission FROM user_module_permissions WHERE user_id=:uid AND scope='group' AND module_code=:mc");
-                $st4->execute([':uid' => $user_id, ':mc' => $group_module_code]);
-                $perms = array_filter($st4->fetchAll(PDO::FETCH_COLUMN));
-            }
-
-            $chars = [];
-            foreach ($perms as $p) { $chars = array_merge($chars, str_split($p)); }
-            $chars = array_unique($chars);
-
+            $chars = oready_resolve_bom_perm_chars($pdo, $user_id, $script_path);
             $features = rf_load_user_features($pdo, $user_id);
             // 注意：唯讀判斷刻意不用 rf_has_feature()（萬用碼 'all' 會被它視為符合任何功能碼，
             // 若在這裡用 rf_has_feature 會把擁有 'all' 的管理員角色也誤判成唯讀鎖死）。
@@ -320,36 +318,7 @@ if (!function_exists('oready_resolve_can_view_price')) {
             // 唯讀覆蓋：該頁會把 display code 壓成 'R'，等於下面兩種舊制權限都不成立
             if (in_array('oready_readonly', $features, true)) return false;
 
-            $st = $pdo->prepare("
-                SELECT smp.page_id, smp.group_id
-                FROM system_module_pages smp
-                WHERE (:script LIKE CONCAT('%', smp.page_url) AND smp.page_url IS NOT NULL AND smp.page_url != '')
-                   OR (:script LIKE CONCAT('%', smp.page_url_readonly) AND smp.page_url_readonly IS NOT NULL AND smp.page_url_readonly != '')
-                LIMIT 1
-            ");
-            $st->execute([':script' => $script_path]);
-            $page = $st->fetch(PDO::FETCH_ASSOC);
-            if (!$page) return false;
-
-            $group_module_code = null;
-            if (!empty($page['group_id'])) {
-                $st2 = $pdo->prepare("SELECT module_code FROM system_modules WHERE group_id = :gid LIMIT 1");
-                $st2->execute([':gid' => $page['group_id']]);
-                $group_module_code = $st2->fetchColumn();
-            }
-
-            // page scope 優先，沒有才退 group scope（與該頁 Step 3a/3b 相同）
-            $st3 = $pdo->prepare("SELECT permission FROM user_module_permissions WHERE user_id=:uid AND scope='page' AND module_code=:pid");
-            $st3->execute([':uid' => $user_id, ':pid' => $page['page_id']]);
-            $perms = array_filter($st3->fetchAll(PDO::FETCH_COLUMN));
-            if (!$perms && !empty($group_module_code)) {
-                $st4 = $pdo->prepare("SELECT permission FROM user_module_permissions WHERE user_id=:uid AND scope='group' AND module_code=:mc");
-                $st4->execute([':uid' => $user_id, ':mc' => $group_module_code]);
-                $perms = array_filter($st4->fetchAll(PDO::FETCH_COLUMN));
-            }
-            $chars = [];
-            foreach ($perms as $p) { $chars = array_merge($chars, str_split($p)); }
-            $chars = array_unique($chars);
+            $chars = oready_resolve_bom_perm_chars($pdo, $user_id, $script_path);
             if (!$chars) return false;
             if (in_array('A', $chars, true)) return true;   // 管理者
             sort($chars);
@@ -364,8 +333,8 @@ if (!function_exists('oready_resolve_is_admin')) {
     /**
      * BOM 總表（OreadyReply_ForPm_BaseOfTime.php）的「系統管理員（權限碼 A）」判定。
      *
-     * 判斷規則必須與該頁開頭的權限判斷保持一致：page scope → group scope 取到的
-     * 權限字元集合裡有 'A' 就是管理者。用於後端要擋「只有管理者能做」的動作
+     * 判斷規則必須與該頁開頭的權限判斷保持一致：角色功能碼推得的權限字元集合裡
+     * 有 'A'（本頁管理員或系統管理員）就是管理者。用於後端要擋「只有管理者能做」的動作
      * （鐵律8：前端把選項藏起來不算守門）。
      *
      * fail-closed：判不出來一律當作沒有權限。
@@ -374,36 +343,8 @@ if (!function_exists('oready_resolve_is_admin')) {
         $user_id = (int)$user_id;
         if ($user_id <= 0 || !eg_user_is_active($pdo, $user_id)) return false;
         try {
-            $st = $pdo->prepare("
-                SELECT smp.page_id, smp.group_id
-                FROM system_module_pages smp
-                WHERE (:script LIKE CONCAT('%', smp.page_url) AND smp.page_url IS NOT NULL AND smp.page_url != '')
-                   OR (:script LIKE CONCAT('%', smp.page_url_readonly) AND smp.page_url_readonly IS NOT NULL AND smp.page_url_readonly != '')
-                LIMIT 1
-            ");
-            $st->execute([':script' => $script_path]);
-            $page = $st->fetch(PDO::FETCH_ASSOC);
-            if (!$page) return false;
-
-            $group_module_code = null;
-            if (!empty($page['group_id'])) {
-                $st2 = $pdo->prepare("SELECT module_code FROM system_modules WHERE group_id = :gid LIMIT 1");
-                $st2->execute([':gid' => $page['group_id']]);
-                $group_module_code = $st2->fetchColumn();
-            }
-
-            $st3 = $pdo->prepare("SELECT permission FROM user_module_permissions WHERE user_id=:uid AND scope='page' AND module_code=:pid");
-            $st3->execute([':uid' => $user_id, ':pid' => $page['page_id']]);
-            $perms = array_filter($st3->fetchAll(PDO::FETCH_COLUMN));
-            if (!$perms && !empty($group_module_code)) {
-                $st4 = $pdo->prepare("SELECT permission FROM user_module_permissions WHERE user_id=:uid AND scope='group' AND module_code=:mc");
-                $st4->execute([':uid' => $user_id, ':mc' => $group_module_code]);
-                $perms = array_filter($st4->fetchAll(PDO::FETCH_COLUMN));
-            }
-
-            $chars = [];
-            foreach ($perms as $p) { $chars = array_merge($chars, str_split($p)); }
-            return in_array('A', array_unique($chars), true);
+            $chars = oready_resolve_bom_perm_chars($pdo, $user_id, $script_path);
+            return in_array('A', $chars, true);
         } catch (Exception $e) {
             return false;
         }
@@ -412,13 +353,15 @@ if (!function_exists('oready_resolve_is_admin')) {
 
 if (!function_exists('oready_resolve_bom_perm_chars')) {
     /**
-     * 取出某使用者在「BOM 總表」這一頁的舊制 CRUD 權限字元集合（page scope 優先，沒有才退 group scope）。
+     * 取出某使用者在「BOM 總表」這一頁的權限字元集合（正式頁＝角色指派；bom_TEST＝舊制 page → group scope）。
      * 抽成獨立函式是因為 oready_resolve_can_transfer/can_view_price/is_admin/can_bind 四支都要同一段，
      * 各自抄一份遲早走鐘（鐵律4）。判不出來一律回空陣列＝沒有權限（fail-closed）。
      * @return string[] 例：['C','R'] （已去重，未排序）
      */
     function oready_resolve_bom_perm_chars($pdo, $user_id, $script_path = '/EGsystem/views/pm/OreadyReply_ForPm_BaseOfTime.php') {
         try {
+            // 正式 BOM 總表只看角色指派；其他頁面（bom_TEST 測試頁）維持舊制
+            if (rf_role_only_page_module((string)$script_path) === 'oready') return oready_role_perm_chars($pdo, $user_id);
             $st = $pdo->prepare("
                 SELECT smp.page_id, smp.group_id
                 FROM system_module_pages smp

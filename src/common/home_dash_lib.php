@@ -194,6 +194,7 @@ if (!function_exists('hd_registry')) {
                 $mods[$def['page']][] = $mk;
             }
         }
+        if (($ro = rf_role_only_page_module($path)) !== '') return $cache[$ck] = (bool)rf_has_module_role($db, $uid, $ro);
         $ok = false;
         try {
             $st = $db->prepare("SELECT page_id, group_id FROM system_module_pages WHERE (page_url IS NOT NULL AND page_url <> '' AND ? LIKE CONCAT('%', page_url)) LIMIT 1");

@@ -1096,7 +1096,10 @@ $_quotDepts = array_keys($_deptSet);
                                                                                     <i class="fa fa-angle-right"></i> <?= htmlspecialchars($page['page_name']) ?>
                                                                                 </td>
                                                                                 <td>
-                                                                                    <?php if (in_array((int)$pId, $rbacManagedPageIds, true)): ?>
+                                                                                    <?php if ((int)$pId === 33): /* BOM 總表：只看角色指派，這裡的勾選已不作用（隱藏欄位保留原值） */ ?>
+                                                                                        <input type="checkbox" name="permissions[page][<?= $pId ?>][]" value="R" style="display:none;">
+                                                                                        <span class="text-muted" style="font-size:11px;">由下方「角色指派 → 生管 BOM 狀態管理」決定（此處與模組勾選皆不影響本頁）</span>
+                                                                                    <?php elseif (in_array((int)$pId, $rbacManagedPageIds, true)): ?>
                                                                                         <label class="checkbox-inline">
                                                                                             <input type="checkbox" name="permissions[page][<?= $pId ?>][]" value="R"> R 開啟
                                                                                         </label>

@@ -266,6 +266,11 @@ function eg_qc_container_save($db, $list, $uid) {
  * 與各頁面開頭的判定同一套邏輯，供 API 端做鐵律8 的後端把關
  */
 function eg_qc_page_perm_code($db, $uid, $pageUrl) {
+    require_once __DIR__ . '/role_features_helper.php';
+    if (rf_role_only_page_module((string)$pageUrl) === 'oready') {   // BOM 總表只看角色指派
+        $c = oready_role_perm_chars($db, $uid);
+        return $c ? implode('', $c) : null;
+    }
     $st = $db->prepare("SELECT page_id, group_id FROM system_module_pages WHERE page_url = ? LIMIT 1");
     $st->execute(array($pageUrl));
     $p = $st->fetch(PDO::FETCH_ASSOC);

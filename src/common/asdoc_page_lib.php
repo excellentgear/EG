@@ -331,6 +331,9 @@ function eg_asdoc_page_can_open(PDO $db, int $uid, string $url): bool {
     $ck   = $uid . '|' . $path;
     if (isset($cache[$ck])) { return $cache[$ck]; }
 
+    require_once __DIR__ . '/role_features_helper.php';
+    if (($ro = rf_role_only_page_module($path)) !== '') { return $cache[$ck] = (bool)rf_has_module_role($db, $uid, $ro); }
+
     $ok = false;
     try {
         $st = $db->prepare("SELECT page_id, group_id FROM system_module_pages
