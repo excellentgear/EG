@@ -115,6 +115,18 @@ if (!function_exists('eg_oa_bound_map')) {
                 $cache[$k] = array_values(array_unique(array_merge($cache[$k] ?? [], eg_oa_parts_decode($r['linked_part_no']))));
             }
         } catch (Exception $e) {}
+        // 做過「頁面對應」的料號也算在綁定範圍內：上傳當下自動綁成本料號（例：組合件主件），
+        // 之後逐頁指定給子件時，子件不可被那個綁定擋掉。只擴充「本來就有綁定」的檔案，共用檔案不受影響。
+        foreach (['order_attachment_pages', 'order_attachment_tag_pages'] as $t) {
+            if (!$cache) break;
+            try {
+                foreach ($pdo->query("SELECT order_oo, filename, part_no FROM $t")->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                    $k = $r['order_oo'] . '|' . $r['filename'];
+                    $p = trim((string)$r['part_no']);
+                    if (isset($cache[$k]) && $p !== '' && !in_array($p, $cache[$k], true)) $cache[$k][] = $p;
+                }
+            } catch (Exception $e) {}   // 表不存在＝沒人用過頁面對應
+        }
         return $cache;
     }
 }

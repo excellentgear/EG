@@ -913,6 +913,7 @@ try {
             Created_At=NOW(), Created_By=:Created_By");
 
         $created = 0;
+        $newIds  = [];
         foreach ($bomRows as $b) {
             $stdQty = floatval($b['standard_qty']);
             $qty = (int)ceil(floatval($parent['Qty']) * $stdQty);
@@ -939,9 +940,15 @@ try {
                 ':d_id_ID'          => intval($b['child_d_id']),
                 ':Created_By'       => $userId,
             ]);
+            $newIds[] = (int)$db->lastInsertId();
             $created++;
         }
         $db->commit();
+        // 子件訂單帶入母單的稽核製程標籤（母單沒設定就不動）。一定要放在 commit() 之後：
+        // 寫入函式內會確認資料表結構（DDL 會隱式 commit 掉外層交易）。
+        foreach ($newIds as $nid) {
+            try { ot_astag_inherit($db, $parentId, $nid, (int)$userId); } catch (Throwable $eAsTag) {}
+        }
         echo json_encode(['success' => true, 'created_count' => $created, 'message' => "已自動建立 {$created} 筆子件訂單"]);
         exit;
     }
