@@ -1662,7 +1662,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             // 報工紀錄 (最近 10 筆)
             // Requirement 2: Fetch more log details
             $sql_logs = "SELECT pdr.report_date, pdr.setup_start_time, pdr.setup_end_time, pdr.production_start_time, pdr.production_end_time, pdr.produced_qty, COALESCE(NULLIF(TRIM(m.field_no),''), m.machine) AS machine,
-                                pdr.process_face, u1.user_cname as setup_user, u2.user_cname as prod_user,
+                                pdr.process_face, pdr.machine_id, pdr.is_finished, u1.user_cname as setup_user, u2.user_cname as prod_user,
                                 (SELECT SUM(ng_qty) FROM pm_process_daily_ng WHERE report_id = pdr.report_id) as log_ng_qty
                          FROM pm_process_daily_report pdr
                          LEFT JOIN machine_list m ON pdr.machine_id = m.machine_id
@@ -8810,6 +8810,10 @@ function get_state_badge($state)
 
                                             var finishedMark = (item.is_finished == 1) ? ' <i class="fa fa-check-circle text-success" title="本站完工"></i>' : '';
 
+                                            // 補加工／臨時加工且最新一筆未勾「本站完工」：標示點這一列可新增下一筆報工
+                                            var canAddMore = userPerms.canReport && (item.report_source === 'TEMP' || item.has_partial == 1) && item.logs && item.logs.length > 0 && item.logs[0].is_finished != 1;
+                                            var addMoreTag = canAddMore ? `<div><span style="display:inline-block;line-height:16px;padding:0 6px;font-size:11px;border-radius:3px;background:#F0A24B;color:#4A2A05;"><i class="fa fa-plus"></i> 新增報工</span></div>` : '';
+
                                             var jsonStr = JSON.stringify(item).replace(/'/g, "&#39;").replace(/"/g, "&quot;");
 
                                             var bomPartCell = `
@@ -8821,7 +8825,7 @@ function get_state_badge($state)
 `;
 
                                             tableHtml += `<tr class="finished-task-item" data-json='${jsonStr}' data-process-type-id="${item.report_source === 'TEMP' ? (item.filter_type_id || 0) : item.process_type_id}" style="cursor:pointer;">
-                                <td>${item.report_date}${item.report_source === 'TEMP' ? `<div><span style="display:inline-block;line-height:16px;padding:0 6px;font-size:11px;border-radius:3px;background:#FDE3BF;color:#8A4B0F;border:1px solid #F0A24B;"><i class="fa fa-bolt"></i> 臨時加工</span></div>` : ``}${item.has_partial ? `<div><span style="display:inline-block;line-height:16px;padding:0 6px;font-size:11px;border-radius:3px;background:#DCEDC8;color:#33691E;border:1px solid #AED581;"><i class="fa fa-wrench"></i> 補加工</span></div>` : ``}</td>
+                                <td>${item.report_date}${item.report_source === 'TEMP' ? `<div><span style="display:inline-block;line-height:16px;padding:0 6px;font-size:11px;border-radius:3px;background:#FDE3BF;color:#8A4B0F;border:1px solid #F0A24B;"><i class="fa fa-bolt"></i> 臨時加工</span></div>` : ``}${item.has_partial ? `<div><span style="display:inline-block;line-height:16px;padding:0 6px;font-size:11px;border-radius:3px;background:#DCEDC8;color:#33691E;border:1px solid #AED581;"><i class="fa fa-wrench"></i> 補加工</span></div>` : ``}${addMoreTag}</td>
                                     <td>${item.Client_Name}</td>
                                 <td>${bomPartCell}</td> 
                                     <td>${item.ProcessName || item.process_no || ''}</td>
@@ -8972,10 +8976,38 @@ function get_state_badge($state)
                         $('#avg_hourly_rate_display').text('');
                         $('#ngTable tbody').empty();
 
+                        // 從清單點開一律是「新增下一筆」（修改既有紀錄走下方歷史紀錄雙擊）
+                        $('#modal_report_id').val('');
+                        var lastLog = (item.logs && item.logs.length > 0) ? item.logs[0] : null;
+                        var isOpenExtra = (item.report_source === 'TEMP' || item.has_partial == 1) && lastLog && lastLog.is_finished != 1;
+
+                        // 臨時加工沒有 BOM，清單帶的製程大類是 0：改用此筆的製程重建機台選單
+                        if (item.report_source === 'TEMP') {
+                            $('#temp_process_select').val(item.process_no).trigger('change');
+                        }
+                        // 機台帶入前一筆報工的機台（臨時加工一律帶；補加工僅未完工時帶）
+                        if (lastLog && lastLog.machine_id && (item.report_source === 'TEMP' || isOpenExtra)) {
+                            if ($machineSelect.find('option[value="' + lastLog.machine_id + '"]').length === 0) {
+                                allMachines.forEach(function(m) {
+                                    if (m.machine_id == lastLog.machine_id) {
+                                        $machineSelect.append(`<option value="${m.machine_id}" data-need-setup="${m.need_setup}">${machineOptionLabel(m)}</option>`);
+                                    }
+                                });
+                            }
+                            if ($machineSelect.find('option[value="' + lastLog.machine_id + '"]').length > 0) {
+                                $machineSelect.val(lastLog.machine_id).trigger('change');
+                            }
+                        }
+                        // 臨時加工沒有工單可帶，備註（料號欄顯示的內容）與例外原因沿用前一筆
+                        if (item.report_source === 'TEMP' && isOpenExtra) {
+                            $('textarea[name="remark"]').val(lastLog.remark || '');
+                            if (lastLog.source_reason) $('#source_reason').val(lastLog.source_reason);
+                        }
+
                         // 綁定儲存按鈕事件 (修正：補上事件綁定)
                         var $saveBtn = $('#saveQuickReportBtn');
                         $saveBtn.off('click').click(handleSaveReport);
-                        $saveBtn.text('更新報工資料').removeClass('btn-primary').addClass('btn-warning').show();
+                        $saveBtn.text(isOpenExtra ? '新增報工資料' : '更新報工資料').removeClass('btn-primary').addClass('btn-warning').show();
 
                         // 載入歷史紀錄
                         if (item.report_source === 'TEMP') {
@@ -10749,6 +10781,7 @@ $(document).on('submit', '.dynamic-modal-form', function(e) {
                         </ul>
                         <h5><b>其他功能</b></h5>
                         <ul>
+                            <li>補加工／臨時加工還沒做完（未勾「本站完工」）：到「查詢已報工」點那一列（有「新增報工」標示）就能再報一筆，機台會帶入前一筆的機台；臨時加工另帶入製程、備註與例外原因。要修改舊紀錄請雙擊下方的歷史紀錄。</li>
                             <li>全廠看板、排程列表、機台時程表、臨時加工在上方；查詢已報工、報工紀錄、顯示設定、製程分類設定、設定生產部門、NG原因設定（增減／停用／排序、是否帶入報工人員、刪除前檢查並移轉）、設定機台在「更多」。</li>
                             <li>搜尋框可跨所有製程大類搜尋 BOM／料號／客戶／備註，分頁上紅色數字是各類命中筆數。</li>
                         </ul>
