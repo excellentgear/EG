@@ -5,7 +5,7 @@
 var CP_VIEW = 'grid', CP_SHOW_WARN = true, STCHARS = [], TOOLCATS = {}, TOOLTYPES = [], TOOLS = [], FREQOPTS = [], ASDOCS = [];
 try { CP_VIEW = localStorage.getItem('cp_view') || 'grid'; } catch (e) {}
 
-var CP_GRID_HEAD = '<th style="width:58px;">站點編號</th><th style="width:68px;">BOM 製程</th><th style="width:260px;">站點名稱／細部作業步驟</th>'
+var CP_GRID_HEAD = '<th style="width:68px;">BOM 製程</th><th style="width:58px;">站點編號</th><th style="width:260px;">站點名稱／細部作業步驟</th>'
     + '<th style="width:84px;">機器／廠商</th><th style="width:170px;">產品／製程特性</th>'
     + '<th style="width:70px;">分類<br>(KC/CC)</th><th style="width:140px;">規格／公差</th><th style="width:110px;">檢驗方法</th>'
     + '<th style="width:150px;">量具類型</th><th style="width:130px;">抽樣頻率</th><th style="width:150px;">管制方法</th><th style="width:200px;">反應計畫</th>';
@@ -231,8 +231,8 @@ function renderGrid() {
         items.forEach(function (it, ii) {
             h += '<tr>';
             if (ii === 0) {
-                h += '<td' + rs + ' style="text-align:center;"><b>' + esc(p.op_no || (pi + 1)) + '</b></td>';
                 if (span[pi]) h += '<td rowspan="' + span[pi] + '">' + esc(p.bom_process || '') + (+p.is_outsource ? '<div><span class="tag-s sg-2">委外</span></div>' : '') + '</td>';
+                h += '<td' + rs + ' style="text-align:center;"><b>' + esc(p.op_no || (pi + 1)) + '</b></td>';
                 h += '<td' + rs + '><input type="text" data-pf="process_name" data-pi="' + pi + '" value="' + esc(p.process_name || '').replace(/"/g, '&quot;') + '" style="font-weight:bold;">'
                    + area('data-pf="op_desc" data-pi="' + pi + '"', p.op_desc, opRows(p.op_desc) + 1)
                    + inspBadge(p.insp_stage, p.insp_gap, DOC.part_no_text)

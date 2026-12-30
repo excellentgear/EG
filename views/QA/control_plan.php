@@ -641,7 +641,7 @@ $roleLabel = $P['admin'] ? '管制計畫管理員' : ($P['approve'] ? '可核准
 
             <h4>操作步驟</h4>
             <ul>
-                <li><b>製程流程站點</b>：自動帶入時會依「製程流程設定」把每道製程展開成站點，欄位順序與該頁的「料號展開預覽」相同（站點編號、BOM 製程、站點、細部作業步驟、屬性），後面接機器／廠商與特性欄位。手動建立的管制計畫可按編輯畫面的「從製程流程展開」，展開後要按「儲存」。</li>
+                <li><b>製程流程站點</b>：自動帶入時會依「製程流程設定」把每道製程展開成站點，欄位（BOM 製程、站點編號、站點、細部作業步驟、屬性），後面接機器／廠商與特性欄位。手動建立的管制計畫可按編輯畫面的「從製程流程展開」，展開後要按「儲存」。</li>
                 <li><b>表格檢視／區塊編輯</b>：表格檢視可直接改特性、規格、方法、檢具、頻率、管制方法、反應計畫與作業步驟，並可搜尋、依站點或屬性篩選；調整製程順序、站點編號、屬性、檢驗類別、切換 SIP 請切到區塊編輯。上方「定稿前確認」列出還缺什麼，黃底就是待補的格子（列印不印）。</li>
                 <li><b>站點範本</b>：收料、裝夾、清潔、出貨等 SOP／SIP 沒涵蓋的站點，由管理員在「設定」分頁維護特性。</li>
                 <li><b>檢驗項目來源</b>：有獨立檢驗站（例：成品量測）時，加工檢驗站（例：齒研加工）帶 <b>SOP</b> 的檢驗項目、檢驗站帶 <b>SIP</b> 的檢驗項目（包裝前一道即 FQC）；沒有獨立檢驗站時，製程中檢驗先取 SOP、沒有才取 SIP；客供料與包裝取 SIP。都只取已核准版次。</li>
@@ -1610,9 +1610,9 @@ function flowRows(procs, classes, partNo, forPrint){
         items.forEach(function(it, ii){
             rows += '<tr>';
             if (ii === 0) {
-                rows += '<td' + rs + ' class="c"><b>' + esc(p.op_no || '—') + '</b></td>';
                 if (span[k]) rows += '<td rowspan="' + span[k] + '">' + esc(p.bom_process || (p.op_no ? '' : p.process_name) || '')
                     + (+p.is_outsource ? '<div class="sm">委外</div>' : '') + '</td>';
+                rows += '<td' + rs + ' class="c"><b>' + esc(p.op_no || '—') + '</b></td>';
                 rows += '<td' + rs + '><b>' + esc(p.process_name || '') + '</b>'
                     + (forPrint ? (p.insp_stage ? '（' + esc(p.insp_stage) + '）' : '')
                                 : ' ' + inspBadge(p.insp_stage, p.insp_gap, partNo))
@@ -2190,7 +2190,7 @@ function buildPrintHtml(d, meta, classes){
      +   '<td class="lb">文件版次</td><td>' + esc((d.cp_no||'') + ' / Rev.' + (d.ver_no||'')) + '</td>'
      + '</tr></table>'
      + '<table><thead><tr>'
-     +   '<th style="width:12mm;">站點<br>編號</th><th style="width:16mm;">BOM<br>製程</th><th style="width:72mm;">站點名稱／細部作業步驟</th>'
+     +   '<th style="width:16mm;">BOM<br>製程</th><th style="width:12mm;">站點<br>編號</th><th style="width:72mm;">站點名稱／細部作業步驟</th>'
      +   '<th style="width:22mm;">機器／廠商</th><th style="width:36mm;">產品／製程特性</th>'
      +   '<th style="width:13mm;">分類<br>KC/CC</th><th style="width:34mm;">規格／公差</th><th style="width:24mm;">檢驗方法</th>'
      +   '<th style="width:26mm;">量具類型</th><th style="width:30mm;">抽樣頻率</th><th style="width:36mm;">管制方法</th>'
