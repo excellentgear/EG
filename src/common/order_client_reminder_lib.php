@@ -468,6 +468,40 @@ function ocr_ack_mark_shown(PDO $db, int $reminderId, int $orderId): void {
 }
 }
 
+if (!function_exists('ocr_ack_inherit_to_children')) {
+/**
+ * 組合件：母單已確認（confirmed／resolved）的提醒，展開出的子件訂單沿用，子件不必再確認一次。
+ * 只寫子件的確認紀錄（保留母單的確認人與時間），不動子件的業務備註；子件自己已處理過的（含待處理）不覆蓋。
+ * 失敗不影響呼叫端的主要動作。
+ */
+function ocr_ack_inherit_to_children(PDO $db, int $parentOrderId): void {
+    if ($parentOrderId <= 0) return;
+    try {
+        ocr_ensure_schema($db);
+        $kids = $db->prepare("SELECT Order_id FROM order_track WHERE assembly_parent_order_id = ?");
+        $kids->execute([$parentOrderId]);
+        $kids = $kids->fetchAll(PDO::FETCH_COLUMN);
+        if (!$kids) return;
+        $done = $db->prepare("SELECT reminder_id, COALESCE(resolved_by, confirmed_by) AS by_id,
+                                     COALESCE(resolved_by_name, confirmed_by_name) AS by_name, COALESCE(resolved_at, confirmed_at) AS at
+                                FROM order_client_reminder_ack WHERE order_id = ? AND status IN ('confirmed','resolved')");
+        $done->execute([$parentOrderId]);
+        $done = $done->fetchAll(PDO::FETCH_ASSOC);
+        // status 一定要放最後指定：MySQL 依序指定，前面幾欄要看的是改之前的 status
+        $ins = $db->prepare("INSERT INTO order_client_reminder_ack (reminder_id, order_id, status, shown_at, confirmed_by, confirmed_by_name, confirmed_at)
+                             VALUES (?,?,'confirmed',NOW(),?,?,?)
+                             ON DUPLICATE KEY UPDATE
+                               confirmed_by = IF(status='shown', VALUES(confirmed_by), confirmed_by),
+                               confirmed_by_name = IF(status='shown', VALUES(confirmed_by_name), confirmed_by_name),
+                               confirmed_at = IF(status='shown', VALUES(confirmed_at), confirmed_at),
+                               status = IF(status='shown', 'confirmed', status)");
+        foreach ($kids as $kid) {
+            foreach ($done as $d) $ins->execute([(int)$d['reminder_id'], (int)$kid, $d['by_id'], $d['by_name'], $d['at']]);
+        }
+    } catch (Throwable $e) { error_log('[ocr_inherit] ' . $e->getMessage()); }
+}
+}
+
 if (!function_exists('ocr_ack_confirm')) {
 /** 確認：純表態，不動業務備註。order_id 必須是既有訂單（新增中訂單此動作只在前端記錄，存檔後才補寫）。 */
 function ocr_ack_confirm(PDO $db, int $reminderId, int $orderId, int $uid, string $uname): bool {
@@ -478,6 +512,7 @@ function ocr_ack_confirm(PDO $db, int $reminderId, int $orderId, int $uid, strin
                   VALUES (?,?,'confirmed',NOW(),?,?,NOW())
                   ON DUPLICATE KEY UPDATE status='confirmed', confirmed_by=VALUES(confirmed_by), confirmed_by_name=VALUES(confirmed_by_name), confirmed_at=NOW()")
        ->execute([$reminderId, $orderId, ($uid ?: null), $uname]);
+    ocr_ack_inherit_to_children($db, $orderId);
     return true;
 }
 }
@@ -612,6 +647,7 @@ function ocr_ack_resolve(PDO $db, int $ackId, int $uid, string $uname): bool {
     if ((string)$a['status'] !== 'pending') throw new Exception('這筆紀錄目前不是待處理狀態，可能已被其他人處理過，請重新整理頁面');
     $db->prepare("UPDATE order_client_reminder_ack SET status='resolved', resolved_by=?, resolved_by_name=?, resolved_at=NOW() WHERE id=? AND status='pending'")
        ->execute([($uid ?: null), $uname, $ackId]);
+    ocr_ack_inherit_to_children($db, (int)$a['order_id']);
     // 把業務備註裡「【客戶提醒／料號提示待處理】…」那行換成鎖定的「✔ …（誰 日期 確認）」（不可刪、顯示已確認資料）
     try {
         $rem = ocr_get($db, (int)$a['reminder_id']);

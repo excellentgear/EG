@@ -949,6 +949,7 @@ try {
         foreach ($newIds as $nid) {
             try { ot_astag_inherit($db, $parentId, $nid, (int)$userId); } catch (Throwable $eAsTag) {}
         }
+        ocr_ack_inherit_to_children($db, $parentId);   // 母單已確認過的客戶提醒／料號提示，子件不再要求確認
         echo json_encode(['success' => true, 'created_count' => $created, 'message' => "已自動建立 {$created} 筆子件訂單"]);
         exit;
     }
