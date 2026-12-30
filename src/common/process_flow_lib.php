@@ -23,7 +23,13 @@ function pfd_ensure_schema(PDO $db): void
     static $done = false;
     if ($done || $db->inTransaction()) return;   // DDL 會隱式 commit，不可在交易中執行
     $done = true;
-    if ($db->query("SHOW TABLES LIKE 'pfd_step'")->fetch()) return;
+    if ($db->query("SHOW TABLES LIKE 'pfd_step'")->fetch()) {
+        // MySQL 沒有 ADD COLUMN IF NOT EXISTS，先查再補
+        if (!$db->query("SHOW COLUMNS FROM pfd_step LIKE 'attr_note'")->fetch()) {
+            $db->exec("ALTER TABLE pfd_step ADD COLUMN attr_note VARCHAR(60) NOT NULL DEFAULT '' COMMENT '屬性備註(例:加工準備)' AFTER attrs");
+        }
+        return;
+    }
     $db->exec("CREATE TABLE IF NOT EXISTS pfd_step (
         step_id INT AUTO_INCREMENT PRIMARY KEY,
         type_id INT NOT NULL COMMENT 'process_type.process_type_id',
@@ -32,6 +38,7 @@ function pfd_ensure_schema(PDO $db): void
         station_name VARCHAR(60) NOT NULL DEFAULT '' COMMENT '站點',
         step_desc VARCHAR(100) NOT NULL DEFAULT '' COMMENT '細部作業步驟',
         attrs VARCHAR(60) NOT NULL DEFAULT '' COMMENT '屬性(逗號分隔)',
+        attr_note VARCHAR(60) NOT NULL DEFAULT '' COMMENT '屬性備註(例:加工準備)',
         modified_at DATETIME NULL, modified_by INT NULL, modified_by_name VARCHAR(50) NULL,
         KEY idx_node (type_id, process_no),
         KEY idx_proc (process_no)
@@ -85,15 +92,15 @@ function pfd_process_info(PDO $db, int $processNo): ?array
 function pfd_own_steps(PDO $db, int $typeId, int $processNo): array
 {
     if ($processNo > 0) {
-        $st = $db->prepare("SELECT station_name, step_desc, attrs FROM pfd_step WHERE process_no=? ORDER BY seq, step_id");
+        $st = $db->prepare("SELECT station_name, step_desc, attrs, attr_note FROM pfd_step WHERE process_no=? ORDER BY seq, step_id");
         $st->execute([$processNo]);
     } else {
-        $st = $db->prepare("SELECT station_name, step_desc, attrs FROM pfd_step WHERE type_id=? AND process_no=0 ORDER BY seq, step_id");
+        $st = $db->prepare("SELECT station_name, step_desc, attrs, attr_note FROM pfd_step WHERE type_id=? AND process_no=0 ORDER BY seq, step_id");
         $st->execute([$typeId]);
     }
     return array_map(function ($r) {
         return ['station' => $r['station_name'], 'step' => $r['step_desc'],
-                'attrs' => $r['attrs'] === '' ? [] : explode(',', $r['attrs'])];
+                'attrs' => $r['attrs'] === '' ? [] : explode(',', $r['attrs']), 'note' => $r['attr_note']];
     }, $st->fetchAll(PDO::FETCH_ASSOC));
 }
 
@@ -121,7 +128,7 @@ function pfd_expand(PDO $db, array $processNos): array
         $no = (int)$no;
         if ($no <= 0) continue;
         $r = pfd_steps_for_process($db, $no);
-        $steps = $r['steps'] ?: [['station' => $r['name'] !== '' ? $r['name'] : ('製程 ' . $no), 'step' => '', 'attrs' => []]];
+        $steps = $r['steps'] ?: [['station' => $r['name'] !== '' ? $r['name'] : ('製程 ' . $no), 'step' => '', 'attrs' => [], 'note' => '']];
         foreach ($steps as &$s) { $s['op'] = 'OP' . $op; $op += 5; }
         unset($s);
         $chain[] = ['process_no' => $no, 'process_name' => $r['name'], 'source' => $r['source'], 'steps' => $steps];
@@ -172,19 +179,20 @@ function pfd_save_node(PDO $db, int $typeId, int $processNo, array $rows, int $u
         $station = trim((string)($r['station'] ?? ''));
         $step = trim((string)($r['step'] ?? ''));
         $attrs = array_values(array_intersect(PFD_ATTRS, (array)($r['attrs'] ?? [])));
-        if ($station === '' && $step === '' && !$attrs) continue;          // 整列空白不存
+        $note = trim((string)($r['note'] ?? ''));
+        if ($station === '' && $step === '' && !$attrs && $note === '') continue;          // 整列空白不存
         $line = '第 ' . ($i + 1) . ' 列：';
         if ($station === '') return ['ok' => false, 'msg' => $line . '請填站點名稱'];
         if (!$attrs) return ['ok' => false, 'msg' => $line . '請至少勾一個屬性'];
-        if (mb_strlen($station) > 60 || mb_strlen($step) > 100) return ['ok' => false, 'msg' => $line . '文字過長（站點 60 字、步驟 100 字）'];
-        $clean[] = [$station, $step, implode(',', $attrs)];
+        if (mb_strlen($station) > 60 || mb_strlen($step) > 100 || mb_strlen($note) > 60) return ['ok' => false, 'msg' => $line . '文字過長（站點 60 字、步驟 100 字、屬性備註 60 字）'];
+        $clean[] = [$station, $step, implode(',', $attrs), $note];
     }
     $db->beginTransaction();
     try {
         if ($processNo > 0) $db->prepare("DELETE FROM pfd_step WHERE process_no=?")->execute([$processNo]);
         else $db->prepare("DELETE FROM pfd_step WHERE type_id=? AND process_no=0")->execute([$typeId]);
-        $ins = $db->prepare("INSERT INTO pfd_step (type_id, process_no, seq, station_name, step_desc, attrs, modified_at, modified_by, modified_by_name) VALUES (?,?,?,?,?,?,NOW(),?,?)");
-        foreach ($clean as $i => $c) $ins->execute([$typeId, $processNo, $i + 1, $c[0], $c[1], $c[2], $uid, $uname]);
+        $ins = $db->prepare("INSERT INTO pfd_step (type_id, process_no, seq, station_name, step_desc, attrs, attr_note, modified_at, modified_by, modified_by_name) VALUES (?,?,?,?,?,?,?,NOW(),?,?)");
+        foreach ($clean as $i => $c) $ins->execute([$typeId, $processNo, $i + 1, $c[0], $c[1], $c[2], $c[3], $uid, $uname]);
         $db->commit();
     } catch (Throwable $e) {
         $db->rollBack();

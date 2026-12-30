@@ -60,7 +60,7 @@ if (empty($_SESSION['pfd_csrf'])) $_SESSION['pfd_csrf'] = bin2hex(random_bytes(1
         table.st th { background:#FDF6EC; color:#6b4a28; text-align:center; white-space:nowrap; }
         table.st input[type=text] { width:100%; height:28px; font-size:13px; padding:2px 7px; border:1px solid #d8c3a0; border-radius:4px; }
         table.st label { font-weight:normal; margin:0 8px 0 0; white-space:nowrap; }
-        table.st .hnd { cursor:move; text-align:center; color:#B5762A; width:30px; }
+        table.st .hnd { cursor:move; text-align:center; color:#8A5A2B; font-weight:bold; width:86px; white-space:nowrap; }
         table.st tr.bad td { background:#FBE3DD; }
         .btn-w { height:30px; font-size:13px; padding:0 12px; border:1px solid #d98a33; border-radius:4px; background:#F0A24B; color:#fff; cursor:pointer; }
         .btn-w2 { height:30px; font-size:13px; padding:0 12px; border:1px solid #d8c3a0; border-radius:4px; background:#FDF6EC; color:#8A5A2B; cursor:pointer; }
@@ -113,7 +113,7 @@ if (empty($_SESSION['pfd_csrf'])) $_SESSION['pfd_csrf'] = bin2hex(random_bytes(1
                     <div class="card-bd">
                         <div id="nodeEmpty" style="color:#8a6d45;padding:14px 0;">← 請從左邊選一個製程大類或小類</div>
                         <table class="st" id="stTable" style="display:none;">
-                            <thead><tr><th>順序</th><th style="width:220px;">站點</th><th>細部作業步驟</th><th>屬性（可複選）</th><th></th></tr></thead>
+                            <thead><tr><th>站點編號</th><th style="width:220px;">站點</th><th>細部作業步驟</th><th>屬性（可複選）</th><th style="width:170px;">屬性備註</th><th></th></tr></thead>
                             <tbody id="stBody" data-eg-row-add="pfdRowAdd" data-eg-row-del="pfdRowDel"></tbody>
                         </table>
                     </div>
@@ -147,7 +147,8 @@ if (empty($_SESSION['pfd_csrf'])) $_SESSION['pfd_csrf'] = bin2hex(random_bytes(1
         </ol>
         <h4>常見問題</h4>
         <ul>
-            <li><b>OP 編號不用填</b>：依整條製程順序由 OP10 起、每列加 5 自動編。</li>
+            <li><b>站點編號不用填</b>：設定表格由 OP10 起、每列加 5 自動編，增刪或拖曳後自動重排。依料號展開或帶入 PFMEA／CP 時，會接著整條製程順序往下編，所以號碼可能比這裡大。</li>
+            <li><b>屬性備註</b>：勾了屬性後可補充說明，例如勾「加工」、備註填「加工準備」。</li>
             <li>最後一列按 ↓ 新增一列；沒填東西的末列按 ↑ 移除；拖最左邊的 ☰ 調整順序。</li>
             <li>把某節點的列全部刪掉再儲存＝清除設定（小類回到沿用大類）。</li>
             <li>修改這裡<b>不會回頭改動</b>已經帶入的 PFMEA／CP 內容。</li>
@@ -232,7 +233,7 @@ $(document).on('click', '#tree .nd', function(){
 
 /* ── 站點表格 ── */
 function rowHtml(r){
-    r = r || {station:'', step:'', attrs:[]};
+    r = r || {station:'', step:'', attrs:[], note:''};
     var dis = CANEDIT ? '' : ' disabled';
     var boxes = ATTRS.map(function(a){
         return '<label><input type="checkbox" class="f-attr" value="'+a+'"'+((r.attrs||[]).indexOf(a) >= 0 ? ' checked' : '')+dis+'> '+a+'</label>';
@@ -241,15 +242,19 @@ function rowHtml(r){
          + '<td><input type="text" class="f-station" maxlength="60" value="'+esc(r.station)+'"'+dis+'></td>'
          + '<td><input type="text" class="f-step" maxlength="100" value="'+esc(r.step)+'"'+dis+'></td>'
          + '<td style="white-space:nowrap;">'+boxes+'</td>'
+         + '<td><input type="text" class="f-note" maxlength="60" value="'+esc(r.note)+'"'+dis+(CANEDIT ? ' data-eg-hint="例：加工準備、輔助"' : '')+'></td>'
          + '<td style="width:34px;text-align:center;">'+(CANEDIT ? '<a href="#" class="f-del" style="color:#8c2d18;"><i class="fa fa-times"></i></a>' : '')+'</td></tr>';
 }
-function renumber(){ $('#stBody tr').each(function(i){ $(this).find('.hnd').text('☰ ' + (i+1)); }); }
+/* 站點編號自動產生：OP10 起每列 +5。料號展開時會接著整條製程順序往下編 */
+function renumber(){ $('#stBody tr').each(function(i){ $(this).find('.hnd').text('☰ OP' + (10 + i*5)); }); }
+function attrText(s){ return s.attrs.join('／') + (s.note ? '（' + s.note + '）' : ''); }
 function collect(){
     return $('#stBody tr').map(function(){
         var $r = $(this);
         return { station: $r.find('.f-station').val().trim(), step: $r.find('.f-step').val().trim(),
-                 attrs: $r.find('.f-attr:checked').map(function(){ return this.value; }).get() };
-    }).get().filter(function(r){ return r.station || r.step || r.attrs.length; });
+                 attrs: $r.find('.f-attr:checked').map(function(){ return this.value; }).get(),
+                 note: $r.find('.f-note').val().trim() };
+    }).get().filter(function(r){ return r.station || r.step || r.attrs.length || r.note; });
 }
 function isDirty(){ return !!CUR && CANEDIT && JSON.stringify(collect()) !== SNAP; }
 function setRows(rows){ $('#stBody').html(rows.map(rowHtml).join('')); renumber(); }
@@ -292,8 +297,8 @@ $('#btnSave').on('click', function(){
     if (!CUR) return;
     var bad = 0;
     $('#stBody tr').each(function(){
-        var $r = $(this), s = $r.find('.f-station').val().trim(), d = $r.find('.f-step').val().trim(), a = $r.find('.f-attr:checked').length;
-        var err = (s || d || a) && (!s || !a);
+        var $r = $(this), s = $r.find('.f-station').val().trim(), d = $r.find('.f-step').val().trim(), a = $r.find('.f-attr:checked').length, m = $r.find('.f-note').val().trim();
+        var err = (s || d || a || m) && (!s || !a);
         $r.toggleClass('bad', !!err);
         if (err) bad++;
     });
@@ -343,12 +348,12 @@ function preview(dId, partNo, cust){
         if (!res.success) { toast(res.message, true); return; }
         $('#pvInfo').text(res.bom ? ('製令 ' + res.bom + '（' + res.match_by + '）') : '');
         if (!res.chain.length) { $('#pvBody').html('<div style="color:#8a6d45;">這個料號查不到製令製程。</div>'); return; }
-        var h = '<table class="st"><thead><tr><th>OP</th><th>BOM 製程</th><th>站點</th><th>細部作業步驟</th><th>屬性</th></tr></thead><tbody>';
+        var h = '<table class="st"><thead><tr><th>站點編號</th><th>BOM 製程</th><th>站點</th><th>細部作業步驟</th><th>屬性</th></tr></thead><tbody>';
         res.chain.forEach(function(p){
             p.steps.forEach(function(s, i){
                 h += '<tr>' + '<td class="op-tag">'+esc(s.op)+'</td>'
                    + (i ? '' : '<td rowspan="'+p.steps.length+'">'+esc(p.process_name)+(p.source === 'none' ? '<div style="color:#8c2d18;font-size:12px;">尚未設定</div>' : '')+'</td>')
-                   + '<td>'+esc(s.station)+'</td><td>'+esc(s.step)+'</td><td>'+esc(s.attrs.join('／'))+'</td></tr>';
+                   + '<td>'+esc(s.station)+'</td><td>'+esc(s.step)+'</td><td>'+esc(attrText(s))+'</td></tr>';
             });
         });
         $('#pvBody').html(h + '</tbody></table>');

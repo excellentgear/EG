@@ -52,7 +52,7 @@ window.EGPfd = (function ($) {
                  '<div style="padding:2px 0 0 22px;font-size:12px;color:#8a6d45;">' +
                  p.steps.map(function (s) {
                      return '<div>' + esc(s.op) + '　' + esc(s.station) + (s.step ? '：' + esc(s.step) : '') +
-                            (s.attrs.length ? '　［' + esc(s.attrs.join('/')) + '］' : '') + '</div>';
+                            (s.attrs.length ? '　［' + esc(s.attrs.join('/') + (s.note ? '（' + s.note + '）' : '')) + '］' : '') + '</div>';
                  }).join('') + '</div></div>';
         });
         if (none) h += '<div style="margin-top:8px;color:#8c2d18;">有 ' + none + ' 個製程還沒設定站點，建議先到「製程流程設定」補齊再帶入。</div>';

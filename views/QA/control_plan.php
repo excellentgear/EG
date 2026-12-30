@@ -1178,7 +1178,7 @@ $('#btnPfdFill').on('click', function(){
                 var row = $.extend({}, p, {
                     cp_proc_id: 0, src: 'pfd',
                     process_name: s.op + ' ' + s.station,
-                    op_desc: (s.step || '') + (s.attrs.length ? '（' + s.attrs.join('／') + '）' : ''),
+                    op_desc: (s.step || '') + (s.attrs.length ? '（' + s.attrs.join('／') + (s.note ? '：' + s.note : '') + '）' : ''),
                     items: i === main ? (p.items || []) : []
                 });
                 if (i !== main) { row.insp_stage = ''; row.insp_gap = ''; row.pfmea_note = ''; row.hint = ''; row.machine = ''; row.jig_tool = ''; }
