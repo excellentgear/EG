@@ -547,6 +547,7 @@ function ss_ensure_schema(PDO $db): void
         // 逐檢驗項目的反應計畫（轉管制計畫時直接帶入；常用語與 CP 共用 cp_reaction_opt）
         ss_ensure_col($db, 'ss_item', 'reaction_plan', "VARCHAR(500) NULL COMMENT '反應計畫'");
         ss_ensure_col($db, 'ss_item_tpl', 'reaction_plan', "VARCHAR(500) NULL COMMENT '反應計畫'");
+        ss_ensure_col($db, 'ss_step', 'reaction_plan', "VARCHAR(500) NULL COMMENT '反應計畫'");
         // 同一個料號＋製程＋機台底下可以再分「型式」（有隆齒／無隆齒…），使用者 2026-09-23 指定最多三種
         ss_ensure_col($db, 'ss_doc', 'variant', "VARCHAR(60) NULL COMMENT '型式（同料號同製程同機台底下的分版，最多三種）'");
 
@@ -1670,10 +1671,10 @@ function ss_ver_clone(PDO $db, int $fromVerId, array $in, int $uid): int
 
     foreach (ss_step_rows($db, $fromVerId) as $s) {
         // sect／kv_json 一定要一起複製，否則改版之後 gsop 的軟／硬體步驟會整段不見
-        $db->prepare("INSERT INTO ss_step (ver_id, seq, sect, step_name, img_file_id, step_text, note, kv_json)
-                      VALUES (?,?,?,?,?,?,?,?)")
+        $db->prepare("INSERT INTO ss_step (ver_id, seq, sect, step_name, img_file_id, step_text, note, kv_json, reaction_plan)
+                      VALUES (?,?,?,?,?,?,?,?,?)")
            ->execute([$newId, (int)$s['seq'], (string)($s['sect'] ?? ''), $s['step_name'], $s['img_file_id'],
-                      $s['step_text'], $s['note'], $s['kv_json'] ?? null]);
+                      $s['step_text'], $s['note'], $s['kv_json'] ?? null, $s['reaction_plan'] ?? null]);
     }
     foreach (ss_item_rows($db, $fromVerId) as $i) {
         // 新版次要連「檢具綁定」與「鎖定／可填空樣板」一起帶過去，
@@ -1765,8 +1766,8 @@ function ss_ver_merge_into_prev(PDO $db, int $verId, int $uid): array
                   FROM ss_item WHERE ver_id=?")->execute([$targetId, $verId]);
 
     $db->prepare("DELETE FROM ss_step WHERE ver_id=?")->execute([$targetId]);
-    $db->prepare("INSERT INTO ss_step (ver_id, seq, sect, step_name, img_file_id, step_text, note, kv_json)
-                  SELECT ?, seq, sect, step_name, img_file_id, step_text, note, kv_json
+    $db->prepare("INSERT INTO ss_step (ver_id, seq, sect, step_name, img_file_id, step_text, note, kv_json, reaction_plan)
+                  SELECT ?, seq, sect, step_name, img_file_id, step_text, note, kv_json, reaction_plan
                   FROM ss_step WHERE ver_id=?")->execute([$targetId, $verId]);
 
     $fileMap = ss_file_merge_into($db, $docId, $targetId, $verId);
@@ -1905,14 +1906,38 @@ function ss_steps_replace(PDO $db, int $verId, array $rows, string $sect = '', a
            前端離開欄位時就補一次，這裡是後端用同一套規則再補一次（鐵律8）；
            $naKeys 沒給（SIP 等其他呼叫端）就完全不處理。 */
         if ($kv && $naKeys && ss_is_na_step($nm)) $kv = ss_kv_fill_na($kv, $naKeys);
-        if ($txt === '' && $nm === '' && $nt === '' && !$kv) continue;   // 整列空白的不存
+        $rp  = mb_substr(trim((string)($r['reaction_plan'] ?? '')), 0, 500);
+        if ($txt === '' && $nm === '' && $nt === '' && $rp === '' && !$kv) continue;   // 整列空白的不存
         $seq++;
-        $db->prepare("INSERT INTO ss_step (ver_id, seq, sect, step_name, img_file_id, step_text, note, kv_json)
-                      VALUES (?,?,?,?,?,?,?,?)")
+        $db->prepare("INSERT INTO ss_step (ver_id, seq, sect, step_name, img_file_id, step_text, note, kv_json, reaction_plan)
+                      VALUES (?,?,?,?,?,?,?,?,?)")
            ->execute([$verId, $seq, $sect, $nm ?: null, (int)($r['img_file_id'] ?? 0) ?: null,
                       $txt ?: null, $nt ?: null,
-                      $kv ? json_encode($kv, JSON_UNESCAPED_UNICODE) : null]);
+                      $kv ? json_encode($kv, JSON_UNESCAPED_UNICODE) : null, $rp ?: null]);
     }
+}
+
+/**
+ * 已送簽／核准的版次補填反應計畫（管理員）。**只動 reaction_plan 一欄**，內容、簽章、狀態都不變。
+ * @param array $in ['items'=>[[id,reaction_plan]…], 'steps'=>[…]]；@return 實際有變動的清單
+ */
+function ss_reaction_fill(PDO $db, int $verId, array $in): array
+{
+    $changed = [];
+    foreach (['items' => ['ss_item', 'item_id'], 'steps' => ['ss_step', 'step_id']] as $k => [$table, $key]) {
+        $get = $db->prepare("SELECT reaction_plan FROM $table WHERE $key=? AND ver_id=?");
+        $set = $db->prepare("UPDATE $table SET reaction_plan=? WHERE $key=? AND ver_id=?");
+        foreach ((array)($in[$k] ?? []) as $r) {
+            $id = (int)($r['id'] ?? 0);
+            $new = mb_substr(trim((string)($r['reaction_plan'] ?? '')), 0, 500);
+            $get->execute([$id, $verId]);
+            $row = $get->fetch(PDO::FETCH_ASSOC);
+            if (!$row || (string)$row['reaction_plan'] === $new) continue;   // 不屬於這一版的 id 一律略過
+            $set->execute([$new !== '' ? $new : null, $id, $verId]);
+            $changed[] = [$key => $id, 'old' => (string)$row['reaction_plan'], 'new' => $new];
+        }
+    }
+    return $changed;
 }
 
 /** 覆寫某一版的檢驗項目明細 */

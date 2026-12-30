@@ -1048,7 +1048,7 @@ function stepsHtml() {
           + (CUR.can_edit ? '；<b>按住最左邊的「☰ 項次」上下拖曳可以調整順序</b>' : '') + '</span></h5>'
           + '<table class="grid" id="tblSteps"><thead><tr>'
           + '<th style="width:52px;">項次</th><th style="width:130px;">名稱</th><th style="width:170px;">參考圖示</th>'
-          + '<th>操作步驟</th><th style="width:200px;">說明</th>'
+          + '<th>操作步驟</th><th style="width:220px;">反應計畫</th><th style="width:200px;">說明</th>'
           + (CUR.can_edit ? '<th style="width:38px;"></th>' : '') + '</tr></thead><tbody data-eg-row-add="stepAdd" data-eg-row-del="stepDel">';
     var rows = CUR.steps.length ? CUR.steps : (CUR.can_edit ? [{}] : []);
     $.each(rows, function (i, s) { h += stepRow(i, s, ro, dis); });
@@ -1073,11 +1073,12 @@ function stepImgCell(fid) {
 }
 function stepRow(i, s, ro, dis) {
     s = s || {};
-    return '<tr data-img="' + num(s.img_file_id) + '">'
+    return '<tr data-img="' + num(s.img_file_id) + '" data-id="' + num(s.step_id) + '">'
         + dragCell(i, !!CUR.can_edit)
         + '<td><input class="s-name" value="' + esc(s.step_name || '') + '"' + ro + '></td>'
         + '<td class="c">' + stepImgCell(s.img_file_id) + '</td>'
         + '<td><textarea class="s-text" rows="2"' + ro + '>' + esc(s.step_text || '') + '</textarea></td>'
+        + '<td>' + reactCell(s.reaction_plan, reactRo(ro)) + '</td>'
         + '<td><textarea class="s-note" rows="2"' + ro + '>' + esc(s.note || '') + '</textarea></td>'
         + (CUR.can_edit ? '<td class="c"><button class="btn btn-xs s-del"' + dis + '>×</button></td>' : '')
         + '</tr>';
@@ -1314,6 +1315,23 @@ $(document).on('change', '.i-react-sel', function () {
     if (v) $(this).siblings('.i-react').val(v);
     $(this).val('');
 });
+/** 已送簽／核准的版次：管理員只有反應計畫這一欄可以改 */
+function reactRo(ro) { return (CUR && num(CUR.can_fill_react)) ? '' : ro; }
+$(document).on('click', '#btnReactSave', function () {
+    var pick = function (sel) {
+        return $(sel).map(function () {
+            var $t = $(this);
+            return num($t.attr('data-id')) ? { id: num($t.attr('data-id')), reaction_plan: $t.find('.i-react').val() || '' } : null;
+        }).get();
+    };
+    post('react_fill', { ver_id: num(CUR.ver.ver_id),
+        items: JSON.stringify(pick('#tblItems > tbody > tr')),
+        steps: JSON.stringify(pick('#tblSteps > tbody > tr, #tblSoft > tbody > tr, #tblHard > tbody > tr'))
+    }, function (res) {
+        ssToast(num(res.changed) ? '已補上 ' + num(res.changed) + ' 筆反應計畫。' : '沒有任何變更。');
+        openDoc(num(CUR.ver.ver_id));
+    });
+});
 function itemRow(i, r, ro) {
     r = r || {};
     var dis = ro ? ' disabled' : '';
@@ -1322,7 +1340,7 @@ function itemRow(i, r, ro) {
     var toolTxt = r.tool_label || r.tool_no || '';
     return '<tr data-tt="' + num(r.tool_type_id) + '" data-tool="' + num(r.tool_id) + '"'
         + ' data-tpl="' + num(r.tpl_id) + '" data-lc="' + (lc ? 1 : 0) + '" data-lq="' + (lq ? 1 : 0) + '"'
-        + ' data-ik="' + esc(r.input_kind || '') + '">'
+        + ' data-ik="' + esc(r.input_kind || '') + '" data-id="' + num(r.item_id) + '">'
         + dragCell(i, !!CUR.can_edit)
         + '<td>' + (lc ? lockedCell('i-ctrl', r.ctrl_pat, r.ctrl_point, ro)
                        : '<input class="i-ctrl" value="' + esc(r.ctrl_point || '') + '"' + ro + '>') + '</td>'
@@ -1338,7 +1356,7 @@ function itemRow(i, r, ro) {
             + (ro ? '' : '<div style="margin-top:2px;"><button class="btn btn-xs btn-warm-o i-pick">挑檢具</button>'
                        + ' <button class="btn btn-xs i-toolclr" title="改成 N/A">清除</button></div>') + '</td>'
         + '<td>' + freqCell(r.freq, ro) + '</td>'
-        + '<td>' + reactCell(r.reaction_plan, ro) + '</td>'
+        + '<td>' + reactCell(r.reaction_plan, reactRo(ro)) + '</td>'
         + '<td><input class="i-note" value="' + esc(r.note || '') + '"' + ro + '></td>'
         + (CUR.can_edit ? '<td class="c"><button class="btn btn-xs i-del"' + dis + '>×</button></td>' : '')
         + '</tr>';
@@ -1658,6 +1676,9 @@ function renderDoc() {
     var foot = '<span class="muted-help">' + (CUR.can_edit ? '草稿可以直接改，改完記得存檔。'
              : (v.status === 'approved' ? '已核准的版次不可修改，要改請建立新版次。' : '目前沒有修改權限。')) + '</span><span class="sp"></span>';
     foot += '<button class="btn btn-sm btn-warm-o" id="btnPrint">列印</button>';
+    if (num(CUR.can_fill_react) && $('#docBody .i-react').length) {
+        foot += ' <button class="btn btn-sm btn-warm" id="btnReactSave">儲存反應計畫</button>';
+    }
     if (CUR.can_edit) {
         foot += ' <button class="btn btn-sm btn-warm-o" id="btnSave">存檔</button>'
               + ' <button class="btn btn-sm btn-warm" id="btnSubmit">送出簽核</button>';
@@ -1896,7 +1917,8 @@ function collectSteps() {
     $('#tblSteps tbody tr').each(function () {
         var $t = $(this);
         out.push({ step_name: $t.find('.s-name').val() || '', img_file_id: num($t.data('img')),
-                   step_text: $t.find('.s-text').val() || '', note: $t.find('.s-note').val() || '' });
+                   step_text: $t.find('.s-text').val() || '', note: $t.find('.s-note').val() || '',
+                   reaction_plan: $t.find('.i-react').val() || '' });
     });
     return out;
 }
@@ -3549,11 +3571,12 @@ function kvTableHtml(kv, ro, dis, keyRo, stepName) {
 /** 軟體步驟的一列（名稱＋參數格＋備註） */
 function softRowHtml(i, s, ro, dis) {
     s = s || {};
-    return '<tr>'
+    return '<tr data-id="' + num(s.step_id) + '">'
         + dragCell(i, !!CUR.can_edit)
         + '<td><input class="g-name" value="' + esc(s.step_name || '') + '" data-eg-hint="例如 工件規格"'
         + (ssKeyLocked() ? ' readonly title="標題由範本帶入；要改請按右上角的鎖頭"' : ro) + '></td>'
         + '<td class="g-kvcell">' + kvTableHtml(s.kv || [], ro, dis, ssKeyLocked(), s.step_name || '') + '</td>'
+        + '<td>' + reactCell(s.reaction_plan, reactRo(ro)) + '</td>'
         + '<td><textarea class="g-note" rows="3"' + ro + '>' + esc(s.note || '') + '</textarea></td>'
         + (CUR.can_edit ? '<td class="c"><button class="btn btn-xs g-del"' + dis + '>×</button></td>' : '')
         + '</tr>';
@@ -3562,13 +3585,14 @@ function softRowHtml(i, s, ro, dis) {
 /** 硬體步驟的一列（名稱＋要點＋備註） */
 function hardRowHtml(i, s, ro, dis) {
     s = s || {};
-    return '<tr>'
+    return '<tr data-id="' + num(s.step_id) + '">'
         + dragCell(i, !!CUR.can_edit)
         + '<td><input class="g-name" value="' + esc(s.step_name || '') + '" data-eg-hint="例如 更換砂輪"'
         + (ssKeyLocked() ? ' readonly title="標題由範本帶入；要改請按右上角的鎖頭"' : ro) + '></td>'
         + '<td><textarea class="g-text" rows="3"'
         + (ssKeyLocked() ? ' readonly title="要點由範本帶入；要改請按右上角的鎖頭"' : ro) + '>'
         + esc(s.step_text || '') + '</textarea></td>'
+        + '<td>' + reactCell(s.reaction_plan, reactRo(ro)) + '</td>'
         + '<td><textarea class="g-note" rows="3"' + ro + '>' + esc(s.note || '') + '</textarea></td>'
         + (CUR.can_edit ? '<td class="c"><button class="btn btn-xs g-del"' + dis + '>×</button></td>' : '')
         + '</tr>';
@@ -3603,7 +3627,7 @@ function gsopSectHtml(sect) {
        + (CUR.can_edit ? '；<b>按住最左邊的「☰ 項次」上下拖曳可以調整順序</b>' : '') + '</div>';
     h += '<table class="grid gsop-grid" id="tbl' + (soft ? 'Soft' : 'Hard') + '"><thead><tr>'
        + '<th style="width:52px;">項次</th><th style="width:130px;">' + lbl + '</th>'
-       + '<th>要　點</th><th style="width:210px;">備註</th>'
+       + '<th>要　點</th><th style="width:220px;">反應計畫</th><th style="width:210px;">備註</th>'
        + (CUR.can_edit ? '<th style="width:38px;"></th>' : '') + '</tr></thead>'
        + '<tbody data-eg-row-add="' + (soft ? 'softAdd' : 'hardAdd') + '" data-eg-row-del="'
        + (soft ? 'softDel' : 'hardDel') + '">';
@@ -3716,7 +3740,8 @@ function collectSoft() {
         var nm = $t.find('.g-name').val() || '';
         var kv = collectKv($t.find('.g-kvcell'));
         if (gsIsNaStep(nm)) kv = gsKvFillNa(kv);     // 齒型/導程修整：沒填的一律帶 NA
-        out.push({ step_name: nm, kv: kv, note: $t.find('.g-note').val() || '' });
+        out.push({ step_name: nm, kv: kv, note: $t.find('.g-note').val() || '',
+                   reaction_plan: $t.find('.i-react').val() || '' });
     });
     return out;
 }
@@ -3726,7 +3751,8 @@ function collectHard() {
         var $t = $(this);
         out.push({ step_name: $t.find('.g-name').val() || '',
                    step_text: $t.find('.g-text').val() || '',
-                   note: $t.find('.g-note').val() || '' });
+                   note: $t.find('.g-note').val() || '',
+                   reaction_plan: $t.find('.i-react').val() || '' });
     });
     return out;
 }

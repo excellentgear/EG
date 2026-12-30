@@ -1256,6 +1256,7 @@ function cp_autofill_preview(PDO $db, array $opt): array
         /* 頻率的例外（使用者 2026-10-06 交辦）：FQC 是批次放行前的最終確認，照抽樣規則表抽驗，
            不沿用製程中檢驗那種「每顆／100%全尺寸」寫法；CP 沒有實際批量，故印規則本身的參照。 */
         $isFqcRow = in_array($p['src'] ?? '', ['fqc_insert', 'fqc_insert_ship'], true);
+        if (!$isFqcRow) $sip['step_react'] = cp_sop_step_react($db, $partDId ?: null, $pn);
         $items = cp_build_items($db, $sip, (int)$p['seq'], $isFqcRow ? CP_FQC_FREQ : null, $stageFreq, $defReact);
 
         $p['items'] = $items;
@@ -1576,6 +1577,7 @@ function cp_build_items(PDO $db, array $src, int $seq, ?string $freqOverride, st
         $own = trim((string)($it['freq'] ?? ''));
         $ctrlPoint = trim((string)($it['ctrl_point'] ?? ''));
         $ownReact = trim((string)($it['reaction_plan'] ?? ''));   // 文件逐項寫的反應計畫優先
+        if ($ownReact === '') $ownReact = (string)($src['step_react'] ?? '');
         $items[] = [
             'seq'                => $k + 1,
             'char_no'            => $seq . '-' . ($k + 1),
@@ -1635,7 +1637,33 @@ function cp_sop_items(PDO $db, ?int $partDId, ?int $processNo): array
                           FROM ss_item WHERE ver_id=? ORDER BY seq, item_id");
     $st->execute([(int)$doc['ver_id']]);
     $items = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
-    return $items ? ['items' => $items, 'src' => $src, 'src_ref' => 'ver' . $doc['ver_id']] : $none;
+    return $items ? ['items' => $items, 'src' => $src, 'src_ref' => 'ver' . $doc['ver_id'],
+                     'step_react' => cp_sop_step_react($db, $partDId, $processNo)] : $none;
+}
+
+/** 該製程 SOP 操作步驟上填的反應計畫（多句以；串接）；檢驗項目自己沒填時帶這個 */
+function cp_sop_step_react(PDO $db, ?int $partDId, ?int $processNo): string
+{
+    if ($processNo === null) return '';
+    require_once __DIR__ . '/sopsip_lib.php';
+    ss_ensure_schema($db);
+    foreach ($partDId ? ['part', 'general'] : ['general'] as $scope) {
+        $sql = "SELECT v.ver_id FROM ss_doc d
+                  JOIN ss_ver v ON v.ver_id = d.cur_ver_id AND v.status='approved'
+                 WHERE d.is_deleted=0 AND d.kind='process' AND d.scope=?
+                   AND " . ss_proc_match_sql($db, 'd.doc_id', [$processNo])
+             . " AND EXISTS (SELECT 1 FROM ss_step s WHERE s.ver_id=v.ver_id AND s.reaction_plan<>'')";
+        $par = [$scope];
+        if ($scope === 'part') { $sql .= " AND d.part_d_id=?"; $par[] = (int)$partDId; }
+        $st = $db->prepare($sql . " ORDER BY d.doc_id DESC LIMIT 1");
+        $st->execute($par);
+        $verId = (int)$st->fetchColumn();
+        if (!$verId) continue;
+        $st = $db->prepare("SELECT reaction_plan FROM ss_step WHERE ver_id=? AND reaction_plan<>'' ORDER BY seq, step_id");
+        $st->execute([$verId]);
+        return mb_substr(implode('；', array_unique($st->fetchAll(PDO::FETCH_COLUMN))), 0, 500);
+    }
+    return '';
 }
 
 /* ===================================================================

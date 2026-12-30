@@ -226,6 +226,11 @@ case 'detail': {
     $full['as_title'] = ss_as_title($db, $kind, (int)($full['ver']['as_doc_id'] ?? 0));
     $full['can_edit'] = ss_perm_for_kind($P, $kind, 'edit') && (string)$full['ver']['status'] === 'draft';
     $full['can_sign'] = ss_perm_for_kind($P, $kind, 'sign');
+    require_once __DIR__ . '/../common/control_plan_lib.php';   // 反應計畫常用語與管制計畫共用同一份
+    $full['reaction_opts'] = array_column(cp_reaction_opts($db), 'opt_text');
+    // 已送簽／核准的版次，管理員可只補反應計畫
+    $full['can_fill_react'] = (!empty($P['canAdmin'])
+                               && in_array((string)$full['ver']['status'], ['submitted', 'approved'], true)) ? 1 : 0;
     $full['next_slot'] = ss_next_slot($db, $verId);
     $full['draw_candidates'] = ss_part_draw_candidates($db, (int)($full['doc']['part_d_id'] ?? 0));
     /* 內容裡寫到的 AS 文件編號＝自動綁定那份文件，畫面要看得到綁到了什麼（使用者 2026-09-22）。
@@ -296,8 +301,6 @@ case 'detail': {
         $full['tpl_count'] = count(ss_tpl_rows($db, 'std'));
         foreach ($pnos as $pno) $full['tpl_count'] += count(ss_tpl_rows($db, 'proc', $pno));
         $full['freq_options'] = ss_freq_options($db);
-        require_once __DIR__ . '/../common/control_plan_lib.php';   // 反應計畫常用語與管制計畫共用同一份
-        $full['reaction_opts'] = array_column(cp_reaction_opts($db), 'opt_text');
         $full['symbols']      = ss_symbols($db);
         $full['gear_grades']  = ss_gear_grades($db);
         $full['input_kinds']  = ss_input_kinds();
@@ -458,6 +461,27 @@ case 'ver_save': {
         $db->commit();
     } catch (Throwable $e) { $db->rollBack(); jerr($e->getMessage()); }
     jout(true, ['ver_id' => $verId]);
+}
+
+case 'react_fill': {
+    $needAdmin();
+    $verId = (int)($_POST['ver_id'] ?? 0);
+    [$kind, $v, $d] = $kindOfVer($verId);
+    if (!in_array((string)$v['status'], ['submitted', 'approved'], true)) jerr('只有已送簽或已核准的版次需要用補填；草稿請直接存檔');
+    $db->beginTransaction();
+    try {
+        $changed = ss_reaction_fill($db, $verId, ['items' => $rows('items'), 'steps' => $rows('steps')]);
+        if ($changed) {
+            $un = $db->prepare("SELECT user_cname FROM user WHERE id=?");
+            $un->execute([$uid]);
+            $db->prepare("INSERT INTO audit_log (action_type, target_type, target_id, target_name, changes, user_id, operator, created_at)
+                          VALUES ('react_fill','sopsip_ver',?,?,?,?,?,NOW())")
+               ->execute([$verId, mb_substr((string)($d['title'] ?? ''), 0, 200),
+                          json_encode($changed, JSON_UNESCAPED_UNICODE), $uid, (string)$un->fetchColumn()]);
+        }
+        $db->commit();
+    } catch (Throwable $e) { $db->rollBack(); jerr($e->getMessage()); }
+    jout(true, ['changed' => count($changed)]);
 }
 
 case 'ver_new': {
