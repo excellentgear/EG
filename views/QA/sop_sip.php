@@ -353,6 +353,7 @@ foreach ($KIND_SCOPES_NEW as $k => $ss) foreach ($ss as $sc) {
                 <button id="btnPageHelp" class="page-help-btn"><i class="fa fa-question-circle"></i> 使用說明</button>
             </h3>
         </div>
+        <?php $APQP_CUR = 'sop'; include '../partPage/apqp_switch.php'; ?>
 
         <?php if (!$P['canView']): ?>
             <div class="warm-panel">沒有本頁的檢視權限。請洽系統管理者指派 SOP／SIP 相關角色。</div>

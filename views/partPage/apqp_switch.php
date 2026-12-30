@@ -1,14 +1,16 @@
 <?php
 /**
- * 製程流程 → PFMEA ／ 管制計畫 的切換列（三頁共用）。
- * include 前設 $APQP_CUR = 'flow' | 'pfmea' | 'cp'。
- * 頁面若定義 window.apqpContext() 回 {part:'料號', editing:bool}：
+ * 製程流程 → PFMEA ／ 管制計畫 ／ SOP 的切換列（四頁共用）。
+ * include 前設 $APQP_CUR = 'flow' | 'pfmea' | 'cp' | 'sop'。
+ * 頁面若定義 window.apqpContext() 回 {part:'料號', editing:bool, sopKw:'製程名稱'}：
+ * （切到 SOP 時有 sopKw 就優先用它：流程產出的通用 SOP 是用製程名稱找，不是料號）
  * 切換時帶料號過去；編輯中一律開新分頁，避免未存的內容不見。
  */
 $apqpItems = [
     'flow'  => ['製程流程設定', '../QA/process_flow.php', 'fa-sitemap'],
     'pfmea' => ['PFMEA', '../TD/pfmea.php', 'fa-warning'],
     'cp'    => ['管制計畫 CP', '../QA/control_plan.php', 'fa-check-square-o'],
+    'sop'   => ['SOP', '../QA/sop_sip.php?tab=sop', 'fa-file-text-o'],
 ];
 ?>
 <style>
@@ -22,7 +24,7 @@ $apqpItems = [
 <div class="apqp-sw">
 <?php foreach ($apqpItems as $k => $it): ?>
 <?php   if ($k === 'pfmea'): ?><span class="ar"><i class="fa fa-long-arrow-right"></i></span><?php endif; ?>
-<?php   if ($k === 'cp'): ?><span class="ar">／</span><?php endif; ?>
+<?php   if ($k === 'cp' || $k === 'sop'): ?><span class="ar">／</span><?php endif; ?>
     <a href="<?= $it[1] ?>" data-apqp="<?= $k ?>" class="<?= ($APQP_CUR ?? '') === $k ? 'on' : '' ?>"><i class="fa <?= $it[2] ?>"></i> <?= $it[0] ?></a>
 <?php endforeach; ?>
 </div>
@@ -33,8 +35,9 @@ document.addEventListener('click', function (e) {
     if (!a) return;
     if (a.classList.contains('on')) { e.preventDefault(); return; }
     var c = window.apqpContext ? window.apqpContext() : {};
-    var base = a.getAttribute('href').split('?')[0];
-    var url = base + (c && c.part ? '?kw=' + encodeURIComponent(c.part) : '');
+    var href = a.getAttribute('href').replace(/[?&]kw=[^&]*/, '');   // 保留 tab= 之類的固定參數
+    var kw = c ? (a.getAttribute('data-apqp') === 'sop' && c.sopKw ? c.sopKw : c.part) : '';
+    var url = href + (kw ? (href.indexOf('?') < 0 ? '?' : '&') + 'kw=' + encodeURIComponent(kw) : '');
     if (c && c.editing) { e.preventDefault(); window.open(url, '_blank'); }
     else { a.setAttribute('href', url); }
 });

@@ -193,6 +193,7 @@ if (empty($_SESSION['pfd_csrf'])) $_SESSION['pfd_csrf'] = bin2hex(random_bytes(1
             <li><b>固定製程</b>（例：出貨）：BOM 不會出現、但展開時固定排在包裝之後（沒有包裝的料號排在最後）。左下可新增、選取後可改名或刪除，站點設定方式相同。</li>
             <li>做法相近的製程用「<b>從其他製程帶入</b>」複製過來再改。</li>
             <li>儲存後可按「<b>產出 SOP 草稿</b>」，到 SOP／SIP 補圖面、檢查內容後送簽。同一製程已有通用 SOP 時不會重複建立；之後改這裡的站點<b>不會</b>回頭改已建的 SOP。</li>
+            <li>上方切換列的「<b>SOP</b>」可直接到 SOP／SIP 頁，並自動帶入左邊目前選的製程名稱查詢（沒選製程時帶預覽中的料號）。</li>
             <li>到 PFMEA 或管制計畫的編輯畫面，按「<b>從製程流程帶入</b>」。</li>
         </ol>
         <h4>常見問題</h4>
@@ -239,7 +240,11 @@ $(document).ajaxError(function(e, x){ if (x.status === 0) return; toast((x.respo
 $('#btnPageHelp').on('click', function(){ $('#helpUseMask').show(); });
 $('#helpClose').on('click', function(){ $('#helpUseMask').hide(); });
 $('#helpUseMask').on('click', function(e){ if (e.target === this) $(this).hide(); });
-window.apqpContext = function(){ return { part: PV_PART, editing: isDirty() }; };
+window.apqpContext = function(){
+    var p = CUR ? CUR.process_no : -1, n = p >= 0 ? nodeInfo(CUR.type_id, p) : {};   // 固定製程沒有 SOP
+    var node = n.sub || n.type;
+    return { part: PV_PART, editing: isDirty(), sopKw: node ? node.name : '' };
+};
 
 /* ── 左側樹 ── */
 function loadTree(){
