@@ -3,6 +3,7 @@
 session_start();
 if (!isset($_SESSION['userName'])) { header("Location:../../index.php"); exit; }
 include '../../src/common/DBConnection.php';
+require_once __DIR__ . '/../../src/common/people_lib.php';
 $conn = new DBConnection();
 $selectedYear = isset($_GET['year']) ? intval($_GET['year']) : date('Y');
 
@@ -916,6 +917,35 @@ body { background:var(--bg); }
                                     <input type="checkbox" id="is_negotiation" style="width:18px;height:18px;cursor:pointer;flex-shrink:0;">
                                     <span style="color:#1e8449;font-weight:600;font-size:13px;">議價單</span>
                                 </label>
+                            </div>
+                        </div>
+
+                        <!-- 報價審查（專案管理的事前審查引用；沒填就顯示「無紀錄」，不預帶任何值） -->
+                        <div class="row">
+                            <div class="col-sm-2 form-group">
+                                <label>可否加工</label>
+                                <select class="form-control" id="can_process" data-eg-skip="1">
+                                    <option value="">（未填）</option><option value="yes">可加工</option><option value="no">不可加工</option>
+                                </select>
+                            </div>
+                            <div class="col-sm-2 form-group">
+                                <label>治具</label>
+                                <select class="form-control" id="fixture_type" data-eg-skip="1">
+                                    <option value="">（未填）</option><option value="std">通用治具</option><option value="special">特製治具</option>
+                                </select>
+                            </div>
+                            <div class="col-sm-2 form-group">
+                                <label>審查日期</label>
+                                <input type="date" class="form-control" id="review_date" data-eg-skip="1">
+                            </div>
+                            <div class="col-sm-3 form-group">
+                                <label>審查人</label>
+                                <select class="form-control" id="reviewer_name" data-eg-filter="輸入姓名篩選…">
+                                    <option value="">（未填）</option>
+                                    <?php foreach (eg_people_list($_pdo, ['all_posts' => true]) as $_rp): ?>
+                                    <option value="<?= htmlspecialchars($_rp['user_cname']) ?>"><?= htmlspecialchars(($_rp['dept_name'] ?? '') . '　' . ($_rp['position_name'] ?? '') . '　' . $_rp['user_cname']) ?></option>
+                                    <?php endforeach; ?>
+                                </select>
                             </div>
                         </div>
 
@@ -5413,6 +5443,7 @@ function _doLoadEditor(quote_id, token, forcedFromUser) {
         $('#exchange_rate').val(d.exchange_rate || 1);
         $('#note').val(d.note || '').trigger('input');
         $('#internal_note').val(d.internal_note || '');
+        setReviewFields(d);
         $('#is_negotiation').prop('checked', d.is_negotiation == 1);
         (d.items || []).forEach(item => addItemRow(item));
         calculateTotal();
@@ -5730,6 +5761,15 @@ function collectIncompleteTolerance() {
     return miss;
 }
 
+/** 報價審查四欄帶入；審查人若已不在名單上仍保留原姓名 */
+function setReviewFields(d) {
+    $('#can_process').val(d.can_process || '');
+    $('#fixture_type').val(d.fixture_type || '');
+    $('#review_date').val(d.review_date || '');
+    var n = d.reviewer_name || '', $s = $('#reviewer_name');
+    if (n && !$s.find('option').filter(function () { return this.value === n; }).length) $s.append($('<option>').val(n).text(n));
+    $s.val(n);
+}
 function saveQuote(onSuccess) {
     if (!fixAllTiersBeforeSave()) {
         Swal.fire('錯誤', '階梯報價中有區間最小量未填，請補齊後再儲存', 'error'); return;
@@ -5798,6 +5838,8 @@ function _doSaveQuote(onSuccess) {
         exchange_rate: $('#exchange_rate').val(),
         note:          $('#note').val(),
         internal_note: $('#internal_note').val().trim(),
+        can_process: $('#can_process').val(), fixture_type: $('#fixture_type').val(),
+        review_date: $('#review_date').val(), reviewer_name: $('#reviewer_name').val(),
         is_negotiation:  $('#is_negotiation').is(':checked') ? 1 : 0,
         total_amount:    parseFloat($('#totalAmountDisplay').text().replace(/,/g, '')) || 0,
         source_quote_id: $('#source_quote_id').val() || null,
@@ -6059,6 +6101,8 @@ function tempSaveQuote() {
         exchange_rate: $('#exchange_rate').val(),
         note:          $('#note').val(),
         internal_note: $('#internal_note').val().trim(),
+        can_process: $('#can_process').val(), fixture_type: $('#fixture_type').val(),
+        review_date: $('#review_date').val(), reviewer_name: $('#reviewer_name').val(),
         is_negotiation:  $('#is_negotiation').is(':checked') ? 1 : 0,
         total_amount:    parseFloat($('#totalAmountDisplay').text().replace(/,/g, '')) || 0,
         source_quote_id: $('#source_quote_id').val() || null,
