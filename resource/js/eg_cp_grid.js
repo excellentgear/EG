@@ -41,15 +41,28 @@ function toolTypeId(it) {
     var t = TOOLS.filter(function (x) { return +x.tool_id === +it.tool_id; })[0];
     return t ? +t.type_id : 0;
 }
-/* SOP／SIP 帶出的欄位唯讀：改了也會被來源蓋回去，要改請到原文件 */
+/* 料號專用 SOP／SIP 帶出的欄位唯讀、列不可刪（通用文件帶出的可自由改） */
+function isLocked(it, f) { return !!it && (it.src_fields || []).indexOf(f) >= 0; }
 function lockSource() {
-    var tip = '由 SOP／SIP 帶出，請點特性下方的來源標籤到原文件修改';
-    $('#procWrap [data-if="char_product"], #procWrap [data-if="spec_text"], #procWrap .tool-pick').each(function () {
-        var p = DOC.processes[+$(this).data('pi')], it = p && p.items[+$(this).data('ii')];
-        if (!it) return;
-        var lock = $(this).hasClass('tool-pick') ? +it.src_tool === 1 : +it.src_lock === 1;
-        if (lock) $(this).prop('disabled', $(this).hasClass('tool-pick')).prop('readonly', true).addClass('ro').attr('title', tip);
-        else if ($(this).hasClass('tool-pick') && +it.src_tool === 2) $(this).prop('readonly', true).attr('title', '大類由 SOP／SIP 指定，點一下挑這個大類的量具編號');
+    var tip = '由料號專用 SOP／SIP 帶出，要修改請要求至該文件修改（點特性下方的來源標籤）';
+    var rowsOf = function ($el) {
+        var p = DOC.processes[+$el.data('pi')], ii = +$el.data('ii');
+        return p ? p.items.slice(ii, ii + (+$el.data('n') || 1)) : [];
+    };
+    $('#procWrap [data-if], #procWrap .freq-pick').each(function () {
+        var $e = $(this), f = $e.hasClass('freq-pick') ? 'sample_freq' : $e.data('if');
+        if (!rowsOf($e).some(function (it) { return isLocked(it, f); })) return;
+        if ($e.is('select')) $e.prop('disabled', true); else $e.prop('readonly', true);
+        $e.addClass('ro').attr('title', tip);
+    });
+    $('#procWrap .tool-pick').each(function () {
+        var it = rowsOf($(this))[0];
+        if (it && +it.src_tool === 1) $(this).prop('disabled', true).addClass('ro').attr('title', tip);
+        else if (it && +it.src_tool === 2) $(this).prop('readonly', true).attr('title', '大類由 SOP／SIP 指定，點一下挑這個大類的量具編號');
+    });
+    $('#procWrap [data-delitem]').each(function () {
+        var it = rowsOf($(this))[0];
+        if (it && (it.src === 'sop' || it.src === 'sip') && it.src_fields) $(this).hide();
     });
 }
 /* 有選量具大類的列：檢驗方法由大類推導、唯讀（後端 cp_derive_method 同規則） */
@@ -253,7 +266,7 @@ function cellSpans(items, f) {
 /* 合併格的值寫回它涵蓋的每一列 */
 function setSpan($el, f, v) {
     var pi = +$el.data('pi'), ii = +$el.data('ii'), n = +$el.data('n') || 1;
-    for (var k = ii; k < ii + n; k++) if (DOC.processes[pi].items[k]) DOC.processes[pi].items[k][f] = v;
+    for (var k = ii; k < ii + n; k++) if (DOC.processes[pi].items[k] && !isLocked(DOC.processes[pi].items[k], f)) DOC.processes[pi].items[k][f] = v;
 }
 $(document).on('input change', '#procWrap textarea[data-n]', function () { setSpan($(this), $(this).data('if'), $(this).val()); });
 $(document).on('change', '#procWrap select[data-if="reaction_plan"][data-n]', function () {

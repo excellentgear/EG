@@ -1344,6 +1344,7 @@ function cp_autofill_preview(PDO $db, array $opt): array
         unset($pi);
     }
     unset($pp);
+    cp_sync_sources($db, $res['processes'], false, $stageFreq, $partDId);   // 標出料號專用文件鎖定的欄位
     return $res;
 }
 
@@ -2443,7 +2444,7 @@ function cp_derive_method(PDO $db, array $it, array $methods): string
  * 文件改版時，新版新增的檢驗項目一併加列、移除的項目一併刪列（同版次內使用者自己刪的列不補回）。
  * 每列另外標 src_lock（名稱與規格由來源決定）／src_tool（量具也由來源決定）供畫面鎖定。
  */
-function cp_sync_sources(PDO $db, array &$procs, bool $write, string $stageFreq = ''): int
+function cp_sync_sources(PDO $db, array &$procs, bool $write, string $stageFreq = '', int $partDId = 0): int
 {
     require_once __DIR__ . '/sopsip_lib.php';
     $verItems = [];
@@ -2457,68 +2458,92 @@ function cp_sync_sources(PDO $db, array &$procs, bool $write, string $stageFreq 
     $upd = $db->prepare("UPDATE cp_item SET char_product=?, spec_text=?, up_limit=?, lo_limit=?, eval_method=?,
                                 tool_type_id=?, tool_id=?, tool_no=?, sample_freq=?, reaction_plan=?, src_ref=? WHERE cp_item_id=?");
     $cols = ['char_product', 'spec_text', 'up_limit', 'lo_limit', 'eval_method', 'tool_type_id', 'tool_id', 'tool_no', 'sample_freq', 'reaction_plan', 'src_ref'];
-    $n = 0;
     $key = function (array $s) { return trim((string)($s['ctrl_point'] ?? '')) . '|' . trim((string)($s['q_char'] ?? '')); };
+    $byId = function (int $ver, int $id) use ($items) {
+        foreach ($items($ver) as $s) if ((int)$s['item_id'] === $id) return $s;
+        return null;
+    };
+    /* 來源一列 → CP 的欄位值；$base 是 CP 現值（來源沒填的欄位沿用） */
+    $map = function (array $s, array $base, string $stepReact) use ($db, $methods) {
+        $new = $base;
+        $up = trim((string)($s['up_limit'] ?? '')); $lo = trim((string)($s['lo_limit'] ?? ''));
+        $new['char_product'] = trim((string)($s['ctrl_point'] ?? ''));
+        $new['spec_text'] = cp_spec_text(trim((string)($s['q_char'] ?? '')), $up, $lo);
+        $new['up_limit'] = $up; $new['lo_limit'] = $lo;
+        // 指定到編號＝照抄；只指定大類＝大類照抄、編號留 CP 自己選
+        $tool = (int)($s['tool_id'] ?? 0); $type = (int)($s['tool_type_id'] ?? 0);
+        if ($tool || ($type && (int)($base['tool_type_id'] ?? 0) !== $type)) {
+            $new['tool_type_id'] = $type ?: null;
+            $new['tool_id'] = $tool ?: null;
+            $new['tool_no'] = trim((string)($s['tool_no'] ?? ''));
+        }
+        $method = trim((string)($s['method'] ?? ''));
+        $new['eval_method'] = cp_derive_method($db, ['eval_method' => $method !== '' ? $method : ($base['eval_method'] ?? '')] + $new, $methods);
+        $new['tool_no'] = cp_tool_no($new);
+        $freq = trim((string)($s['freq'] ?? ''));
+        if ($freq !== '' && $base['sample_freq'] !== CP_FQC_FREQ) $new['sample_freq'] = $freq;
+        $react = trim((string)($s['reaction_plan'] ?? '')) ?: $stepReact;
+        if ($react !== '') $new['reaction_plan'] = $react;
+        return $new;
+    };
     $del = $db->prepare("DELETE FROM cp_item WHERE cp_item_id=?");
-    foreach ($procs as &$p) {
-        $changed = [];      // 舊版次 => [新版次, 來源類別, 是否 FQC 列]
-        $matched = [];      // 新版次已對到的項目 id
+    $n = 0;
+    $seen = [];      // 目前版次 => [製程索引, 來源類別, 舊版次, 是否 FQC]
+    $matched = [];   // 目前版次已對到的項目 id
+    foreach ($procs as $pi => &$p) {
+        $stepReact = null;
         foreach ($p['items'] as $idx => &$it) {
             if (!preg_match('/^(sip|sop)/', (string)$it['src']) || !preg_match('/^ver(\d+)#(\d+)$/', (string)$it['src_ref'], $m)) continue;
             $old = (int)$m[1]; $itemId = (int)$m[2];
             if (!array_key_exists($old, $curVer)) { $cur->execute([$old]); $curVer[$old] = (int)$cur->fetchColumn(); }
             $ver = $curVer[$old];
             if (!$ver) continue;                       // 文件沒有已核准版次：維持 CP 現值
-            if ($ver !== $old) $changed[$old] = [$ver, (string)$it['src'], $it['sample_freq'] === CP_FQC_FREQ];
+            /* 料號專用(sip/sop)＝CP 必須與文件一致；通用＝可在 CP 改，只在文件改版時更新沒改過的欄位 */
+            $isPart = $it['src'] === 'sip' || $it['src'] === 'sop';
+            if (!isset($seen[$ver])) $seen[$ver] = [$pi, (string)$it['src'], $old, $it['sample_freq'] === CP_FQC_FREQ];
+            $was = $byId($old, $itemId);
             $hit = null;
             if ($ver === $old) {
-                foreach ($items($ver) as $s) if ((int)$s['item_id'] === $itemId) { $hit = $s; break; }
-            } else {
-                $was = null;
-                foreach ($items($old) as $s) if ((int)$s['item_id'] === $itemId) { $was = $s; break; }
-                if ($was) {
-                    $same = array_values(array_filter($items($ver), function ($s) use ($was) { return $s['ctrl_point'] === $was['ctrl_point']; }));
-                    foreach ($same as $s) if ($key($s) === $key($was)) { $hit = $s; break; }
-                    if (!$hit) foreach ($same as $s) if ((int)$s['seq'] === (int)$was['seq']) { $hit = $s; break; }
-                    if (!$hit && count($same) === 1) $hit = $same[0];
-                    if (!$hit && !$same) {             // 新版已拿掉這一項
-                        if ($write) $del->execute([(int)$it['cp_item_id']]);
-                        unset($p['items'][$idx]);
-                        $n++;
-                        continue;
-                    }
-                }
+                $hit = $was;
+            } elseif ($was) {
+                $same = array_values(array_filter($items($ver), function ($s) use ($was) { return $s['ctrl_point'] === $was['ctrl_point']; }));
+                foreach ($same as $s) if ($key($s) === $key($was)) { $hit = $s; break; }
+                if (!$hit) foreach ($same as $s) if ((int)$s['seq'] === (int)$was['seq']) { $hit = $s; break; }
+                if (!$hit && count($same) === 1) $hit = $same[0];
             }
-            if (!$hit) continue;
+            if (!$hit) {                               // 目前版次沒有這一項
+                $edited = !$was || $it['char_product'] !== trim((string)$was['ctrl_point']);
+                if ($ver !== $old && ($isPart || !$edited)) {
+                    if ($write) $del->execute([(int)$it['cp_item_id']]);
+                    unset($p['items'][$idx]);
+                    $n++;
+                }
+                continue;
+            }
             $matched[$ver][(int)$hit['item_id']] = 1;
-            $new = $it;
-            $up = trim((string)($hit['up_limit'] ?? '')); $lo = trim((string)($hit['lo_limit'] ?? ''));
-            $new['char_product'] = trim((string)($hit['ctrl_point'] ?? ''));
-            $new['spec_text'] = cp_spec_text(trim((string)($hit['q_char'] ?? '')), $up, $lo);
-            $new['up_limit'] = $up; $new['lo_limit'] = $lo;
-            $it['src_lock'] = 1;
-            // 來源指定到編號＝照抄並鎖定(src_tool=1)；只指定大類＝大類照抄、編號由 CP 自己選(src_tool=2)
-            $srcTool = (int)($hit['tool_id'] ?? 0); $srcType = (int)($hit['tool_type_id'] ?? 0);
-            $hasTool = $srcTool || $srcType;
-            if ($hasTool) {
-                if ($srcTool || (int)($it['tool_type_id'] ?? 0) !== $srcType) {
-                    $new['tool_type_id'] = $srcType ?: null;
-                    $new['tool_id'] = $srcTool ?: null;
-                    $new['tool_no'] = trim((string)($hit['tool_no'] ?? ''));
-                }
-                $it['src_tool'] = $srcTool ? 1 : 2;
+            if ($isPart) {
+                if ($stepReact === null) $stepReact = $it['src'] === 'sop' ? cp_sop_step_react($db, $partDId ?: null, (int)($p['process_no'] ?? 0) ?: null) : '';
+                $isFqc = $it['sample_freq'] === CP_FQC_FREQ;
+                $new = $map($hit, $it, $isFqc ? '' : $stepReact);
+                $lock = ['char_product', 'spec_text'];
+                if (trim((string)($hit['method'] ?? '')) !== '') $lock[] = 'eval_method';
+                if (trim((string)($hit['freq'] ?? '')) !== '' && !$isFqc) $lock[] = 'sample_freq';
+                if (trim((string)($hit['reaction_plan'] ?? '')) !== '' || (!$isFqc && $stepReact !== '')) $lock[] = 'reaction_plan';
+                $it['src_fields'] = $lock;
+                if ((int)($hit['tool_id'] ?? 0)) $it['src_tool'] = 1;
+                elseif ((int)($hit['tool_type_id'] ?? 0)) $it['src_tool'] = 2;
+            } else {
+                if ($ver === $old) continue;
+                $before = $map($was, $it, '');
+                $after = $map($hit, $it, '');
+                $new = $it;
+                foreach ($cols as $c) if ((string)($it[$c] ?? '') === (string)($before[$c] ?? '')) $new[$c] = $after[$c] ?? null;
             }
-            $new['eval_method'] = cp_derive_method($db, $hasTool ? ['eval_method' => $hit['method'] ?? ''] + $new : $new, $methods);
-            $new['tool_no'] = cp_tool_no($new);
-            $freq = trim((string)($hit['freq'] ?? ''));
-            if ($freq !== '' && $it['sample_freq'] !== CP_FQC_FREQ) $new['sample_freq'] = $freq;
-            $react = trim((string)($hit['reaction_plan'] ?? ''));
-            if ($react !== '') $new['reaction_plan'] = $react;
             $new['src_ref'] = 'ver' . $ver . '#' . (int)$hit['item_id'];
             $diff = false;
             foreach ($cols as $c) if ((string)($new[$c] ?? '') !== (string)($it[$c] ?? '')) { $diff = true; break; }
             if (!$diff) continue;
-            foreach ($cols as $c) $it[$c] = $new[$c];
+            foreach ($cols as $c) $it[$c] = $new[$c] ?? null;
             if ($write) {
                 $upd->execute(array_merge(array_map(function ($c) use ($it) { return $it[$c]; }, $cols), [(int)$it['cp_item_id']]));
             }
@@ -2526,36 +2551,41 @@ function cp_sync_sources(PDO $db, array &$procs, bool $write, string $stageFreq 
         }
         unset($it);
         $p['items'] = array_values($p['items']);
-
-        foreach ($changed as $old => [$ver, $src, $isFqc]) {
-            $oldKeys = array_flip(array_map($key, $items($old)));
-            $add = array_values(array_filter($items($ver), function ($s) use ($matched, $ver, $oldKeys, $key) {
-                return empty($matched[$ver][(int)$s['item_id']]) && !isset($oldKeys[$key($s)]);
-            }));
-            if (!$add) continue;
-            $rows = cp_build_items($db, ['items' => $add, 'src' => $src, 'src_ref' => 'ver' . $ver],
-                                   (int)($p['seq'] ?? 0), $isFqc ? CP_FQC_FREQ : null, $stageFreq, cp_default_reaction($db));
-            foreach ($rows as $r) {
-                $r['cp_proc_id'] = (int)$p['cp_proc_id'];
-                $r['seq'] = count($p['items']) + 1;
-                $r['char_no'] = (int)($p['seq'] ?? 0) . '-' . $r['seq'];
-                $r['eval_method'] = cp_derive_method($db, $r, $methods);
-                $r['tool_no'] = cp_tool_no($r);
-                if ($write) {
-                    $f = ['cp_proc_id', 'seq', 'char_no', 'char_product', 'char_process', 'special_class_id', 'special_class_text',
-                          'spec_text', 'up_limit', 'lo_limit', 'eval_method', 'tool_id', 'tool_no', 'tool_type_id',
-                          'sample_size', 'sample_freq', 'control_method', 'reaction_plan', 'src', 'src_ref', 'note'];
-                    $db->prepare("INSERT INTO cp_item (" . implode(',', $f) . ") VALUES (" . implode(',', array_fill(0, count($f), '?')) . ")")
-                       ->execute(array_map(function ($c) use ($r) { return $r[$c]; }, $f));
-                    $r['cp_item_id'] = (int)$db->lastInsertId();
-                }
-                $r['src_lock'] = 1;
-                $p['items'][] = $r;
-                $n++;
-            }
-        }
     }
     unset($p);
+
+    /* 補列：料號專用的文件項目一項都不能少；通用的只補改版後新增的項目 */
+    foreach ($seen as $ver => [$pi, $src, $old, $isFqc]) {
+        $isPart = $src === 'sip' || $src === 'sop';
+        if (!$isPart && $ver === $old) continue;
+        $oldKeys = $isPart ? [] : array_flip(array_map($key, $items($old)));
+        $add = array_values(array_filter($items($ver), function ($s) use ($matched, $ver, $oldKeys, $key) {
+            return empty($matched[$ver][(int)$s['item_id']]) && !isset($oldKeys[$key($s)]);
+        }));
+        if (!$add) continue;
+        $p = &$procs[$pi];
+        $rows = cp_build_items($db, ['items' => $add, 'src' => $src, 'src_ref' => 'ver' . $ver],
+                               (int)($p['seq'] ?? 0), $isFqc ? CP_FQC_FREQ : null, $stageFreq, cp_default_reaction($db));
+        foreach ($rows as $r) {
+            $r['cp_proc_id'] = (int)($p['cp_proc_id'] ?? 0);
+            $r['seq'] = count($p['items']) + 1;
+            $r['char_no'] = (int)($p['seq'] ?? 0) . '-' . $r['seq'];
+            $r['eval_method'] = cp_derive_method($db, $r, $methods);
+            $r['tool_no'] = cp_tool_no($r);
+            if ($write) {
+                $f = ['cp_proc_id', 'seq', 'char_no', 'char_product', 'char_process', 'special_class_id', 'special_class_text',
+                      'spec_text', 'up_limit', 'lo_limit', 'eval_method', 'tool_id', 'tool_no', 'tool_type_id',
+                      'sample_size', 'sample_freq', 'control_method', 'reaction_plan', 'src', 'src_ref', 'note'];
+                $db->prepare("INSERT INTO cp_item (" . implode(',', $f) . ") VALUES (" . implode(',', array_fill(0, count($f), '?')) . ")")
+                   ->execute(array_map(function ($c) use ($r) { return $r[$c]; }, $f));
+                $r['cp_item_id'] = (int)$db->lastInsertId();
+            }
+            if ($isPart) $r['src_fields'] = ['char_product', 'spec_text'];
+            $p['items'][] = $r;
+            $n++;
+        }
+        unset($p);
+    }
     return $n;
 }
 
@@ -2595,7 +2625,7 @@ function cp_get(PDO $db, int $cpId): ?array
         }
         unset($p);
 
-        $doc['src_synced'] = in_array($doc['status'], ['draft', 'rejected'], true) ? cp_sync_sources($db, $procs, true, (string)($doc['stage_default_freq'] ?? '')) : 0;
+        $doc['src_synced'] = in_array($doc['status'], ['draft', 'rejected'], true) ? cp_sync_sources($db, $procs, true, (string)($doc['stage_default_freq'] ?? ''), (int)($doc['part_d_id'] ?? 0)) : 0;
 
         // 文件缺口即時查（不落庫，見 cp_insp_gap_annotate 說明）——已存檔的 CP 一樣要看得到
         // 目前查無 SOP/SIP 的提示，不是只有自動帶入那一刻才算一次。
@@ -2867,6 +2897,7 @@ function cp_save(PDO $db, array $in, array $perm): array
         }
 
         if ($own) $db->commit();
+        if ($own) cp_get($db, $cpId);      // 料號專用 SOP／SIP 的欄位以文件為準，存完立刻對齊
         return [
             'ok' => true, 'cp_id' => $cpId, 'proc_cnt' => $nProc, 'item_cnt' => $nItem,
             'no_changed' => $noInfo['changed'], 'cp_no' => $noInfo['new'] ?: null,
