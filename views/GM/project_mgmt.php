@@ -315,6 +315,9 @@ $av = static fn(string $p): string => (string)@filemtime(__DIR__ . '/../../' . $
 .pj-tight td.l{text-align:left;}
 .dep-par{display:inline-block;padding:0 4px;font-size:11px;line-height:15px;border-radius:3px;
          background:#F7E0BD;color:#7a4a18;}
+        .pjx-late{display:inline-block;background:#F0A24B;color:#fff;border-radius:3px;font-size:10px;line-height:16px;padding:0 5px;}
+        .pjx-after{display:inline-block;background:#DD5138;color:#fff;border-radius:3px;font-size:10px;line-height:16px;padding:0 5px;}
+        .pjx-retro{border:2px solid #d98a33;background:#FDF3E4;color:#5b3a1e;border-radius:6px;padding:8px 12px;margin-bottom:8px;}
 </style>
 </head>
 <body class="nav-sm">
@@ -616,7 +619,9 @@ $av = static fn(string $p): string => (string)@filemtime(__DIR__ . '/../../' . $
             <p class="pj-hint" id="setTaskDeptCount" style="margin-top:6px;"></p>
         </div>
         <div class="sec">
-            <h5>執行規劃表標準流程範本</h5>
+            <h5>執行規劃表流程範本</h5>
+            <div style="margin-bottom:6px;"><label>編輯哪一份範本</label>
+                <select id="setSeedKey" data-eg-skip="1" style="max-width:220px;"><option value="">標準流程</option><option value="short">短交期單製程</option></select></div>
             <p class="pj-hint">執行規劃表工具列的「<b>帶入標準流程</b>」就是帶入這一份。可自行增刪<b>階段</b>與底下的<b>步驟</b>，
                 並替每個步驟先設好<b>預設負責部門／負責人</b>（帶入時會直接填好，填表人仍可改）。
                 <b>負責部門下拉的範圍</b>與規劃表一樣，由上面的「執行規劃表負責人部門」決定。<br>
@@ -694,17 +699,33 @@ $av = static fn(string $p): string => (string)@filemtime(__DIR__ . '/../../' . $
         <div class="sec">
             <h5>附件存放資料夾</h5>
             <p class="pj-hint">本模組上傳的檔案實際要放在哪（<b>資料庫只存檔名，路徑是讀取當下才組出來的</b>，
-                所以之後整批搬家只要改這裡，既有附件不會失聯）。<b>兩欄都可以留空</b>：<br>
+                所以之後整批搬家只要改這裡，既有附件不會失聯）。可以留空：<br>
                 ・<b>專案佐證附件</b>留空＝全站 AS9100 根目錄底下的「專案管理」資料夾。<br>
-                ・<b>客戶首件確認書</b>留空＝與上面同一個資料夾；要把客戶的書面認可另外收在一起時才填。<br>
                 下方灰字是<b>目前實際會存到哪裡</b>，改完按「儲存設定」才生效。路徑可用 UNC
                 （例 <code>\\excellentnas\AS9100維護\…</code>），<b>不建議用磁碟代號</b>（Z: 這種對應會掉）。</p>
             <div><label>專案佐證附件（步驟進度回報的附件）</label>
                 <input type="text" id="setAttDir" data-eg-hint="留空＝AS9100 根目錄＼專案管理" style="font-family:monospace;">
                 <div class="pj-hint" id="setAttDirEff" style="margin-top:3px;"></div></div>
-            <div style="margin-top:8px;"><label>客戶首件確認書（AS9102 首件通過後的客戶書面認可）</label>
-                <input type="text" id="setFaiDir" data-eg-hint="留空＝與上面同一個資料夾" style="font-family:monospace;">
-                <div class="pj-hint" id="setFaiDirEff" style="margin-top:3px;"></div></div>
+        </div>
+        <div class="sec">
+            <h5>半年專案提醒</h5>
+            <p class="pj-hint">每半年（1/1–6/30、7/1–12/31，自 2027 年起）所勾選的製程各要有至少一件<b>已核准或已結案</b>的專案（以專案起日歸屬）。
+                到了開始提醒日仍缺件，就發站內通知與推播，之後依間隔重複提醒。</p>
+            <label style="display:inline;"><input type="checkbox" id="setQuotaOn" data-eg-skip="1"> 啟用提醒</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">
+                <div style="width:170px;"><label>每半年的第幾個月開始提醒</label><input type="number" id="setQuotaMonth" min="1" max="6"></div>
+                <div style="width:90px;"><label>幾號</label><input type="number" id="setQuotaDay" min="1" max="28"></div>
+                <div style="width:150px;"><label>每隔幾天再提醒</label><input type="number" id="setQuotaRepeat" min="0"></div>
+            </div>
+            <div style="margin-top:6px;"><label>要求的製程</label><div id="setQuotaProcs" class="pj-tagbar"></div></div>
+            <div style="margin-top:6px;"><label>通知對象（可多位）</label>
+                <div id="setQuotaUsers" class="pj-tagbar"></div>
+                <select id="setQuotaUserAdd" data-eg-filter="輸入姓名篩選…" style="max-width:320px;"></select></div>
+        </div>
+        <div class="sec">
+            <h5>缺件的負責單位</h5>
+            <p class="pj-hint">「資料完整度」與「文件檢核」的缺件清單顯示的負責單位。</p>
+            <div id="setMissBox" class="grid2"></div>
         </div>
         <div class="sec">
             <h5>圖章模板</h5>
@@ -799,7 +820,7 @@ $av = static fn(string $p): string => (string)@filemtime(__DIR__ . '/../../' . $
     <div class="m-head"><span><i class="fa fa-question-circle"></i> 專案管理 使用說明</span><span class="m-close" onclick="closeMask('helpUseMask')">✕</span></div>
     <div class="m-body help-doc">
         <h4>一、這一頁在做什麼</h4>
-        <p>依 <b>2-GM-02 專案管理程序</b> 管理專案的<b>籌備→規劃→執行→控制→結案</b>五個作業流程，並產生兩份 AS 表單：
+        <p>依 <b>2-GM-02 專案管理程序</b> 管理專案的<b>規劃→執行→控制→結案</b>四個作業流程，並產生兩份 AS 表單：
             <b>專案執行規劃表（2-GM-02-02）</b>與<b>專案管理卡（2-GM-02-03）</b>。
             專案以<b>訂單為主軸</b>，料號由訂單自動帶出，再連動報價單、BOM 製令、製程報工與四份技術文件。</p>
         <p class="pj-hint">※ 2-GM-02-01 專案計劃需求表未建置於本系統（改由「訂單轉專案」立案，程序書另行改版廢止該表）。</p>
@@ -814,7 +835,7 @@ $av = static fn(string $p): string => (string)@filemtime(__DIR__ . '/../../' . $
             <li><b>專案負責人下拉只列出你可以指派的人</b>：<b>專案管理員</b>可以指派任何人；
                 <b>其他使用者只能挑自己所屬部門（含兼任，並含該部門的子部門）內的人</b>，預設帶入自己。
                 另外還會套用管理員在「模組設定 → 專案負責人資格」以<b>部門×職稱</b>設定的資格（沒設定＝不限制）。</li>
-            <li><b>手動建立</b>：還沒有訂單的開發型專案（D）用這個，之後訂單進來再用「訂單轉專案→加入既有專案」併進來。
+            <li><b>手動建立</b>：還沒有訂單的專案用這個，之後訂單進來再用「訂單轉專案→加入既有專案」併進來。
                 沒有訂單時可在「關聯資料」分頁直接掛料號。</li>
             <li><b>一張訂單只能屬於一個專案</b>；重複綁定會被擋下並告訴你它已經在哪個專案。</li>
             <li><b>挑訂單時預設只列「第一次下訂」</b>：該料號沒有更早的訂單／製令／出貨／退貨紀錄，
@@ -834,7 +855,7 @@ $av = static fn(string $p): string => (string)@filemtime(__DIR__ . '/../../' . $
 
         <h4>二之二、專案內容與「常用語句」</h4>
         <ul>
-            <li>「專案基本資料」分頁的<b>專案內容</b>（程序書 §6.8 籌備階段的提案內容）只需填兩項：
+            <li>「專案基本資料」分頁的<b>專案內容</b>（程序書 §6.7 專案之規劃）只需填兩項：
                 <b>專案目的</b>與<b>專案目標</b>（專案目標會印在執行規劃表的表頭）。</li>
             <li>兩個欄位右邊都有 <b>常用語句</b>：點開挑一句<b>帶入</b>就填進欄位，帶入後仍可自行修改。
                 欄位裡已經有字時會先問要<b>取代</b>、還是<b>另起一行接在後面</b>（按「取消」＝接在後面）。</li>
@@ -844,9 +865,9 @@ $av = static fn(string $p): string => (string)@filemtime(__DIR__ . '/../../' . $
         </ul>
 
         <h4>三、專案代號怎麼來的</h4>
-        <p>依程序書 §6.13 自動產生 <b>7 碼</b>＝<b>專案性質 1 碼</b>＋西元年後 2 碼＋月 2 碼＋流水 2 碼。
-            例：<code>C260801</code>＝2026 年 8 月第 1 個「客製」專案。流水碼依「同一性質＋同一年月」遞增。</p>
-        <p class="pj-hint">專案性質由<b>管理員在「模組設定 → 專案性質」自行新增／修改／刪除</b>（預設：客製 C／生產 P／服務 S）。
+        <p>依程序書 §6.11 自動產生 <b>7 碼</b>＝<b>專案性質 1 碼</b>＋西元年後 2 碼＋月 2 碼＋流水 2 碼。
+            例：<code>P260801</code>＝2026 年 8 月第 1 個「生產」專案。流水碼依「同一性質＋同一年月」遞增。</p>
+        <p class="pj-hint">專案性質由<b>管理員在「模組設定 → 專案性質」自行新增／修改／刪除</b>（依程序書：生產 P／服務 S）。
             代號就是上面那第 1 碼，所以只能一個英文字母、不可重複。<br>
             <b>刪除時如果還有專案在用，系統會先要你把那些專案全部移轉到別的性質</b>，移轉完才刪得掉。
             <b>移轉不會改動既有的專案代號</b>——代號在立案當下就發出去、也印在紙本表單上了，
@@ -876,19 +897,10 @@ $av = static fn(string $p): string => (string)@filemtime(__DIR__ . '/../../' . $
                 </ul>
                 <b>首件檢驗與最終檢驗目前沒有電子化</b>，請品管直接填日期並<b>上傳附件佐證</b>（每個步驟都可以傳）。
                 多筆佐證時會全部列出來讓你自己挑，系統不會替你決定是哪一筆。</li>
-            <li><b>首件檢驗（AS9102）與客戶首件確認書</b>：首件區塊在規劃表上方，送件、判定、未通過重送都在那裡，
-                <b>每一次送件都會留紀錄</b>（AS9102 要可追溯，已判定的舊次數不給事後修改）。
-                <b>判定為「通過」或「特採通過」之後，要上傳客戶首件確認書</b>——
-                <b>沒有制式格式</b>：客戶自己的確認書、回簽單，或<b>客戶直接在我們的首件報告上簽名認可</b>
-                的掃描檔都可以（請在備註寫明是哪一種）。檔案<b>JPG／PNG／GIF／TIF／PDF／Office 檔都收</b>，
-                單檔 20MB 以內，<b>可執行檔（.exe/.bat/.php…）與壓縮檔（.zip/.rar/.7z…）不收</b>
-                ——壓縮檔稽核時看不到裡面是什麼、也無法線上預覽。每一份都會記下<b>上傳人員與上傳時間</b>。<br>
-                <b>確認書掛在「那一次送件」底下</b>，不是掛在專案上：未通過可以重送，第 2 次才通過時
-                才分得出那份確認書對應的是哪一次首件。<br>
-                <b>沒上傳會怎樣</b>：首件區塊與「文件檢核」分頁都會出現紅字提醒，而且<b>專案不能結案</b>
-                （專案管理員可以在結案時強制略過）。<b>首件的判定與送件日照常可以登錄、不會被擋</b>
-                ——客戶的回覆通常是判定之後幾天才到，連判定都擋的話通過日期會登錄不了，
-                連帶卡住型態識別文件管制表的建立。</li>
+            <li><b>首件檢驗（AS9102）與客戶告知紀錄</b>：首件區塊在規劃表上方，送件、判定、未通過重送都在那裡，
+                <b>每一次送件都會留紀錄</b>。判定為「通過」或「特採通過」之後，在同一區塊的<b>客戶告知紀錄</b>
+                回填客戶在哪一天、以<b>現場確認</b>或<b>電話確認</b>告知（不需上傳書面資料）。
+                沒有紀錄時專案不能結案（專案管理員可強制略過）。</li>
             <li><b>「自動偵測」那一欄就是系統抓到的完成日</b>（切到「清單」檢視就看得到，不必先點開回報）。
                 系統<b>刻意不自動幫你填進去</b>——同一個專案常有好幾張製令、好幾份圖面附件，
                 挑哪一筆是猜的；按「回報」會把偵測到的每一筆都列出來，按「採用」才寫入。</li>
@@ -1037,12 +1049,8 @@ $av = static fn(string $p): string => (string)@filemtime(__DIR__ . '/../../' . $
                 會列出「有專案、但這一頁還沒建立」的料號，可多選批次建立。</li>
             <li><b>結案時會強制檢核</b>：還有料號缺文件就擋下並列出缺什麼（管理員可強制略過；此行為可在模組設定關閉）。
                 已結案／已終止的專案不再列入偵測。</li>
-            <li><b>客戶首件確認書也會擋結案</b>：首件已經判定通過／特採通過、卻一份客戶確認書都沒上傳時不給結案
-                （管理員可強制略過）。它<b>不在上面那張逐料號的表裡</b>——確認書是<b>整個專案一份</b>、
-                跟著「那一次送件」走，不是每個料號各一份，所以另外列一條狀態。
-                上傳入口在<b>執行規劃表 → 首件檢驗（AS9102）</b>。
-                這一項<b>不受「結案前文件檢核」那個開關影響</b>，是獨立判斷、也會獨立回報原因
-                ——合在一起的話畫面只會說「還有文件未建立」，看不出來缺的其實是客戶那一份。</li>
+            <li><b>客戶告知紀錄也會擋結案</b>：首件已通過卻沒有告知紀錄時不給結案（管理員可強制略過）。
+                登錄位置在<b>執行規劃表 → 首件檢驗（AS9102）</b>下方。</li>
         </ul>
 
         <h4>七之二、資料完整度（以製令為單位）</h4>
@@ -1066,6 +1074,19 @@ $av = static fn(string $p): string => (string)@filemtime(__DIR__ . '/../../' . $
                 沒有的話才算缺件。</li>
         </ul>
 
+        <h4>七之三、出貨後彙整與事前審查</h4>
+        <ul>
+            <li><b>出貨後彙整</b>：出貨後才整理的專案，在「專案基本資料」按「標記為出貨後彙整」（<b>無法取消</b>）。
+                畫面會標示彙整日期，之後登錄的任務、審查與附件會自動記下實際輸入時間與人員並標「補登」。
+                彙整專案只填實際日期，不自動產生預計日期。列印的表單只印彙整日期。</li>
+            <li><b>事前審查</b>：每張訂單列出報價審查與訂單審查兩列；可否加工、治具、審查人在報價單上填寫，
+                圖面版次與採用的報價單在此登錄。沒有資料一律顯示「無紀錄」。</li>
+            <li><b>紀錄狀態</b>：沒有佐證也沒有附件的步驟顯示「無紀錄」；PFMEA／SOP／SIP 建檔日晚於首件通過日者標「首件後建立」。</li>
+            <li><b>短交期單製程範本</b>：「帶入標準流程」可選此範本（訂單與圖面審查→文件確認→首件→量產與檢驗→告知客戶並出貨）。</li>
+            <li><b>半年專案提醒</b>：自 2027 年起，每半年齒研、插齒各要有一件已核准或已結案的專案；
+                開始提醒日、間隔與通知對象在「模組設定」調整。</li>
+        </ul>
+
         <h4>八、會簽與核准</h4>
         <ul>
             <li>專案填好後<b>送簽</b>：勾選會簽單位 → 系統解析各單位主管（<b>自動套用代理人</b>）並發出通知 →
@@ -1086,13 +1107,8 @@ $av = static fn(string $p): string => (string)@filemtime(__DIR__ . '/../../' . $
             <li><b>專案登錄</b>：檢閱＋建立/編輯專案、訂單轉專案、編執行規劃表、開管理卡、同步 BOM。</li>
             <li><b>專案管理員</b>：登錄＋刪除、標籤維護、模組設定（含專案負責人資格、執行規劃表負責人部門、標準流程範本、
                 <b>附件存放資料夾</b>）、AS 文件綁定、批次自動簽核。</li>
-            <li><b>附件存放資料夾</b>（模組設定）：本模組上傳的檔案實際放在哪，分兩欄
-                ——<b>專案佐證附件</b>（步驟進度回報的附件）與<b>客戶首件確認書</b>。
-                <b>兩欄都可以留空</b>：佐證附件留空＝全站 AS9100 根目錄底下的「專案管理」資料夾；
-                客戶首件確認書留空＝與佐證附件同一個資料夾（要把客戶的書面認可另外收在一起時才填）。
-                欄位下方的灰字就是<b>目前實際會存到哪裡</b>。<b>資料庫只存檔名、路徑是讀取當下才組出來的</b>，
-                所以之後整批搬家只要把檔案複製過去再改這裡，既有附件不會失聯。
-                路徑請用 UNC，<b>不要用磁碟代號</b>（Z: 這種對應會掉）。</li>
+            <li><b>附件存放資料夾</b>（模組設定）：佐證附件的存放位置，留空＝全站 AS9100 根目錄底下的「專案管理」資料夾。
+                資料庫只存檔名；路徑請用 UNC，<b>不要用磁碟代號</b>。</li>
             <li><b>常用語句</b>的新增／修改／刪除＝<b>專案登錄</b>即可（只有檢閱角色看得到語句但不能維護，也不會出現「帶入」）。</li>
             <li><b>專案負責人</b>（資料層，非角色）：即使只有「檢閱」角色，也能編輯<b>自己負責的專案</b>。</li>
             <li><b>會簽人</b>：不需要任何角色，被指派會簽就進得來處理自己那一列。</li>
@@ -1182,6 +1198,7 @@ function api(action, data, method){
 }
 </script>
 <script src="project_mgmt_ui.js?v=<?= $av('views/GM/project_mgmt_ui.js') ?>"></script>
+<script src="project_mgmt_ext.js?v=<?= $av('views/GM/project_mgmt_ext.js') ?>"></script>
 <script>
 $(document).ready(function(){
     /* 側欄：抄 vendor_audit.php（只抄 CSS 沒抄這段 JS ＝側欄整片消失，鐵律6） */
