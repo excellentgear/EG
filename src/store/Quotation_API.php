@@ -1395,6 +1395,23 @@ try {
                 $quote_id = (int)$pdo->lastInsertId();
             }
 
+            /* 報價審查四欄：有送才寫（舊版畫面沒送就不動，不會把已填的洗掉）；有變更才蓋登錄時間與人員 */
+            if (array_key_exists('can_process', $data)) {
+                $rv = [
+                    in_array($data['can_process'], ['yes', 'no'], true) ? $data['can_process'] : null,
+                    in_array($data['fixture_type'] ?? '', ['std', 'special'], true) ? $data['fixture_type'] : null,
+                    preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($data['review_date'] ?? '')) ? $data['review_date'] : null,
+                    trim((string)($data['reviewer_name'] ?? '')) !== '' ? mb_substr(trim((string)$data['reviewer_name']), 0, 50) : null,
+                ];
+                $cur = $pdo->prepare("SELECT can_process, fixture_type, review_date, reviewer_name FROM quotation_list WHERE quote_id=?");
+                $cur->execute([$quote_id]);
+                if (array_values((array)$cur->fetch(PDO::FETCH_ASSOC)) !== $rv) {
+                    $pdo->prepare("UPDATE quotation_list SET can_process=?, fixture_type=?, review_date=?, reviewer_name=?,
+                                          review_input_at=NOW(), review_input_by=? WHERE quote_id=?")
+                        ->execute(array_merge($rv, [mb_substr((string)($_SESSION['userName'] ?? $user_id), 0, 50), $quote_id]));
+                }
+            }
+
             // 2. 取現有 item_ids
             $stmt_eid = $pdo->prepare("SELECT item_id FROM quotation_item WHERE quote_id=?");
             $stmt_eid->execute([$quote_id]);
