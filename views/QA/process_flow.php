@@ -60,6 +60,9 @@ if (empty($_SESSION['pfd_csrf'])) $_SESSION['pfd_csrf'] = bin2hex(random_bytes(1
         table.st th { background:#FDF6EC; color:#6b4a28; text-align:center; white-space:nowrap; }
         table.st input[type=text] { width:100%; height:28px; font-size:13px; padding:2px 7px; border:1px solid #d8c3a0; border-radius:4px; }
         table.st label { font-weight:normal; margin:0 8px 0 0; white-space:nowrap; }
+        table.st .attr-cell label { display:block; margin:0 0 2px; }
+        table.st .attr-cell .f-note { margin-top:3px; }
+        @media (max-width:991px) { .lay { flex-direction:column; align-items:stretch; } .tree-pane { flex:0 0 auto; } #tree { max-height:220px; min-height:0; } }
         table.st .hnd { cursor:move; text-align:center; color:#8A5A2B; font-weight:bold; width:86px; white-space:nowrap; }
         table.st tr.bad td { background:#FBE3DD; }
         .btn-w { height:30px; font-size:13px; padding:0 12px; border:1px solid #d98a33; border-radius:4px; background:#F0A24B; color:#fff; cursor:pointer; }
@@ -120,7 +123,7 @@ if (empty($_SESSION['pfd_csrf'])) $_SESSION['pfd_csrf'] = bin2hex(random_bytes(1
                     <div class="card-bd">
                         <div id="nodeEmpty" style="color:#8a6d45;padding:14px 0;">← 請從左邊選一個製程大類或小類</div>
                         <table class="st" id="stTable" style="display:none;">
-                            <thead><tr><th>站點編號</th><th style="width:170px;">站點名稱</th><th>細部作業步驟</th><th>屬性（可複選）</th><th style="width:170px;">屬性備註</th><th></th></tr></thead>
+                            <thead><tr><th>站點編號</th><th style="width:170px;">站點名稱</th><th style="min-width:280px;">細部作業步驟</th><th style="width:130px;">屬性（可複選）</th><th></th></tr></thead>
                             <tbody id="stBody" data-eg-row-add="pfdRowAdd" data-eg-row-del="pfdRowDel"></tbody>
                         </table>
                     </div>
@@ -278,8 +281,8 @@ function rowHtml(r){
          + '<td><input type="text" class="f-station" maxlength="60" value="'+esc(r.station)+'"'+dis+'></td>'
          + '<td><ol class="subs">' + (subsOf(r).length ? subsOf(r) : (CANEDIT ? [''] : [])).map(subHtml).join('') + '</ol>'
          +   (CANEDIT ? '<a href="#" class="sub-add"><i class="fa fa-plus"></i> 新增步驟</a>' : '') + '</td>'
-         + '<td style="white-space:nowrap;">'+boxes+'</td>'
-         + '<td><input type="text" class="f-note" maxlength="60" value="'+esc(r.note)+'"'+dis+(CANEDIT ? ' data-eg-hint="例：加工準備、輔助"' : '')+'></td>'
+         + '<td class="attr-cell">'+boxes
+         +   '<input type="text" class="f-note" maxlength="60" title="屬性備註" value="'+esc(r.note)+'"'+dis+(CANEDIT ? ' data-eg-hint="屬性備註，例：加工準備、輔助"' : '')+'></td>'
          + '<td style="width:34px;text-align:center;">'+(CANEDIT ? '<a href="#" class="f-del" style="color:#8c2d18;"><i class="fa fa-times"></i></a>' : '')+'</td></tr>';
 }
 /* 站點編號自動產生：OP10 起每列 +5。料號展開時會接著整條製程順序往下編 */
