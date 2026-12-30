@@ -1074,11 +1074,42 @@ function ss_step_rows(PDO $db, int $verId): array
     return $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
 }
 
+/**
+ * 檢驗項目的「跨齒厚／跨銷徑」管理重點跟著工件規格那一格的型式走（讀取時校正，不改存檔資料）。
+ * 編輯畫面的自動同步只在可編輯的草稿上跑，已核准版次會停在舊名稱。
+ * 只校正預設樣板產生的列，自己手打的文字不動。
+ */
+function ss_span_fix_items(PDO $db, int $verId, array $rows): array
+{
+    $st = $db->prepare("SELECT kv_json FROM ss_step WHERE ver_id=? AND kv_json LIKE '%\"st\"%' ORDER BY seq, step_id");
+    $st->execute([$verId]);
+    $span = null;
+    foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $json) {
+        foreach ((array)json_decode((string)$json, true) as $line) {
+            foreach ((array)$line as $p) {
+                if (!empty($p['st'])) { $span = $p; break 3; }
+            }
+        }
+    }
+    if (!$span) return $rows;
+    $sn = trim((string)($span['sn'] ?? ''));
+    foreach ($rows as &$r) {
+        $pat = (string)($r['ctrl_pat'] ?? '');
+        if ($span['st'] === 'p' && strpos($pat, '跨齒厚({') === 0) {
+            $r['ctrl_pat'] = '跨銷徑Ø{銷徑}'; $r['ctrl_point'] = '跨銷徑Ø' . $sn;
+        } elseif ($span['st'] === 'w' && strpos($pat, '跨銷徑Ø{') === 0) {
+            $r['ctrl_pat'] = '跨齒厚({跨幾齒}齒)'; $r['ctrl_point'] = '跨齒厚(' . $sn . '齒)';
+        }
+    }
+    unset($r);
+    return $rows;
+}
+
 function ss_item_rows(PDO $db, int $verId): array
 {
     $st = $db->prepare("SELECT * FROM ss_item WHERE ver_id=? ORDER BY seq, item_id");
     $st->execute([$verId]);
-    $rows = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    $rows = ss_span_fix_items($db, $verId, $st->fetchAll(PDO::FETCH_ASSOC) ?: []);
     /* 檢具：**編號與顯示文字一律即時由 qc_tool 主檔查**（鐵律4）。
        存文字的話量具在檢驗設備一覽表改個名字，這裡就會繼續顯示舊名而且不報錯
        （使用者實測 K-555-P 改名之後整個選項不見）。tool_no 欄位只當舊資料的退路。 */

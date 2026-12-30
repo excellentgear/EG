@@ -1639,10 +1639,10 @@ function cp_sop_items(PDO $db, ?int $partDId, ?int $processNo): array
     if (!$doc && ($doc = $try('general'))) $src = 'sop_general';
     if (!$doc && ($doc = cp_sip_general_doc_by_type($db, 'process', $processNo))) $src = 'sop_general_cat';
     if (!$doc) return $none;
-    $st = $db->prepare("SELECT item_id, seq, ctrl_point, q_char, up_limit, lo_limit, method, tool_type_id, tool_no, tool_id, freq, note, reaction_plan
+    $st = $db->prepare("SELECT item_id, seq, ctrl_point, ctrl_pat, q_char, up_limit, lo_limit, method, tool_type_id, tool_no, tool_id, freq, note, reaction_plan
                           FROM ss_item WHERE ver_id=? ORDER BY seq, item_id");
     $st->execute([(int)$doc['ver_id']]);
-    $items = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    $items = ss_span_fix_items($db, (int)$doc['ver_id'], $st->fetchAll(PDO::FETCH_ASSOC) ?: []);
     return $items ? ['items' => $items, 'src' => $src, 'src_ref' => 'ver' . $doc['ver_id'],
                      'step_react' => cp_sop_step_react($db, $partDId, $processNo)] : $none;
 }
