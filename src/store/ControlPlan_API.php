@@ -73,6 +73,9 @@ case 'bootstrap': {
         'kg_codes'        => cp_kg_codes_detail($db),
         'pack_codes'      => cp_pack_codes_detail($db),
         'fqc_threshold'   => cp_fqc_threshold($db),
+        'station_chars'   => cp_station_chars($db),
+        // 檢具類別：畫面用來提示「檢驗方法與所選檢具不符」
+        'tool_cats'       => $db->query("SELECT t.Tool_id, l.QC_Tool FROM qc_tool t JOIN qc_tool_list l ON l.QC_Tool_List_id=t.QC_Tool_List_id")->fetchAll(PDO::FETCH_KEY_PAIR),
         'as_tag_insp'     => cp_as_tag_insp($db),
         'csrf'            => $_SESSION['cp_csrf'] ?? '',
     ]);
@@ -137,6 +140,7 @@ case 'pfd_expand': {
         'part_d_id' => (int)($_POST['part_d_id'] ?? 0),
         'stage_freq' => $stage ? trim((string)($stage['default_freq'] ?? '')) : '',
         'def_react' => cp_default_reaction($db),
+        'stage_code' => $stage ? (string)$stage['stage_code'] : '',
     ]));
 }
 
@@ -480,6 +484,13 @@ case 'ctrl_method_default_save': {
         jerr('儲存失敗：' . $e->getMessage());
     }
     jout(true, ['message' => '已儲存。', 'rows' => cp_ctrl_method_defaults($db, false)]);
+}
+
+/* 站點管制特性範本 */
+case 'station_char_save': {
+    if (!$perm['admin']) { http_response_code(403); jerr('只有管制計畫管理員可以改設定'); }
+    cp_station_chars_save($db, $jsonArr('rows'));
+    jout(true, ['message' => '已儲存。', 'rows' => cp_station_chars($db)]);
 }
 
 /* 哪些稽核製程標籤「不要求」建 CP（存排除名單；空＝全部稽核製程都要求）。

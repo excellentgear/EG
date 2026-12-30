@@ -122,6 +122,26 @@ $roleLabel = $P['admin'] ? '管制計畫管理員' : ($P['approve'] ? '可核准
         .cp-scroll { overflow-x:auto; border:1px solid #e6d5bb; border-radius:4px; background:#fff; }
         .cp-scroll table { min-width:1180px; margin:0; border:none; }
 
+        .cp-hcard { border:1px solid #e6d5bb; border-radius:6px; margin-bottom:10px; background:#fff; }
+        .cp-hcard .t { background:#F7E0BD; color:#6b4a28; font-weight:bold; font-size:15px; padding:7px 12px; border-radius:6px 6px 0 0; }
+        .cp-hcard .g { display:grid; grid-template-columns:repeat(auto-fit, minmax(180px,1fr)); }
+        .cp-hcard .g > div { padding:7px 12px; border-top:1px solid #f1e6d2; font-size:13px; color:#5b3a1e; }
+        .cp-hcard .g span { display:block; font-size:12px; color:#A8906E; }
+        .cp-check { border:1px solid #e0c79a; background:#FDF6EC; border-radius:6px; padding:8px 12px; margin-bottom:10px; color:#6b4a28; font-size:13px; }
+        .cp-check .chip { display:inline-block; border:1px solid #e0c79a; background:#fff; border-radius:4px; padding:2px 9px; margin:4px 6px 0 0; }
+        .cp-check .chip.bad { background:#F7E0BD; border-color:#F0A24B; font-weight:bold; }
+        .cp-view button.on { background:#F0A24B; border-color:#d98a33; color:#fff; }
+        #gKw, #gStation, #gAttr { height:28px; font-size:13px; border:1px solid #d8c3a0; border-radius:4px; padding:2px 7px; }
+        .cp-grid { min-width:1800px; }
+        .cp-grid td { vertical-align:top; font-size:12px; }
+        .cp-grid input[type=text], .cp-grid select, .cp-grid textarea { width:100%; font-size:12px; line-height:17px; padding:2px 4px; border:1px solid transparent; border-radius:3px; background:transparent; }
+        .cp-grid textarea { resize:vertical; }
+        .cp-grid input[type=text]:hover, .cp-grid select:hover, .cp-grid textarea:hover { border-color:#d8c3a0; }
+        .cp-grid input[type=text]:focus, .cp-grid select:focus, .cp-grid textarea:focus { border-color:#F0A24B; background:#fff; }
+        .cp-grid .attr-tag { display:inline-block; border:1px solid #e0c79a; background:#FDF6EC; border-radius:10px; padding:0 8px; line-height:18px; }
+        .cp-grid td.cp-warn { background:#FBE7C6; }
+        .cp-warn { color:#8c2d18; }
+        .cp-hide-warn .cp-grid td.cp-warn { background:transparent; }
         .proc-box { border:1px solid #e6d5bb; border-radius:6px; margin-bottom:10px; background:#fff; }
         .proc-head { display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:7px 10px;
             background:#F7E0BD; border-bottom:1px solid #e6d5bb; border-radius:6px 6px 0 0; }
@@ -253,6 +273,7 @@ $roleLabel = $P['admin'] ? '管制計畫管理員' : ($P['approve'] ? '可核准
                     <button class="btn-w2" id="btnPrint"><i class="fa fa-print"></i> 列印</button>
                 </div>
                 <div id="edMsg"></div>
+                <div id="cpHeadCard" class="cp-hcard"></div>
 
                 <div class="hd-grid">
                     <div><label>階段 <span style="color:#DD5138;">*</span></label><select id="eStage"></select>
@@ -304,6 +325,16 @@ $roleLabel = $P['admin'] ? '管制計畫管理員' : ($P['approve'] ? '可核准
                     <button class="btn-w2 btn-xs2" id="btnPfdFill" title="把每道製程依「製程流程設定」展開成站點（原有特性列保留在加工站）"><i class="fa fa-sitemap"></i> 從製程流程展開</button>
                     <button class="btn-w2 btn-xs2" id="btnRefillFromSrc"><i class="fa fa-refresh"></i> 重新由來源帶入</button>
                     <button class="btn-w2 btn-xs2" id="btnRecalcInsp" title="依客供料自動判定／「設定」分頁的包裝代號／AS稽核製程規則，重新判定每一列的檢驗類別（只套在目前畫面，按儲存才會留下）"><i class="fa fa-stethoscope"></i> 重新判定檢驗類別</button>
+                </div>
+                <div id="cpCheck" class="cp-check"></div>
+                <div class="cp-toolbar">
+                    <span class="cp-view"><button type="button" class="btn-w2 btn-xs2" data-view="grid">表格檢視</button><button type="button" class="btn-w2 btn-xs2" data-view="block">區塊編輯</button></span>
+                    <span id="cpFilters">
+                        <input type="text" id="gKw" placeholder="搜尋特性、檢具、步驟或站點" style="min-width:240px;">
+                        <select id="gStation"></select>
+                        <select id="gAttr"><option value="">所有屬性</option><option>搬運</option><option>檢驗</option><option>加工</option><option>儲存</option></select>
+                        <span class="muted" id="gCount"></span>
+                    </span>
                 </div>
                 <div id="procWrap"></div>
             </div>
@@ -426,6 +457,24 @@ $roleLabel = $P['admin'] ? '管制計畫管理員' : ($P['approve'] ? '可核准
             <div style="margin-bottom:18px;">
                 <button class="btn-w" id="btnSaveCtrlMethod"><i class="fa fa-save"></i> 儲存管制方法快選庫</button>
                 <button class="btn-w2" id="btnAddCtrlMethod"><i class="fa fa-plus"></i> 新增一列</button>
+            </div>
+
+            <div class="cp-note">
+                <b>站點管制特性範本</b>：SOP／SIP 沒有涵蓋的站點（收料、裝夾、清潔、出貨…）在這裡設定要管制的特性，
+                從製程流程展開時依<b>站點名稱</b>自動帶入（同名特性不重複加）。「特性」<b>留空的那一列</b>是該站點通用的
+                管制方法／反應計畫／頻率，套到該站沒填的特性列。首件頻率用於量產以外的階段。
+            </div>
+            <div class="cp-scroll" style="margin-bottom:14px;">
+                <table class="cp-t" id="tStChar" style="min-width:1300px;" data-eg-row-add="stCharAdd" data-eg-row-del="stCharDel">
+                    <thead><tr><th style="width:110px;">站點名稱</th><th style="width:180px;">特性</th><th style="width:160px;">規格／公差</th>
+                        <th style="width:110px;">檢驗方法</th><th style="width:120px;">首件頻率</th><th style="width:150px;">量產頻率</th>
+                        <th style="width:170px;">管制方法</th><th>反應計畫</th><th style="width:46px;"></th></tr></thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+            <div style="margin-bottom:18px;">
+                <button class="btn-w" id="btnSaveStChar"><i class="fa fa-save"></i> 儲存站點範本</button>
+                <button class="btn-w2" id="btnAddStChar"><i class="fa fa-plus"></i> 新增一列</button>
             </div>
 
             <div class="cp-note">
@@ -592,6 +641,8 @@ $roleLabel = $P['admin'] ? '管制計畫管理員' : ($P['approve'] ? '可核准
             <h4>操作步驟</h4>
             <ul>
                 <li><b>製程流程站點</b>：自動帶入時會依「製程流程設定」把每道製程展開成站點，欄位順序與該頁的「料號展開預覽」相同（站點編號、BOM 製程、站點、細部作業步驟、屬性），後面接機器／廠商與特性欄位。手動建立的管制計畫可按編輯畫面的「從製程流程展開」，展開後要按「儲存」。</li>
+                <li><b>表格檢視／區塊編輯</b>：表格檢視可直接改特性、規格、方法、檢具、頻率、管制方法、反應計畫與作業步驟，並可搜尋、依站點或屬性篩選；調整製程順序、站點編號、屬性、檢驗類別、切換 SIP 請切到區塊編輯。上方「定稿前確認」列出還缺什麼，黃底就是待補的格子（列印不印）。</li>
+                <li><b>站點範本</b>：收料、裝夾、清潔、出貨等 SOP／SIP 沒涵蓋的站點，由管理員在「設定」分頁維護特性。</li>
                 <li><b>檢驗項目來源</b>：有獨立檢驗站（例：成品量測）時，加工檢驗站（例：齒研加工）帶 <b>SOP</b> 的檢驗項目、檢驗站帶 <b>SIP</b> 的檢驗項目（包裝前一道即 FQC）；沒有獨立檢驗站時，製程中檢驗先取 SOP、沒有才取 SIP；客供料與包裝取 SIP。都只取已核准版次。</li>
                 <li>到「自動帶入／建議建立」→ 搜尋並點選訂單 → 選階段 →「預覽帶入內容」→ 確認後「建立」。</li>
                 <li>或在「管制計畫清單」按「建立管制計畫」從空白開始，製程列自己新增。</li>
@@ -660,6 +711,7 @@ $roleLabel = $P['admin'] ? '管制計畫管理員' : ($P['approve'] ? '可核准
 <script src="../../resource/js/eg_input_rules.js?v=<?= @filemtime(__DIR__.'/../../resource/js/eg_input_rules.js') ?>"></script>
 <script src="../../resource/js/eg_print_log.js?v=<?= @filemtime(__DIR__.'/../../resource/js/eg_print_log.js') ?>"></script>
 <script src="../../resource/js/eg_pfd_import.js?v=<?= @filemtime(__DIR__.'/../../resource/js/eg_pfd_import.js') ?>"></script>
+<script src="../../resource/js/eg_cp_grid.js?v=<?= @filemtime(__DIR__.'/../../resource/js/eg_cp_grid.js') ?>"></script>
 <script>
 $(document).ready(function(){
     var $am = $('#sidebar-menu .nav.side-menu > li.active');
@@ -741,10 +793,11 @@ function boot(){
         ASTAGDEFS = res.as_tag_defs || []; EXCLTAGS = res.excluded_as_tags || []; REQTAGS = res.required_as_tags || [];
         KGCODES = res.kg_codes || []; PACKCODES = res.pack_codes || []; FQC_THRESHOLD = res.fqc_threshold || 4;
         ASTAGINSP = res.as_tag_insp || {};
+        STCHARS = res.station_chars || []; TOOLCATS = res.tool_cats || {};
         fillStageSelects();
         loadList();
         renderAutoNote();
-        if (CANADMIN) renderCfg();
+        if (CANADMIN) { renderCfg(); renderStChar(); }
     });
 }
 function fillStageSelects(){
@@ -937,6 +990,8 @@ $(document).on('click', '[data-famdel]', function(e){
 
 /* 製程與特性列 */
 function renderProcs(){
+    renderCpHead(); renderCpCheck(); syncViewUi();
+    if (CP_VIEW === 'grid') { renderGrid(); return; }
     var h = '';
     (DOC.processes || []).forEach(function(p, pi){
         h += '<div class="proc-box" data-pi="'+pi+'">'
@@ -1054,7 +1109,7 @@ function inspBadge(stage, gap, partNo){
     return h;
 }
 /* 特性列右上角小籤：這一列的規格是哪裡來的（cp_sip_items 的 src）——顯示一律大寫縮寫，不要印原始小寫代碼 */
-var ITEM_SRC_LABEL = { sop: 'SOP', sop_general: 'SOP(通用)', sop_general_cat: 'SOP(同大類通用)', sip: 'SIP', sip_general: 'SIP(通用)', sip_general_cat: 'SIP(同大類通用)',
+var ITEM_SRC_LABEL = { station: '站點範本', sop: 'SOP', sop_general: 'SOP(通用)', sop_general_cat: 'SOP(同大類通用)', sip: 'SIP', sip_general: 'SIP(通用)', sip_general_cat: 'SIP(同大類通用)',
     qcv2: '線上檢驗標準', ship: '出貨檢驗', tpl: '範本', tpl_cat: '範本(同大類)', manual: '手動' };
 function itemSrcLabel(src){ return ITEM_SRC_LABEL[src] || (src || ''); }
 function inspSelect(p, pi){
@@ -1546,13 +1601,8 @@ function renderPreview(r){
             + '<b>'+esc(p.process_name||('製程'+p.process_no))+'：</b>'+esc(p.pfmea_note)+'</div>';
     });
 
-    h += '<div class="cp-scroll"><table class="cp-t" style="min-width:1500px;"><thead><tr>'
-      +  '<th style="width:56px;">站點編號</th><th style="width:80px;">BOM 製程</th><th style="width:80px;">站點</th>'
-      +  '<th style="width:260px;">細部作業步驟</th><th style="width:110px;">屬性</th><th style="width:100px;">機器／廠商</th>'
-      +  '<th style="width:130px;">產品特性</th><th style="width:60px;">分類</th><th style="width:140px;">規格／公差</th>'
-      +  '<th style="width:100px;">檢驗方法</th><th style="width:80px;">檢具編號</th><th style="width:110px;">頻率</th>'
-      +  '<th>管制方法</th></tr></thead><tbody>'
-      +  flowRows(procs, [], hd.part_no_text, false) + '</tbody></table></div>';
+    h += '<div class="cp-scroll"><table class="cp-t cp-grid"><thead><tr>' + CP_GRID_HEAD + '</tr></thead><tbody>'
+      +  flowRows(procs, CLASSES, hd.part_no_text, false) + '</tbody></table></div>';
     $('#prevWrap').html(h);
 }
 $(document).on('click', '[data-pickbom]', function(){
@@ -1582,33 +1632,33 @@ function flowRows(procs, classes, partNo, forPrint){
                 rows += '<td' + rs + ' class="c"><b>' + esc(p.op_no || '—') + '</b></td>';
                 if (span[k]) rows += '<td rowspan="' + span[k] + '">' + esc(p.bom_process || (p.op_no ? '' : p.process_name) || '')
                     + (+p.is_outsource ? '<div class="sm">委外</div>' : '') + '</td>';
-                rows += '<td' + rs + '>' + esc(p.bom_process || p.op_no ? (p.process_name || '') : '—')
-                    + (forPrint ? (p.insp_stage ? '<div class="sm">檢驗：' + esc(p.insp_stage) + '</div>' : '')
-                                : '<div>' + inspBadge(p.insp_stage, p.insp_gap, partNo) + '</div>') + '</td>'
-                    + '<td' + rs + ' class="pre-steps">' + esc(p.op_desc || '') + '</td>'
+                rows += '<td' + rs + '><b>' + esc(p.process_name || '') + '</b>'
+                    + (forPrint ? (p.insp_stage ? '（' + esc(p.insp_stage) + '）' : '')
+                                : ' ' + inspBadge(p.insp_stage, p.insp_gap, partNo))
+                    + '<div class="pre-steps">' + esc(p.op_desc || '') + '</div></td>'
                     + '<td' + rs + '>' + esc(attrText(p)) + '</td>'
                     + '<td' + rs + '>' + esc(p.machine || '')
                     + (p.jig_tool ? '<div class="sm">' + esc(p.jig_tool) + '</div>' : '')
                     + (+p.is_outsource && p.maker_name ? '<div class="sm">' + esc(p.maker_name) + '</div>' : '') + '</td>';
             }
             if (!it) {
-                var hint = forPrint ? '' : (p.hint || '');
                 rows += forPrint ? '<td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>'
-                                 : '<td colspan="7" style="color:#8c2d18;">' + esc(hint) + '</td></tr>';
+                                 : '<td colspan="8" class="cp-warn">' + esc(p.hint || '這個站點還沒有管制特性') + '</td></tr>';
                 return;
             }
             var c = classes.filter(function(x){ return +x.class_id === +it.special_class_id; })[0];
             var sym = c ? ((c.symbol || '') + ' ' + c.class_name) : (it.special_class_text || '');
+            var bad = forPrint ? {} : cpIssues(it);
+            var w = function(k){ return bad[k] ? ' class="cp-warn"' : ''; };
             rows += '<td>' + esc(it.char_product || '') + (it.char_process ? '<div class="sm">' + esc(it.char_process) + '</div>' : '')
                  + (forPrint ? '' : '<span class="src-tag">' + esc(itemSrcLabel(it.src)) + '</span>') + '</td>'
                  + '<td class="c">' + esc(sym) + '</td>'
                  + '<td>' + esc(it.spec_text || '') + '</td>'
                  + '<td>' + esc(it.eval_method || '') + '</td>'
-                 + '<td class="c">' + esc(it.tool_no || '') + '</td>'
-                 + '<td class="c">' + esc([it.sample_size, it.sample_freq].filter(Boolean).join('／'))
-                 + (!forPrint && !it.sample_freq && !it.sample_size ? '<span style="color:#8c2d18;">未設</span>' : '') + '</td>'
-                 + '<td style="white-space:pre-line;">' + esc(it.control_method || '') + '</td>'
-                 + (forPrint ? '<td>' + esc(it.reaction_plan || '') + '</td>' : '') + '</tr>';
+                 + '<td' + w('tool') + '>' + esc(it.tool_no || '') + (bad.tool ? '<div class="sm">' + bad.tool + '</div>' : '') + '</td>'
+                 + '<td' + w('freq') + '>' + esc([it.sample_size, it.sample_freq].filter(Boolean).join('／')) + '</td>'
+                 + '<td' + w('ctrl') + ' style="white-space:pre-line;">' + esc(it.control_method || '') + '</td>'
+                 + '<td' + w('react') + '>' + esc(it.reaction_plan || '') + '</td></tr>';
         });
     });
     return rows;
@@ -2098,7 +2148,7 @@ function printDoc(cpId){
 function buildPrintHtml(d, meta, classes){
     var procs = d.processes || [];
     var rows = flowRows(procs, classes, d.part_no_text, true)
-             || '<tr><td colspan="14" class="c">（尚無製程與特性資料）</td></tr>';
+             || '<tr><td colspan="13" class="c">（尚無製程與特性資料）</td></tr>';
 
     var stageBoxes = '';
     (window.STAGES_FOR_PRINT || STAGES).forEach(function(s){
@@ -2152,19 +2202,25 @@ function buildPrintHtml(d, meta, classes){
      +   '<td class="lb">組織／工廠</td><td>' + esc(d.org_code||'') + '</td>'
      +   '<td class="lb">客戶工程核准</td><td>' + esc(d.customer_eng_appr||'') + '</td>'
      +   '<td class="lb">客戶品保核准</td><td>' + esc(d.customer_qa_appr||'') + '</td>'
+     + '</tr><tr>'
+     +   '<td class="lb">編製</td><td>' + esc(d.created_by_name||'') + '</td>'
+     +   '<td class="lb">審查（送審）</td><td>' + esc(d.submitted_by_name||'') + '</td>'
+     +   '<td class="lb">核准</td><td>' + esc(d.approved_by_name||'') + '</td>'
+     +   '<td class="lb">文件版次</td><td>' + esc((d.cp_no||'') + ' / Rev.' + (d.ver_no||'')) + '</td>'
      + '</tr></table>'
      + '<table><thead><tr>'
-     +   '<th style="width:12mm;">站點<br>編號</th><th style="width:18mm;">BOM<br>製程</th><th style="width:20mm;">站點</th>'
-     +   '<th style="width:70mm;">細部作業步驟</th><th style="width:24mm;">屬性</th><th style="width:22mm;">機器／廠商</th>'
-     +   '<th style="width:34mm;">產品特性</th><th style="width:12mm;">分類</th><th style="width:34mm;">規格／公差</th>'
-     +   '<th style="width:24mm;">檢驗方法</th><th style="width:18mm;">檢具編號</th><th style="width:28mm;">頻率</th>'
-     +   '<th style="width:44mm;">管制方法</th><th style="width:36mm;">反應計畫</th>'
+     +   '<th style="width:12mm;">站點<br>編號</th><th style="width:16mm;">BOM<br>製程</th><th style="width:72mm;">站點名稱／細部作業步驟</th>'
+     +   '<th style="width:22mm;">屬性</th><th style="width:20mm;">機器／廠商</th><th style="width:36mm;">產品／製程特性</th>'
+     +   '<th style="width:13mm;">分類<br>KC/CC</th><th style="width:34mm;">規格／公差</th><th style="width:24mm;">檢驗方法</th>'
+     +   '<th style="width:18mm;">檢具編號</th><th style="width:30mm;">抽樣頻率</th><th style="width:36mm;">管制方法</th>'
+     +   '<th style="width:50mm;">反應計畫</th>'
      + '</tr></thead><tbody>' + rows + '</tbody></table>'
      + (d.note ? '<div class="ft"><b>備註：</b>' + esc(d.note).replace(/\n/g,'<br>') + '</div>' : '')
      + (d.scope === 'family' && (d.family_parts||[]).length
          ? '<div class="ft"><b>本產品族涵蓋料號：</b>'
            + (d.family_parts||[]).map(function(p){ return esc(p.D_Setting_Id || p.part_no_text); }).join('、') + '</div>'
          : '')
+     + '<div class="ft"><b>註記：</b>本管制計畫依 ERP BOM 大站點（' + esc(cpChain(d)) + '）細部展開，對應製程流程圖與 PFMEA 進行製程風險管控。特殊特性（KC／CC）請依客戶圖面要求標註。</div>'
      + '<div class="ft">列印日期：' + dispDate(new Date().toISOString().substring(0,10))
      +   '　狀態：' + esc(d.status_label || d.status) + '</div>'
      /* 列印觸發不可依賴 window.onload（本視窗是 document.write 出來的，load 可能已經跑完） */

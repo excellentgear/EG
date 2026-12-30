@@ -1316,6 +1316,7 @@ function cp_autofill_preview(PDO $db, array $opt): array
         }
         $exp = cp_expand_by_pfd($db, $merged, null, [
             'part_d_id' => $partDId, 'stage_freq' => $stageFreq, 'def_react' => $defReact, 'autofill' => true,
+            'stage_code' => $stage ? (string)$stage['stage_code'] : '',
         ]);
         $res['processes'] = $exp['processes'];
         foreach ($res['processes'] as $i => &$p) {
@@ -1536,7 +1537,8 @@ function cp_compute_insp_stages(PDO $db, array $procs): array
 }
 
 /** FQC（最終檢驗）的頻率寫法：與線上檢驗查同一張 qc_sampling_rule 表 */
-if (!defined('CP_FQC_FREQ')) define('CP_FQC_FREQ', '依抽樣規則表抽驗（同線上檢驗，依實際批量查表）');
+if (!defined('CP_FQC_FREQ')) define('CP_FQC_FREQ', '首件100%；量產依抽樣規則表');
+if (!defined('CP_FQC_FREQ_PROTO')) define('CP_FQC_FREQ_PROTO', '100%（首件）');   // 量產以外的階段
 
 /** 規格／公差文字。上下限跨 0（例 0／-0.25）而品質特性是數字＝基準值加公差，不是上下界 */
 function cp_spec_text(string $q, string $up, string $lo): string
@@ -1678,6 +1680,9 @@ function cp_expand_by_pfd(PDO $db, array $procs, ?array $only = null, array $ctx
     $partDId = (int)($ctx['part_d_id'] ?? 0) ?: null;
     $stageFreq = (string)($ctx['stage_freq'] ?? '');
     $defReact = (string)($ctx['def_react'] ?? '');
+    $stageCode = (string)($ctx['stage_code'] ?? '');
+    $fqcFreq = $stageCode === 'production' ? CP_FQC_FREQ : CP_FQC_FREQ_PROTO;
+    $tpls = cp_station_chars($db);
 
     $isFqc = function ($p) { return strpos((string)($p['src'] ?? ''), 'fqc_insert') === 0; };
     $expandable = function ($p) use ($isFqc) {
@@ -1745,7 +1750,7 @@ function cp_expand_by_pfd(PDO $db, array $procs, ?array $only = null, array $ctx
             $mainHint = $mainItems ? '' : '查無已核准的 SOP 檢驗項目（製程中檢驗），請到 SOP／SIP 模組補建或人工填。';
             $finalHint = $finalItems ? '' : '查無 SIP 檢驗項目（最終檢驗），請到 SOP／SIP 模組補建或人工填。';
             if (!empty($p['_final_fqc'])) {
-                foreach ($finalItems as &$it) $it['sample_freq'] = CP_FQC_FREQ;
+                foreach ($finalItems as &$it) $it['sample_freq'] = $fqcFreq;
                 unset($it);
             }
         } elseif ($autoSop && ($sop = $sopItems($p))) {
@@ -1781,6 +1786,7 @@ function cp_expand_by_pfd(PDO $db, array $procs, ?array $only = null, array $ctx
                     $row['hint'] = $finalHint;
                 }
             }
+            cp_apply_station_tpl($row, $tpls, $stageCode, $defReact);
             $out[] = $row;
         }
         $count++;
@@ -1805,6 +1811,7 @@ function cp_expand_by_pfd(PDO $db, array $procs, ?array $only = null, array $ctx
                 'machine' => '', 'jig_tool' => '', 'maker_id_no' => null, 'maker_name' => '', 'is_outsource' => 0,
                 'insp_stage' => null, 'insp_src' => '', 'insp_gap' => null, 'bom_sn' => null, 'items' => [],
             ];
+            cp_apply_station_tpl($add[count($add) - 1], $tpls, $stageCode, $defReact);
             $added = true;
         }
         if ($added) $count++;
@@ -1819,6 +1826,109 @@ function cp_expand_by_pfd(PDO $db, array $procs, ?array $only = null, array $ctx
         array_splice($out, $at, 0, $add);
     }
     return ['processes' => $out, 'count' => $count, 'unset' => array_values(array_unique($unset))];
+}
+
+/* ===================================================================
+ * 六之四、站點管制特性範本（cp_station_char）
+ *   SOP／SIP 沒有涵蓋的站點（收料、裝夾、清潔、出貨…）由這裡補特性列；
+ *   char_product 留空的那一列＝該站點通用的管制方法／反應計畫／頻率（套到該站沒填的特性列）。
+ *   管理員在管制計畫「設定」分頁維護。比對鍵＝站點名稱（製程流程設定的站點）。
+ * =================================================================== */
+function cp_station_char_ensure(PDO $db): void
+{
+    if ($db->inTransaction() || $db->query("SHOW TABLES LIKE 'cp_station_char'")->fetch()) return;
+    $db->exec("CREATE TABLE cp_station_char (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        station_name VARCHAR(60) NOT NULL,
+        char_product VARCHAR(160) NOT NULL DEFAULT '' COMMENT '空白=本站通用值',
+        spec_text VARCHAR(200) NOT NULL DEFAULT '',
+        eval_method VARCHAR(120) NOT NULL DEFAULT '',
+        freq_proto VARCHAR(80) NOT NULL DEFAULT '',
+        freq_prod VARCHAR(80) NOT NULL DEFAULT '',
+        control_method VARCHAR(200) NOT NULL DEFAULT '',
+        reaction_plan VARCHAR(255) NOT NULL DEFAULT '',
+        sort_order INT NOT NULL DEFAULT 0
+    ) DEFAULT CHARSET=utf8mb4 COMMENT='管制計畫-站點管制特性範本'");
+    $ncr = '隔離不合格品並開立 NCR，追查同批可疑品；通知主管評估重磨或報廢';
+    $seed = [
+        ['客供料收料', '', '', '', '', '', '進料簽收紀錄／ERP收料單', '暫停收料，隔離並通知客戶／業務確認'],
+        ['客供料收料', '料號、數量與送貨單一致', '與送貨單／工單相符', '核對', '每批', '每批', '', ''],
+        ['入料檢驗', '', '', '', '100% 全檢（首件）', '依抽樣規則表抽驗', '進料檢驗紀錄表 (IQC)', '標示異常隔離，停止入庫並通知客戶／業務確認處置'],
+        ['入料檢驗', '外觀（碰傷、生鏽、毛邊、刮傷）', '不可有碰傷／生鏽／毛邊／刮傷', '目視', '', '', '', ''],
+        ['裝夾校正', '裝夾偏擺（徑向／端面跳動）', '允收值依圖面／工單', '千分錶', '每次裝夾', '每次裝夾', '首件設定點檢表', '重新清潔基準面與校正偏擺，合格後方可開機加工'],
+        ['齒研加工', '', '', '', '100% 全尺寸（首件）', '首件100%；製程依頻率抽檢', '首件檢驗表／機台補償紀錄', '立即停機、隔離前次抽檢後可疑品、調整補償或修整砂輪，複測合格方可續做；異常開立 NCR'],
+        ['清潔防銹', '無鐵屑殘留、已塗佈防鏽油', '齒溝清潔無異物、均勻覆油', '目視', '每件', '每件', '製程自主檢查紀錄', '退回重新吹屑／清潔並補塗防鏽油，確認合格後始得移至成品量測'],
+        ['成品量測', '', '', '', '', '', '成品檢驗報告', $ncr],
+        ['成品量測', '偏擺（徑向／端面跳動）', '依圖面／含於精度等級報告', '齒輪檢測機／千分錶', '100%（首件）', '首件100%；量產依抽樣規則表', '', ''],
+        ['包裝防護', '', '', '', '', '', '包裝作業點檢表', '暫停包裝，退回重檢或隔離異常品並通知主管'],
+        ['出貨確認', '隨貨文件、數量、標籤與工單一致', '文件齊全、數量與標籤 100% 相符', '核對／目視', '每批', '每批', '出貨檢核表／ERP出貨單', '暫停出貨，重新清點補件或更正文件後始得放行'],
+    ];
+    $ins = $db->prepare("INSERT INTO cp_station_char (station_name,char_product,spec_text,eval_method,freq_proto,freq_prod,control_method,reaction_plan,sort_order) VALUES (?,?,?,?,?,?,?,?,?)");
+    foreach ($seed as $i => $r) { $r[] = $i + 1; $ins->execute($r); }
+}
+
+function cp_station_chars(PDO $db): array
+{
+    cp_station_char_ensure($db);
+    return $db->query("SELECT * FROM cp_station_char ORDER BY sort_order, id")->fetchAll(PDO::FETCH_ASSOC) ?: [];
+}
+
+/** 整份覆蓋存檔 */
+function cp_station_chars_save(PDO $db, array $rows): void
+{
+    cp_station_char_ensure($db);
+    $cols = ['station_name' => 60, 'char_product' => 160, 'spec_text' => 200, 'eval_method' => 120,
+             'freq_proto' => 80, 'freq_prod' => 80, 'control_method' => 200, 'reaction_plan' => 255];
+    $db->beginTransaction();
+    try {
+        $db->exec("DELETE FROM cp_station_char");
+        $ins = $db->prepare("INSERT INTO cp_station_char (" . implode(',', array_keys($cols)) . ",sort_order) VALUES (?,?,?,?,?,?,?,?,?)");
+        foreach (array_values($rows) as $i => $r) {
+            $v = [];
+            foreach ($cols as $c => $len) $v[] = mb_substr(trim((string)($r[$c] ?? '')), 0, $len);
+            if ($v[0] === '') continue;
+            $v[] = $i + 1;
+            $ins->execute($v);
+        }
+        $db->commit();
+    } catch (Throwable $e) {
+        $db->rollBack();
+        throw $e;
+    }
+}
+
+/** 把站點範本套到一個展開出來的站點列（已有的值不覆蓋，同名特性不重複加） */
+function cp_apply_station_tpl(array &$row, array $tpls, string $stageCode, string $defReact): void
+{
+    $mass = $stageCode === 'production';
+    $mine = array_filter($tpls, function ($t) use ($row) { return $t['station_name'] === (string)$row['process_name']; });
+    if (!$mine) return;
+    $items = $row['items'] ?? [];
+    $have = array_flip(array_map(function ($i) { return trim((string)($i['char_product'] ?? '')); }, $items));
+    foreach ($mine as $t) {
+        if ($t['char_product'] === '' || isset($have[$t['char_product']])) continue;
+        $items[] = [
+            'seq' => count($items) + 1, 'char_no' => '', 'char_product' => $t['char_product'], 'char_process' => '',
+            'special_class_id' => null, 'special_class_text' => '', 'spec_text' => $t['spec_text'],
+            'up_limit' => '', 'lo_limit' => '', 'eval_method' => $t['eval_method'], 'tool_no' => '', 'tool_id' => null,
+            'sample_size' => '', 'sample_freq' => $mass ? $t['freq_prod'] : $t['freq_proto'],
+            'control_method' => $t['control_method'], 'reaction_plan' => $t['reaction_plan'],
+            'src' => 'station', 'src_ref' => 'st' . $t['id'], 'note' => '',
+        ];
+    }
+    foreach ($mine as $t) {
+        if ($t['char_product'] !== '') continue;
+        $freq = $mass ? $t['freq_prod'] : $t['freq_proto'];
+        foreach ($items as &$it) {
+            if (trim((string)($it['control_method'] ?? '')) === '') $it['control_method'] = $t['control_method'];
+            $re = trim((string)($it['reaction_plan'] ?? ''));
+            if ($t['reaction_plan'] !== '' && ($re === '' || $re === $defReact)) $it['reaction_plan'] = $t['reaction_plan'];
+            if (trim((string)($it['sample_freq'] ?? '')) === '') $it['sample_freq'] = $freq;
+        }
+        unset($it);
+    }
+    $row['items'] = $items;
+    if ($items) $row['hint'] = '';
 }
 
 /**
@@ -2232,6 +2342,11 @@ function cp_get(PDO $db, int $cpId): ?array
 
     $doc['form_date_disp'] = eg_fmt_date($doc['form_date']);
     $doc['status_label']   = cp_status_label((string)$doc['status']);
+    $un = $db->prepare("SELECT user_cname FROM user WHERE id=?");
+    foreach (['submitted_by' => 'submitted_by_name', 'approved_by' => 'approved_by_name'] as $k => $to) {
+        $doc[$to] = '';
+        if (!empty($doc[$k])) { $un->execute([(int)$doc[$k]]); $doc[$to] = (string)$un->fetchColumn(); }
+    }
 
     $st = $db->prepare("SELECT * FROM cp_process WHERE cp_id=? ORDER BY seq, cp_proc_id");
     $st->execute([$cpId]);
