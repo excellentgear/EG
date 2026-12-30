@@ -91,6 +91,14 @@ try {
     error_log('[comm_ctrl] tick hook failed: ' . $e->getMessage());
 }
 
+// === 半年專案案數提醒 順路觸發（2026-12-30 新增；一小時最多檢查一次，2027 年起算）===
+try {
+    require_once __DIR__ . '/project_quota_tick.php';
+    eg_project_quota_tick();
+} catch (Throwable $e) {
+    error_log('[project_quota] tick hook failed: ' . $e->getMessage());
+}
+
 // === 刀具詢價交期提醒 順路觸發（2026-11-18 新增；5 分鐘最多檢查一次，做法同溝通管制表）===
 try {
     require_once __DIR__ . '/tool_inq_tick.php';
