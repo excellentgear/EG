@@ -591,7 +591,8 @@ $roleLabel = $P['admin'] ? '管制計畫管理員' : ($P['approve'] ? '可核准
 
             <h4>操作步驟</h4>
             <ul>
-                <li><b>製程流程站點</b>：自動帶入時會依「製程流程設定」把每道製程展開成站點（例：齒研→裝夾校正、齒研加工、清潔、成品量測），並帶入細部作業步驟與屬性；特性列掛在加工站。手動建立或舊的管制計畫可按編輯畫面的「從製程流程展開」，展開後要按「儲存」。</li>
+                <li><b>製程流程站點</b>：自動帶入時會依「製程流程設定」把每道製程展開成站點，欄位順序與該頁的「料號展開預覽」相同（站點編號、BOM 製程、站點、細部作業步驟、屬性），後面接機器／廠商與特性欄位。手動建立的管制計畫可按編輯畫面的「從製程流程展開」，展開後要按「儲存」。</li>
+                <li><b>檢驗項目來源</b>：有獨立檢驗站（例：成品量測）時，加工檢驗站（例：齒研加工）帶 <b>SOP</b> 的檢驗項目、檢驗站帶 <b>SIP</b> 的檢驗項目（包裝前一道即 FQC）；沒有獨立檢驗站時，製程中檢驗先取 SOP、沒有才取 SIP；客供料與包裝取 SIP。都只取已核准版次。</li>
                 <li>到「自動帶入／建議建立」→ 搜尋並點選訂單 → 選階段 →「預覽帶入內容」→ 確認後「建立」。</li>
                 <li>或在「管制計畫清單」按「建立管制計畫」從空白開始，製程列自己新增。</li>
                 <li>編輯畫面可逐列增刪特性、改規格與頻率、選檢具、挑反應計畫。</li>
@@ -940,7 +941,7 @@ function renderProcs(){
     (DOC.processes || []).forEach(function(p, pi){
         h += '<div class="proc-box" data-pi="'+pi+'">'
           +  '<div class="proc-head">'
-          +   '<span class="pname">'+(pi+1)+'. '+esc(p.process_name || ('製程 ' + (p.process_no || '')))+'</span>'
+          +   '<span class="pname">'+esc(p.op_no || ((pi+1)+'.'))+' '+(p.bom_process ? esc(p.bom_process)+'｜' : '')+esc(p.process_name || ('製程 ' + (p.process_no || '')))+'</span>'
           +   (p.process_no ? '<span class="src-tag">#'+esc(p.process_no)+'</span>' : '')
           +   (p.src === 'bom' ? '<span class="src-tag">來自製令</span>'
                : p.src === 'pfd' ? '<span class="src-tag">製程流程</span>'
@@ -956,7 +957,9 @@ function renderProcs(){
           +   '<button class="btn-w2 btn-xs2" data-delproc="'+pi+'" style="border-color:#DD5138;color:#8c2d18;"><i class="fa fa-trash"></i></button>'
           +  '</div><div class="proc-body">'
           +  '<div class="proc-f">'
-          +   '<div><label>製程名稱</label><input type="text" data-pf="process_name" data-pi="'+pi+'" value="'+esc(p.process_name||'')+'" style="width:150px;"></div>'
+          +   '<div><label>站點編號</label><input type="text" data-pf="op_no" data-pi="'+pi+'" value="'+esc(p.op_no||'')+'" maxlength="10" style="width:70px;"></div>'
+          +   '<div><label>BOM 製程</label><input type="text" data-pf="bom_process" data-pi="'+pi+'" value="'+esc(p.bom_process||'')+'" maxlength="100" style="width:120px;"></div>'
+          +   '<div><label>站點</label><input type="text" data-pf="process_name" data-pi="'+pi+'" value="'+esc(p.process_name||'')+'" style="width:150px;"></div>'
           +   '<div><label>屬性</label>' + attrChecks(p, pi) + '</div>'
           +   '<div><label>屬性備註</label><input type="text" data-pf="attr_note" data-pi="'+pi+'" value="'+esc(p.attr_note||'')+'" maxlength="60" style="width:170px;"></div>'
           +   '<div style="flex:1 1 100%;"><label>作業說明／細部作業步驟（一行一個）</label><textarea data-pf="op_desc" data-pi="'+pi+'" rows="'+opRows(p.op_desc)+'">'+esc(p.op_desc||'')+'</textarea></div>'
@@ -1051,7 +1054,7 @@ function inspBadge(stage, gap, partNo){
     return h;
 }
 /* 特性列右上角小籤：這一列的規格是哪裡來的（cp_sip_items 的 src）——顯示一律大寫縮寫，不要印原始小寫代碼 */
-var ITEM_SRC_LABEL = { sip: 'SIP', sip_general: 'SIP(通用)', sip_general_cat: 'SIP(同大類通用)',
+var ITEM_SRC_LABEL = { sop: 'SOP', sop_general: 'SOP(通用)', sop_general_cat: 'SOP(同大類通用)', sip: 'SIP', sip_general: 'SIP(通用)', sip_general_cat: 'SIP(同大類通用)',
     qcv2: '線上檢驗標準', ship: '出貨檢驗', tpl: '範本', tpl_cat: '範本(同大類)', manual: '手動' };
 function itemSrcLabel(src){ return ITEM_SRC_LABEL[src] || (src || ''); }
 function inspSelect(p, pi){
@@ -1189,7 +1192,8 @@ $('#btnPfdFill').on('click', function(){
     EGPfd.open({ processNos: targets.map(function(p){ return p.process_no; }), onApply: function(chain){
         var only = chain.filter(function(c){ return c.source !== 'none'; }).map(function(c){ return c.process_no; });
         if (!only.length) { toast('勾選的製程都還沒有設定站點。', true); return; }
-        post('pfd_expand', { processes: JSON.stringify(DOC.processes), only: JSON.stringify(only) }, function(res){
+        post('pfd_expand', { processes: JSON.stringify(DOC.processes), only: JSON.stringify(only),
+                             part_d_id: $('#ePartId').val() || 0, stage_id: $('#eStage').val() || 0 }, function(res){
             DOC.processes = res.processes || [];
             renderProcs();
             toast('已展開 ' + res.count + ' 道製程，確認後請按「儲存」。');
@@ -1213,7 +1217,7 @@ $('#btnRefillFromSrc').on('click', function(){
 $('#btnRecalcInsp').on('click', function(){
     if (!DOC.processes || !DOC.processes.length) { toast('還沒有任何製程列。', true); return; }
     // 只送 process_no，順序＝畫面目前的順序（客供料自動判定/包裝代號/AS稽核製程規則依此重算）
-    var rows = DOC.processes.map(function(p){ return { process_no: p.process_no, src: p.src, step_attrs: p.step_attrs }; });
+    var rows = DOC.processes.map(function(p){ return { process_no: p.process_no, src: p.src, step_attrs: p.step_attrs, insp_stage: p.insp_stage }; });
     post('recalc_insp', { processes: JSON.stringify(rows), part_d_id: $('#ePartId').val() || 0 }, function(res){
         (res.processes || []).forEach(function(r, i){
             if (!DOC.processes[i]) return;
@@ -1542,42 +1546,13 @@ function renderPreview(r){
             + '<b>'+esc(p.process_name||('製程'+p.process_no))+'：</b>'+esc(p.pfmea_note)+'</div>';
     });
 
-    h += '<div class="cp-scroll"><table class="cp-t" style="min-width:1200px;"><thead><tr>'
-      +  '<th style="width:40px;">#</th><th style="width:120px;">製程</th><th style="width:120px;">機器／廠商</th>'
-      +  '<th style="width:150px;">產品特性</th><th style="width:88px;">分類</th><th style="width:160px;">規格／公差</th>'
-      +  '<th style="width:120px;">檢驗方法</th><th style="width:96px;">檢具編號</th><th style="width:120px;">頻率</th>'
-      +  '<th>管制方法</th></tr></thead><tbody>';
-    procs.forEach(function(p){
-        var items = p.items || [];
-        if (!items.length) {
-            h += '<tr><td style="text-align:center;">'+p.seq+'</td>'
-              +  '<td><b>'+esc(p.process_name||('製程'+p.process_no))+'</b>'
-              +  (p.process_no?'<span class="src-tag">#'+p.process_no+'</span>':'') + inspBadge(p.insp_stage, p.insp_gap, hd.part_no_text) + prevSteps(p) + '</td>'
-              +  '<td>'+esc(p.machine||'—')+(p.maker_name?'<div class="muted">'+esc(p.maker_name)+'</div>':'')+'</td>'
-              +  '<td colspan="7" style="color:#8c2d18;">'+esc(p.hint||(p.src==='pfd'?'':'查不到檢驗項目，要人工填'))+'</td></tr>';
-            return;
-        }
-        items.forEach(function(it, ii){
-            h += '<tr>';
-            if (ii === 0) {
-                h += '<td rowspan="'+items.length+'" style="text-align:center;">'+p.seq+'</td>'
-                  +  '<td rowspan="'+items.length+'"><b>'+esc(p.process_name||('製程'+p.process_no))+'</b>'
-                  +  (p.process_no?'<span class="src-tag">#'+p.process_no+'</span>':'')
-                  +  inspBadge(p.insp_stage, p.insp_gap, hd.part_no_text)
-                  +  (+p.is_outsource?'<div><span class="tag-s sg-2">委外</span></div>':'') + prevSteps(p) +'</td>'
-                  +  '<td rowspan="'+items.length+'">'+esc(p.machine||'—')
-                  +  (p.maker_name?'<div class="muted">'+esc(p.maker_name)+'</div>':'')+'</td>';
-            }
-            h += '<td>'+esc(it.char_product||'')+'<span class="src-tag">'+esc(itemSrcLabel(it.src))+'</span></td>'
-              +  '<td>'+esc(it.special_class_text||'—')+'</td>'
-              +  '<td>'+esc(it.spec_text||'—')+'</td>'
-              +  '<td>'+esc(it.eval_method||'—')+'</td>'
-              +  '<td>'+esc(it.tool_no||'—')+'</td>'
-              +  '<td>'+esc(it.sample_freq||'<span style="color:#8c2d18;">未設</span>')+'</td>'
-              +  '<td style="font-size:12px;white-space:pre-line;">'+esc(it.control_method||'—')+'</td></tr>';
-        });
-    });
-    h += '</tbody></table></div>';
+    h += '<div class="cp-scroll"><table class="cp-t" style="min-width:1500px;"><thead><tr>'
+      +  '<th style="width:56px;">站點編號</th><th style="width:80px;">BOM 製程</th><th style="width:80px;">站點</th>'
+      +  '<th style="width:260px;">細部作業步驟</th><th style="width:110px;">屬性</th><th style="width:100px;">機器／廠商</th>'
+      +  '<th style="width:130px;">產品特性</th><th style="width:60px;">分類</th><th style="width:140px;">規格／公差</th>'
+      +  '<th style="width:100px;">檢驗方法</th><th style="width:80px;">檢具編號</th><th style="width:110px;">頻率</th>'
+      +  '<th>管制方法</th></tr></thead><tbody>'
+      +  flowRows(procs, [], hd.part_no_text, false) + '</tbody></table></div>';
     $('#prevWrap').html(h);
 }
 $(document).on('click', '[data-pickbom]', function(){
@@ -1587,9 +1562,56 @@ $(document).on('click', '[data-pickbom]', function(){
     }
     $('#btnPreview').trigger('click');
 });
-function prevSteps(p){
-    var t = [attrText(p), p.src === 'pfd' ? (p.op_desc || '') : ''].filter(Boolean).join('\n');
-    return t ? '<div class="pre-steps">' + esc(t) + '</div>' : '';
+/* 預覽與列印共用：欄位順序同製程流程設定頁的「料號展開預覽」，後面接特性欄位。
+   同一道 BOM 製程的站點，「BOM 製程」合併成一格。 */
+function flowRows(procs, classes, partNo, forPrint){
+    var rows = '', span = [], i = 0;
+    var keyOf = function(p, k){ return p.process_no && p.bom_process ? p.process_no + '|' + p.bom_process : 'r' + k; };
+    var lines = function(p){ return Math.max(1, (p.items || []).length); };
+    while (i < procs.length) {
+        var j = i, n = 0;
+        while (j < procs.length && keyOf(procs[j], j) === keyOf(procs[i], i)) { n += lines(procs[j]); j++; }
+        span[i] = n; i = j;
+    }
+    procs.forEach(function(p, k){
+        var items = (p.items || []).length ? p.items : [null];
+        var rs = ' rowspan="' + items.length + '"';
+        items.forEach(function(it, ii){
+            rows += '<tr>';
+            if (ii === 0) {
+                rows += '<td' + rs + ' class="c"><b>' + esc(p.op_no || '—') + '</b></td>';
+                if (span[k]) rows += '<td rowspan="' + span[k] + '">' + esc(p.bom_process || (p.op_no ? '' : p.process_name) || '')
+                    + (+p.is_outsource ? '<div class="sm">委外</div>' : '') + '</td>';
+                rows += '<td' + rs + '>' + esc(p.bom_process || p.op_no ? (p.process_name || '') : '—')
+                    + (forPrint ? (p.insp_stage ? '<div class="sm">檢驗：' + esc(p.insp_stage) + '</div>' : '')
+                                : '<div>' + inspBadge(p.insp_stage, p.insp_gap, partNo) + '</div>') + '</td>'
+                    + '<td' + rs + ' class="pre-steps">' + esc(p.op_desc || '') + '</td>'
+                    + '<td' + rs + '>' + esc(attrText(p)) + '</td>'
+                    + '<td' + rs + '>' + esc(p.machine || '')
+                    + (p.jig_tool ? '<div class="sm">' + esc(p.jig_tool) + '</div>' : '')
+                    + (+p.is_outsource && p.maker_name ? '<div class="sm">' + esc(p.maker_name) + '</div>' : '') + '</td>';
+            }
+            if (!it) {
+                var hint = forPrint ? '' : (p.hint || '');
+                rows += forPrint ? '<td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>'
+                                 : '<td colspan="7" style="color:#8c2d18;">' + esc(hint) + '</td></tr>';
+                return;
+            }
+            var c = classes.filter(function(x){ return +x.class_id === +it.special_class_id; })[0];
+            var sym = c ? ((c.symbol || '') + ' ' + c.class_name) : (it.special_class_text || '');
+            rows += '<td>' + esc(it.char_product || '') + (it.char_process ? '<div class="sm">' + esc(it.char_process) + '</div>' : '')
+                 + (forPrint ? '' : '<span class="src-tag">' + esc(itemSrcLabel(it.src)) + '</span>') + '</td>'
+                 + '<td class="c">' + esc(sym) + '</td>'
+                 + '<td>' + esc(it.spec_text || '') + '</td>'
+                 + '<td>' + esc(it.eval_method || '') + '</td>'
+                 + '<td class="c">' + esc(it.tool_no || '') + '</td>'
+                 + '<td class="c">' + esc([it.sample_size, it.sample_freq].filter(Boolean).join('／'))
+                 + (!forPrint && !it.sample_freq && !it.sample_size ? '<span style="color:#8c2d18;">未設</span>' : '') + '</td>'
+                 + '<td style="white-space:pre-line;">' + esc(it.control_method || '') + '</td>'
+                 + (forPrint ? '<td>' + esc(it.reaction_plan || '') + '</td>' : '') + '</tr>';
+        });
+    });
+    return rows;
 }
 function mapPrevProc(p){
     // op_desc 要帶後端算好的真值（PFMEA 製程功能/要求），寫死掉等於白算了
@@ -1598,6 +1620,7 @@ function mapPrevProc(p){
     // pfmea_note 是製程層級的 PFMEA 參考文字，供人逐列判斷用、本身不寫進任何欄位。
     return { process_no: p.process_no, process_name: p.process_name, op_desc: p.op_desc || '',
              step_attrs: p.step_attrs || '', attr_note: p.attr_note || '',
+             op_no: p.op_no || '', bom_process: p.bom_process || '',
              machine: p.machine, jig_tool: p.jig_tool || '', maker_id_no: p.maker_id_no, maker_name: p.maker_name,
              is_outsource: p.is_outsource, insp_stage: p.insp_stage || '', insp_src: p.insp_src || '', insp_gap: p.insp_gap || '',
              bom_sn: p.bom_sn, src: p.src || 'bom', note: '',
@@ -2074,42 +2097,8 @@ function printDoc(cpId){
 }
 function buildPrintHtml(d, meta, classes){
     var procs = d.processes || [];
-    var rows = '';
-    procs.forEach(function(p){
-        var items = p.items || [];
-        if (!items.length) items = [{}];
-        items.forEach(function(it, ii){
-            rows += '<tr>';
-            if (ii === 0) {
-                rows += '<td rowspan="'+items.length+'" class="c">'+esc(p.seq)+'</td>'
-                     +  '<td rowspan="'+items.length+'">'+esc(p.process_name||'')
-                     +  (p.insp_stage ? '<div class="sm">檢驗：'+esc(p.insp_stage)+'</div>' : '')
-                     +  (attrText(p) ? '<div class="sm">'+esc(attrText(p))+'</div>' : '')
-                     +  (p.op_desc ? '<div class="sm" style="white-space:pre-line;">'+esc(p.op_desc)+'</div>' : '')
-                     +  (+p.is_outsource && p.maker_name ? '<div class="sm">委外：'+esc(p.maker_name)+'</div>' : '')
-                     +  '</td>'
-                     +  '<td rowspan="'+items.length+'">'+esc(p.machine||'')
-                     +  (p.jig_tool ? '<div class="sm">'+esc(p.jig_tool)+'</div>' : '')+'</td>';
-            }
-            var sym = '';
-            if (it.special_class_id) {
-                var c = classes.filter(function(x){ return +x.class_id === +it.special_class_id; })[0];
-                sym = c ? ((c.symbol||'') + ' ' + c.class_name) : (it.special_class_text||'');
-            } else sym = it.special_class_text || '';
-            rows += '<td class="c">'+esc(it.char_no||'')+'</td>'
-                 +  '<td>'+esc(it.char_product||'')+'</td>'
-                 +  '<td>'+esc(it.char_process||'')+'</td>'
-                 +  '<td class="c">'+esc(sym)+'</td>'
-                 +  '<td>'+esc(it.spec_text||'')+'</td>'
-                 +  '<td>'+esc(it.eval_method||'')+'</td>'
-                 +  '<td class="c">'+esc(it.tool_no||'')+'</td>'
-                 +  '<td class="c">'+esc(it.sample_size||'')+'</td>'
-                 +  '<td class="c">'+esc(it.sample_freq||'')+'</td>'
-                 +  '<td>'+esc(it.control_method||'')+'</td>'
-                 +  '<td>'+esc(it.reaction_plan||'')+'</td></tr>';
-        });
-    });
-    if (!rows) rows = '<tr><td colspan="14" class="c">（尚無製程與特性資料）</td></tr>';
+    var rows = flowRows(procs, classes, d.part_no_text, true)
+             || '<tr><td colspan="14" class="c">（尚無製程與特性資料）</td></tr>';
 
     var stageBoxes = '';
     (window.STAGES_FOR_PRINT || STAGES).forEach(function(s){
@@ -2138,6 +2127,7 @@ function buildPrintHtml(d, meta, classes){
      + 'tr{page-break-inside:avoid;}'            /* 資料列不被切成兩半 */
      + '.c{text-align:center;}'
      + '.sm{font-size:7pt;color:#444;}'
+     + '.pre-steps{white-space:pre-line;font-size:7.5pt;}'
      + '.hd{width:100%;margin-bottom:3mm;}'
      + '.hd td{border:1px solid #000;font-size:8.5pt;padding:1.5mm;}'
      + '.hd .lb{background:#f3f3f3;width:26mm;font-weight:bold;}'
@@ -2164,20 +2154,11 @@ function buildPrintHtml(d, meta, classes){
      +   '<td class="lb">客戶品保核准</td><td>' + esc(d.customer_qa_appr||'') + '</td>'
      + '</tr></table>'
      + '<table><thead><tr>'
-     +   '<th rowspan="2" style="width:9mm;">製程<br>編號</th>'
-     +   '<th rowspan="2" style="width:34mm;">製程名稱／作業說明</th>'
-     +   '<th rowspan="2" style="width:30mm;">機器、裝置<br>治具、工具</th>'
-     +   '<th colspan="4">特性</th>'
-     +   '<th rowspan="2" style="width:40mm;">產品／製程<br>規格及公差</th>'
-     +   '<th colspan="2">評估／量測技術</th>'
-     +   '<th colspan="2">樣本</th>'
-     +   '<th rowspan="2" style="width:46mm;">管制方法</th>'
-     +   '<th rowspan="2" style="width:40mm;">反應計畫</th>'
-     + '</tr><tr>'
-     +   '<th style="width:10mm;">編號</th><th style="width:34mm;">產品特性</th>'
-     +   '<th style="width:30mm;">製程特性</th><th style="width:14mm;">特殊<br>分類</th>'
-     +   '<th style="width:28mm;">方法</th><th style="width:20mm;">檢具</th>'
-     +   '<th style="width:13mm;">大小</th><th style="width:24mm;">頻率</th>'
+     +   '<th style="width:12mm;">站點<br>編號</th><th style="width:18mm;">BOM<br>製程</th><th style="width:20mm;">站點</th>'
+     +   '<th style="width:70mm;">細部作業步驟</th><th style="width:24mm;">屬性</th><th style="width:22mm;">機器／廠商</th>'
+     +   '<th style="width:34mm;">產品特性</th><th style="width:12mm;">分類</th><th style="width:34mm;">規格／公差</th>'
+     +   '<th style="width:24mm;">檢驗方法</th><th style="width:18mm;">檢具編號</th><th style="width:28mm;">頻率</th>'
+     +   '<th style="width:44mm;">管制方法</th><th style="width:36mm;">反應計畫</th>'
      + '</tr></thead><tbody>' + rows + '</tbody></table>'
      + (d.note ? '<div class="ft"><b>備註：</b>' + esc(d.note).replace(/\n/g,'<br>') + '</div>' : '')
      + (d.scope === 'family' && (d.family_parts||[]).length

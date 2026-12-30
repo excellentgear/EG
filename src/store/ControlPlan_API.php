@@ -132,7 +132,12 @@ case 'recalc_insp': {
 /* 畫面上的「從製程流程展開」（純計算、不寫入），與自動帶入同一支函式 */
 case 'pfd_expand': {
     $only = array_map('intval', $jsonArr('only'));
-    jout(true, cp_expand_by_pfd($db, $jsonArr('processes'), $only));
+    $stage = cp_stage_one($db, (int)($_POST['stage_id'] ?? 0));
+    jout(true, cp_expand_by_pfd($db, $jsonArr('processes'), $only, [
+        'part_d_id' => (int)($_POST['part_d_id'] ?? 0),
+        'stage_freq' => $stage ? trim((string)($stage['default_freq'] ?? '')) : '',
+        'def_react' => cp_default_reaction($db),
+    ]));
 }
 
 /* 該訂單綁到的製令（給「選製令」用） */

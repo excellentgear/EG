@@ -71,6 +71,11 @@ function cp_ensure_schema(PDO $db): void
                     ADD COLUMN step_attrs VARCHAR(60) NOT NULL DEFAULT '' COMMENT '站點屬性(逗號分隔)' AFTER op_desc,
                     ADD COLUMN attr_note VARCHAR(60) NOT NULL DEFAULT '' COMMENT '屬性備註' AFTER step_attrs");
             }
+            if (!$db->query("SHOW COLUMNS FROM cp_process LIKE 'op_no'")->fetch()) {
+                $db->exec("ALTER TABLE cp_process
+                    ADD COLUMN op_no VARCHAR(10) NOT NULL DEFAULT '' COMMENT '站點編號(OP10…)' AFTER process_no,
+                    ADD COLUMN bom_process VARCHAR(100) NOT NULL DEFAULT '' COMMENT 'BOM製程名稱(process_name存站點)' AFTER op_no");
+            }
             return;
         }
         // 表還沒建：請執行 views/QA/migrations/2026-10-02_control_plan.php --run
@@ -1244,58 +1249,10 @@ function cp_autofill_preview(PDO $db, array $opt): array
             }
         }
 
-        $items = [];
-        foreach ($sip['items'] as $k => $it) {
-            // 規格：計量值用上下限，屬性值（外觀/精度等級）寫在 q_char（見檔頭資料事實⑶）
-            $up = trim((string)($it['up_limit'] ?? ''));
-            $lo = trim((string)($it['lo_limit'] ?? ''));
-            $specText = trim((string)($it['q_char'] ?? ''));
-            if ($up !== '' || $lo !== '') {
-                $num = function ($v) {
-                    if ($v === '' || $v === null) return '';
-                    return rtrim(rtrim(number_format((float)$v, 6, '.', ''), '0'), '.');
-                };
-                $rangeTxt = $num($lo) . ' ~ ' . $num($up);
-                $specText = $specText !== '' ? ($rangeTxt . '（' . $specText . '）') : $rangeTxt;
-            }
-
-            /* 頻率：SIP 自己填的頻率優先（那是已核准文件上逐特性訂定的依據，不可被
-               一個階段層級的通用值蓋掉——否則同一道製程底下尺寸/精度等級/外觀等
-               不同特性原本各自不同的頻率，會被全部抹平成同一句「100%全尺寸(首件)」），
-               SIP 沒填這一項才退回階段預設（cp_stage.default_freq，用於 SIP 完全沒有
-               指定頻率的項目）。2026-10-06 使用者回報糾正：先前版本寫反了優先序。
-               **FQC 合成列例外**（使用者 2026-10-06 交辦「FQC內容是齒研製程SIP內容，
-               只是檢驗頻率改寫同抽樣規範」）：FQC 代表批次放行前的最終確認，業界慣例
-               是照抽樣規則表抽驗，不是沿用製程中檢驗(IPQC)那種「每顆/100%全尺寸」的
-               頻率寫法；CP 是範本不是對應單一批次的紀錄，沒有實際批量可以算出具體
-               抽驗數，所以印的是規則本身的參照，不是一個寫死的數字（跟線上檢驗
-               qc_suggest_sample_qty() 查的是同一張 qc_sampling_rule 表）。 */
-            $freq = (($p['src'] ?? '') === 'fqc_insert' || ($p['src'] ?? '') === 'fqc_insert_ship')
-                ? '依抽樣規則表抽驗（同線上檢驗，依實際批量查表）'
-                : (trim((string)($it['freq'] ?? '')) !== '' ? trim((string)($it['freq'] ?? '')) : $stageFreq);
-            $ctrlPoint = trim((string)($it['ctrl_point'] ?? ''));
-            $items[] = [
-                'seq'                => $k + 1,
-                'char_no'            => (string)($p['seq'] . '-' . ($k + 1)),
-                'char_product'       => $ctrlPoint,
-                'char_process'       => '',   // 見上方說明：不逐列套製程層級的 PFMEA 功能描述
-                'special_class_id'   => $specialClassId,
-                'special_class_text' => $specialText,
-                'spec_text'          => $specText,
-                'up_limit'           => $up,
-                'lo_limit'           => $lo,
-                'eval_method'        => trim((string)($it['method'] ?? '')),
-                'tool_no'            => trim((string)($it['tool_no'] ?? '')),
-                'tool_id'            => (int)($it['tool_id'] ?? 0) ?: null,
-                'sample_size'        => '',
-                'sample_freq'        => $freq,
-                'control_method'     => cp_ctrl_method_match($db, $ctrlPoint),
-                'reaction_plan'      => $defReact,
-                'src'                => $sip['src'] ?: 'manual',
-                'src_ref'            => $sip['src_ref'] ? ($sip['src_ref'] . '#' . $it['item_id']) : '',
-                'note'               => trim((string)($it['note'] ?? '')),
-            ];
-        }
+        /* 頻率的例外（使用者 2026-10-06 交辦）：FQC 是批次放行前的最終確認，照抽樣規則表抽驗，
+           不沿用製程中檢驗那種「每顆／100%全尺寸」寫法；CP 沒有實際批量，故印規則本身的參照。 */
+        $isFqcRow = in_array($p['src'] ?? '', ['fqc_insert', 'fqc_insert_ship'], true);
+        $items = cp_build_items($db, $sip, (int)$p['seq'], $isFqcRow ? CP_FQC_FREQ : null, $stageFreq, $defReact);
 
         $p['items'] = $items;
         if (empty($p['op_desc'])) $p['op_desc'] = $opDesc;
@@ -1345,7 +1302,21 @@ function cp_autofill_preview(PDO $db, array $opt): array
 
     // 依「製程流程設定」展開成站點（站點／細部步驟／屬性）；放最後，上面的判定都以一道製程一列計算
     if ($res['processes']) {
-        $exp = cp_expand_by_pfd($db, $res['processes']);
+        /* 借用前一道 SIP 的 FQC 合成列：前一道展開後有獨立檢驗站時併進那一站（內容與位置相同，
+           不另外多一列），展開結果才會與製程流程設定頁的預覽一致 */
+        $merged = [];
+        foreach ($res['processes'] as $p) {
+            $last = count($merged) - 1;
+            if (($p['src'] ?? '') === 'fqc_insert' && $last >= 0 && (int)$merged[$last]['process_no'] === (int)$p['process_no']
+                && cp_pfd_has_final($db, (int)$p['process_no'])) {
+                $merged[$last]['_final_fqc'] = 1;
+                continue;
+            }
+            $merged[] = $p;
+        }
+        $exp = cp_expand_by_pfd($db, $merged, null, [
+            'part_d_id' => $partDId, 'stage_freq' => $stageFreq, 'def_react' => $defReact, 'autofill' => true,
+        ]);
         $res['processes'] = $exp['processes'];
         foreach ($res['processes'] as $i => &$p) {
             $p['seq'] = $i + 1;
@@ -1564,9 +1535,104 @@ function cp_compute_insp_stages(PDO $db, array $procs): array
     return $procs;
 }
 
+/** FQC（最終檢驗）的頻率寫法：與線上檢驗查同一張 qc_sampling_rule 表 */
+if (!defined('CP_FQC_FREQ')) define('CP_FQC_FREQ', '依抽樣規則表抽驗（同線上檢驗，依實際批量查表）');
+
+/** 規格／公差文字。上下限跨 0（例 0／-0.25）而品質特性是數字＝基準值加公差，不是上下界 */
+function cp_spec_text(string $q, string $up, string $lo): string
+{
+    if ($up === '' && $lo === '') return $q;
+    $num = function ($v) {
+        if ($v === '' || !is_numeric($v)) return $v;
+        return rtrim(rtrim(number_format((float)$v, 6, '.', ''), '0'), '.');
+    };
+    if (is_numeric($q) && is_numeric($up) && is_numeric($lo) && (float)$lo <= 0 && (float)$up >= 0) {
+        $sign = function ($v, $zero) use ($num) { $f = (float)$v; return $f == 0.0 ? $zero . '0' : ($f > 0 ? '+' : '') . $num($v); };
+        return $q . ' ' . $sign($up, '+') . '／' . $sign($lo, '-');
+    }
+    $range = $num($lo) . ' ~ ' . $num($up);
+    return $q !== '' ? ($range . '（' . $q . '）') : $range;
+}
+
+/**
+ * SIP／SOP 檢驗項目 → CP 特性列（唯一實作）。
+ * 頻率：文件自己填的優先（已核准文件逐特性訂定），沒填才退回階段預設；$freqOverride 給 FQC 用。
+ * 特殊分類一律留白由人判斷、製程特性不自動帶（2026-10-02／10-06 使用者實測抓到的語意矛盾）；
+ * 管制方法只依「特性名稱」比對快選庫。
+ */
+function cp_build_items(PDO $db, array $src, int $seq, ?string $freqOverride, string $stageFreq, string $defReact): array
+{
+    $items = [];
+    foreach ($src['items'] as $k => $it) {
+        // 規格：計量值用上下限，屬性值（外觀/精度等級）寫在 q_char（見檔頭資料事實⑶）
+        $up = trim((string)($it['up_limit'] ?? ''));
+        $lo = trim((string)($it['lo_limit'] ?? ''));
+        $own = trim((string)($it['freq'] ?? ''));
+        $ctrlPoint = trim((string)($it['ctrl_point'] ?? ''));
+        $items[] = [
+            'seq'                => $k + 1,
+            'char_no'            => $seq . '-' . ($k + 1),
+            'char_product'       => $ctrlPoint,
+            'char_process'       => '',
+            'special_class_id'   => null,
+            'special_class_text' => '',
+            'spec_text'          => cp_spec_text(trim((string)($it['q_char'] ?? '')), $up, $lo),
+            'up_limit'           => $up,
+            'lo_limit'           => $lo,
+            'eval_method'        => trim((string)($it['method'] ?? '')),
+            'tool_no'            => trim((string)($it['tool_no'] ?? '')),
+            'tool_id'            => (int)($it['tool_id'] ?? 0) ?: null,
+            'sample_size'        => '',
+            'sample_freq'        => $freqOverride ?? ($own !== '' ? $own : $stageFreq),
+            'control_method'     => cp_ctrl_method_match($db, $ctrlPoint),
+            'reaction_plan'      => $defReact,
+            'src'                => $src['src'] ?: 'manual',
+            'src_ref'            => $src['src_ref'] ? ($src['src_ref'] . '#' . ($it['item_id'] ?? '')) : '',
+            'note'               => trim((string)($it['note'] ?? '')),
+        ];
+    }
+    return $items;
+}
+
+/**
+ * 該料號／該製程「製造製程說明書（SOP）」的檢驗項目＝製程中檢驗（IPQC）的來源。
+ * 優先序同 SIP：料號專屬 → 通用 → 同製程大類通用；一律只取已核准版次，沒有範本退路。
+ */
+function cp_sop_items(PDO $db, ?int $partDId, ?int $processNo): array
+{
+    $none = ['items' => [], 'src' => '', 'src_ref' => ''];
+    if ($processNo === null) return $none;
+    require_once __DIR__ . '/sopsip_lib.php';
+    $try = function ($scope) use ($db, $partDId, $processNo) {
+        $sql = "SELECT d.doc_id, v.ver_id FROM ss_doc d
+                  JOIN ss_ver v ON v.ver_id = d.cur_ver_id AND v.status='approved'
+                 WHERE d.is_deleted=0 AND d.kind='process' AND d.scope=?
+                   AND " . ss_proc_match_sql($db, 'd.doc_id', [$processNo])
+             . " AND EXISTS (SELECT 1 FROM ss_item i WHERE i.ver_id=v.ver_id)";
+        $par = [$scope];
+        if ($scope === 'part') { $sql .= " AND d.part_d_id=?"; $par[] = (int)$partDId; }
+        $st = $db->prepare($sql . " ORDER BY d.doc_id DESC LIMIT 1");
+        $st->execute($par);
+        return $st->fetch(PDO::FETCH_ASSOC) ?: null;
+    };
+    $doc = null; $src = '';
+    if ($partDId && ($doc = $try('part'))) $src = 'sop';
+    if (!$doc && ($doc = $try('general'))) $src = 'sop_general';
+    if (!$doc && ($doc = cp_sip_general_doc_by_type($db, 'process', $processNo))) $src = 'sop_general_cat';
+    if (!$doc) return $none;
+    $st = $db->prepare("SELECT item_id, seq, ctrl_point, q_char, up_limit, lo_limit, method, tool_no, tool_id, freq, note
+                          FROM ss_item WHERE ver_id=? ORDER BY seq, item_id");
+    $st->execute([(int)$doc['ver_id']]);
+    $items = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    return $items ? ['items' => $items, 'src' => $src, 'src_ref' => 'ver' . $doc['ver_id']] : $none;
+}
+
 /* ===================================================================
  * 六之三、依「製程流程設定」把製程列展開成站點（自動帶入與畫面按鈕共用唯一實作）
- *   站點＝製程名稱（含 OP 號）、細部作業步驟＝op_desc（一行一個）、屬性＝step_attrs／attr_note
+ *   站點編號＝op_no、BOM 製程＝bom_process、站點＝process_name、細部作業步驟＝op_desc（一行一個）、
+ *   屬性＝step_attrs／attr_note（欄位順序與製程流程設定頁的「料號展開預覽」一致）
+ * 檢驗項目來源：有獨立檢驗站（只標檢驗、排在加工檢驗站之後，例 成品量測）時——
+ *   加工檢驗站帶 SOP（製程中檢驗）、檢驗站帶 SIP（包裝前一道＝FQC）；沒有獨立檢驗站時 IPQC 先 SOP 後 SIP。
  * =================================================================== */
 
 /** 同一道製程展開出的多個站點中，承接特性列／檢驗類別的那一站：加工且檢驗 → 檢驗 → 加工 → 第一站
@@ -1581,22 +1647,44 @@ function cp_pfd_main_index(array $attrsList): int
     return 0;
 }
 
+/** 主站之後「只檢驗不加工」的最後一站（成品量測／成品檢驗）；沒有回 null */
+function cp_pfd_final_index(array $attrsList, int $main): ?int
+{
+    for ($i = count($attrsList) - 1; $i > $main; $i--) {
+        if (in_array('檢驗', $attrsList[$i], true) && !in_array('加工', $attrsList[$i], true)) return $i;
+    }
+    return null;
+}
+
+/** 這個製程小類展開後有沒有獨立檢驗站 */
+function cp_pfd_has_final(PDO $db, int $processNo): bool
+{
+    require_once __DIR__ . '/process_flow_lib.php';
+    $attrs = array_column(pfd_steps_for_process($db, $processNo)['steps'], 'attrs');
+    return $attrs && cp_pfd_final_index($attrs, cp_pfd_main_index($attrs)) !== null;
+}
+
 /**
  * @param array $procs 目前的製程列（autofill 或畫面上的）
  * @param int[]|null $only 只展開這些 process_no（固定製程為負數）；null＝全部
+ * @param array $ctx part_d_id、stage_freq、def_react（取 SOP 項目用）；autofill=true 時無獨立檢驗站的
+ *                   IPQC 列也改帶 SOP（畫面按鈕不動使用者已有的特性列）
  * @return array ['processes'=>展開後製程列, 'count'=>展開道數, 'unset'=>尚未設定站點的製程名稱]
  */
-function cp_expand_by_pfd(PDO $db, array $procs, ?array $only = null): array
+function cp_expand_by_pfd(PDO $db, array $procs, ?array $only = null, array $ctx = []): array
 {
     require_once __DIR__ . '/process_flow_lib.php';
     pfd_ensure_schema($db);
+    $partDId = (int)($ctx['part_d_id'] ?? 0) ?: null;
+    $stageFreq = (string)($ctx['stage_freq'] ?? '');
+    $defReact = (string)($ctx['def_react'] ?? '');
 
     $isFqc = function ($p) { return strpos((string)($p['src'] ?? ''), 'fqc_insert') === 0; };
     $expandable = function ($p) use ($isFqc) {
         return !empty($p['process_no']) && ($p['src'] ?? '') !== 'pfd' && !$isFqc($p);
     };
 
-    // OP 號依整條製程鏈編（已展開過的同一道製程只算一次）
+    // OP 號依整條製程鏈編（已展開過的同一道製程只算一次），與製程流程設定頁的預覽一致
     $nos = [];
     $prevPfd = null;
     foreach ($procs as $p) {
@@ -1617,6 +1705,10 @@ function cp_expand_by_pfd(PDO $db, array $procs, ?array $only = null): array
         foreach ($s['subs'] as $k => $t) $lines[] = ($k + 1) . '. ' . $t;
         return implode("\n", $lines);
     };
+    $sopItems = function (array $p) use ($db, $partDId, $stageFreq, $defReact) {
+        $sop = cp_sop_items($db, $partDId, (int)$p['process_no']);
+        return cp_build_items($db, $sop, (int)($p['seq'] ?? 0), null, $stageFreq, $defReact);
+    };
 
     $out = [];
     $count = 0;
@@ -1630,28 +1722,64 @@ function cp_expand_by_pfd(PDO $db, array $procs, ?array $only = null): array
         $prevPfd = $isPfd ? $no : null;
         $c = ($expandable($p) && !empty($queue[$no])) ? array_shift($queue[$no]) : null;
         if (!$c || ($only !== null && !in_array($no, $only, true))) { $out[] = $p; continue; }
+        $autoSop = !empty($ctx['autofill']) && ($p['insp_stage'] ?? '') === 'IPQC';
         if ($c['source'] === 'none') {
             $unset[] = (string)($p['process_name'] ?? ('製程' . $no));
+            $p['op_no'] = $c['steps'][0]['op'];
+            $p['bom_process'] = (string)$c['process_name'];
+            if ($autoSop && ($sop = $sopItems($p))) { $p['items'] = $sop; $p['hint'] = ''; }
             $out[] = $p;
             continue;
         }
-        $main = cp_pfd_main_index(array_column($c['steps'], 'attrs'));
+        $attrs = array_column($c['steps'], 'attrs');
+        $main = cp_pfd_main_index($attrs);
+        $final = cp_pfd_final_index($attrs, $main);
+        $mainItems = $p['items'] ?? [];
+        $finalItems = [];
+        $mainHint = (string)($p['hint'] ?? '');
+        $finalHint = '';
+        if ($final !== null) {
+            // 原本帶到的 SIP 項目移到檢驗站，加工檢驗站改帶 SOP
+            $finalItems = $mainItems;
+            $mainItems = $sopItems($p);
+            $mainHint = $mainItems ? '' : '查無已核准的 SOP 檢驗項目（製程中檢驗），請到 SOP／SIP 模組補建或人工填。';
+            $finalHint = $finalItems ? '' : '查無 SIP 檢驗項目（最終檢驗），請到 SOP／SIP 模組補建或人工填。';
+            if (!empty($p['_final_fqc'])) {
+                foreach ($finalItems as &$it) $it['sample_freq'] = CP_FQC_FREQ;
+                unset($it);
+            }
+        } elseif ($autoSop && ($sop = $sopItems($p))) {
+            $mainItems = $sop;
+            $mainHint = '';
+        }
         foreach ($c['steps'] as $i => $s) {
             $row = $p;
+            unset($row['_final_fqc']);
             $row['cp_proc_id']   = 0;
             $row['src']          = 'pfd';
-            $row['process_name'] = $s['op'] . ' ' . $s['station'];
+            $row['op_no']        = $s['op'];
+            $row['bom_process']  = (string)$c['process_name'];
+            $row['process_name'] = $s['station'];
             $row['op_desc']      = $opDesc($s);
             $row['step_attrs']   = implode(',', $s['attrs']);
             $row['attr_note']    = $s['note'];
+            $row['items']        = [];
+            $row['hint']         = '';
+            if (!in_array('加工', $s['attrs'], true) && $i !== $main) $row['machine'] = $row['jig_tool'] = '';
             if ($i === $main) {
                 // 原本的作業說明（例 PFMEA 製程功能／要求）接在細部步驟後面，不蓋掉步驟
                 $old = trim((string)($p['op_desc'] ?? ''));
                 if ($old !== '') $row['op_desc'] = trim($row['op_desc'] . "\n" . $old);
+                $row['items'] = $mainItems;
+                $row['hint'] = $mainHint;
             } else {
-                $row['items'] = [];
                 $row['insp_stage'] = null;
-                foreach (['insp_src', 'insp_gap', 'pfmea_note', 'hint', 'machine', 'jig_tool'] as $k) $row[$k] = '';
+                foreach (['insp_src', 'insp_gap', 'pfmea_note'] as $k) $row[$k] = '';
+                if ($i === $final) {
+                    $row['insp_stage'] = !empty($p['_final_fqc']) ? 'FQC' : ($p['insp_stage'] ?? null);
+                    $row['items'] = $finalItems;
+                    $row['hint'] = $finalHint;
+                }
             }
             $out[] = $row;
         }
@@ -1661,18 +1789,18 @@ function cp_expand_by_pfd(PDO $db, array $procs, ?array $only = null): array
     // 固定製程（出貨等）BOM 上沒有：排在最後一道包裝之後，已經有的站點不重複加
     $have = [];
     foreach ($out as $p) {
-        if (($p['src'] ?? '') === 'pfd') $have[preg_replace('/^OP\d+\s*/', '', (string)$p['process_name'])] = true;
+        if (($p['src'] ?? '') === 'pfd') $have[(string)$p['process_name']] = true;
     }
     $add = [];
     foreach ($fixed as $c) {
-        if ($c['source'] !== 'fixed' || ($only !== null && !in_array((int)$c['process_no'], $only, true))) continue;
+        if ($only !== null && !in_array((int)$c['process_no'], $only, true)) continue;
         $added = false;
         foreach ($c['steps'] as $s) {
-            // 固定製程沒設定站點時 pfd_expand 給的是一列空白，仍照帶製程名稱
             if (isset($have[$s['station']])) continue;
             $add[] = [
                 'cp_proc_id' => 0, 'src' => 'pfd', 'process_no' => null,
-                'process_name' => $s['op'] . ' ' . $s['station'], 'op_desc' => $opDesc($s),
+                'op_no' => $s['op'], 'bom_process' => (string)$c['process_name'],
+                'process_name' => $s['station'], 'op_desc' => $opDesc($s),
                 'step_attrs' => implode(',', $s['attrs']), 'attr_note' => $s['note'],
                 'machine' => '', 'jig_tool' => '', 'maker_id_no' => null, 'maker_name' => '', 'is_outsource' => 0,
                 'insp_stage' => null, 'insp_src' => '', 'insp_gap' => null, 'bom_sn' => null, 'items' => [],
@@ -1719,6 +1847,7 @@ function cp_recalc_insp_stages(PDO $db, array $rows): array
     }
     $logical = cp_compute_insp_stages($db, $logical);
 
+    $was = array_column($rows, 'insp_stage');
     foreach ($rows as &$r) { $r['insp_stage'] = null; $r['insp_src'] = ''; }
     unset($r);
     $k = 0;
@@ -1728,6 +1857,12 @@ function cp_recalc_insp_stages(PDO $db, array $rows): array
         $main = $g['idx'][$g['pfd'] ? cp_pfd_main_index($attrs) : 0];
         $rows[$main]['insp_stage'] = $logical[$k]['insp_stage'] ?? null;
         $rows[$main]['insp_src']   = $logical[$k]['insp_src'] ?? '';
+        $mainPos = (int)array_search($main, $g['idx'], true);
+        $final = $g['pfd'] ? cp_pfd_final_index($attrs, $mainPos) : null;
+        if ($final !== null) {
+            $f = $g['idx'][$final];
+            $rows[$f]['insp_stage'] = ($was[$f] ?? '') === 'FQC' ? 'FQC' : $rows[$main]['insp_stage'];
+        }
         $k++;
     }
     return $rows;
@@ -1887,7 +2022,8 @@ function cp_copy_from_cp(PDO $db, int $srcCpId): array
             ];
         }
         $out[] = [
-            'process_no' => $p['process_no'], 'process_name' => $p['process_name'], 'op_desc' => $p['op_desc'],
+            'process_no' => $p['process_no'], 'op_no' => $p['op_no'], 'bom_process' => $p['bom_process'],
+            'process_name' => $p['process_name'], 'op_desc' => $p['op_desc'],
             'step_attrs' => $p['step_attrs'], 'attr_note' => $p['attr_note'],
             'machine' => $p['machine'], 'jig_tool' => $p['jig_tool'], 'maker_id_no' => $p['maker_id_no'], 'maker_name' => $p['maker_name'],
             'is_outsource' => $p['is_outsource'], 'insp_stage' => $p['insp_stage'], 'insp_src' => 'copy_cp', 'insp_gap' => null,
@@ -2308,9 +2444,9 @@ function cp_save(PDO $db, array $in, array $perm): array
         $procs = is_array($in['processes'] ?? null) ? $in['processes'] : [];
         $pSt = $db->prepare(
             "INSERT INTO cp_process
-               (cp_id, seq, process_no, process_name, op_desc, step_attrs, attr_note, machine, jig_tool,
+               (cp_id, seq, process_no, op_no, bom_process, process_name, op_desc, step_attrs, attr_note, machine, jig_tool,
                 maker_id_no, maker_name, is_outsource, insp_stage, bom_sn, src, note)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
         );
         $iSt = $db->prepare(
             "INSERT INTO cp_item
@@ -2326,7 +2462,10 @@ function cp_save(PDO $db, array $in, array $perm): array
             if ($pname === '' && !$pno) continue;
             $inspStage = cp_insp_stage_norm($p['insp_stage'] ?? null);
             $pSt->execute([
-                $cpId, $pi + 1, $pno, $pname,
+                $cpId, $pi + 1, $pno,
+                mb_substr(trim((string)($p['op_no'] ?? '')), 0, 10),
+                mb_substr(trim((string)($p['bom_process'] ?? '')), 0, 100),
+                $pname,
                 trim((string)($p['op_desc'] ?? '')),
                 mb_substr(trim((string)($p['step_attrs'] ?? '')), 0, 60),
                 mb_substr(trim((string)($p['attr_note'] ?? '')), 0, 60),
@@ -2522,9 +2661,9 @@ function cp_revise(PDO $db, int $cpId, string $note, array $perm): array
 
         $pSt = $db->prepare(
             "INSERT INTO cp_process
-               (cp_id, seq, process_no, process_name, op_desc, step_attrs, attr_note, machine, jig_tool,
+               (cp_id, seq, process_no, op_no, bom_process, process_name, op_desc, step_attrs, attr_note, machine, jig_tool,
                 maker_id_no, maker_name, is_outsource, insp_stage, bom_sn, src, note)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
         );
         $iSt = $db->prepare(
             "INSERT INTO cp_item
@@ -2534,7 +2673,7 @@ function cp_revise(PDO $db, int $cpId, string $note, array $perm): array
              VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
         );
         foreach (($doc['processes'] ?? []) as $p) {
-            $pSt->execute([$newId, $p['seq'], $p['process_no'], $p['process_name'], $p['op_desc'],
+            $pSt->execute([$newId, $p['seq'], $p['process_no'], $p['op_no'], $p['bom_process'], $p['process_name'], $p['op_desc'],
                 $p['step_attrs'], $p['attr_note'], $p['machine'], $p['jig_tool'], $p['maker_id_no'], $p['maker_name'],
                 $p['is_outsource'], cp_insp_stage_norm($p['insp_stage'] ?? null), $p['bom_sn'], $p['src'], $p['note']]);
             $np = (int)$db->lastInsertId();
