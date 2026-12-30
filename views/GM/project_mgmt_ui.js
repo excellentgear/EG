@@ -591,7 +591,7 @@ function renderBase(res) {
       + '</div></div>'
       /* 專案內容只留「專案目的／專案目標」兩項（使用者要求，2026-08-25）；
          每欄右上角有「常用語句」可挑事先編好的句子帶入（語句本身在同一個跳窗裡新增/修改/刪除）。 */
-      + '<div class="sec"><h5>專案內容（程序書 §6.8 籌備階段的提案內容）</h5>'
+      + '<div class="sec"><h5>專案內容（程序書 §6.7 專案之規劃）</h5>'
       + phraseField('ePurpose', 'purpose', '專案目的', p.purpose, ro, res.can_edit)
       + phraseField('eGoalDesc', 'goal_desc', '專案目標（列印在執行規劃表表頭）', p.goal_desc, ro, res.can_edit)
       + '</div>';
@@ -924,8 +924,8 @@ function renderPlan(res) {
       + '<label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">'
       + '<input type="checkbox" id="gHideDone" data-eg-skip="1"' + (HIDE_DONE ? ' checked' : '') + '>隱藏已完成的步驟</label>'
       + (res.can_edit && !planLocked(res)
-            ? '<button id="btnSeed" title="帶入 AS9100 標準流程（三個階段與各步驟）"><i class="fa fa-magic"></i> 帶入標準流程</button>'
-              + '<button id="btnPlanAuto" title="沒填日期的步驟自動排好：系統偵測得到的（製令、圖面、PFMEA／SOP／SIP、報工、檢驗）用實際那一天，其餘由專案起日＋範本的預設工作天數往後接，換階段也接著算"><i class="fa fa-calendar"></i> 自動帶日期</button>'
+            ? '<button id="btnSeed" title="帶入流程範本（標準流程或短交期單製程）"><i class="fa fa-magic"></i> 帶入標準流程</button>'
+              + (pjIsRetro() ? '' : '<button id="btnPlanAuto" title="沒填日期的步驟自動排好：系統偵測得到的（製令、圖面、PFMEA／SOP／SIP、報工、檢驗）用實際那一天，其餘由專案起日＋範本的預設工作天數往後接，換階段也接著算"><i class="fa fa-calendar"></i> 自動帶日期</button>')
               + '<button id="btnGoalAdd"><i class="fa fa-plus"></i> 新增目標</button>'
               + '<button class="btn-warm" id="btnPlanSave"><i class="fa fa-save"></i> 儲存規劃表</button>' : '')
       /* 送簽之後編排鎖定，但管理員要留一條救援路徑——排錯了卻改不了、又不想退回重簽時用 */
@@ -1349,7 +1349,8 @@ function renderReport(r) {
         $.each(at, function (i, a) {
             h += '<tr><td>' + esc(a.orig_name) + (a.note ? '<br><span class="pj-hint">' + esc(a.note) + '</span>' : '') + '</td>'
               + '<td>' + Math.round(num(a.file_size) / 1024) + ' KB</td>'
-              + '<td>' + esc(a.uploaded_by_name || '') + '<br><span class="pj-hint">' + esc(String(a.uploaded_at || '').substring(0, 16)) + '</span></td>'
+              + '<td>' + esc(a.uploaded_by_name || '') + '<br><span class="pj-hint">' + esc(String(a.uploaded_at || '').substring(0, 16)) + '</span>'
+              + (pjIsRetro() ? ' <span class="pjx-late">補登</span>' : '') + '</td>'
               + '<td><span class="pj-op" data-dlatt="' + a.id + '">下載</span>'
               + (ro ? '' : '<span class="pj-op" data-delatt="' + a.id + '" style="color:#DD5138;">刪除</span>') + '</td></tr>';
         });
@@ -1795,117 +1796,6 @@ function faiBoxHtml(res) {
     return h + faiConfirmHtml(res) + '</div>';
 }
 
-/* ══ 客戶首件確認書（使用者 2026-10-01 要求）═══════════════════════════════
-   首件判定「通過」或「特採通過」之後要收客戶的書面認可。紙本沒有制式格式——
-   客戶直接在我們的首件報告上簽名認可也算，所以不限定檔案型式、只擋可執行檔與壓縮檔。
-   拍板的強制程度：**紅字提醒＋擋下專案結案**，不擋判定本身
-   （客戶的回覆通常是判定之後幾天才到，連判定都擋會讓通過日期登錄不了）。 */
-function faiConfirmHtml(res) {
-    var c = res.fai_confirm || {};
-    if (!c.passed) return '';            // 還沒通過＝還沒到要收確認書的時候
-    var list = [], ro = !res.can_edit;
-    $.each(res.fai || [], function (i, f) { if (num(f.fai_id) === num(c.fai_id)) list = f.attaches || []; });
-
-    var h = '<div style="margin-top:12px;border:1px solid #EADFC8;border-radius:6px;background:#fff;padding:10px;">'
-      + '<div style="font-weight:600;color:#5b3a1e;margin-bottom:6px;">客戶首件確認書'
-      + '<span class="pj-hint" style="font-weight:normal;margin-left:8px;">'
-      + '第 ' + num(c.seq) + ' 次送件於 <b>' + dispDate(c.pass_date) + '</b> 判定「'
-      + esc(faiResultLabel(c.result)) + '」</span></div>';
-
-    if (c.need) {
-        h += '<div style="border:2px solid #DD5138;background:#FCE4E4;color:#A32E1A;border-radius:6px;'
-          + 'padding:8px 12px;margin-bottom:8px;font-size:13px;">'
-          + '<b>首件已經判定通過，還缺客戶首件確認書。</b>'
-          + '<br><span style="font-weight:normal;">沒有上傳<b>不能結案</b>'
-          + '（專案管理員可在結案時強制略過）。首件判定與送件日照常可以登錄，不受影響。</span></div>';
-    } else {
-        h += '<div class="pj-hint" style="color:#2F6B46;margin-bottom:8px;">'
-          + '✓ 已收到 ' + list.length + ' 份客戶首件確認書。</div>';
-    }
-
-    if (list.length) {
-        h += '<table class="sub-tbl"><thead><tr><th>檔名／備註</th><th style="width:80px;">大小</th>'
-          + '<th style="width:150px;">上傳人員與時間</th><th style="width:100px;"></th></tr></thead><tbody>';
-        $.each(list, function (i, a) {
-            h += '<tr><td>' + esc(a.orig_name)
-              + (a.note ? '<br><span class="pj-hint">' + esc(a.note) + '</span>' : '') + '</td>'
-              + '<td>' + Math.round(num(a.file_size) / 1024) + ' KB</td>'
-              + '<td>' + esc(a.uploaded_by_name || '') + '<br><span class="pj-hint">'
-              + esc(String(a.uploaded_at || '').substring(0, 16)) + '</span></td>'
-              + '<td><span class="pj-op" data-faidl="' + num(a.id) + '">下載</span>'
-              + (ro ? '' : '<span class="pj-op" data-faidel="' + num(a.id) + '" style="color:#DD5138;">刪除</span>')
-              + '</td></tr>';
-        });
-        h += '</tbody></table>';
-    }
-
-    if (!ro) {
-        /* 原生可見的 file input（記憶 file_upload_change_event：change 事件在這台環境會被吞掉，
-           一律用可見的 input＋常駐的送出鈕，送出時直接讀 input.files） */
-        h += '<div style="margin-top:8px;display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;">'
-          + '<div><label>選擇檔案</label><input type="file" id="faiFile" data-eg-skip="1"></div>'
-          + '<div style="flex:1;min-width:200px;"><label>備註（選填）</label>'
-          + '<input type="text" id="faiFileNote" data-eg-skip="1"'
-          + ' data-eg-hint="例：客戶直接在首件報告上簽名認可"></div>'
-          + '<button id="btnFaiUp" style="height:30px;padding:0 14px;border:1px solid #d98a33;border-radius:4px;'
-          + 'background:#F0A24B;color:#fff;cursor:pointer;">上傳</button></div>'
-          + '<div class="pj-err" id="faiUpErr" style="display:none;"></div>'
-          + '<div class="pj-hint"><b>沒有制式格式</b>：客戶的確認書、回簽單，或<b>客戶直接在我們的首件報告上簽名認可</b>'
-          + '的掃描檔都可以（請在備註寫明）。JPG／PNG／GIF／TIF／PDF／Office 檔都收，單檔 20MB 以內；'
-          + '<b>可執行檔與壓縮檔不收</b>（壓縮檔稽核時看不到裡面是什麼，也無法線上預覽）。</div>';
-    }
-    return h + '</div>';
-}
-
-/** 前端先擋一次不合法的副檔名（清單來自後端 META.upload_reject，不在這裡另抄一份＝鐵律4）。
- *  回傳空字串＝可以上傳，否則是不能上傳的原因。 */
-function faiExtReason(name) {
-    var rj = META.upload_reject || {}, p = String(name || '').split('.');
-    if (p.length < 2) return '';
-    var ext = p[p.length - 1].toLowerCase();
-    if ($.inArray(ext, rj.exec || []) >= 0) return '不接受可執行檔或腳本檔（.' + ext + '）';
-    if ($.inArray(ext, rj.archive || []) >= 0) {
-        return '不接受壓縮檔（.' + ext + '）；請直接上傳 PDF 或圖片等看得到內容的檔案';
-    }
-    return '';
-}
-/* 選檔當下就講清楚不行的原因，不要等按了上傳才被後端退回 */
-$(document).on('change', '#faiFile', function () {
-    var why = (this.files && this.files.length) ? faiExtReason(this.files[0].name) : '';
-    $('#faiUpErr').toggle(!!why).text(why);
-});
-$(document).on('click', '#btnFaiUp', function () {
-    var el = document.getElementById('faiFile');
-    if (!el || !el.files || !el.files.length) { $('#faiUpErr').show().text('請先選擇檔案'); return; }
-    var why = faiExtReason(el.files[0].name);        // 後端 fai_attach_upload 會用同一套規則再擋一次
-    if (why) { $('#faiUpErr').show().text(why); return; }
-    if (el.files[0].size > 20 * 1024 * 1024) { $('#faiUpErr').show().text('單檔上限 20MB'); return; }
-    $('#faiUpErr').hide();
-    var fd = new FormData();
-    fd.append('action', 'fai_attach_upload');
-    fd.append('project_id', CUR.project.project_id);
-    fd.append('fai_id', num((CUR.fai_confirm || {}).fai_id));
-    fd.append('note', $('#faiFileNote').val() || '');
-    fd.append('file', el.files[0]);
-    $(this).prop('disabled', true).text('上傳中…');
-    $.ajax({ url: API, type: 'POST', data: fd, processData: false, contentType: false, dataType: 'json' })
-        .done(function (r) {
-            if (!r || !r.ok) { $('#faiUpErr').show().text((r && r.error) || '上傳失敗'); return; }
-            faiApply(r);
-            pjMsg(r.message || '已上傳', { ok: true });
-        })
-        .fail(function (x) { $('#faiUpErr').show().text((x.responseJSON && x.responseJSON.error) || '上傳失敗'); })
-        .always(function () { $('#btnFaiUp').prop('disabled', false).text('上傳'); });
-});
-$(document).on('click', '[data-faidl]', function () {
-    window.open(API + '?action=fai_attach_dl&project_id=' + num(CUR.project.project_id)
-        + '&attach_id=' + num($(this).data('faidl')), '_blank');
-});
-$(document).on('click', '[data-faidel]', function () {
-    if (!confirm('刪除這份客戶首件確認書？\n刪除後若這一次送件一份都不剩，專案會因為缺件而不能結案。')) return;
-    api('fai_attach_del', { project_id: CUR.project.project_id, attach_id: num($(this).data('faidel')) }, 'POST')
-        .done(function (r) { faiApply(r); pjMsg(r.message || '已刪除', { ok: true }); });
-});
 $(document).on('click', '#btnFaiNew', function () {
     api('fai_save', { project_id: CUR.project.project_id, send_date: $('#faiNewDate').val() }, 'POST')
         .done(function (r) { faiApply(r); });
@@ -2185,7 +2075,7 @@ function planRowHtml(t, i) {
     var kind  = String(t.task_kind || '');
     var isFai = (kind === 'fai');
     var isFinalQc = /最終檢驗/.test(String(t.task_name || ''));
-    var isSys = (kind !== '');           // fai/rca/delta_fai 都是系統環節，名稱不可改、不可刪
+    var isSys = $.inArray(kind, ['fai', 'rca', 'delta_fai']) >= 0;   // 系統環節，名稱不可改、不可刪
     var did = num(t.owner_dept_id) || guessOwnerDept(num(t.owner_id));
     var dOpt = taskDeptOptions(did), pOpt = taskOwnerOptions(did, num(t.owner_id), true);
     /* data-pe0＝這一列目前的預計完成日。串接時用它判斷「下一列的開始日還跟著上一列」
@@ -2353,6 +2243,7 @@ function depModeOf($tr, i) {
  * 目前欄位值與它不同就表示是人改的。
  */
 function planChainAll() {
+    if (pjIsRetro()) return;      // 出貨後彙整：只填實際日期，不自動產生預計日期
     /* 全部列依畫面順序收成一份（ti＝它在自己那個階段裡的序號，「接續」欄的語意要用它） */
     var rows = [];
     $('#planEditBox .sec[data-goal]').each(function () {
@@ -2451,7 +2342,7 @@ function planRowAdd() {
        這裡只寫值不發事件，所以共用檔仍然認得「這列是剛加出來、還沒動過」，按 ↑ 一樣收得回去。 */
     var $new = $tbody.find('tr').last(), $prev = $new.prev('tr');
     var prevEnd = $prev.length ? $.trim($prev.find('.t-pe').val()) : '';
-    if (prevEnd) { $new.find('.t-ps').val(planNextWorkday(prevEnd)); planRowRecalc($new, 'ps'); }
+    if (prevEnd && !pjIsRetro()) { $new.find('.t-ps').val(planNextWorkday(prevEnd)); planRowRecalc($new, 'ps'); }
     return true;
 }
 function planRowDel() {
@@ -2511,13 +2402,19 @@ $(document).on('change', '#gHideDone, #listHideDone', function () {
 });
 $(document).on('click', '#btnSeed', function () {
     if (!planLeaveOk('帶入標準流程')) return;
-    if (!confirm('帶入 AS9100 標準流程？\n\n會新增三個階段（前置審查與準備／備料與首件驗證／批量生產與結案）與底下的步驟。\n已經存在的階段不會重複建立，你自己排的內容也不會被覆蓋。')) return;
-    api('seed_template', { project_id: CUR.project.project_id }, 'POST').done(function (r) {
+    var opt = '';
+    $.each(CUR.seed_templates || {}, function (k, v) { opt += '<option value="' + k + '">' + esc(v) + '</option>'; });
+    showDialog('帶入流程範本', '<div class="sec"><label>範本</label><select id="seedPick">' + opt + '</select>'
+        + '<p class="pj-hint">已經存在的階段不會重複建立，你自己排的內容也不會被覆蓋。</p></div>', function () {
+    var tplKey = $('#seedPick').val() || '';
+    closeMask('dlgMask');
+    api('seed_template', { project_id: CUR.project.project_id, tpl: tplKey }, 'POST').done(function (r) {
         /* 範本是直接寫進資料庫的，重新載入時要用伺服器的新資料，
            不可以再把畫面上那份舊的接回去（使用者已在上面的確認視窗同意放棄未存的變更）。 */
         PLAN_DIRTY = false;
         loadList();
         openProject(num(CUR.project.project_id), function () { pjMsg(r.message, { ok: true }); });
+    });
     });
 });
 /* ── 自動帶日期（工具列）──────────────────────────────────────────────
@@ -2700,7 +2597,7 @@ function renderCards(res) {
       + '<span class="pj-hint" style="margin-left:8px;">目標／主辦單位／承辦人自動帶入，「目前應達成基準」由日程自動算出，只需填問題與後續辦法。</span>'
       + '</div>';
     if (!(res.cards || []).length) {
-        h += '<div class="pj-hint" style="padding:14px;">還沒有管理卡。程序書 §6.10.1 要求依管理卡定期檢查各工作項目進度。</div>';
+        h += '<div class="pj-hint" style="padding:14px;">還沒有管理卡。程序書 §6.8.1 A 要求依管理卡定期檢查各工作項目進度。</div>';
     } else {
         h += '<div class="pj-table-wrap"><table class="pj-table"><thead><tr>'
           + '<th style="width:120px;">管理卡編號</th><th style="width:110px;">檢討日期</th><th style="width:64px;">項次數</th>'
@@ -2709,7 +2606,8 @@ function renderCards(res) {
             h += '<tr><td><b>' + esc(c.card_no || '') + '</b></td>'
               + '<td>' + dispDate(c.review_date) + '</td><td>' + num(c.item_cnt) + '</td>'
               + '<td><span class="st st-' + esc(c.status) + '">' + esc(STATUS_LABEL[c.status] || c.status) + '</span></td>'
-              + '<td>' + esc(c.created_by_name || '') + '</td>'
+              + '<td>' + esc(c.created_by_name || '') + '<br><span class="pj-hint">實際建立 ' + esc(pjxDT(c.created_at))
+              + '<br>輸入人 ' + esc(c.input_by_name || '無紀錄') + '</span></td>'
               + '<td><span class="pj-op" data-card="' + c.card_id + '">開啟</span>'
               + '<span class="pj-op" data-cardprint="' + c.card_id + '">列印</span>'
               + (PERM.canAdmin ? '<span class="pj-op" data-carddel="' + c.card_id + '" style="color:#DD5138;">刪除</span>' : '')
@@ -3545,7 +3443,7 @@ function renderCheck(res) {
           + '它記錄的是這批文件的版本組合。'
           + (passed ? '　目前狀態：<b>首件已通過（' + dispDate(CUR.fai_pass_date) + '）</b>。'
                     : '　目前狀態：<b>首件尚未通過</b>，［首件後］的文件先不列入缺件。') + '</p>'
-          /* 客戶首件確認書不在上面那張逐料號的表裡（它是**整個專案一份**、跟著那一次送件走，
+          /* 客戶告知紀錄不在上面那張逐料號的表裡（它是**整個專案一份**、跟著那一次送件走，
              不是逐料號各一份），所以另外列一條；缺的時候要講清楚會擋結案。 */
           + faiConfirmCheckHtml()
           + '<div class="pj-table-wrap"><table class="pj-table"><thead><tr><th>料號</th><th style="width:110px;">客戶</th>';
@@ -3572,12 +3470,15 @@ function renderCheck(res) {
                 /* 已建立的也可以點——點下去開對應頁面並帶料號過去查（SOP／SIP 會自動開在該分頁上） */
                 h += '<td><span class="chk-y chk-go" data-go="' + esc(d[1]) + '" data-kw="' + esc(r.part_no) + '"'
                   + ' title="開啟' + esc(d[0]) + '">✓ 已建立</span>'
+                  + ((((res.docs_after_fai || {})[k]) || {})[r.ds_pk]
+                        ? '<br><span class="pjx-after">首件後建立</span> <span class="pj-hint">' + dispDate(res.docs_after_fai[k][r.ds_pk]) + '</span>' : '')
                   + (showRev ? '<br><span class="pj-hint">' + esc(rev) + '</span>' : '') + bnd + '</td>';
             } else if (ph === 'after' && !passed) {
                 h += '<td><span class="pj-hint" title="首件通過後才需要建立">－ 首件通過後</span></td>';
             } else {
                 h += '<td><span class="chk-n" data-go="' + esc(d[1]) + '" data-kw="' + esc(r.part_no) + '"'
                   + ' data-doc="' + esc(k) + '" data-ds="' + num(r.ds_pk) + '">✗ 未建立</span>'
+                  + '<br><span class="pj-hint">負責：' + esc((res.missing_owners || {})[k] || '未設定') + '</span>'
                   /* 缺件也要講得出差在哪裡：製程 SOP 只涵蓋一部分時後端會把 n/m 與缺的製程帶回來 */
                   + (showRev ? '<br><span class="pj-hint">' + esc(rev) + '</span>' : '')
                   + (ph === 'before' ? '<br><span class="chk-before">送首件前應備</span>' : '') + bnd + '</td>';
@@ -3630,7 +3531,7 @@ function renderReady(res) {
           + '<th style="width:60px;">BOM總數</th><th style="width:60px;">NG總數</th>'
           + '<th>各製程線上檢驗（含客供料／包裝）</th><th>製程報告</th>'
           + '<th style="width:80px;">FAI首件</th><th style="width:80px;">報工紀錄</th>'
-          + '<th style="width:96px;">出貨單</th><th>異常單／矯正單</th><th style="width:64px;">缺件</th>'
+          + '<th style="width:110px;">出貨單</th><th>異常單／矯正單</th><th style="width:130px;">缺件／負責單位</th>'
           + '</tr></thead><tbody>';
     $.each(rows, function (i, r) {
         h += '<tr><td class="l"><span class="rd-link" data-rdbom="' + esc(r.bom) + '" data-closed="' + num(r.closed)
@@ -3654,15 +3555,20 @@ function renderReady(res) {
           + '<td>' + (num(r.work) ? '<span class="chk-y rd-link" data-viewwork="' + esc(r.bom) + '" data-partno="'
                       + esc(r.part_no || '') + '">✓ 已有</span>' : '<span class="rd-bad">✗ 未回報</span>') + '</td>'
           + '<td>' + (num(r.ship) ? '<span class="chk-y">✓ ' + (r.ship_mode === 'exact' ? '精確' : '推測') + '</span>'
-                      : '<span class="rd-bad">✗ 未出貨</span>') + '</td>'
+                      : '<span class="rd-bad">✗ 未出貨</span>')
+          + $.map(r.ship_list || [], function (s) { return '<div class="pj-hint">' + esc(s.no) + '<br>' + dispDate(s.date) + '　' + num(s.qty) + ' 件</div>'; }).join('')
+          + '</td>'
           + '<td class="l">' + rdEvidenceList(r.abnormal, '異常單') + rdEvidenceList(r.car, '矯正單')
           + (!(r.abnormal || []).length && !(r.car || []).length ? '<span class="pj-hint">（無，正常）</span>' : '') + '</td>'
-          + '<td>' + (num(r.missing_cnt) ? '<span class="pj-miss-badge">' + num(r.missing_cnt) + '</span>'
-                      + '<br><span class="pj-hint" title="' + esc((r.missing || []).join('、')) + '">缺：'
-                      + esc((r.missing || []).slice(0, 2).join('、')) + ((r.missing || []).length > 2 ? ' 等' : '') + '</span>'
+          + '<td class="l">' + (num(r.missing_cnt) ? '<span class="pj-miss-badge">' + num(r.missing_cnt) + '</span>'
+                      + $.map(r.missing || [], function (m, i) {
+                            return '<div class="pj-hint">' + esc(m) + '<br>負責：' + esc((r.missing_owner || [])[i] || '未設定') + '</div>';
+                        }).join('')
                       : '<span class="pj-ok-badge">齊全</span>') + '</td></tr>';
     });
     h += '</tbody></table></div>';
+    var w = res.date_warnings || [];
+    if (w.length) h = '<div class="pj-warn" style="margin-bottom:8px;"><b>日期先後有矛盾（系統不自動修正，請查證）</b><br>' + $.map(w, esc).join('<br>') + '</div>' + h;
     $('#paneReady').html(h);
 }
 function rdEvidenceList(list, label) {
@@ -3979,7 +3885,7 @@ $(document).on('click', '#btnClose', function () {
     if (!planLeaveOk('結案')) return;
     var h = '<div class="sec"><label>結案日期</label><input type="date" id="clDate" value="' + esc(META.today) + '">'
           + '<label style="margin-top:8px;">專案總結報告 <span style="color:#DD5138;">*</span></label>'
-          + '<textarea id="clSummary" rows="6" placeholder="程序書 §6.11.1 A：專案小組彙整專案總結報告呈總經理，並在管理審查會議上提報"></textarea>'
+          + '<textarea id="clSummary" rows="6" placeholder="程序書 §6.9.1 A：專案負責人總結專案報告呈總經理"></textarea>'
           + '<div class="pj-err" id="clErr"></div></div>';
     showDialog('專案結案', h, function () {
         if (!$.trim($('#clSummary').val())) { $('#clErr').text('請填寫專案總結報告').show(); return false; }
@@ -4366,7 +4272,7 @@ function renderSeedTpl() {
               + '<div style="font-size:11px;color:#8a6d45;">' + (ti + 1) + '</div></td>'
               + '<td><input type="text" class="st-name" value="' + esc(t.name || '') + '">'
               + (sys ? '<span class="pj-hint" style="margin-left:6px;">🔒 '
-                       + (sys === 'fai' ? '首件' : (sys === 'rca' ? 'RCA' : '差異首件')) + '（系統固定環節）</span>' : '')
+                       + ({ fai: '首件', rca: 'RCA', delta_fai: '差異首件', review: '事前審查', docs: '文件確認', massqc: '量產與檢驗', notice_ship: '告知與出貨' }[sys] || sys) + '（系統固定環節）</span>' : '')
               + '</td>'
               /* 提示走 data-eg-hint（點了才浮出）不可用 placeholder＝「1」本身就是合法值，
                  放 placeholder 會被當成「已經填好 1 天」（CLAUDE.md 欄位提示鐵則） */
@@ -4538,7 +4444,7 @@ function seedMoveTask(from, gi, ti) {
 
 $(document).on('click', '#btnSeedReset', function () {
     if (!confirm('把自訂的標準流程範本清掉、還原成系統內建的 AS9100 版本？\n\n（要按「儲存設定」才會真的寫入）')) return;
-    api('seed_default').done(function (r) { SEED_TPL = r.rows || []; SEED_CUSTOM = false; renderSeedTpl(); });
+    api('seed_default', { tpl: SEED_KEY }).done(function (r) { SEED_TPL = r.rows || []; SEED_CUSTOM = false; renderSeedTpl(); });
 });
 
 function openSetting() {
@@ -4555,6 +4461,7 @@ function openSetting() {
 
         SEED_TPL = res.seed_template || [];
         SEED_CUSTOM = !!num(res.seed_is_custom);
+        pjxLoadSetting(res);
         renderSeedTpl();
 
         /* 執行規劃表負責人部門（複選；勾了就連子部門一起帶出來）。
@@ -4642,22 +4549,6 @@ function openSetting() {
         openMask('setMask');
     });
 }
-/** 文件檢核分頁上的「客戶首件確認書」狀態列（缺的時候要講明會擋結案） */
-function faiConfirmCheckHtml() {
-    var c = (CUR && CUR.fai_confirm) || {};
-    if (!c.passed) return '';
-    if (c.need) {
-        return '<div style="border:2px solid #DD5138;background:#FCE4E4;color:#A32E1A;border-radius:6px;'
-             + 'padding:8px 12px;margin-bottom:10px;font-size:13px;">'
-             + '<b>還缺客戶首件確認書</b>（第 ' + num(c.seq) + ' 次首件已於 '
-             + dispDate(c.pass_date) + ' 判定「' + esc(faiResultLabel(c.result)) + '」）。'
-             + '<span style="font-weight:normal;">沒有上傳<b>不能結案</b>；'
-             + '請到「執行規劃表 → 首件檢驗（AS9102）」上傳。</span></div>';
-    }
-    return '<p class="pj-hint" style="color:#2F6B46;">✓ 客戶首件確認書已收到 ' + num(c.count) + ' 份'
-         + '（第 ' + num(c.seq) + ' 次首件，' + dispDate(c.pass_date) + ' 通過）。</p>';
-}
-
 /** 附件存放資料夾：把設定值填進輸入框，並在下方印出「目前實際會存到哪」 */
 function renderAttachDirs(d) {
     d = d || (META.attach_dirs || {});
@@ -4859,7 +4750,7 @@ function renderTaskDeptCount() {
 $(document).on('click', '#btnSetSave', function () {
     var cos = [];
     $('#setCosignBox .pj-tag.on').each(function () { cos.push(num($(this).data('setcos'))); });
-    api('setting_save', {
+    api('setting_save', $.extend({
         approver_user_id: $('#setApUser').val(), approver_dept_id: $('#setApDept').val(),
         default_cosign_depts: cos.join(','),
         block_close_on_missing: $('#setBlockClose').is(':checked') ? '1' : '0',
@@ -4870,13 +4761,11 @@ $(document).on('click', '#btnSetSave', function () {
         doc_sip_scopes: $('#setSipScopes .pj-tag.on').map(function () { return String($(this).data('scp')); }).get().join(','),
         require_report_evidence: $('#setReqReport').is(':checked') ? '1' : '0',
         task_owner_depts: pickedTaskDepts().join(','),
-        seed_template: JSON.stringify(collectSeedTpl()),
         owner_scope: JSON.stringify($.map(OWN_SCOPE, function (r) { return { d: num(r.d), p: num(r.p) }; })),
         owner_order_dept: $('#setOwnOrderDept').val() || '0',
         owner_order: $.map(OWN_ORDER_PEOPLE, function (x) { return x.id; }).join(','),
         project_attach_dir: $.trim($('#setAttDir').val() || ''),
-        project_fai_attach_dir: $.trim($('#setFaiDir').val() || '')
-    }, 'POST').done(function (r) {
+    }, pjxSettingPayload()), 'POST').done(function (r) {
         if (r.attach_dirs) { META.attach_dirs = r.attach_dirs; renderAttachDirs(r.attach_dirs); }
         alert(r.message);
         META.default_cosign_depts = cos.join(',');
@@ -4893,9 +4782,8 @@ $(document).on('click', '#btnSetSave', function () {
         META.owner_people    = r.owner_people || [];
         META.owner_scope_all = r.owner_scope_all || null;
         renderOwnScope();
-        SEED_TPL = r.seed_template || SEED_TPL;
-        SEED_CUSTOM = !!num(r.seed_is_custom);
         closeMask('setMask');
+        loadList();
     });
 });
 /* AS 文件綁定一律走共用挑選器（禁純下拉、禁各頁自刻＝ai-rules/16 第一之三節）
@@ -5147,7 +5035,8 @@ function buildPlanHtml(res, m) {
     var partNos = $.map(res.parts || [], function (x) { return x.part_no || ''; });
     /* 專案代號印在**表格左上角的上方**（使用者 2026-09-23 指定），不再塞在專案名稱那一格裡；
        表頭第一欄改印**客戶**（使用者：「列印的專案名稱改顯示客戶」——紙本上要先看到是哪一家的案子）。 */
-    h += '<div class="p-no">專案代號：' + esc(p.project_no) + '</div>'
+    h += '<div class="p-no">專案代號：' + esc(p.project_no)
+      + (num(p.is_retro) ? '<span style="float:right;">彙整日期：' + dispDate(p.retro_date) + '</span>' : '') + '</div>'
       + '<table class="hdr"><colgroup><col style="width:16%"><col style="width:44%"><col style="width:16%"><col style="width:24%"></colgroup>'
       + '<tr><td>客戶</td><td>' + esc(p.customer_name || '－') + '</td>'
       + '<td>專案負責人</td><td class="c">' + ownerBlock(m, p.owner_id, p.owner_name) + '</td></tr>'
@@ -5403,6 +5292,7 @@ function buildCardHtml(res, m) {
       + '<td><b>料號：</b>' + esc($.map(res.parts || [], function (x) { return x.part_no || ''; }).join('、') || '－') + '</td>'
       + '<td><b>專案代號：</b>' + esc(p.project_no) + '</td>'
       + '<td><b>管理卡編號：</b>' + esc(c.card_no || '') + '</td>'
+      + (num(p.is_retro) ? '<td><b>彙整日期：</b>' + dispDate(p.retro_date) + '</td>' : '')
       + '<td style="text-align:right;"><b>檢討日期：</b>' + dispDate(c.review_date) + '</td>'
       + '</tr></table>';
 
