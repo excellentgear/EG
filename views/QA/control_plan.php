@@ -300,7 +300,7 @@ $roleLabel = $P['admin'] ? '管制計畫管理員' : ($P['approve'] ? '可核准
                         <div class="muted" id="eBomInfo"></div></div>
                     <div><label>對應 PFMEA</label><input type="text" id="ePfmeaTxt" class="ro" readonly>
                         <input type="hidden" id="ePfmeaId"></div>
-                    <div><label>核心小組</label><input type="text" id="eCoreTeam" placeholder="例：品管課 高志宏、技術課 何沐桐"></div>
+                    <input type="hidden" id="eCoreTeam">
                     <div><label>客戶工程核准／日期</label><input type="text" id="eCustEng">
                         <div class="muted">客戶要求須經其工程單位核准時才填，沒有要求留空</div></div>
                     <div style="grid-column:1/-1;"><label>備註</label><textarea id="eNote"></textarea></div>
@@ -2184,8 +2184,7 @@ function buildPrintHtml(d, meta, classes){
      + '</tr><tr>'
      +   '<td class="lb">客戶</td><td>' + esc(d.customer_name||'') + '</td>'
      +   '<td class="lb">表單日期</td><td>' + dispDate(d.form_date) + '</td>'
-     +   '<td class="lb">核心小組</td><td>' + esc(d.core_team||'') + '</td>'
-     +   '<td class="lb">客戶工程核准</td><td>' + esc(d.customer_eng_appr||'') + '</td>'
+     +   '<td class="lb">客戶工程核准</td><td colspan="3">' + esc(d.customer_eng_appr||'') + '</td>'
      + '</tr><tr>'
      +   '<td class="lb">編製</td><td>' + esc(d.created_by_name||'') + '</td>'
      +   '<td class="lb">審查（送審）</td><td>' + esc(d.submitted_by_name||'') + '</td>'

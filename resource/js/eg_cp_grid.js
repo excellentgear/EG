@@ -155,12 +155,11 @@ function renderCpHead() {
         + cell('公司名稱', COMPANY)
         + cell('文件編號／版次', (DOC.cp_no || '儲存後產生') + ' / Rev.' + (v('eVer') || 'A'))
         + cell('料號', part)
-        + cell('核心小組', v('eCoreTeam'))
         + cell('生效日期／客戶核准', (v('eFormDate') ? dispDate(v('eFormDate')) : '—') + ' / ' + (v('eCustEng') || '待確認'))
         + cell('編製／審查／核准', [DOC.created_by_name, DOC.submitted_by_name, DOC.approved_by_name].map(function (n) { return n || '＿＿'; }).join(' / '))
         + '</div>');
 }
-$(document).on('input change', '#eScope,#eFamily,#eCoreTeam,#eFormDate,#eCustEng,#eStage,#ePart', renderCpHead);
+$(document).on('input change', '#eScope,#eFamily,#eFormDate,#eCustEng,#eStage,#ePart', renderCpHead);
 
 function renderCpCheck() {
     if (!DOC) return;
