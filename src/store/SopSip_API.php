@@ -153,7 +153,7 @@ case 'bind_probe': {
         'machine_id'    => (int)($_GET['machine_id'] ?? 0),
         'part_d_id'     => (int)($_GET['part_d_id'] ?? 0),
         'tool_id'       => (int)($_GET['tool_id'] ?? 0),
-        'process_no'    => (int)($_GET['process_no'] ?? 0),
+        'process_nos'   => ss_proc_ids($_GET['process_nos'] ?? ($_GET['process_no'] ?? [])),
         'machine_ids'   => $mids,
         'customer_id'   => $cusIn,
         'variant'       => (string)($_GET['variant'] ?? ''),
@@ -177,9 +177,9 @@ case 'bind_probe': {
     $out['variant_max']   = ss_variant_max($db);
     if ($scope === 'machine')   $out['machines'] = ss_machines_by_model($db, $in['machine_model'], $asof);
     if ($kind === 'sip') {
-        $cfg = ss_proc_cfg($db, $in['process_no']);
+        $cfg = ss_proc_cfg_multi($db, $in['process_nos']);
         $out['proc_cfg']      = $cfg;
-        $out['default_items'] = ss_default_items($db, $in['process_no'], null);
+        $out['default_items'] = ss_default_items_multi($db, $in['process_nos'], null);
         $out['notice_auto']   = ss_notice_auto($db, (string)$in['customer_id']);
     }
     jout(true, $out);
@@ -187,10 +187,10 @@ case 'bind_probe': {
 
 /** 檢驗項目「代入預設值」（製程專屬＋標準項目），代入後使用者仍可逐列刪 */
 case 'default_items': {
-    $pno = (int)($_GET['process_no'] ?? 0);
+    $pnos = ss_proc_ids($_GET['process_nos'] ?? ($_GET['process_no'] ?? []));
     $std = array_key_exists('with_std', $_GET) ? ((int)$_GET['with_std'] === 1) : null;
     $use = (string)($_GET['tpl_use'] ?? 'sip');
-    jout(true, ['rows' => ss_default_items($db, $pno, $std, $use), 'cfg' => ss_proc_cfg($db, $pno)]);
+    jout(true, ['rows' => ss_default_items_multi($db, $pnos, $std, $use), 'cfg' => ss_proc_cfg_multi($db, $pnos)]);
 }
 
 case 'list': {
@@ -221,6 +221,7 @@ case 'detail': {
     $kind = $full['kind'];
     if (!ss_perm_for_kind($P, $kind, 'view')) { http_response_code(403); jerr('沒有檢視這份文件的權限'); }
     $full['vers']     = ss_ver_rows($db, (int)$full['doc']['doc_id']);
+    $full['doc_procs'] = ss_doc_procs($db, (int)$full['doc']['doc_id']);
     $full['as_no']    = ss_as_no($db, $kind, (int)($full['ver']['as_doc_id'] ?? 0), (string)($full['ver']['form_date'] ?? ''));
     $full['as_title'] = ss_as_title($db, $kind, (int)($full['ver']['as_doc_id'] ?? 0));
     $full['can_edit'] = ss_perm_for_kind($P, $kind, 'edit') && (string)$full['ver']['status'] === 'draft';
@@ -290,9 +291,10 @@ case 'detail': {
         $full['sect_labels'] = ss_sects();
     }
     if ($kind === 'sip' || $isGsop) {
-        $pno = (int)($full['doc']['process_no'] ?? 0);
-        $full['proc_cfg']  = ss_proc_cfg($db, $pno);
-        $full['tpl_count'] = count(ss_tpl_rows($db, 'proc', $pno)) + count(ss_tpl_rows($db, 'std'));
+        $pnos = ss_doc_proc_ids($db, (int)$full['doc']['doc_id']);
+        $full['proc_cfg']  = ss_proc_cfg_multi($db, $pnos);
+        $full['tpl_count'] = count(ss_tpl_rows($db, 'std'));
+        foreach ($pnos as $pno) $full['tpl_count'] += count(ss_tpl_rows($db, 'proc', $pno));
         $full['freq_options'] = ss_freq_options($db);
         $full['symbols']      = ss_symbols($db);
         $full['gear_grades']  = ss_gear_grades($db);
@@ -769,10 +771,10 @@ case 'items_default_apply': {
     [$kind, $v, $d] = $kindOfVer($verId);
     $needEdit($kind);
     if ((string)$v['status'] !== 'draft') jerr('只有草稿可以帶入預設項目');
-    $pno = (int)($d['process_no'] ?? 0);
-    if ($pno <= 0) jerr('這份文件還沒有綁製程，無法帶入製程預設項目');
+    $pnos = ss_doc_proc_ids($db, (int)$d['doc_id']);
+    if (!$pnos) jerr('這份文件還沒有綁製程，無法帶入製程預設項目');
     $isG = ss_layout_of($d) === 'gsop';
-    $rows = ss_default_items($db, $pno, null, $isG ? 'gsop' : 'sip');
+    $rows = ss_default_items_multi($db, $pnos, null, $isG ? 'gsop' : 'sip');
     if (!$rows) jerr('製程「' . (string)$d['proc_name'] . '」還沒有設定'
         . ss_tpl_family($isG ? 'gsop' : 'sip')['label'] . '用的檢驗項目預設值'
         . '（設定→檢驗項目預設值，記得先切到對的用途）');

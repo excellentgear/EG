@@ -783,15 +783,18 @@ function cp_sip_general_doc_by_type(PDO $db, string $kind, int $processNo): ?arr
 {
     $typeId = cp_process_type_id($db, $processNo);
     if (!$typeId) return null;
+    require_once __DIR__ . '/sopsip_lib.php';
     try {
         $sql = "SELECT d.doc_id, v.ver_id, v.ver_no
                   FROM ss_doc d
                   JOIN ss_ver v ON v.ver_id = d.cur_ver_id AND v.status='approved'
-                  JOIN process_no pn ON pn.ProcessNo = d.process_no AND pn.process_type_id = ?
-                 WHERE d.is_deleted=0 AND d.kind=? AND d.scope='general' AND d.process_no<>?
+                  JOIN " . ss_proc_pairs_sql($db) . " dp ON dp.doc_id = d.doc_id
+                  JOIN process_no pn ON pn.ProcessNo = dp.process_no AND pn.process_type_id = ?
+                 WHERE d.is_deleted=0 AND d.kind=? AND d.scope='general'
+                   AND NOT (" . ss_proc_match_sql($db, 'd.doc_id', [$processNo]) . ")
                  ORDER BY d.doc_id DESC LIMIT 1";
         $st = $db->prepare($sql);
-        $st->execute([$typeId, $kind, $processNo]);
+        $st->execute([$typeId, $kind]);
         return $st->fetch(PDO::FETCH_ASSOC) ?: null;
     } catch (Throwable $e) { return null; }
 }
@@ -832,13 +835,15 @@ function cp_qcv2_row_to_sip_item(array $r): array
 function cp_sip_items(PDO $db, ?int $partDId, ?int $processNo): array
 {
     if ($processNo === null) return ['items' => [], 'src' => '', 'src_ref' => ''];
+    require_once __DIR__ . '/sopsip_lib.php';
 
     $try = function ($scope) use ($db, $partDId, $processNo) {
         $sql = "SELECT d.doc_id, v.ver_id, v.ver_no
                   FROM ss_doc d
                   JOIN ss_ver v ON v.ver_id = d.cur_ver_id AND v.status='approved'
-                 WHERE d.is_deleted=0 AND d.kind='sip' AND d.scope=? AND d.process_no=?";
-        $par = [$scope, $processNo];
+                 WHERE d.is_deleted=0 AND d.kind='sip' AND d.scope=?
+                   AND " . ss_proc_match_sql($db, 'd.doc_id', [$processNo]);
+        $par = [$scope];
         if ($scope === 'part') { $sql .= " AND d.part_d_id=?"; $par[] = (int)$partDId; }
         $sql .= " ORDER BY d.doc_id DESC LIMIT 1";
         try {
@@ -931,17 +936,24 @@ function cp_sip_general_candidates(PDO $db, int $processNo): array
 {
     $typeId = cp_process_type_id($db, $processNo);
     if (!$typeId) return [];
+    require_once __DIR__ . '/sopsip_lib.php';
     try {
         $st = $db->prepare(
-            "SELECT d.doc_id, d.process_no, pn.ProcessName AS process_name, v.ver_id, v.ver_no, d.title
+            "SELECT d.doc_id, dp.process_no, pn.ProcessName AS process_name, v.ver_id, v.ver_no, d.title
                FROM ss_doc d
                JOIN ss_ver v ON v.ver_id = d.cur_ver_id AND v.status='approved'
-               JOIN process_no pn ON pn.ProcessNo = d.process_no AND pn.process_type_id = ?
+               JOIN " . ss_proc_pairs_sql($db) . " dp ON dp.doc_id = d.doc_id
+               JOIN process_no pn ON pn.ProcessNo = dp.process_no AND pn.process_type_id = ?
               WHERE d.is_deleted=0 AND d.kind='sip' AND d.scope='general'
-              ORDER BY d.process_no, d.doc_id DESC"
+              ORDER BY dp.process_no, d.doc_id DESC"
         );
         $st->execute([$typeId]);
-        return $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        // 同一份文件綁了同大類好幾個製程時只列一次
+        $out = [];
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $r) {
+            if (!isset($out[$r['doc_id']])) $out[$r['doc_id']] = $r;
+        }
+        return array_values($out);
     } catch (Throwable $e) { return []; }
 }
 
@@ -1718,10 +1730,12 @@ function cp_has_real_sip(PDO $db, ?int $partDId, ?int $processNo): bool
 function cp_ss_doc_exists(PDO $db, string $kind, ?int $partDId, ?int $processNo): bool
 {
     if ($processNo === null) return false;
+    require_once __DIR__ . '/sopsip_lib.php';
     $try = function ($scope) use ($db, $kind, $partDId, $processNo) {
         $sql = "SELECT 1 FROM ss_doc d JOIN ss_ver v ON v.ver_id = d.cur_ver_id AND v.status='approved'
-                 WHERE d.is_deleted=0 AND d.kind=? AND d.scope=? AND d.process_no=?";
-        $par = [$kind, $scope, $processNo];
+                 WHERE d.is_deleted=0 AND d.kind=? AND d.scope=?
+                   AND " . ss_proc_match_sql($db, 'd.doc_id', [$processNo]);
+        $par = [$kind, $scope];
         if ($scope === 'part') { $sql .= " AND d.part_d_id=?"; $par[] = (int)$partDId; }
         $sql .= " LIMIT 1";
         try { $st = $db->prepare($sql); $st->execute($par); return (bool)$st->fetchColumn(); }

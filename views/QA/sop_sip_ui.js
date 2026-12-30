@@ -466,7 +466,7 @@ $('#btnNew').on('click', function () {
     ssPick({ box: '#nPartMachines', mode: 'machine', multi: true, onChange: function (l) {
         NEW.partMachines = $.map(l, function (x) { return num(x.id); });
     } });
-    $('#nProc').val(''); $('#nProcNo').val('');
+    ssProcSet('n', []);
     $('#nCus').val(''); $('#nCusId').val('');
     $('#nTitle').val(''); $('#nVer').val('01');
     $('#nVariant').val(''); fillVariantList();
@@ -539,8 +539,8 @@ function syncScopeFields() {
        **綁量具的也不綁製程**（使用者 2026-09-23），後端 ss_doc_save 會再歸零一次。 */
     var noProc = (kind === 'equip' || s === 'tool');
     $('#nProcLab,#nProc').closest('.frm').find('#nProcLab').toggle(!noProc);
-    $('#nProc').closest('.ac-wrap').toggle(!noProc);
-    if (noProc) { $('#nProc').val(''); $('#nProcNo').val(''); }
+    $('#nProcCell').toggle(!noProc);
+    if (noProc) ssProcSet('n', []);
     probe();
 }
 $('#nKind').on('change', syncScope);
@@ -596,15 +596,53 @@ acAttach('#nPart', {
     pick: function (r) { $('#nPart').val(r.D_Setting_Id); $('#nPartId').val(r.d_id); probe(); }
 });
 
+/* ══════════ 製程可以綁多個：挑一個加一個，畫成可移除的標籤 ══════════
+   pfx＝n（新增跳窗）／f（文件跳窗）；#{pfx}Proc 只是「打字找製程」的輸入框，
+   真正送出的是 #{pfx}ProcNo（逗號串起來的製程編號）。 */
+var SSPROC = { n: [], f: [] };
+function ssProcSet(pfx, list) {
+    SSPROC[pfx] = list || [];
+    $('#' + pfx + 'Proc').val('');
+    ssProcRender(pfx);
+}
+function ssProcRender(pfx) {
+    var ro = pfx === 'f' && !(CUR && CUR.can_edit), h = '';
+    $.each(SSPROC[pfx], function (i, p) {
+        h += '<span class="procchip">' + esc(p.name) + ' <span class="muted-help">#' + num(p.no) + '</span>'
+           + (ro ? '' : '<b class="procchip-x" data-pfx="' + pfx + '" data-no="' + num(p.no) + '" title="移除">×</b>')
+           + '</span>';
+    });
+    if (!h && ro) h = '<span class="muted-help">（未指定）</span>';
+    $('#' + pfx + 'ProcChips').html(h);
+    $('#' + pfx + 'ProcNo').val($.map(SSPROC[pfx], function (p) { return num(p.no); }).join(','));
+}
+function ssProcAdd(pfx, no, name) {
+    no = num(no);
+    if (!no) return;
+    var has = $.grep(SSPROC[pfx], function (p) { return num(p.no) === no; }).length;
+    if (!has) SSPROC[pfx].push({ no: no, name: name });
+    $('#' + pfx + 'Proc').val('');
+    ssProcRender(pfx);
+}
+function ssProcAfter(pfx) {
+    if (pfx === 'n') probe();
+    else { DIRTY = true; refreshBindTags(); }
+}
+$(document).on('click', '.procchip-x', function () {
+    var pfx = $(this).data('pfx'), no = num($(this).data('no'));
+    SSPROC[pfx] = $.grep(SSPROC[pfx], function (p) { return num(p.no) !== no; });
+    ssProcRender(pfx);
+    ssProcAfter(pfx);
+});
+
 /* 製程（＝工程名稱） */
 acAttach('#nProc', {
-    action: 'search_process', hidden: '#nProcNo',
-    onClear: probe,
+    action: 'search_process',
     row: function (r) {
         return '<span class="hit">' + esc(r.process_name) + '</span>　<span class="muted-help">編號 '
              + num(r.process_no) + '　' + esc(r.process_type || '') + '</span>';
     },
-    pick: function (r) { $('#nProc').val(r.process_name); $('#nProcNo').val(r.process_no); probe(); }
+    pick: function (r) { ssProcAdd('n', r.process_no, r.process_name); probe(); }
 });
 
 /* 客戶（只有通用型用得到） */
@@ -640,7 +678,7 @@ function probe() {
             machine_model: $('#nModelVal').val() || '',
             part_d_id: num($('#nPartId').val()),
             tool_id: num($('#nToolId').val()),
-            process_no: num($('#nProcNo').val()),
+            process_nos: $('#nProcNo').val() || '',
             machine_ids: JSON.stringify(mids),
             customer_id: s === 'part' ? '' : ($('#nCusId').val() || ''),
             variant: $('#nVariant').val() || '',
@@ -725,7 +763,7 @@ $('#nSave').on('click', function () {
     if (s === 'machine' && !$('#nModelVal').val()) err.push('機台型號（要從清單挑，打字不選不算）');
     if (s === 'tool' && !num($('#nToolId').val())) err.push('量具（要從清單挑，打字不選不算）');
     if (s === 'part' && !num($('#nPartId').val())) err.push('料號（要從清單挑，打字不選不算）');
-    if ($('#nProc').val().trim() && !num($('#nProcNo').val())) err.push('製程（打了字但沒有從清單挑）');
+    if ($('#nProc').val().trim()) err.push('製程（打了字但沒有從清單挑）');
     if (err.length) { $('#nErr').text('還沒填：' + err.join('、')); return; }
     if (NEW.dups && NEW.dups.length) {
         $('#nErr').text('已經有一份完全相同的文件了（料號／機台、製程、機台明細、客戶、型式都一樣）。'
@@ -753,7 +791,7 @@ $('#nSave').on('click', function () {
         machine_ids: JSON.stringify(ids),
         tool_id: s === 'tool' ? num($('#nToolId').val()) : 0,
         part_d_id: s === 'part' ? num($('#nPartId').val()) : 0,
-        process_no: num($('#nProcNo').val()),
+        process_nos: $('#nProcNo').val() || '',
         customer_id: s === 'part' ? '' : ($('#nCusId').val() || ''),
         variant: $('#nVariant').val() || '',
         title: $('#nTitle').val(),
@@ -797,8 +835,8 @@ function bindTag(ok, code, why) {
 /** 製程與客戶是打字挑的，隨時可能變，所以每次改動都重畫一次小籤 */
 function refreshBindTags() {
     if ($('#btProc').length) {
-        var pno = num($('#fProcNo').val()), ptx = ($('#fProc').val() || '').trim();
-        $('#btProc').html(bindTag(pno > 0, '製程編號 ' + pno,
+        var pnos = $.map(SSPROC.f, function (p) { return num(p.no); }), ptx = ($('#fProc').val() || '').trim();
+        $('#btProc').html(bindTag(pnos.length > 0 && !ptx, '製程編號 ' + pnos.join('、'),
             ptx ? '打了字沒從清單挑，存檔會被擋下' : '尚未選擇'));
     }
     if ($('#btCus').length) {
@@ -809,10 +847,7 @@ function refreshBindTags() {
 }
 /* 挑完之後又自己改字＝綁定已經對不上了，一律把綁定解除（不解除就會「畫面寫 A、實際綁著 B」，
    而且完全看不出來——溝通管理那個自動完成踩過同一個坑）。 */
-$(document).on('input', '#fProc', function () {
-    if (($(this).val() || '') !== ($(this).data('picked') || '')) $('#fProcNo').val('');
-    refreshBindTags();
-});
+$(document).on('input', '#fProc', refreshBindTags);
 $(document).on('input', '#fCus', function () {
     if (($(this).val() || '') !== ($(this).data('picked') || '')) $('#fCusId').val('');
     refreshBindTags();
@@ -869,29 +904,21 @@ function headHtml() {
        **綁量具的也不綁製程**（使用者 2026-09-23：「量具也不需要製程欄位」）——
        量具的操作說明書講的是「這支量具怎麼用」，跟走到哪一關製程無關。 */
     if (CUR.kind !== 'equip' && d.scope !== 'tool') {
-        if ((CUR.part_processes || []).length || (ssIsGsop() && d.scope === 'part')) {
-            /* 使用者 2026-09-30：製程要顯示 BOM 製程提供選擇（此料號所有 BOM 出現過的製程）。
-               查不到 BOM 時仍退回原本的打字搜尋，不然新料號會變成選不到製程。 */
-            var bp = CUR.part_processes || [];
-            h += '<label>製程</label><div class="wide">';
-            if (bp.length) {
-                h += bomProcSelHtml(bp, num(d.process_no))
-                   + '<input type="hidden" id="fProcNo" value="' + num(d.process_no) + '">'
-                   + '<input type="hidden" id="fProc" value="' + esc(d.proc_name || '') + '">'
-                   + '<div class="muted-help">清單就是這個料號的製令上實際跑過的製程（括號是幾張製令）。</div>';
+        SSPROC.f = $.map(CUR.doc_procs || [], function (p) { return { no: num(p.process_no), name: p.process_name }; });
+        h += '<label>製程</label><div class="wide"><div id="fProcChips"></div>'
+           + '<input type="hidden" id="fProcNo">';
+        if (CUR.can_edit) {
+            if ((CUR.part_processes || []).length) {
+                /* 使用者 2026-09-30：製程要顯示 BOM 製程提供選擇（此料號所有 BOM 出現過的製程）。
+                   查不到 BOM 時仍退回打字搜尋，不然新料號會變成選不到製程。 */
+                h += bomProcSelHtml(CUR.part_processes)
+                   + '<div class="muted-help">清單就是這個料號的製令上實際跑過的製程（括號是幾張製令）；可以加好幾個。</div>';
             } else {
-                h += '<span class="ac-wrap"><input id="fProc" value="' + esc(d.proc_name || '') + '"' + ro
-                   + ' data-eg-hint="打製程名稱或編號"></span>'
-                   + '<input type="hidden" id="fProcNo" value="' + num(d.process_no) + '">'
-                   + '<div class="muted-help">這個料號目前查不到任何製令，所以改用打字搜尋全部製程。</div>';
+                h += '<div class="bindline"><span class="ac-wrap"><input id="fProc" data-eg-hint="打製程名稱或編號，可加好幾個"></span>'
+                   + '<span id="btProc"></span></div>';
             }
-            h += '</div>';
-        } else {
-        h += '<label>製程</label><div class="bindline"><span class="ac-wrap"><input id="fProc" value="'
-           + esc(d.proc_name || '') + '"' + ro + ' data-eg-hint="打製程名稱或編號"></span>'
-           + '<input type="hidden" id="fProcNo" value="' + num(d.process_no) + '">'
-           + '<span id="btProc"></span></div>';
         }
+        h += '</div>';
     }
     /* 型式（使用者 2026-09-23）：同一個料號＋製程＋機台＋客戶底下可以再分最多三種型式，
        例如有隆齒／無隆齒，或同一台機器的上下料／架機／偏擺確認。
@@ -1331,7 +1358,7 @@ $(document).on('change', '.i-mth', function () {
 
 /** 代入預設項目（接在現有內容後面，不覆蓋使用者已經填好的） */
 $(document).on('click', '#btnApplyTpl', function () {
-    api('default_items', { process_no: num(CUR.doc.process_no) }, function (res) {
+    api('default_items', { process_nos: ssCurProcNos() }, function (res) {
         var rows = res.rows || [];
         if (!rows.length) {
             alert('這個製程還沒有設定預設的檢驗項目。\n\n要設定請到右上角「設定」→「檢驗項目預設值」。');
@@ -1607,7 +1634,7 @@ function renderDoc() {
     if ($('#fDate').length) ssDateHint($('#fDate'), 'fDateHint');
     DIRTY = false;              // 每次重畫（含存檔後重新開啟）都重新起算
     // 打字挑的那兩欄：先把「目前畫面上的字」記成已挑過的值，否則使用者一動就被判成改過而解除綁定
-    $('#fProc').data('picked', $('#fProc').val() || '');
+    ssProcRender('f');
     $('#fCus').data('picked', $('#fCus').val() || '');
     refreshBindTags();
 
@@ -1817,21 +1844,22 @@ $(document).on('click', '#rsSave', function () {
         machine_ids: JSON.stringify(ids),
         tool_id: k === 'tool' ? num(id) : 0,
         part_d_id: k === 'part' ? num(id) : 0,
-        title: CUR.doc.title, process_no: num(CUR.doc.process_no)
+        title: CUR.doc.title, process_nos: ssCurProcNos()
     }, function () { closeMask('maskPick'); openDoc(num(CUR.ver.ver_id)); load(true); });
 });
 
 /* 文件內的製程與客戶也可以改（改製程等於換了一份文件的定位，後端會再檢查會不會撞到既有文件） */
+/** 目前開著的這份文件綁了哪些製程（已存檔的值） */
+function ssCurProcNos() {
+    return $.map((CUR && CUR.doc_procs) || [], function (p) { return num(p.process_no); }).join(',');
+}
 acAttach('#fProc', {
-    action: 'search_process', hidden: '#fProcNo',
+    action: 'search_process',
     row: function (r) {
         return '<span class="hit">' + esc(r.process_name) + '</span>　<span class="muted-help">編號 '
              + num(r.process_no) + '　' + esc(r.process_type || '') + '</span>';
     },
-    pick: function (r) {
-        $('#fProc').val(r.process_name).data('picked', r.process_name);
-        $('#fProcNo').val(r.process_no); refreshBindTags();
-    }
+    pick: function (r) { ssProcAdd('f', r.process_no, r.process_name); ssProcAfter('f'); }
 });
 acAttach('#fCus', {
     action: 'search_customer', hidden: '#fCusId',
@@ -1895,7 +1923,7 @@ function saveDoc(cb) {
         $('#fDate').focus(); return;
     }
     var d = CUR.doc;
-    if ($('#fProc').length && $('#fProc').val().trim() && !num($('#fProcNo').val())) {
+    if ($('#fProc').length && $('#fProc').val().trim()) {
         alert('製程打了字卻沒有從清單挑，請重新挑一次。'); return;
     }
     // 客戶同理：後端只認客戶編號，只打字不挑會被安靜地丟掉（存完客戶欄變空的還不報錯）
@@ -1909,7 +1937,7 @@ function saveDoc(cb) {
         doc_id: num(d.doc_id), kind: CUR.kind, scope: d.scope,
         machine_model: d.machine_model || '', machine_ids: JSON.stringify(ids),
         part_d_id: num(d.part_d_id),
-        process_no: $('#fProcNo').length ? num($('#fProcNo').val()) : num(d.process_no),
+        process_nos: $('#fProcNo').length ? ($('#fProcNo').val() || '') : ssCurProcNos(),
         customer_id: $('#fCusId').length ? ($('#fCusId').val() || '') : (d.customer_id || ''),
         variant: $('#fVariant').length ? ($('#fVariant').val() || '') : (d.variant || ''),
         // 表單日期一起送：機台與量具「在不在用」以它為準，停用的機台才補得了舊資料
@@ -2001,7 +2029,7 @@ $(document).on('click', '#emSave', function () {
         doc_id: num(CUR.doc.doc_id), kind: CUR.kind, scope: CUR.doc.scope,
         machine_model: CUR.doc.machine_model || '', machine_ids: JSON.stringify(ids),
         form_date: (CUR.ver && CUR.ver.form_date) || '',
-        title: CUR.doc.title, process_no: num(CUR.doc.process_no),
+        title: CUR.doc.title, process_nos: ssCurProcNos(),
         variant: CUR.doc.variant || ''
     }, function () { closeMask('maskPick'); openDoc(num(CUR.ver.ver_id)); load(true); });
 });
@@ -4002,29 +4030,23 @@ function ssGsopItemTweak() {
 
 /* ── 製程：從這個料號的 BOM 挑 ── */
 
-/** 把 BOM 製程做成下拉（沒有 BOM 紀錄時退回原本的打字搜尋，不要讓人選不到） */
-function bomProcSelHtml(list, cur) {
+/** 把 BOM 製程做成「挑一個加一個」的下拉（沒有 BOM 紀錄時呼叫端退回打字搜尋） */
+function bomProcSelHtml(list) {
     var h = '<select id="fProcSel" data-eg-filter="輸入製程名稱或編號篩選…" style="width:100%;">'
-          + '<option value="">（未指定）</option>';
-    var hit = false;
+          + '<option value="">＋ 加入製程…</option>';
     $.each(list || [], function (i, p) {
-        var on = num(p.process_no) === num(cur);
-        if (on) hit = true;
-        h += '<option value="' + num(p.process_no) + '"' + (on ? ' selected' : '') + '>'
+        h += '<option value="' + num(p.process_no) + '" data-nm="' + esc(p.name) + '">'
            + esc(p.name) + '　#' + num(p.process_no) + '（' + num(p.bom_n) + ' 張製令）</option>';
     });
-    // 目前綁的製程如果不在 BOM 清單裡（例如製令還沒建），仍然要看得到、不可以被洗掉
-    if (!hit && num(cur) > 0) {
-        h += '<option value="' + num(cur) + '" selected>' + esc(CUR.doc.proc_name || ('製程 ' + num(cur)))
-           + '　#' + num(cur) + '（不在這個料號的 BOM 上）</option>';
-    }
     return h + '</select>';
 }
 
 $(document).on('change', '#fProcSel', function () {
     var v = $(this).val() || '';
-    $('#fProcNo').val(v);
-    $('#fProc').val(v ? $.trim($(this).find('option:selected').text().split('　')[0]) : '');
+    if (!v) return;
+    ssProcAdd('f', v, $(this).find('option:selected').data('nm'));
+    $(this).val('');
+    ssProcAfter('f');
 });
 
 /* 標準作業流程SOP：把檢驗項目整段換成「這個料號製程」的預設項目（使用者 2026-09-30）。
@@ -4136,35 +4158,43 @@ $(document).on('input change', '#nDate', function () { ssDateHint($(this), 'nDat
 function nProcPick(list) {
     var $wrap = $('#nProc').closest('.ac-wrap');
     if (!$wrap.length) return;
-    var cur = num($('#nProcNo').val());
     if (!list.length) {                       // 查不到製令 → 還原成打字搜尋
-        $('#nProcBom').remove();
+        $('#nProcBom').prev('.eg-filter-box').remove();
+        $('#nProcBom, #nProcBomHint').remove();
         $wrap.show();
-        $('#nProcBomHint').remove();
         return;
     }
     $wrap.hide();                             // 有 BOM 製程就不給自由打字（打錯對不到製程主檔）
     var h = '<select id="nProcBom" data-eg-filter="輸入製程名稱或編號篩選…" style="width:100%;">'
-          + '<option value="">（未指定）</option>';
-    var hit = false;
+          + '<option value="">＋ 加入製程…</option>';
+    var inList = {};
     $.each(list, function (i, p) {
-        var on = num(p.process_no) === cur; if (on) hit = true;
-        h += '<option value="' + num(p.process_no) + '" data-nm="' + esc(p.name) + '"' + (on ? ' selected' : '')
+        inList[num(p.process_no)] = 1;
+        h += '<option value="' + num(p.process_no) + '" data-nm="' + esc(p.name) + '"'
            + '>' + esc(p.name) + '　#' + num(p.process_no) + '（' + num(p.bom_n) + ' 張製令）</option>';
     });
     h += '</select>';
-    if ($('#nProcBom').length) $('#nProcBom').replaceWith(h);
-    else $wrap.after(h);
+    /* 清單沒變就不重建：重建會讓打字篩選框（插在下拉前面）越長越多 */
+    var sig = $.map(list, function (p) { return num(p.process_no); }).join(',');
+    if ($('#nProcBom').attr('data-sig') !== sig) {
+        $('#nProcBom').prev('.eg-filter-box').remove();
+        $('#nProcBom').remove();
+        $wrap.after(h);
+        $('#nProcBom').attr('data-sig', sig);
+    }
     if (!$('#nProcBomHint').length) {
         $('#nProcBom').after('<div id="nProcBomHint" class="muted-help">'
-            + '清單就是這個料號的製令上實際跑過的製程（括號是幾張製令）。</div>');
+            + '清單就是這個料號的製令上實際跑過的製程（括號是幾張製令）；可以加好幾個。</div>');
     }
-    if (!hit) { $('#nProcNo').val(''); $('#nProc').val(''); }
+    // 換了料號：不在新料號 BOM 上的舊選擇拿掉
+    var keep = $.grep(SSPROC.n, function (p) { return inList[num(p.no)]; });
+    if (keep.length !== SSPROC.n.length) { SSPROC.n = keep; ssProcRender('n'); probe(); }
 }
 $(document).on('change', '#nProcBom', function () {
-    var $o = $(this).find('option:selected');
-    $('#nProcNo').val($(this).val() || '');
-    $('#nProc').val($(this).val() ? ($o.data('nm') || '') : '');
+    var v = $(this).val() || '';
+    if (!v) return;
+    ssProcAdd('n', v, $(this).find('option:selected').data('nm'));
+    $(this).val('');
     probe();
 });
 

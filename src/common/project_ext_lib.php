@@ -221,7 +221,7 @@ function prj_docs_after_fai(PDO $db, int $projectId, ?string $passDate): array
             foreach (['sop' => "kind<>'sip'", 'sip' => "kind='sip'"] as $k => $kw) {
                 $w = ["(scope='part' AND part_d_id=" . $pk . ")"];
                 if ($ids) $w[] = 'doc_id IN (' . implode(',', $ids) . ')';
-                if ($nos) $w[] = 'process_no IN (' . implode(',', $nos) . ')';
+                if ($nos) { require_once __DIR__ . '/sopsip_lib.php'; $w[] = ss_proc_match_sql($db, 'doc_id', $nos); }
                 $d = (string)$db->query("SELECT MIN(DATE(created_at)) FROM ss_doc
                                           WHERE is_deleted=0 AND $kw AND (" . implode(' OR ', $w) . ")")->fetchColumn();
                 if ($d !== '' && $d > $passDate) $out[$k][$pk] = $d;

@@ -2124,10 +2124,12 @@ function prj_task_evidence(PDO $db, int $projectId, ?array $prj = null): array
             }
             if ($need) {
                 $inP = implode(',', array_map('intval', array_keys($need)));
-                foreach ($db->query("SELECT d.kind, d.title, d.proc_name, d.process_no, v.ver_no, v.form_date
+                require_once __DIR__ . '/sopsip_lib.php';
+                foreach ($db->query("SELECT d.kind, d.title, d.proc_name, dp.process_no, v.ver_no, v.form_date
                                      FROM ss_doc d LEFT JOIN ss_ver v ON v.ver_id = d.cur_ver_id
+                                     JOIN " . ss_proc_pairs_sql($db) . " dp ON dp.doc_id = d.doc_id
                                      WHERE d.is_deleted=0 AND d.kind IN ('process','sip')
-                                       AND d.process_no IN ($inP)")->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                                       AND dp.process_no IN ($inP)")->fetchAll(PDO::FETCH_ASSOC) as $r) {
                     $k = ((string)$r['kind'] === 'sip') ? 'doc_sip' : 'doc_sop';
                     $d = (string)($r['form_date'] ?? '');
                     if ($d === '') continue;
@@ -4006,7 +4008,7 @@ function prj_ss_cands(PDO $db, int $projectId, string $kind, int $dsPk = 0, stri
             $no   = (string)($db->query("SELECT D_Setting_Id FROM d_setting WHERE d_id=" . (int)$dsPk)->fetchColumn() ?: '');
             if ($no !== '') { $or[] = "(d.part_d_id IS NULL AND d.part_no_text=?)"; $p[] = $no; }
         }
-        if ($procs) $or[] = "d.process_no IN (" . implode(',', array_map('intval', $procs)) . ")";
+        if ($procs) { require_once __DIR__ . '/sopsip_lib.php'; $or[] = ss_proc_match_sql($db, 'd.doc_id', $procs); }
         $w[] = '(' . implode(' OR ', $or) . ')';
 
         $kw = trim($kw);
@@ -4150,10 +4152,10 @@ function prj_doc_sopsip_map(PDO $db, array $dsPks, array $noOf, array $scopeProc
         // 各製程各自有哪幾份製程說明書（一個製程可以有好幾份，數量要算得出來）
         // sip：只比製程，全公司任何一份都算（維持原口徑）。
         $covered = ['sop' => [], 'sip' => []];
-        foreach ($db->query("SELECT process_no, COUNT(*) c FROM ss_doc
-                             WHERE is_deleted=0 AND kind='sip'
-                               AND process_no IS NOT NULL AND process_no>0
-                             GROUP BY process_no")->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        foreach ($db->query("SELECT dp.process_no, COUNT(*) c FROM ss_doc d
+                             JOIN " . ss_proc_pairs_sql($db) . " dp ON dp.doc_id = d.doc_id
+                             WHERE d.is_deleted=0 AND d.kind='sip'
+                             GROUP BY dp.process_no")->fetchAll(PDO::FETCH_ASSOC) as $r) {
             $covered['sip'][(int)$r['process_no']] = (int)$r['c'];
         }
         // sop（kind='process'）：機台＋製程都要對得上，才算「這個專案已經有 SOP 可以用」。
@@ -4163,10 +4165,11 @@ function prj_doc_sopsip_map(PDO $db, array $dsPks, array $noOf, array $scopeProc
         if ($projMachines) {
             $procNosSop = array_keys($projMachines);
             $inP = implode(',', array_fill(0, count($procNosSop), '?'));
-            $st = $db->prepare("SELECT d.doc_id, d.process_no, d.machine_id
+            $st = $db->prepare("SELECT d.doc_id, dp.process_no, d.machine_id
                                 FROM ss_doc d
+                                JOIN " . ss_proc_pairs_sql($db) . " dp ON dp.doc_id = d.doc_id
                                 WHERE d.is_deleted=0 AND d.kind='process'
-                                  AND d.process_no IN ($inP)");
+                                  AND dp.process_no IN ($inP)");
             $st->execute($procNosSop);
             $sopDocs = $st->fetchAll(PDO::FETCH_ASSOC);
             // 這些候選文件各自綁了哪些機台：ss_doc.machine_id（單台，舊資料）與 ss_doc_machine（多台）都要看

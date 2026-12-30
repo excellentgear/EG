@@ -462,6 +462,14 @@ function ss_ensure_schema(PDO $db): void
             UNIQUE KEY uk_dm (doc_id, machine_id), INDEX idx_m (machine_id)
         ) DEFAULT CHARSET=utf8mb4 COMMENT='文件↔機器編號（同型號多台）'");
 
+        // 文件↔製程（一份文件可綁多個）。建表當下把既有的單一製程回填進來
+        if (empty($have['ss_doc_proc'])) {
+            $db->exec("CREATE TABLE ss_doc_proc (
+                doc_id INT NOT NULL, process_no INT NOT NULL, seq INT NOT NULL DEFAULT 1,
+                PRIMARY KEY (doc_id, process_no), INDEX idx_p (process_no)
+            ) DEFAULT CHARSET=utf8mb4 COMMENT='SOP／SIP 文件綁定的製程'");
+        }
+
         // 檢驗項目的預設值：std＝全站標準項目（精度等級／外觀／包裝那幾列），proc＝某個製程專屬
         if (empty($have['ss_item_tpl'])) $db->exec("CREATE TABLE ss_item_tpl (
             tpl_id INT AUTO_INCREMENT PRIMARY KEY,
@@ -490,6 +498,16 @@ function ss_ensure_schema(PDO $db): void
         ss_ensure_col($db, 'ss_ver', 'paper', "VARCHAR(4) NULL COMMENT '列印紙張 A4/A3，空＝用預設'");
         ss_ensure_col($db, 'ss_ver', 'orient', "VARCHAR(10) NULL COMMENT '列印方向 portrait/landscape，空＝用預設'");
         ss_ensure_col($db, 'ss_doc', 'process_no', "INT NULL COMMENT '綁定製程 process_no.ProcessNo（工程名稱就是它）'");
+        // 多製程：回填舊資料（只補子表裡還沒有任何一列的文件），proc_name 要放得下多個名稱
+        $db->exec("INSERT IGNORE INTO ss_doc_proc (doc_id, process_no, seq)
+                   SELECT d.doc_id, d.process_no, 1 FROM ss_doc d
+                    WHERE d.process_no > 0 AND NOT EXISTS (SELECT 1 FROM ss_doc_proc x WHERE x.doc_id=d.doc_id)");
+        try {
+            $c = $db->query("SHOW COLUMNS FROM ss_doc LIKE 'proc_name'")->fetch(PDO::FETCH_ASSOC);
+            if ($c && stripos((string)$c['Type'], 'varchar(120)') === 0) {
+                $db->exec("ALTER TABLE ss_doc MODIFY proc_name VARCHAR(255) NULL COMMENT '製程（工程名稱，多個以、串接）'");
+            }
+        } catch (Throwable $e) { /* 動不了就維持原樣 */ }
         ss_ensure_col($db, 'ss_doc', 'machine_model', "VARCHAR(100) NULL COMMENT '設備SOP綁的機台型號'");
         /* 2026-09-23：型號可以多選，所以這一欄會存「A、B、C」——100 字不夠，放寬到 255。
            `ss_ensure_col` 只在欄位不存在時建，既有欄位要另外 MODIFY 一次（只加長不縮短，安全）。 */
@@ -859,6 +877,134 @@ function ss_signer_check(PDO $db, int $uid, string $formDate, string $signDate, 
 }
 
 /* ════════════════════════════ 讀取 ════════════════════════════ */
+
+/* ────────────────────────── 文件↔製程（一份文件可綁多個） ──────────────────────────
+ * 唯一來源是 ss_doc_proc；ss_doc.process_no 降為「第一個製程」快取、proc_name 是全部名稱以「、」串接
+ * （清單／列印直接印這一欄）。查「哪些文件綁了某製程」一律用 ss_proc_pairs_sql()，不要直接比 ss_doc.process_no。 */
+
+/** 前端送來的製程清單：陣列／JSON／"12,168"／單一數字都收；去重、保留順序 */
+function ss_proc_ids($v): array
+{
+    if (is_string($v)) {
+        $d = json_decode($v, true);
+        $v = is_array($d) ? $d : explode(',', $v);
+    }
+    return array_values(array_unique(array_filter(array_map('intval', (array)$v), fn($n) => $n > 0)));
+}
+
+function ss_doc_proc_has_table(PDO $db): bool
+{
+    static $has = false;
+    if (!$has) {
+        try { $has = (bool)$db->query("SHOW TABLES LIKE 'ss\\_doc\\_proc'")->fetchColumn(); }
+        catch (Throwable $e) { $has = false; }
+    }
+    return $has;
+}
+
+/** (doc_id, process_no) 的衍生表；還沒建子表時退回 ss_doc.process_no */
+function ss_proc_pairs_sql(PDO $db): string
+{
+    $own = "SELECT doc_id, process_no FROM ss_doc WHERE process_no > 0";
+    return ss_doc_proc_has_table($db)
+         ? "(SELECT doc_id, process_no FROM ss_doc_proc UNION $own)"
+         : "($own)";
+}
+
+/** 「這份文件綁了其中任一個製程」的條件式；$col＝外層的 doc_id 欄位 */
+function ss_proc_match_sql(PDO $db, string $col, array $nos): string
+{
+    $nos = ss_proc_ids($nos);
+    if (!$nos) return '1=0';
+    return "$col IN (SELECT dpm.doc_id FROM " . ss_proc_pairs_sql($db) . " dpm WHERE dpm.process_no IN ("
+         . implode(',', $nos) . "))";
+}
+
+/** 一份文件綁的製程編號（第一個在前） */
+function ss_doc_proc_ids(PDO $db, int $docId): array
+{
+    if ($docId <= 0) return [];
+    if (ss_doc_proc_has_table($db)) {
+        $st = $db->prepare("SELECT process_no FROM ss_doc_proc WHERE doc_id=? ORDER BY seq, process_no");
+        $st->execute([$docId]);
+        $ids = ss_proc_ids($st->fetchAll(PDO::FETCH_COLUMN));
+        if ($ids) return $ids;
+    }
+    $st = $db->prepare("SELECT process_no FROM ss_doc WHERE doc_id=?");
+    $st->execute([$docId]);
+    return ss_proc_ids([(int)$st->fetchColumn()]);
+}
+
+/** 同上，帶名稱（畫面的標籤用） */
+function ss_doc_procs(PDO $db, int $docId): array
+{
+    $out = [];
+    foreach (ss_doc_proc_ids($db, $docId) as $no) {
+        $r = ss_proc_row($db, $no);
+        $out[] = ['process_no' => $no, 'process_name' => (string)($r['process_name'] ?? ('製程 ' . $no))];
+    }
+    return $out;
+}
+
+function ss_doc_procs_set(PDO $db, int $docId, array $nos): void
+{
+    if (!ss_doc_proc_has_table($db)) return;
+    $db->prepare("DELETE FROM ss_doc_proc WHERE doc_id=?")->execute([$docId]);
+    $ins = $db->prepare("INSERT INTO ss_doc_proc (doc_id, process_no, seq) VALUES (?,?,?)");
+    foreach (ss_proc_ids($nos) as $i => $no) $ins->execute([$docId, $no, $i + 1]);
+}
+
+/** 多個製程名稱串成一句（doc 的 proc_name／自動文件名稱共用） */
+function ss_proc_names(PDO $db, array $nos): string
+{
+    $names = [];
+    foreach (ss_proc_ids($nos) as $no) {
+        $r = ss_proc_row($db, $no);
+        if ($r) $names[] = (string)$r['process_name'];
+    }
+    return mb_substr(implode('、', array_unique($names)), 0, 250);
+}
+
+/** 多製程的代入設定：任一個製程設了自動代入就代入 */
+function ss_proc_cfg_multi(PDO $db, array $nos): array
+{
+    $nos = ss_proc_ids($nos);
+    if (!$nos) return ss_proc_cfg($db, 0);
+    $cfg = ss_proc_cfg($db, $nos[0]);
+    foreach (array_slice($nos, 1) as $no) {
+        $c = ss_proc_cfg($db, $no);
+        $cfg['auto_apply'] = max((int)$cfg['auto_apply'], (int)$c['auto_apply']);
+        $cfg['with_std']   = max((int)$cfg['with_std'], (int)$c['with_std']);
+    }
+    return $cfg;
+}
+
+/**
+ * 多製程的檢驗項目預設值：各製程的專屬項目合併、內容相同的只留一列。
+ * 任一製程有專屬項目時，其他沒設定的製程不會再把全站標準項目帶進來（除非有勾「另外再帶」）。
+ */
+function ss_default_items_multi(PDO $db, array $nos, ?bool $withStd = null, string $use = 'sip'): array
+{
+    $nos = ss_proc_ids($nos);
+    if (count($nos) <= 1) return ss_default_items($db, $nos[0] ?? 0, $withStd, $use);
+
+    $fam = ss_tpl_family($use);
+    $all = [];
+    foreach ($nos as $no) foreach (ss_default_items($db, $no, $withStd, $use) as $r) $all[] = $r;
+
+    $hasProc = (bool)array_filter($all, fn($r) => $r['tpl_kind'] === $fam['proc']);
+    $std     = $withStd === null ? (int)ss_proc_cfg_multi($db, $nos)['with_std'] === 1 : $withStd;
+
+    $out = []; $seen = [];
+    foreach ($all as $r) {
+        if ($hasProc && !$std && $r['tpl_kind'] === $fam['std']) continue;
+        $key = implode('|', [$r['ctrl_point'], $r['q_char'], $r['up_limit'], $r['lo_limit'], $r['method']]);
+        if (isset($seen[$key])) continue;
+        $seen[$key] = 1;
+        $out[] = $r;
+    }
+    return $out;
+}
 
 function ss_doc_get(PDO $db, int $docId): ?array
 {
@@ -1262,13 +1408,23 @@ function ss_doc_save(PDO $db, array $in, int $uid, string $uname): int
        量具的說明書講的是「這支量具怎麼用」，跟走到哪一關無關；
        在這裡歸零是刻意的：只把畫面上的欄位藏起來，舊值會一直留著，
        重複判定還會把它算進鍵裡，看起來就像「明明沒設製程卻說撞到」。 */
-    $procNo = $scope === 'tool' ? 0 : (int)($in['process_no'] ?? 0);
-    $procNm = null;
-    if ($procNo > 0) {
-        $pr = ss_proc_row($db, $procNo);
-        if (!$pr) throw new RuntimeException('請從清單挑製程（找不到這個製程編號）');
-        $procNm = (string)$pr['process_name'];
+    /* 製程可以綁多個：`process_nos` 為準；舊呼叫端只送 `process_no`（單一）——
+       送來的就是原本的第一個製程時，視為「沒有要改」，不可以把其他幾個洗掉。 */
+    $oldProcs = $old ? ss_doc_proc_ids($db, $docId) : [];
+    if (array_key_exists('process_nos', $in)) {
+        $procNos = ss_proc_ids($in['process_nos']);
+    } elseif (array_key_exists('process_no', $in)) {
+        $one = (int)$in['process_no'];
+        $procNos = ($oldProcs && $one === (int)($old['process_no'] ?? 0)) ? $oldProcs : ss_proc_ids([$one]);
+    } else {
+        $procNos = $oldProcs;
     }
+    if ($scope === 'tool') $procNos = [];
+    foreach ($procNos as $pn) {
+        if (!ss_proc_row($db, $pn)) throw new RuntimeException('請從清單挑製程（找不到製程編號 ' . $pn . '）');
+    }
+    $procNo = $procNos[0] ?? 0;          // ss_doc.process_no 只放第一個（快取）
+    $procNm = $procNos ? ss_proc_names($db, $procNos) : null;
 
     /* 沒送的欄位一律不動（`array_key_exists` 判「有沒有送這個欄位」，送空字串才是清空）。
        本專案已經踩過好幾次：「調整機器編號」「改綁定對象」那兩支只送了一部分欄位，
@@ -1312,7 +1468,7 @@ function ss_doc_save(PDO $db, array $in, int $uid, string $uname): int
     $title = trim((string)($in['title'] ?? ''));
     if ($title === '') {
         $title = ss_auto_title($db, $kind, $scope, [
-            'process_no' => $procNo, 'machine_model' => $model, 'machine_id' => $machineId,
+            'process_nos' => $procNos, 'machine_model' => $model, 'machine_id' => $machineId,
             'part_d_id' => $partDId, 'tool_id' => $toolId, 'variant' => $variant,
         ]);
     }
@@ -1329,11 +1485,12 @@ function ss_doc_save(PDO $db, array $in, int $uid, string $uname): int
     if ($docId > 0) {
         $oldM = ss_machine_key(array_column(ss_doc_machines($db, $docId), 'machine_id'));
         $newM = array_key_exists('machine_ids', $in) ? ss_machine_key($machineIds) : $oldM;
+        $oldP = $oldProcs; $newP = $procNos; sort($oldP); sort($newP);
         $keyChanged = !$old || (string)($old['scope'] ?? '') !== $scope
             || trim((string)($old['machine_model'] ?? '')) !== (string)$model
             || (int)($old['part_d_id'] ?? 0) !== $partDId
             || (int)($old['tool_id'] ?? 0) !== $toolId
-            || (int)($old['process_no'] ?? 0) !== $procNo
+            || $oldP !== $newP
             || trim((string)($old['customer_id'] ?? '')) !== trim((string)$cusId)
             || ss_variant_norm((string)($old['variant'] ?? '')) !== ss_variant_norm($variant)
             || $oldM !== $newM;
@@ -1341,7 +1498,7 @@ function ss_doc_save(PDO $db, array $in, int $uid, string $uname): int
     if ($keyChanged) {
         $scan = ss_dup_scan($db, $kind, $scope, [
             'machine_model' => $model, 'machine_id' => $machineId, 'part_d_id' => $partDId,
-            'tool_id' => $toolId, 'process_no' => $procNo, 'machine_ids' => $machineIds,
+            'tool_id' => $toolId, 'process_nos' => $procNos, 'machine_ids' => $machineIds,
             'customer_id' => (string)$cusId, 'variant' => $variant,
         ], $docId);
         $dup = array_values(array_filter($scan, fn($r) => !empty($r['is_dup'])));
@@ -1372,6 +1529,7 @@ function ss_doc_save(PDO $db, array $in, int $uid, string $uname): int
         $st->execute([$scope, $machineId ?: null, $model ?: null, $toolId ?: null, $partDId ?: null, $partNo, $title,
                       $procNo ?: null, $procNm, $cusId, $cusNm, $variant !== '' ? $variant : null, $layout, $uid, $docId]);
         if (ss_scope_has_machines($scope, $kind) && array_key_exists('machine_ids', $in)) ss_doc_machines_set($db, $docId, $machineIds, $asof);
+        ss_doc_procs_set($db, $docId, $procNos);
         return $docId;
     }
     $st = $db->prepare("INSERT INTO ss_doc (kind, scope, machine_id, machine_model, tool_id, part_d_id, part_no_text, title,
@@ -1381,6 +1539,7 @@ function ss_doc_save(PDO $db, array $in, int $uid, string $uname): int
                   $procNo ?: null, $procNm, $cusId, $cusNm, $variant !== '' ? $variant : null, $layout, $uid, $uname]);
     $newId = (int)$db->lastInsertId();
     if (ss_scope_has_machines($scope, $kind)) ss_doc_machines_set($db, $newId, $machineIds, $asof);
+    ss_doc_procs_set($db, $newId, $procNos);
     return $newId;
 }
 
@@ -1451,11 +1610,11 @@ function ss_ver_create(PDO $db, int $docId, array $in, int $uid): int
        （使用者 2026-09-30：檢驗項目請自動設定為該料號製程的預設項目）。 */
     $isGsop = $doc && ss_layout_of($doc) === 'gsop';
     if ($doc && ((string)$doc['kind'] === 'sip' || $isGsop) && empty($in['_no_default_items'])) {
-        $pno = (int)($doc['process_no'] ?? 0);
-        $cfg = ss_proc_cfg($db, $pno);
+        $pnos = ss_doc_proc_ids($db, $docId);
+        $cfg = ss_proc_cfg_multi($db, $pnos);
         $want = array_key_exists('apply_default', $in) ? (int)$in['apply_default'] : (int)$cfg['auto_apply'];
         if ($want === 1) {
-            $rows = ss_default_items($db, $pno, null, $isGsop ? 'gsop' : 'sip');
+            $rows = ss_default_items_multi($db, $pnos, null, $isGsop ? 'gsop' : 'sip');
             // 標準作業流程SOP 的擔當者固定「生產」（使用者 2026-09-30）
             if ($isGsop && $rows && ($own = ss_gsop_owner_dept($db)) > 0) {
                 foreach ($rows as &$r) { $r['owner_dept_id'] = $own; $r['owner'] = '生產'; }
@@ -1922,7 +2081,7 @@ function ss_list(PDO $db, array $f): array
     if (!empty($f['part_d_id'])) { $w[] = "d.part_d_id=?"; $p[] = (int)$f['part_d_id']; }
     if (!empty($f['status']) && isset(ss_statuses()[$f['status']])) { $w[] = "v.status=?"; $p[] = (string)$f['status']; }
     if (!empty($f['year'])) { $w[] = "YEAR(v.form_date)=?"; $p[] = (int)$f['year']; }
-    if (!empty($f['process_no'])) { $w[] = "d.process_no=?"; $p[] = (int)$f['process_no']; }
+    if (!empty($f['process_no'])) $w[] = ss_proc_match_sql($db, 'd.doc_id', [(int)$f['process_no']]);
     if (!empty($f['customer'])) {
         $w[] = "(d.customer_name LIKE ? OR v.customer_name LIKE ?)";
         $p[] = '%' . (string)$f['customer'] . '%'; $p[] = '%' . (string)$f['customer'] . '%';
@@ -2471,9 +2630,7 @@ function ss_auto_title(PDO $db, string $kind, string $scope, array $in): string
 
 function ss_auto_title_base(PDO $db, string $kind, string $scope, array $in): string
 {
-    $proc = '';
-    $pno  = (int)($in['process_no'] ?? 0);
-    if ($pno > 0) { $r = ss_proc_row($db, $pno); $proc = (string)($r['process_name'] ?? ''); }
+    $proc = ss_proc_names($db, ss_proc_ids($in['process_nos'] ?? ($in['process_no'] ?? [])));
 
     if ($scope === 'tool') {
         $t = ss_tool_row($db, (int)($in['tool_id'] ?? 0));
@@ -2569,9 +2726,10 @@ function ss_dup_scan(PDO $db, string $kind, string $scope, array $in, int $excep
         $w[] = "d.scope='general'";
     }
 
-    $pno = (int)($in['process_no'] ?? 0);
-    if ($pno > 0) { $w[] = "d.process_no=?"; $p[] = $pno; }
-    else          { $w[] = "(d.process_no IS NULL OR d.process_no=0)"; }
+    // 多製程：有任何一個製程重疊就算同一組（同一對象的同一道製程不該有兩份文件講它）
+    $pnos = ss_proc_ids($in['process_nos'] ?? ($in['process_no'] ?? []));
+    if ($pnos) $w[] = ss_proc_match_sql($db, 'd.doc_id', $pnos);
+    else       $w[] = "(d.process_no IS NULL OR d.process_no=0)";
 
     if ($exceptDocId > 0) { $w[] = "d.doc_id<>?"; $p[] = $exceptDocId; }
 

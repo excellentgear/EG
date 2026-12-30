@@ -149,6 +149,10 @@ foreach ($KIND_SCOPES_NEW as $k => $ss) foreach ($ss as $sc) {
         .bindline { display:flex; align-items:center; gap:6px; }
         .bindline > input { flex:1; min-width:0; }
         .bindline > .ac-wrap { flex:1; min-width:0; position:relative; }
+        .procchip { display:inline-block; line-height:18px; font-size:12.5px; padding:2px 8px; margin:0 6px 4px 0;
+                    border-radius:10px; background:#F3E3C6; color:#6B4A18; border:1px solid #D8B579; }
+        .procchip .muted-help { line-height:18px; }
+        .procchip-x { cursor:pointer; margin-left:6px; color:#9C3312; font-size:14px; }
         .sec { border:1px solid var(--line); border-radius:7px; padding:9px 11px; margin-bottom:10px; background:#FFFDF8; }
         .sec h5 { margin:0 0 8px; font-size:13.5px; color:var(--ink2); display:flex; align-items:center; gap:8px; }
         table.grid { width:100%; border-collapse:collapse; font-size:12.5px; }
@@ -470,10 +474,11 @@ foreach ($KIND_SCOPES_NEW as $k => $ss) foreach ($ss as $sc) {
 
             <!-- 製程＝紙本上的「工程名稱」，同一件事所以只留一欄 -->
             <label id="nProcLab">製程</label>
-            <div class="wide ac-wrap">
-                <input type="text" id="nProc" data-eg-hint="打製程名稱或編號（齒研、12）">
+            <div class="wide" id="nProcCell">
+                <div id="nProcChips"></div>
+                <div class="ac-wrap"><input type="text" id="nProc" data-eg-hint="打製程名稱或編號（齒研、12），可加好幾個"></div>
                 <input type="hidden" id="nProcNo">
-                <div class="muted-help" id="nProcHint">紙本上的「工程名稱」就是製程，一律從製程主檔挑。同一個對象的不同製程可以各有一份文件。</div>
+                <div class="muted-help" id="nProcHint">紙本上的「工程名稱」就是製程，一律從製程主檔挑；一份文件可以綁多個製程（例如兩個包裝代號）。</div>
             </div>
 
             <label>客戶</label>
@@ -590,6 +595,10 @@ foreach ($KIND_SCOPES_NEW as $k => $ss) foreach ($ss as $sc) {
                 跟製程主檔的製程名稱對不起來，自動猜只會猜錯。沒綁製程不影響列印
                 （「製程名稱」那格會退回用文件名稱），只影響「工程名稱」欄與檢驗項目預設值的代入。</li>
             <li><b>「工程名稱」就是製程</b>（日式用語，工程＝工序），所以只有一欄「製程」，一律從製程主檔挑。</li>
+            <li><b>一份文件可以綁多個製程</b>（例如兩個包裝代號）：挑一個就加一個標籤，按標籤上的 × 移除。
+                清單與列印的製程名稱以「、」串起來；管制計畫與專案文件檢核查到任一個製程都認得這份文件；
+                代入預設檢驗項目時各製程的項目合併、內容相同的只留一列。
+                <b>重複判定</b>：同一個對象、機台、客戶、型式下，只要有任一個製程重疊就算重複。</li>
             <li><b>三種版面都可以選「通用」或「特定料號」</b>；設備操作說明書另外還有「機台」「量具」。</li>
             <li><b>機台型號、量具、使用機台一律是「先點分類、再點項目」的兩層挑選器</b>
                 （與線上檢驗「選擇本單使用的量具」同一套）：<b>機台的分類就是它在機台主檔綁定的製程</b>、
