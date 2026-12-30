@@ -19,6 +19,7 @@ function toolTypeName(it) {
 function toolParts(it) {
     var type = toolTypeName(it), no = String(it.tool_no || '');
     if (type && (no === 'N/A' || no === type)) no = '';
+    if (!type && !no) no = 'N/A';          // 沒填量具類型一律顯示 N/A（後端存檔同規則）
     return [type, no];
 }
 function toolPickHtml(pi, ii, it) {
@@ -70,7 +71,12 @@ function toolList($me, kw) {
         renderProcs();
     });
 }
-$(document).on('focus click', '.tool-pick', function () { toolList($(this), ''); });
+$(document).on('focus click', '.tool-pick', function () {
+    var el = this;
+    if (el.value === 'N/A') setTimeout(function () { if (document.activeElement === el) el.select(); }, 0);   // 打字直接蓋掉 N/A
+    toolList($(this), '');
+});
+$(document).on('blur', '.tool-pick', function () { if (!$.trim(this.value)) this.value = 'N/A'; });
 $(document).on('input', '.tool-pick', function () {
     var $me = $(this), pi = +$me.data('pi'), ii = +$me.data('ii');
     toolSet(pi, ii, null, null, $me.val().trim());   // 自己打的字照存（主檔沒有的治具等）

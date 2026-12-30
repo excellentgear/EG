@@ -1337,7 +1337,10 @@ function cp_autofill_preview(PDO $db, array $opt): array
 
     $tm = cp_tool_methods($db);
     foreach ($res['processes'] as &$pp) {
-        foreach ($pp['items'] as &$pi) $pi['eval_method'] = cp_derive_method($db, $pi, $tm);
+        foreach ($pp['items'] as &$pi) {
+            $pi['eval_method'] = cp_derive_method($db, $pi, $tm);
+            $pi['tool_no'] = cp_tool_no($pi);
+        }
         unset($pi);
     }
     unset($pp);
@@ -2414,6 +2417,13 @@ function cp_tool_methods(PDO $db): array
     return $out;
 }
 
+/** 量具類型沒填（沒大類、沒指定量具、也沒手打）一律記 N/A */
+function cp_tool_no(array $it): string
+{
+    $no = trim((string)($it['tool_no'] ?? ''));
+    return $no === '' && empty($it['tool_type_id']) && empty($it['tool_id']) ? 'N/A' : $no;
+}
+
 /** 有選量具大類（或指定量具）的特性列，檢驗方法一律由大類推導 */
 function cp_derive_method(PDO $db, array $it, array $methods): string
 {
@@ -2717,7 +2727,7 @@ function cp_save(PDO $db, array $in, array $perm): array
                     trim((string)($it['lo_limit'] ?? '')),
                     cp_derive_method($db, $it, $toolMethods),
                     (int)($it['tool_id'] ?? 0) ?: null,
-                    trim((string)($it['tool_no'] ?? '')),
+                    cp_tool_no($it),
                     (int)($it['tool_type_id'] ?? 0) ?: null,
                     trim((string)($it['sample_size'] ?? '')),
                     trim((string)($it['sample_freq'] ?? '')),
@@ -2774,7 +2784,7 @@ function cp_validate_for_submit(array $doc): array
         foreach (($p['items'] ?? []) as $it) {
             $nItem++;
             $miss = [];
-            if (trim((string)($it['eval_method'] ?? '')) === '' && trim((string)($it['tool_no'] ?? '')) === '' && empty($it['tool_type_id'])) $miss[] = '檢驗方法';
+            if (trim((string)($it['eval_method'] ?? '')) === '' && in_array(trim((string)($it['tool_no'] ?? '')), ['', 'N/A'], true) && empty($it['tool_type_id'])) $miss[] = '檢驗方法';
             if (trim((string)($it['sample_freq'] ?? '')) === '' && trim((string)($it['sample_size'] ?? '')) === '') $miss[] = '樣本/頻率';
             if ($miss) {
                 $bad[] = ($p['process_name'] ?: ('製程' . $p['process_no'])) . '「'
