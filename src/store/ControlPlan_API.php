@@ -124,9 +124,15 @@ case 'copy_from_cp': {
 case 'recalc_insp': {
     $rows = $jsonArr('processes');
     $partDId = (int)($_POST['part_d_id'] ?? 0);
-    $rows = cp_compute_insp_stages($db, $rows);
+    $rows = cp_recalc_insp_stages($db, $rows);
     $rows = cp_insp_gap_annotate($db, $rows, $partDId ?: null);
     jout(true, ['processes' => $rows]);
+}
+
+/* 畫面上的「從製程流程展開」（純計算、不寫入），與自動帶入同一支函式 */
+case 'pfd_expand': {
+    $only = array_map('intval', $jsonArr('only'));
+    jout(true, cp_expand_by_pfd($db, $jsonArr('processes'), $only));
 }
 
 /* 該訂單綁到的製令（給「選製令」用） */

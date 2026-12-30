@@ -32,6 +32,7 @@ if (!isset($_SESSION['userName'])) {
 include_once '../../src/common/_config.php';
 include_once '../../src/common/DBConnection.php';
 include_once '../../src/common/control_plan_lib.php';
+include_once '../../src/common/process_flow_lib.php';   // PFD_ATTRS 站點屬性
 
 $db = (new DBConnection())->getPDO();
 cp_ensure_schema($db);
@@ -129,6 +130,10 @@ $roleLabel = $P['admin'] ? '管制計畫管理員' : ($P['approve'] ? '可核准
         .proc-f { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:7px; }
         .proc-f label { font-size:12px; color:#8A5A2B; display:block; margin:0 0 2px; }
         .proc-f input { height:28px; font-size:13px; padding:2px 7px; border:1px solid #d8c3a0; border-radius:4px; }
+        .proc-f textarea { width:100%; font-size:13px; line-height:18px; padding:4px 7px; border:1px solid #d8c3a0; border-radius:4px; resize:vertical; }
+        .attr-box label { display:inline-block; margin:0 8px 0 0; font-size:13px; line-height:28px; color:#6b4a28; font-weight:normal; }
+        .attr-box input { height:auto; vertical-align:-1px; }
+        .pre-steps { font-size:12px; color:#8a6d45; white-space:pre-line; text-align:left; }
 
         .hd-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(210px,1fr)); gap:8px 12px;
             background:#FDF6EC; border:1px solid #e6d5bb; border-radius:6px; padding:10px 12px; margin-bottom:10px; }
@@ -586,7 +591,7 @@ $roleLabel = $P['admin'] ? '管制計畫管理員' : ($P['approve'] ? '可核准
 
             <h4>操作步驟</h4>
             <ul>
-                <li><b>從製程流程展開</b>（編輯畫面）：依「製程流程設定」把每道製程拆成站點（例：齒研→裝夾校正、齒研加工、清潔、成品量測），原有特性列會保留在加工站；展開後要按「儲存」。</li>
+                <li><b>製程流程站點</b>：自動帶入時會依「製程流程設定」把每道製程展開成站點（例：齒研→裝夾校正、齒研加工、清潔、成品量測），並帶入細部作業步驟與屬性；特性列掛在加工站。手動建立或舊的管制計畫可按編輯畫面的「從製程流程展開」，展開後要按「儲存」。</li>
                 <li>到「自動帶入／建議建立」→ 搜尋並點選訂單 → 選階段 →「預覽帶入內容」→ 確認後「建立」。</li>
                 <li>或在「管制計畫清單」按「建立管制計畫」從空白開始，製程列自己新增。</li>
                 <li>編輯畫面可逐列增刪特性、改規格與頻率、選檢具、挑反應計畫。</li>
@@ -671,6 +676,7 @@ var CANVIEW  = <?= $P['view'] ? 'true' : 'false' ?>;
 
 var STAGES = [], CLASSES = [], REACTS = [], CTRL_METHODS = [], ASMETA = {}, TAGSTATUS = {};
 var ASTAGDEFS = [], EXCLTAGS = [], REQTAGS = [];   // 稽核製程標籤定義／被排除的／要求建 CP 的
+var PFD_ATTRS = <?= json_encode(PFD_ATTRS, JSON_UNESCAPED_UNICODE) ?>;
 var KGCODES = [], PACKCODES = [], FQC_THRESHOLD = 4, ASTAGINSP = {};   // 檢驗類別自動判定：客供料(IQC,唯讀)／包裝(唯讀)／FQC內容切換門檻／AS稽核製程次站設定
 var DOC = null;          // 目前編輯中的 CP
 var LIST_PAGE = 1;
@@ -951,7 +957,9 @@ function renderProcs(){
           +  '</div><div class="proc-body">'
           +  '<div class="proc-f">'
           +   '<div><label>製程名稱</label><input type="text" data-pf="process_name" data-pi="'+pi+'" value="'+esc(p.process_name||'')+'" style="width:150px;"></div>'
-          +   '<div><label>作業說明</label><input type="text" data-pf="op_desc" data-pi="'+pi+'" value="'+esc(p.op_desc||'')+'" style="width:260px;"></div>'
+          +   '<div><label>屬性</label>' + attrChecks(p, pi) + '</div>'
+          +   '<div><label>屬性備註</label><input type="text" data-pf="attr_note" data-pi="'+pi+'" value="'+esc(p.attr_note||'')+'" maxlength="60" style="width:170px;"></div>'
+          +   '<div style="flex:1 1 100%;"><label>作業說明／細部作業步驟（一行一個）</label><textarea data-pf="op_desc" data-pi="'+pi+'" rows="'+opRows(p.op_desc)+'">'+esc(p.op_desc||'')+'</textarea></div>'
           +   '<div><label>機器／裝置</label><input type="text" data-pf="machine" data-pi="'+pi+'" value="'+esc(p.machine||'')+'" style="width:170px;"></div>'
           +   '<div><label>治具／工具</label><input type="text" data-pf="jig_tool" data-pi="'+pi+'" value="'+esc(p.jig_tool||'')+'" style="width:170px;"></div>'
           +   '<div><label>委外廠商</label><input type="text" data-pf="maker_name" data-pi="'+pi+'" value="'+esc(p.maker_name||'')+'" style="width:140px;"></div>'
@@ -1052,6 +1060,22 @@ function inspSelect(p, pi){
     opts.forEach(function(o){ h += '<option value="'+o[0]+'"'+((p.insp_stage||'')===o[0]?' selected':'')+'>'+o[1]+'</option>'; });
     return h + '</select>';
 }
+function attrChecks(p, pi){
+    var have = String(p.step_attrs || '').split(',');
+    return '<span class="attr-box">' + PFD_ATTRS.map(function(a){
+        return '<label><input type="checkbox" data-attr="'+a+'" data-pi="'+pi+'" data-eg-skip'+($.inArray(a, have) >= 0 ? ' checked' : '')+'> '+a+'</label>';
+    }).join('') + '</span>';
+}
+function opRows(t){ return Math.min(10, Math.max(2, String(t || '').split('\n').length)); }
+function attrText(p){
+    var a = String(p.step_attrs || '').split(',').filter(Boolean).join('／');
+    return a ? '［' + a + (p.attr_note ? '：' + p.attr_note : '') + '］' : '';
+}
+$(document).on('change', '[data-attr]', function(){
+    var pi = +$(this).data('pi');
+    if (!DOC || !DOC.processes[pi]) return;
+    DOC.processes[pi].step_attrs = $(this).closest('.attr-box').find('[data-attr]:checked').map(function(){ return $(this).data('attr'); }).get().join(',');
+});
 function td(pi, ii, f, v, style, isTa, bare){
     var open = bare ? '' : '<td>', close = bare ? '' : '</td>';
     if (isTa) {
@@ -1163,52 +1187,13 @@ $('#btnPfdFill').on('click', function(){
     var targets = (DOC.processes || []).filter(expandable);
     if (!targets.length) { toast('沒有可展開的製程列（需有製程代號、且尚未展開過）。', true); return; }
     EGPfd.open({ processNos: targets.map(function(p){ return p.process_no; }), onApply: function(chain){
-        var byNo = {};
-        chain.forEach(function(c){ if (c.source !== 'none') (byNo[c.process_no] = byNo[c.process_no] || []).push(c); });
-        var out = [], n = 0;
-        (DOC.processes || []).forEach(function(p){
-            var c = expandable(p) && byNo[p.process_no] ? byNo[p.process_no].shift() : null;
-            if (!c) { out.push(p); return; }
-            var main = -1;
-            ['加工','檢驗'].forEach(function(a){
-                if (main < 0) c.steps.forEach(function(s, i){ if (main < 0 && s.attrs.indexOf(a) >= 0) main = i; });
-            });
-            if (main < 0) main = 0;
-            c.steps.forEach(function(s, i){
-                var row = $.extend({}, p, {
-                    cp_proc_id: 0, src: 'pfd',
-                    process_name: s.op + ' ' + s.station,
-                    op_desc: ((s.subs || []).map(function(t, k){ return (k+1) + '.' + t; }).join('；') + (s.attrs.length ? '（' + s.attrs.join('／') + (s.note ? '：' + s.note : '') + '）' : '')).substring(0, 500),
-                    items: i === main ? (p.items || []) : []
-                });
-                if (i !== main) { row.insp_stage = ''; row.insp_gap = ''; row.pfmea_note = ''; row.hint = ''; row.machine = ''; row.jig_tool = ''; }
-                else if (p.op_desc) row.op_desc = p.op_desc;
-                out.push(row);
-            });
-            n++;
+        var only = chain.filter(function(c){ return c.source !== 'none'; }).map(function(c){ return c.process_no; });
+        if (!only.length) { toast('勾選的製程都還沒有設定站點。', true); return; }
+        post('pfd_expand', { processes: JSON.stringify(DOC.processes), only: JSON.stringify(only) }, function(res){
+            DOC.processes = res.processes || [];
+            renderProcs();
+            toast('已展開 ' + res.count + ' 道製程，確認後請按「儲存」。');
         });
-        // 固定製程（出貨等）CP 上本來沒有列：插在最後一道「包裝」之後；已經有的不重複加
-        var have = {};
-        out.forEach(function(p){ if (p.src === 'pfd') have[String(p.process_name || '').replace(/^OP\d+\s*/, '')] = true; });
-        var add = [];
-        chain.forEach(function(c){
-            if (c.source !== 'fixed') return;
-            c.steps.forEach(function(s){
-                if (have[s.station]) return;
-                add.push({ cp_proc_id: 0, src: 'pfd', process_no: null, process_name: s.op + ' ' + s.station,
-                    op_desc: ((s.subs || []).map(function(t, k){ return (k+1) + '.' + t; }).join('；') + (s.attrs.length ? '（' + s.attrs.join('／') + (s.note ? '：' + s.note : '') + '）' : '')).substring(0, 500),
-                    items: [] });
-            });
-        });
-        if (add.length) {
-            var at = out.length;
-            out.forEach(function(p, i){ if ($.inArray(+p.process_no, PACKCODES.map(Number)) >= 0 || String(p.process_name || '').indexOf('包裝') >= 0) at = i + 1; });
-            Array.prototype.splice.apply(out, [at, 0].concat(add));
-            n += add.length;
-        }
-        DOC.processes = out;
-        renderProcs();
-        toast(n ? ('已展開 ' + n + ' 道製程，確認後請按「儲存」。') : '勾選的製程都還沒有設定站點。', !n);
     }});
 });
 window.apqpContext = function(){
@@ -1228,7 +1213,7 @@ $('#btnRefillFromSrc').on('click', function(){
 $('#btnRecalcInsp').on('click', function(){
     if (!DOC.processes || !DOC.processes.length) { toast('還沒有任何製程列。', true); return; }
     // 只送 process_no，順序＝畫面目前的順序（客供料自動判定/包裝代號/AS稽核製程規則依此重算）
-    var rows = DOC.processes.map(function(p){ return { process_no: p.process_no }; });
+    var rows = DOC.processes.map(function(p){ return { process_no: p.process_no, src: p.src, step_attrs: p.step_attrs }; });
     post('recalc_insp', { processes: JSON.stringify(rows), part_d_id: $('#ePartId').val() || 0 }, function(res){
         (res.processes || []).forEach(function(r, i){
             if (!DOC.processes[i]) return;
@@ -1567,9 +1552,9 @@ function renderPreview(r){
         if (!items.length) {
             h += '<tr><td style="text-align:center;">'+p.seq+'</td>'
               +  '<td><b>'+esc(p.process_name||('製程'+p.process_no))+'</b>'
-              +  (p.process_no?'<span class="src-tag">#'+p.process_no+'</span>':'') + inspBadge(p.insp_stage, p.insp_gap, hd.part_no_text) + '</td>'
+              +  (p.process_no?'<span class="src-tag">#'+p.process_no+'</span>':'') + inspBadge(p.insp_stage, p.insp_gap, hd.part_no_text) + prevSteps(p) + '</td>'
               +  '<td>'+esc(p.machine||'—')+(p.maker_name?'<div class="muted">'+esc(p.maker_name)+'</div>':'')+'</td>'
-              +  '<td colspan="7" style="color:#8c2d18;">'+esc(p.hint||'查不到檢驗項目，要人工填')+'</td></tr>';
+              +  '<td colspan="7" style="color:#8c2d18;">'+esc(p.hint||(p.src==='pfd'?'':'查不到檢驗項目，要人工填'))+'</td></tr>';
             return;
         }
         items.forEach(function(it, ii){
@@ -1579,7 +1564,7 @@ function renderPreview(r){
                   +  '<td rowspan="'+items.length+'"><b>'+esc(p.process_name||('製程'+p.process_no))+'</b>'
                   +  (p.process_no?'<span class="src-tag">#'+p.process_no+'</span>':'')
                   +  inspBadge(p.insp_stage, p.insp_gap, hd.part_no_text)
-                  +  (+p.is_outsource?'<div><span class="tag-s sg-2">委外</span></div>':'')+'</td>'
+                  +  (+p.is_outsource?'<div><span class="tag-s sg-2">委外</span></div>':'') + prevSteps(p) +'</td>'
                   +  '<td rowspan="'+items.length+'">'+esc(p.machine||'—')
                   +  (p.maker_name?'<div class="muted">'+esc(p.maker_name)+'</div>':'')+'</td>';
             }
@@ -1602,12 +1587,17 @@ $(document).on('click', '[data-pickbom]', function(){
     }
     $('#btnPreview').trigger('click');
 });
+function prevSteps(p){
+    var t = [attrText(p), p.src === 'pfd' ? (p.op_desc || '') : ''].filter(Boolean).join('\n');
+    return t ? '<div class="pre-steps">' + esc(t) + '</div>' : '';
+}
 function mapPrevProc(p){
     // op_desc 要帶後端算好的真值（PFMEA 製程功能/要求），寫死掉等於白算了
     // （2026-10-02 修正，原本遺漏）。special_class_id／control_method 2026-10-06 起
     // 改為一律留白由人填，不再從 PFMEA 自動帶（見 control_plan_lib.php 說明），
     // pfmea_note 是製程層級的 PFMEA 參考文字，供人逐列判斷用、本身不寫進任何欄位。
     return { process_no: p.process_no, process_name: p.process_name, op_desc: p.op_desc || '',
+             step_attrs: p.step_attrs || '', attr_note: p.attr_note || '',
              machine: p.machine, jig_tool: p.jig_tool || '', maker_id_no: p.maker_id_no, maker_name: p.maker_name,
              is_outsource: p.is_outsource, insp_stage: p.insp_stage || '', insp_src: p.insp_src || '', insp_gap: p.insp_gap || '',
              bom_sn: p.bom_sn, src: p.src || 'bom', note: '',
@@ -2094,7 +2084,8 @@ function buildPrintHtml(d, meta, classes){
                 rows += '<td rowspan="'+items.length+'" class="c">'+esc(p.seq)+'</td>'
                      +  '<td rowspan="'+items.length+'">'+esc(p.process_name||'')
                      +  (p.insp_stage ? '<div class="sm">檢驗：'+esc(p.insp_stage)+'</div>' : '')
-                     +  (p.op_desc ? '<div class="sm">'+esc(p.op_desc)+'</div>' : '')
+                     +  (attrText(p) ? '<div class="sm">'+esc(attrText(p))+'</div>' : '')
+                     +  (p.op_desc ? '<div class="sm" style="white-space:pre-line;">'+esc(p.op_desc)+'</div>' : '')
                      +  (+p.is_outsource && p.maker_name ? '<div class="sm">委外：'+esc(p.maker_name)+'</div>' : '')
                      +  '</td>'
                      +  '<td rowspan="'+items.length+'">'+esc(p.machine||'')

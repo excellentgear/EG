@@ -63,7 +63,16 @@ function cp_ensure_schema(PDO $db): void
     try {
         if ($db->inTransaction()) return;
         $has = $db->query("SHOW TABLES LIKE 'cp_doc'")->fetch();
-        if ($has) return;
+        if ($has) {
+            // 製程流程展開的站點資料（MySQL 沒有 ADD COLUMN IF NOT EXISTS，先查再補）
+            if (!$db->query("SHOW COLUMNS FROM cp_process LIKE 'step_attrs'")->fetch()) {
+                $db->exec("ALTER TABLE cp_process
+                    MODIFY op_desc TEXT NULL,
+                    ADD COLUMN step_attrs VARCHAR(60) NOT NULL DEFAULT '' COMMENT '站點屬性(逗號分隔)' AFTER op_desc,
+                    ADD COLUMN attr_note VARCHAR(60) NOT NULL DEFAULT '' COMMENT '屬性備註' AFTER step_attrs");
+            }
+            return;
+        }
         // 表還沒建：請執行 views/QA/migrations/2026-10-02_control_plan.php --run
         // 這裡不自動建，因為預設資料（階段/特殊特性/反應計畫）應該由 migration 一次塞齊。
     } catch (Throwable $e) {}
@@ -1334,6 +1343,21 @@ function cp_autofill_preview(PDO $db, array $opt): array
         $res['similar_cp'] = $realNos ? cp_find_similar_cp($db, $partDId, $realNos) : null;
     }
 
+    // 依「製程流程設定」展開成站點（站點／細部步驟／屬性）；放最後，上面的判定都以一道製程一列計算
+    if ($res['processes']) {
+        $exp = cp_expand_by_pfd($db, $res['processes']);
+        $res['processes'] = $exp['processes'];
+        foreach ($res['processes'] as $i => &$p) {
+            $p['seq'] = $i + 1;
+            foreach ($p['items'] as $k => &$it) $it['char_no'] = ($i + 1) . '-' . ($k + 1);
+            unset($it);
+        }
+        unset($p);
+        if ($exp['unset']) {
+            $res['info'][] = '以下製程在「製程流程設定」還沒有設定站點，只帶製程本身：' . implode('、', $exp['unset']) . '。';
+        }
+    }
+
     return $res;
 }
 
@@ -1540,6 +1564,175 @@ function cp_compute_insp_stages(PDO $db, array $procs): array
     return $procs;
 }
 
+/* ===================================================================
+ * 六之三、依「製程流程設定」把製程列展開成站點（自動帶入與畫面按鈕共用唯一實作）
+ *   站點＝製程名稱（含 OP 號）、細部作業步驟＝op_desc（一行一個）、屬性＝step_attrs／attr_note
+ * =================================================================== */
+
+/** 同一道製程展開出的多個站點中，承接特性列／檢驗類別的那一站：加工且檢驗 → 檢驗 → 加工 → 第一站
+ *  （不可只找第一個「加工」：裝夾校正這種加工準備站也標加工，SIP 特性會掛錯站） */
+function cp_pfd_main_index(array $attrsList): int
+{
+    foreach ([['加工', '檢驗'], ['檢驗'], ['加工']] as $want) {
+        foreach ($attrsList as $i => $attrs) {
+            if (!array_diff($want, $attrs)) return (int)$i;
+        }
+    }
+    return 0;
+}
+
+/**
+ * @param array $procs 目前的製程列（autofill 或畫面上的）
+ * @param int[]|null $only 只展開這些 process_no（固定製程為負數）；null＝全部
+ * @return array ['processes'=>展開後製程列, 'count'=>展開道數, 'unset'=>尚未設定站點的製程名稱]
+ */
+function cp_expand_by_pfd(PDO $db, array $procs, ?array $only = null): array
+{
+    require_once __DIR__ . '/process_flow_lib.php';
+    pfd_ensure_schema($db);
+
+    $isFqc = function ($p) { return strpos((string)($p['src'] ?? ''), 'fqc_insert') === 0; };
+    $expandable = function ($p) use ($isFqc) {
+        return !empty($p['process_no']) && ($p['src'] ?? '') !== 'pfd' && !$isFqc($p);
+    };
+
+    // OP 號依整條製程鏈編（已展開過的同一道製程只算一次）
+    $nos = [];
+    $prevPfd = null;
+    foreach ($procs as $p) {
+        $no = (int)($p['process_no'] ?? 0);
+        $isPfd = ($p['src'] ?? '') === 'pfd';
+        if ($no > 0 && !$isFqc($p) && !($isPfd && $prevPfd === $no)) $nos[] = $no;
+        $prevPfd = $isPfd ? $no : null;
+    }
+    $queue = [];
+    $fixed = [];
+    foreach (pfd_expand($db, $nos) as $c) {
+        if ($c['source'] === 'fixed') $fixed[] = $c;
+        else $queue[$c['process_no']][] = $c;
+    }
+
+    $opDesc = function (array $s) {
+        $lines = [];
+        foreach ($s['subs'] as $k => $t) $lines[] = ($k + 1) . '. ' . $t;
+        return implode("\n", $lines);
+    };
+
+    $out = [];
+    $count = 0;
+    $unset = [];
+    $prevPfd = null;
+    foreach ($procs as $p) {
+        $no = (int)($p['process_no'] ?? 0);
+        // 已展開過的那一組也要消掉它在鏈上的那一格，同一製程出現兩次時 OP 號才不會錯位
+        $isPfd = ($p['src'] ?? '') === 'pfd';
+        if ($isPfd && $no > 0 && $prevPfd !== $no && !empty($queue[$no])) array_shift($queue[$no]);
+        $prevPfd = $isPfd ? $no : null;
+        $c = ($expandable($p) && !empty($queue[$no])) ? array_shift($queue[$no]) : null;
+        if (!$c || ($only !== null && !in_array($no, $only, true))) { $out[] = $p; continue; }
+        if ($c['source'] === 'none') {
+            $unset[] = (string)($p['process_name'] ?? ('製程' . $no));
+            $out[] = $p;
+            continue;
+        }
+        $main = cp_pfd_main_index(array_column($c['steps'], 'attrs'));
+        foreach ($c['steps'] as $i => $s) {
+            $row = $p;
+            $row['cp_proc_id']   = 0;
+            $row['src']          = 'pfd';
+            $row['process_name'] = $s['op'] . ' ' . $s['station'];
+            $row['op_desc']      = $opDesc($s);
+            $row['step_attrs']   = implode(',', $s['attrs']);
+            $row['attr_note']    = $s['note'];
+            if ($i === $main) {
+                // 原本的作業說明（例 PFMEA 製程功能／要求）接在細部步驟後面，不蓋掉步驟
+                $old = trim((string)($p['op_desc'] ?? ''));
+                if ($old !== '') $row['op_desc'] = trim($row['op_desc'] . "\n" . $old);
+            } else {
+                $row['items'] = [];
+                $row['insp_stage'] = null;
+                foreach (['insp_src', 'insp_gap', 'pfmea_note', 'hint', 'machine', 'jig_tool'] as $k) $row[$k] = '';
+            }
+            $out[] = $row;
+        }
+        $count++;
+    }
+
+    // 固定製程（出貨等）BOM 上沒有：排在最後一道包裝之後，已經有的站點不重複加
+    $have = [];
+    foreach ($out as $p) {
+        if (($p['src'] ?? '') === 'pfd') $have[preg_replace('/^OP\d+\s*/', '', (string)$p['process_name'])] = true;
+    }
+    $add = [];
+    foreach ($fixed as $c) {
+        if ($c['source'] !== 'fixed' || ($only !== null && !in_array((int)$c['process_no'], $only, true))) continue;
+        $added = false;
+        foreach ($c['steps'] as $s) {
+            // 固定製程沒設定站點時 pfd_expand 給的是一列空白，仍照帶製程名稱
+            if (isset($have[$s['station']])) continue;
+            $add[] = [
+                'cp_proc_id' => 0, 'src' => 'pfd', 'process_no' => null,
+                'process_name' => $s['op'] . ' ' . $s['station'], 'op_desc' => $opDesc($s),
+                'step_attrs' => implode(',', $s['attrs']), 'attr_note' => $s['note'],
+                'machine' => '', 'jig_tool' => '', 'maker_id_no' => null, 'maker_name' => '', 'is_outsource' => 0,
+                'insp_stage' => null, 'insp_src' => '', 'insp_gap' => null, 'bom_sn' => null, 'items' => [],
+            ];
+            $added = true;
+        }
+        if ($added) $count++;
+    }
+    if ($add && $out) {
+        $pack = pk_packing_process_nos($db);
+        $at = count($out);
+        foreach ($out as $i => $p) {
+            if (in_array((int)($p['process_no'] ?? 0), $pack, true)
+                || mb_strpos((string)($p['process_name'] ?? ''), '包裝') !== false) $at = $i + 1;
+        }
+        array_splice($out, $at, 0, $add);
+    }
+    return ['processes' => $out, 'count' => $count, 'unset' => array_values(array_unique($unset))];
+}
+
+/**
+ * 依目前設定重新判定整張畫面的檢驗類別。展開出的同一製程多個站點視為一道製程，
+ * 判定結果只落在承接特性列的那一站，其餘站點不是檢驗點。回傳與 $rows 同序。
+ */
+function cp_recalc_insp_stages(PDO $db, array $rows): array
+{
+    $rows = array_values($rows);
+    $groups = [];
+    foreach ($rows as $i => $r) {
+        $isPfd = ($r['src'] ?? '') === 'pfd';
+        $no = (int)($r['process_no'] ?? 0);
+        $last = count($groups) - 1;
+        if ($isPfd && $last >= 0 && $groups[$last]['pfd'] && $groups[$last]['no'] === $no && $no > 0) $groups[$last]['idx'][] = $i;
+        else $groups[] = ['pfd' => $isPfd, 'no' => $no, 'idx' => [$i]];
+    }
+    $logical = [];
+    foreach ($groups as $g) {
+        if ($g['pfd'] && $g['no'] <= 0) continue;          // 固定製程站點
+        $src = (string)($rows[$g['idx'][0]]['src'] ?? '');
+        $one = ['process_no' => $g['no'] ?: null, 'src' => $src];
+        // 合成 FQC 列本來就定案，判定函式會跳過它，要先把值帶進去
+        if (strpos($src, 'fqc_insert') === 0) $one += ['insp_stage' => 'FQC', 'insp_src' => 'fqc_insert'];
+        $logical[] = $one;
+    }
+    $logical = cp_compute_insp_stages($db, $logical);
+
+    foreach ($rows as &$r) { $r['insp_stage'] = null; $r['insp_src'] = ''; }
+    unset($r);
+    $k = 0;
+    foreach ($groups as $g) {
+        if ($g['pfd'] && $g['no'] <= 0) continue;
+        $attrs = array_map(function ($i) use ($rows) { return explode(',', (string)($rows[$i]['step_attrs'] ?? '')); }, $g['idx']);
+        $main = $g['idx'][$g['pfd'] ? cp_pfd_main_index($attrs) : 0];
+        $rows[$main]['insp_stage'] = $logical[$k]['insp_stage'] ?? null;
+        $rows[$main]['insp_src']   = $logical[$k]['insp_src'] ?? '';
+        $k++;
+    }
+    return $rows;
+}
+
 /** 設定：FQC 內容切換門檻（總製程數，管理員可調，預設 4）。見 cp_insert_fqc_row() 說明。 */
 function cp_fqc_threshold(PDO $db): int
 {
@@ -1638,7 +1831,13 @@ function cp_insert_fqc_row(PDO $db, array $procs, ?int $partDId): array
 function cp_find_similar_cp(PDO $db, int $partDId, array $realProcNos): ?array
 {
     if (!$partDId || !$realProcNos) return null;
-    $want = array_values(array_map('intval', $realProcNos));
+    // 展開成站點的 CP 同一製程會有多列，相鄰重複併成一道再比
+    $collapse = function (array $nos) {
+        $out = [];
+        foreach ($nos as $n) if (!$out || end($out) !== (int)$n) $out[] = (int)$n;
+        return $out;
+    };
+    $want = $collapse($realProcNos);
     try {
         $st = $db->prepare(
             "SELECT cp_id, cp_no, status, stage_id, COALESCE(modified_at, created_at) AS updated_at FROM cp_doc
@@ -1649,10 +1848,10 @@ function cp_find_similar_cp(PDO $db, int $partDId, array $realProcNos): ?array
         $cands = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
         foreach ($cands as $c) {
             $st2 = $db->prepare(
-                "SELECT process_no FROM cp_process WHERE cp_id=? AND src NOT IN ('fqc_insert','fqc_insert_ship') ORDER BY seq"
+                "SELECT process_no FROM cp_process WHERE cp_id=? AND src NOT IN ('fqc_insert','fqc_insert_ship') AND NOT (src='pfd' AND process_no IS NULL) ORDER BY seq"
             );
             $st2->execute([(int)$c['cp_id']]);
-            $chain = array_values(array_map('intval', $st2->fetchAll(PDO::FETCH_COLUMN) ?: []));
+            $chain = $collapse($st2->fetchAll(PDO::FETCH_COLUMN) ?: []);
             if ($chain === $want) {
                 $c['stage_name'] = ($s = cp_stage_one($db, (int)$c['stage_id'])) ? $s['stage_name'] : '';
                 $c['status_label'] = cp_status_label((string)$c['status']);
@@ -1689,6 +1888,7 @@ function cp_copy_from_cp(PDO $db, int $srcCpId): array
         }
         $out[] = [
             'process_no' => $p['process_no'], 'process_name' => $p['process_name'], 'op_desc' => $p['op_desc'],
+            'step_attrs' => $p['step_attrs'], 'attr_note' => $p['attr_note'],
             'machine' => $p['machine'], 'jig_tool' => $p['jig_tool'], 'maker_id_no' => $p['maker_id_no'], 'maker_name' => $p['maker_name'],
             'is_outsource' => $p['is_outsource'], 'insp_stage' => $p['insp_stage'], 'insp_src' => 'copy_cp', 'insp_gap' => null,
             'bom_sn' => $p['bom_sn'], 'src' => ($p['src'] ?: 'copy_cp'), 'note' => $p['note'], 'hint' => '', 'pfmea_note' => '',
@@ -2108,9 +2308,9 @@ function cp_save(PDO $db, array $in, array $perm): array
         $procs = is_array($in['processes'] ?? null) ? $in['processes'] : [];
         $pSt = $db->prepare(
             "INSERT INTO cp_process
-               (cp_id, seq, process_no, process_name, op_desc, machine, jig_tool,
+               (cp_id, seq, process_no, process_name, op_desc, step_attrs, attr_note, machine, jig_tool,
                 maker_id_no, maker_name, is_outsource, insp_stage, bom_sn, src, note)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
         );
         $iSt = $db->prepare(
             "INSERT INTO cp_item
@@ -2128,6 +2328,8 @@ function cp_save(PDO $db, array $in, array $perm): array
             $pSt->execute([
                 $cpId, $pi + 1, $pno, $pname,
                 trim((string)($p['op_desc'] ?? '')),
+                mb_substr(trim((string)($p['step_attrs'] ?? '')), 0, 60),
+                mb_substr(trim((string)($p['attr_note'] ?? '')), 0, 60),
                 trim((string)($p['machine'] ?? '')),
                 trim((string)($p['jig_tool'] ?? '')),
                 trim((string)($p['maker_id_no'] ?? '')) ?: null,
@@ -2320,9 +2522,9 @@ function cp_revise(PDO $db, int $cpId, string $note, array $perm): array
 
         $pSt = $db->prepare(
             "INSERT INTO cp_process
-               (cp_id, seq, process_no, process_name, op_desc, machine, jig_tool,
+               (cp_id, seq, process_no, process_name, op_desc, step_attrs, attr_note, machine, jig_tool,
                 maker_id_no, maker_name, is_outsource, insp_stage, bom_sn, src, note)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
         );
         $iSt = $db->prepare(
             "INSERT INTO cp_item
@@ -2333,7 +2535,7 @@ function cp_revise(PDO $db, int $cpId, string $note, array $perm): array
         );
         foreach (($doc['processes'] ?? []) as $p) {
             $pSt->execute([$newId, $p['seq'], $p['process_no'], $p['process_name'], $p['op_desc'],
-                $p['machine'], $p['jig_tool'], $p['maker_id_no'], $p['maker_name'],
+                $p['step_attrs'], $p['attr_note'], $p['machine'], $p['jig_tool'], $p['maker_id_no'], $p['maker_name'],
                 $p['is_outsource'], cp_insp_stage_norm($p['insp_stage'] ?? null), $p['bom_sn'], $p['src'], $p['note']]);
             $np = (int)$db->lastInsertId();
             foreach (($p['items'] ?? []) as $it) {
