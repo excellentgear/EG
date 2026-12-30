@@ -48,7 +48,7 @@ window.EGPfd = (function ($) {
             if (!set) none++;
             h += '<div style="border-bottom:1px solid #F1E6D2;padding:6px 0;">' +
                  '<label style="margin:0;cursor:pointer;"><input type="checkbox" data-i="' + i + '" data-eg-skip ' + (set ? 'checked' : '') + '> <b>' + esc(p.process_name) + '</b></label> ' +
-                 '<span style="color:#A8906E;font-size:12px;">' + (p.source === 'sub' ? '小類設定' : (p.source === 'type' ? '沿用大類設定' : '尚未設定站點（勾選只帶製程名稱）')) + '</span>' +
+                 '<span style="color:#A8906E;font-size:12px;">' + ({ sub: '小類設定', type: '沿用大類設定', fixed: '固定製程' }[p.source] || '尚未設定站點（勾選只帶製程名稱）') + '</span>' +
                  '<div style="padding:2px 0 0 22px;font-size:12px;color:#8a6d45;">' +
                  p.steps.map(function (s) {
                      return '<div>' + esc(s.op) + '　' + esc(s.station) +

@@ -1311,7 +1311,7 @@ window.openPfdFill = function(){
                             && ($(this).find('[data-f="function_desc"]').val()||'').trim() === desc;
                     }).length;
                     if (dup) return;
-                    $('#itemBody').append(itemCardHtml({ process_code: String(p.process_no), process_desc: name,
+                    $('#itemBody').append(itemCardHtml({ process_code: p.process_no > 0 ? String(p.process_no) : '', process_desc: name,
                         function_desc: desc, target_date: bizDate || '', action_date: bizDate || '' },
                         $('#itemBody .pf-card').length, false));
                     populateCardControlDatalists($('#itemBody .pf-card').last());

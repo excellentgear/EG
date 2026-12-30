@@ -1187,6 +1187,25 @@ $('#btnPfdFill').on('click', function(){
             });
             n++;
         });
+        // 固定製程（出貨等）CP 上本來沒有列：插在最後一道「包裝」之後；已經有的不重複加
+        var have = {};
+        out.forEach(function(p){ if (p.src === 'pfd') have[String(p.process_name || '').replace(/^OP\d+\s*/, '')] = true; });
+        var add = [];
+        chain.forEach(function(c){
+            if (c.source !== 'fixed') return;
+            c.steps.forEach(function(s){
+                if (have[s.station]) return;
+                add.push({ cp_proc_id: 0, src: 'pfd', process_no: null, process_name: s.op + ' ' + s.station,
+                    op_desc: ((s.subs || []).map(function(t, k){ return (k+1) + '.' + t; }).join('；') + (s.attrs.length ? '（' + s.attrs.join('／') + (s.note ? '：' + s.note : '') + '）' : '')).substring(0, 500),
+                    items: [] });
+            });
+        });
+        if (add.length) {
+            var at = out.length;
+            out.forEach(function(p, i){ if ($.inArray(+p.process_no, PACKCODES.map(Number)) >= 0 || String(p.process_name || '').indexOf('包裝') >= 0) at = i + 1; });
+            Array.prototype.splice.apply(out, [at, 0].concat(add));
+            n += add.length;
+        }
         DOC.processes = out;
         renderProcs();
         toast(n ? ('已展開 ' + n + ' 道製程，確認後請按「儲存」。') : '勾選的製程都還沒有設定站點。', !n);

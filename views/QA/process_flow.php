@@ -106,6 +106,12 @@ if (empty($_SESSION['pfd_csrf'])) $_SESSION['pfd_csrf'] = bin2hex(random_bytes(1
                 <input type="text" id="treeKw" placeholder="搜尋製程大類／小類／代號">
                 <label><input type="checkbox" id="onlySet" data-eg-skip> 只看已設定</label>
                 <div id="tree">載入中…</div>
+<?php if ($P['edit']): ?>
+                <div style="display:flex;gap:5px;margin-top:6px;">
+                    <input type="text" id="fixedName" maxlength="60" style="margin:0;" data-eg-hint="固定製程名稱，例：入庫">
+                    <button type="button" class="btn-w2" id="btnFixedAdd" style="white-space:nowrap;">新增固定製程</button>
+                </div>
+<?php endif; ?>
             </div>
             <div class="main-pane">
                 <div class="card-box">
@@ -113,6 +119,10 @@ if (empty($_SESSION['pfd_csrf'])) $_SESSION['pfd_csrf'] = bin2hex(random_bytes(1
                         <span id="nodeTitle">站點設定</span>
                         <span id="nodeHint" style="font-weight:normal;font-size:12px;"></span>
                         <span style="margin-left:auto;"></span>
+<?php if ($P['edit']): ?>
+                        <button type="button" class="btn-w2" id="btnFixedRename" style="display:none;">改名</button>
+                        <button type="button" class="btn-w2" id="btnFixedDel" style="display:none;color:#8c2d18;">刪除固定製程</button>
+<?php endif; ?>
 <?php if ($P['edit']): ?>
                         <button type="button" class="btn-w2" id="btnCopy" disabled><i class="fa fa-copy"></i> 從其他製程帶入</button>
                         <button type="button" class="btn-w2" id="btnAdd" disabled><i class="fa fa-plus"></i> 新增站點</button>
@@ -180,6 +190,7 @@ if (empty($_SESSION['pfd_csrf'])) $_SESSION['pfd_csrf'] = bin2hex(random_bytes(1
             <li>左邊選製程<b>大類</b>（例：齒研），按「新增站點」填站點、步驟、勾屬性，按「儲存」。</li>
             <li>某個<b>小類</b>做法不同時，展開大類點那個小類另外設定；沒設定的小類<b>自動沿用大類</b>。</li>
             <li><b>細部作業步驟</b>：按 Enter 加下一步，拖左邊的編號調順序（也可拖到別的站點）；直接貼上多行「1. … 2. …」會自動拆開。</li>
+            <li><b>固定製程</b>（例：出貨）：BOM 不會出現、但展開時固定排在包裝之後（沒有包裝的料號排在最後）。左下可新增、選取後可改名或刪除，站點設定方式相同。</li>
             <li>做法相近的製程用「<b>從其他製程帶入</b>」複製過來再改。</li>
             <li>儲存後可按「<b>產出 SOP 草稿</b>」，到 SOP／SIP 補圖面、檢查內容後送簽。同一製程已有通用 SOP 時不會重複建立；之後改這裡的站點<b>不會</b>回頭改已建的 SOP。</li>
             <li>到 PFMEA 或管制計畫的編輯畫面，按「<b>從製程流程帶入</b>」。</li>
@@ -217,7 +228,7 @@ var CSRF = <?= json_encode($_SESSION['pfd_csrf']) ?>;
 var CANEDIT = <?= $P['edit'] ? 'true' : 'false' ?>;
 var CANVIEW = <?= $P['view'] ? 'true' : 'false' ?>;
 var ATTRS = <?= json_encode(PFD_ATTRS, JSON_UNESCAPED_UNICODE) ?>;
-var TREE = [], OPEN = {}, CUR = null, INHERIT = [], SNAP = '[]', PV_PART = '';
+var TREE = [], FIXED = [], OPEN = {}, CUR = null, INHERIT = [], SNAP = '[]', PV_PART = '';
 
 function esc(s){ return $('<div>').text(s == null ? '' : String(s)).html().replace(/"/g, '&quot;'); }
 function toast(msg, isErr){
@@ -232,10 +243,20 @@ window.apqpContext = function(){ return { part: PV_PART, editing: isDirty() }; }
 
 /* ── 左側樹 ── */
 function loadTree(){
-    $.getJSON(API, {action:'tree'}, function(res){ if (res.success) { TREE = res.rows; renderTree(); } else toast(res.message, true); });
+    $.getJSON(API, {action:'tree'}, function(res){ if (res.success) { TREE = res.rows; FIXED = res.fixed || []; renderTree(); } else toast(res.message, true); });
 }
 function renderTree(){
     var kw = ($('#treeKw').val() || '').trim().toLowerCase(), only = $('#onlySet').prop('checked'), h = '';
+    var fx = FIXED.filter(function(f){ return (!only || f.n) && (!kw || f.name.toLowerCase().indexOf(kw) >= 0); });
+    if (fx.length) {
+        h += '<div style="font-size:12px;color:#8a6d45;padding:2px 4px;">固定製程（包裝後）</div>';
+        fx.forEach(function(f){
+            var on = CUR && CUR.process_no === -f.fixed_id;
+            h += '<div class="nd'+(on?' on':'')+'" data-t="0" data-p="'+(-f.fixed_id)+'"><span class="car"><i class="fa fa-thumb-tack"></i></span><span class="nm">'+esc(f.name)+'</span>'
+               + (f.n ? '<span class="badge-n">'+f.n+' 站</span>' : '') + '</div>';
+        });
+        h += '<div style="border-bottom:1px solid #F1E6D2;margin:4px 0;"></div>';
+    }
     TREE.forEach(function(t){
         var typeHit = !kw || t.name.toLowerCase().indexOf(kw) >= 0;
         var subs = t.subs.filter(function(s){
@@ -266,7 +287,7 @@ $(document).on('click', '#tree .car', function(e){
 $(document).on('click', '#tree .nd', function(){
     var t = +$(this).data('t'), p = +$(this).data('p');
     if (isDirty() && !confirm('目前的修改還沒儲存，確定要放棄嗎？')) return;
-    if (!p) OPEN[t] = true;
+    if (!p && t) OPEN[t] = true;
     loadNode(t, p);
 });
 
@@ -372,23 +393,63 @@ function loadNode(t, p){
         if (!res.success) { toast(res.message, true); return; }
         CUR = { type_id:t, process_no:p };
         INHERIT = res.inherit || [];
-        var n = nodeInfo(t, p);
-        $('#nodeTitle').text(p ? (n.type.name + ' › ' + n.sub.name) : (n.type.name + '（大類）'));
+        var n = nodeInfo(t, p), fx = p < 0 ? fixedOf(p) : null;
+        $('#nodeTitle').text(fx ? (fx.name + '（固定製程，排在包裝後）') : (p ? (n.type.name + ' › ' + n.sub.name) : (n.type.name + '（大類）')));
+        $('#btnFixedRename,#btnFixedDel').toggle(!!fx);
         setRows(res.rows.length ? res.rows : (CANEDIT ? [null] : []));
         SNAP = JSON.stringify(collect());
         var hint = '';
-        if (p && !res.rows.length) hint = INHERIT.length ? '目前沿用大類的 ' + INHERIT.length + ' 個站點；在下面填寫並儲存即改用這個小類自己的設定' : '大類也還沒有設定';
+        if (p > 0 && !res.rows.length) hint = INHERIT.length ? '目前沿用大類的 ' + INHERIT.length + ' 個站點；在下面填寫並儲存即改用這個小類自己的設定' : '大類也還沒有設定';
         $('#nodeHint').text(hint);
         $('#nodeEmpty').hide(); $('#stTable').show();
         $('#btnAdd,#btnSave,#btnCopy,#btnSop').prop('disabled', false);
+        $('#btnSop').toggle(p >= 0);   // SOP 綁製程主檔，固定製程不產出
         renderTree();
     });
 }
+/* ── 固定製程 ── */
+function fixedOf(p){ return FIXED.filter(function(f){ return -f.fixed_id === p; })[0]; }
+function fixedSave(id, name, done){
+    $.post(API, {action:'fixed_save', csrf:CSRF, fixed_id:id, name:name}, function(res){
+        if (!res.success) { toast(res.message, true); return; }
+        done(res);
+    }, 'json');
+}
+$('#btnFixedAdd').on('click', function(){
+    var name = $('#fixedName').val().trim();
+    if (!name) { toast('請輸入固定製程名稱。', true); return; }
+    if (isDirty() && !confirm('目前的修改還沒儲存，確定要放棄嗎？')) return;
+    fixedSave(0, name, function(res){
+        $('#fixedName').val('');
+        $.getJSON(API, {action:'tree'}, function(t){ TREE = t.rows; FIXED = t.fixed; loadNode(0, -res.fixed_id); });
+    });
+});
+$('#btnFixedRename').on('click', function(){
+    var f = CUR && fixedOf(CUR.process_no);
+    if (!f) return;
+    var name = prompt('固定製程名稱', f.name);
+    if (name === null || !name.trim()) return;
+    fixedSave(f.fixed_id, name.trim(), function(){ f.name = name.trim(); $('#nodeTitle').text(f.name + '（固定製程，排在包裝後）'); renderTree(); });
+});
+$('#btnFixedDel').on('click', function(){
+    var f = CUR && fixedOf(CUR.process_no);
+    if (!f || !confirm('刪除固定製程「' + f.name + '」及它的站點設定？\n（已帶入 PFMEA／CP 的內容不受影響）')) return;
+    fixedSave(f.fixed_id, '', function(){
+        CUR = null; SNAP = '[]';
+        $('#stTable').hide(); $('#nodeEmpty').show(); $('#nodeTitle').text('站點設定'); $('#nodeHint').text('');
+        $('#btnFixedRename,#btnFixedDel').hide(); $('#btnAdd,#btnSave,#btnCopy,#btnSop').prop('disabled', true);
+        loadTree();
+    });
+});
+
 /* ── 從其他製程帶入 ── */
 var COPY_ROWS = [];
 $(document).on('click', '[data-close]', function(){ $('#' + $(this).data('close')).hide(); });
 $('#btnCopy').on('click', function(){
     var h = '';
+    FIXED.forEach(function(f){
+        if (f.n && CUR.process_no !== -f.fixed_id) h += '<option value="0:'+(-f.fixed_id)+'">固定製程 › '+esc(f.name)+'（'+f.n+' 站）</option>';
+    });
     TREE.forEach(function(t){
         if (t.n && !(CUR.type_id === t.type_id && !CUR.process_no)) h += '<option value="'+t.type_id+':0">'+esc(t.name)+'（大類，'+t.n+' 站）</option>';
         t.subs.forEach(function(s){

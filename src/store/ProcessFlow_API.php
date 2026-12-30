@@ -37,7 +37,7 @@ $needCsrf = function () {
 switch ($action) {
 
 case 'tree':
-    jout(true, ['rows' => pfd_tree($db)]);
+    jout(true, ['rows' => pfd_tree($db), 'fixed' => pfd_fixed_list($db)]);
 
 case 'node': {
     $typeId = (int)($_GET['type_id'] ?? 0);
@@ -55,6 +55,14 @@ case 'save': {
     $st->execute([$uid]);
     $r = pfd_save_node($db, (int)($_POST['type_id'] ?? 0), (int)($_POST['process_no'] ?? 0),
                        is_array($rows) ? $rows : [], $uid, (string)$st->fetchColumn());
+    if (!$r['ok']) jerr($r['msg']);
+    jout(true, $r);
+}
+
+case 'fixed_save': {
+    if (!$P['edit']) { http_response_code(403); jerr('沒有修改製程流程的權限'); }
+    $needCsrf();
+    $r = pfd_fixed_save($db, (int)($_POST['fixed_id'] ?? 0), (string)($_POST['name'] ?? ''));
     if (!$r['ok']) jerr($r['msg']);
     jout(true, $r);
 }

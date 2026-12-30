@@ -23,6 +23,15 @@ function pfd_ensure_schema(PDO $db): void
     static $done = false;
     if ($done || $db->inTransaction()) return;   // DDL 會隱式 commit，不可在交易中執行
     $done = true;
+    if (!$db->query("SHOW TABLES LIKE 'pfd_fixed'")->fetch()) {
+        // 固定製程：BOM 不會出現、但每次展開都要排在包裝後的工序。其站點存在 pfd_step（type_id=0、process_no=-fixed_id）
+        $db->exec("CREATE TABLE IF NOT EXISTS pfd_fixed (
+            fixed_id INT AUTO_INCREMENT PRIMARY KEY,
+            fixed_name VARCHAR(60) NOT NULL,
+            UNIQUE KEY uk_name (fixed_name)
+        ) DEFAULT CHARSET=utf8mb4 COMMENT='製程流程-固定製程(包裝後)'");
+        $db->exec("INSERT IGNORE INTO pfd_fixed (fixed_name) VALUES ('出貨')");
+    }
     if ($db->query("SHOW TABLES LIKE 'pfd_step'")->fetch()) {
         // MySQL 沒有 ADD COLUMN IF NOT EXISTS，先查再補
         if (!$db->query("SHOW COLUMNS FROM pfd_step LIKE 'attr_note'")->fetch()) {
@@ -65,7 +74,7 @@ function pfd_tree(PDO $db): array
 {
     $cnt = [];
     foreach ($db->query("SELECT type_id, process_no, COUNT(*) n FROM pfd_step GROUP BY type_id, process_no") as $r) {
-        $cnt[(int)$r['process_no'] > 0 ? 'p' . (int)$r['process_no'] : 't' . (int)$r['type_id']] = (int)$r['n'];
+        $cnt[(int)$r['process_no'] !== 0 ? 'p' . (int)$r['process_no'] : 't' . (int)$r['type_id']] = (int)$r['n'];
     }
     $subs = [];
     foreach ($db->query("SELECT ProcessNo, ProcessName, process_type_id FROM process_no ORDER BY ProcessNo") as $r) {
@@ -107,7 +116,7 @@ function pfd_sub_steps(string $text): array
 /** 某節點「自己」設定的站點（不含沿用） */
 function pfd_own_steps(PDO $db, int $typeId, int $processNo): array
 {
-    if ($processNo > 0) {
+    if ($processNo !== 0) {                       // 負數＝固定製程
         $st = $db->prepare("SELECT station_name, step_desc, attrs, attr_note FROM pfd_step WHERE process_no=? ORDER BY seq, step_id");
         $st->execute([$processNo]);
     } else {
@@ -139,18 +148,68 @@ function pfd_steps_for_process(PDO $db, int $processNo): array
  */
 function pfd_expand(PDO $db, array $processNos): array
 {
-    $op = 10;
+    $blank = function (string $name) { return [['station' => $name, 'step' => '', 'subs' => [], 'attrs' => [], 'note' => '']]; };
     $chain = [];
     foreach ($processNos as $no) {
         $no = (int)$no;
         if ($no <= 0) continue;
         $r = pfd_steps_for_process($db, $no);
-        $steps = $r['steps'] ?: [['station' => $r['name'] !== '' ? $r['name'] : ('製程 ' . $no), 'step' => '', 'subs' => [], 'attrs' => [], 'note' => '']];
-        foreach ($steps as &$s) { $s['op'] = 'OP' . $op; $op += 5; }
-        unset($s);
+        $steps = $r['steps'] ?: $blank($r['name'] !== '' ? $r['name'] : ('製程 ' . $no));
         $chain[] = ['process_no' => $no, 'process_name' => $r['name'], 'source' => $r['source'], 'steps' => $steps];
     }
+    if (!$chain) return [];
+
+    // 固定製程插在最後一道包裝之後；這條鏈沒有包裝就排在最後
+    $pack = pk_packing_process_nos($db);
+    $at = count($chain);
+    foreach ($chain as $i => $c) if (in_array($c['process_no'], $pack, true)) $at = $i + 1;
+    $fixed = [];
+    foreach (pfd_fixed_list($db) as $f) {
+        $steps = pfd_own_steps($db, 0, -$f['fixed_id']);
+        $fixed[] = ['process_no' => -$f['fixed_id'], 'process_name' => $f['name'], 'source' => 'fixed',
+                    'steps' => $steps ?: $blank($f['name'])];
+    }
+    array_splice($chain, $at, 0, $fixed);
+
+    $op = 10;
+    foreach ($chain as &$c) {
+        foreach ($c['steps'] as &$s) { $s['op'] = 'OP' . $op; $op += 5; }
+        unset($s);
+    }
+    unset($c);
     return $chain;
+}
+
+function pfd_fixed_list(PDO $db): array
+{
+    $cnt = $db->query("SELECT -process_no, COUNT(*) FROM pfd_step WHERE process_no<0 GROUP BY process_no")->fetchAll(PDO::FETCH_KEY_PAIR);
+    $out = [];
+    foreach ($db->query("SELECT fixed_id, fixed_name FROM pfd_fixed ORDER BY fixed_id") as $r) {
+        $id = (int)$r['fixed_id'];
+        $out[] = ['fixed_id' => $id, 'name' => (string)$r['fixed_name'], 'n' => (int)($cnt[$id] ?? 0)];
+    }
+    return $out;
+}
+
+/** 新增($id=0)、改名、或刪除($name='' 時刪除，連同站點)固定製程 */
+function pfd_fixed_save(PDO $db, int $id, string $name): array
+{
+    $name = trim($name);
+    if ($name === '') {
+        if ($id <= 0) return ['ok' => false, 'msg' => '請輸入固定製程名稱'];
+        $db->beginTransaction();
+        $db->prepare("DELETE FROM pfd_step WHERE process_no=?")->execute([-$id]);
+        $db->prepare("DELETE FROM pfd_fixed WHERE fixed_id=?")->execute([$id]);
+        $db->commit();
+        return ['ok' => true, 'fixed_id' => 0];
+    }
+    if (mb_strlen($name) > 60) return ['ok' => false, 'msg' => '名稱最多 60 字'];
+    $st = $db->prepare("SELECT 1 FROM pfd_fixed WHERE fixed_name=? AND fixed_id<>?");
+    $st->execute([$name, $id]);
+    if ($st->fetchColumn()) return ['ok' => false, 'msg' => '已經有同名的固定製程'];
+    if ($id > 0) $db->prepare("UPDATE pfd_fixed SET fixed_name=? WHERE fixed_id=?")->execute([$name, $id]);
+    else { $db->prepare("INSERT INTO pfd_fixed (fixed_name) VALUES (?)")->execute([$name]); $id = (int)$db->lastInsertId(); }
+    return ['ok' => true, 'fixed_id' => $id];
 }
 
 /**
@@ -182,7 +241,12 @@ function pfd_part_chain(PDO $db, int $partDId, string $partNo = '', string $cust
 /** 整個節點覆蓋存檔；$rows 為空＝清掉這個節點的設定（小類回到沿用大類） */
 function pfd_save_node(PDO $db, int $typeId, int $processNo, array $rows, int $uid, string $uname): array
 {
-    if ($processNo > 0) {
+    if ($processNo < 0) {
+        $st = $db->prepare("SELECT 1 FROM pfd_fixed WHERE fixed_id=?");
+        $st->execute([-$processNo]);
+        if (!$st->fetchColumn()) return ['ok' => false, 'msg' => '找不到這個固定製程'];
+        $typeId = 0;
+    } elseif ($processNo > 0) {
         $info = pfd_process_info($db, $processNo);
         if (!$info) return ['ok' => false, 'msg' => '找不到這個製程小類'];
         $typeId = (int)$info['process_type_id'];
@@ -210,7 +274,7 @@ function pfd_save_node(PDO $db, int $typeId, int $processNo, array $rows, int $u
     }
     $db->beginTransaction();
     try {
-        if ($processNo > 0) $db->prepare("DELETE FROM pfd_step WHERE process_no=?")->execute([$processNo]);
+        if ($processNo !== 0) $db->prepare("DELETE FROM pfd_step WHERE process_no=?")->execute([$processNo]);
         else $db->prepare("DELETE FROM pfd_step WHERE type_id=? AND process_no=0")->execute([$typeId]);
         $ins = $db->prepare("INSERT INTO pfd_step (type_id, process_no, seq, station_name, step_desc, attrs, attr_note, modified_at, modified_by, modified_by_name) VALUES (?,?,?,?,?,?,?,NOW(),?,?)");
         foreach ($clean as $i => $c) $ins->execute([$typeId, $processNo, $i + 1, $c[0], $c[1], $c[2], $c[3], $uid, $uname]);
