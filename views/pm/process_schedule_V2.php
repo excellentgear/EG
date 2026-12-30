@@ -1498,16 +1498,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         $items_to_process = [];
 
         if (empty($term)) {
-            // 預設：最近有報工的 50 筆紀錄 (包含臨時加工)
+            // 預設：今日往前 10 個工作天（依行事曆假日／補班日）的報工，含臨時加工
+            require_once __DIR__ . '/../../src/common/leave_lib.php';
+            $day = new DateTime($pdo->query("SELECT CURDATE()")->fetchColumn());
+            for ($worked = 0, $back = 0; $worked < 10 && $back < 60; $back++) {
+                $day->modify('-1 day');
+                if (eg_leave_is_workday($pdo, $day->format('Y-m-d'))) $worked++;
+            }
             // 正常工單依 bom_ing_fid 分組，臨時加工依 report_id 分組 (因為無 fid)
-            $sql = "SELECT bom_ing_fid, MAX(report_source) as report_source, MAX(report_id) as max_rid 
-                    FROM pm_process_daily_report 
+            $sql = "SELECT bom_ing_fid, MAX(report_source) as report_source, MAX(report_id) as max_rid
+                    FROM pm_process_daily_report
+                    WHERE report_date >= ?
                     GROUP BY bom_ing_fid, (CASE WHEN report_source = 'TEMP' THEN report_id ELSE 0 END)
-                    ORDER BY MAX(report_date) DESC, MAX(report_id) DESC 
+                    ORDER BY MAX(report_date) DESC, MAX(report_id) DESC";
 
-                    LIMIT 100";
-
-            $items_to_process = $pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC);
+            $stmt = $pdo->prepare($sql);
+            $stmt->execute([$day->format('Y-m-d')]);
+            $items_to_process = $stmt->fetchAll(PDO::FETCH_ASSOC);
         } else {
             // 搜尋：關聯多張表進行模糊搜尋
             $sql = "SELECT bi.bom_ing_fid
@@ -5766,7 +5773,7 @@ function get_state_badge($state)
                             <div class="modal-content">
                                 <div class="modal-header">
                                     <button type="button" class="close" data-dismiss="modal"><span>&times;</span></button>
-                                    <h4 class="modal-title">查詢已報工工單 (預設顯示100筆報工)</h4>
+                                    <h4 class="modal-title">查詢已報工工單 (預設顯示近 10 個工作天的報工)</h4>
                                 </div>
                                 <div class="modal-body">
                                     <div class="input-group">
