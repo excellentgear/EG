@@ -544,6 +544,9 @@ function ss_ensure_schema(PDO $db): void
         // 品質特性的輸入方式：空＝自由文字，gear_grade＝只能從齒輪等級對照表挑（見 ss_input_kinds）
         ss_ensure_col($db, 'ss_item', 'input_kind', "VARCHAR(16) NULL COMMENT '品質特性輸入方式'");
         ss_ensure_col($db, 'ss_item_tpl', 'input_kind', "VARCHAR(16) NULL COMMENT '品質特性輸入方式'");
+        // 逐檢驗項目的反應計畫（轉管制計畫時直接帶入；常用語與 CP 共用 cp_reaction_opt）
+        ss_ensure_col($db, 'ss_item', 'reaction_plan', "VARCHAR(500) NULL COMMENT '反應計畫'");
+        ss_ensure_col($db, 'ss_item_tpl', 'reaction_plan', "VARCHAR(500) NULL COMMENT '反應計畫'");
         // 同一個料號＋製程＋機台底下可以再分「型式」（有隆齒／無隆齒…），使用者 2026-09-23 指定最多三種
         ss_ensure_col($db, 'ss_doc', 'variant', "VARCHAR(60) NULL COMMENT '型式（同料號同製程同機台底下的分版，最多三種）'");
 
@@ -1677,13 +1680,14 @@ function ss_ver_clone(PDO $db, int $fromVerId, array $in, int $uid): int
         // 漏帶的話改版之後那幾欄會突然變成可以亂改、檢具也會退化成純文字
         $db->prepare("INSERT INTO ss_item (ver_id, seq, ctrl_point, q_char, up_limit, lo_limit, owner, owner_dept_id,
                           method, tool_type_id, tool_id, tool_no, freq, note, tpl_id, lock_ctrl, lock_q,
-                          ctrl_pat, q_pat, input_kind)
-                      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+                          ctrl_pat, q_pat, input_kind, reaction_plan)
+                      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
            ->execute([$newId, (int)$i['seq'], $i['ctrl_point'], $i['q_char'], $i['up_limit'], $i['lo_limit'],
                       $i['owner'], $i['owner_dept_id'] ?? null, $i['method'], $i['tool_type_id'] ?? null,
                       $i['tool_id'] ?? null, $i['tool_no'], $i['freq'], $i['note'],
                       $i['tpl_id'] ?? null, (int)($i['lock_ctrl'] ?? 0), (int)($i['lock_q'] ?? 0),
-                      $i['ctrl_pat'] ?? null, $i['q_pat'] ?? null, $i['input_kind'] ?? null]);
+                      $i['ctrl_pat'] ?? null, $i['q_pat'] ?? null, $i['input_kind'] ?? null,
+                      $i['reaction_plan'] ?? null]);
     }
     // 段落附件與圖面：新版次要看得到同一批圖（ver_id 指到新版，舊版原本掛的那幾列不動）
     foreach (ss_file_rows($db, $docId, $fromVerId) as $fl) {
@@ -1754,10 +1758,10 @@ function ss_ver_merge_into_prev(PDO $db, int $verId, int $uid): array
     $db->prepare("DELETE FROM ss_item WHERE ver_id=?")->execute([$targetId]);
     $db->prepare("INSERT INTO ss_item (ver_id, seq, ctrl_point, q_char, up_limit, lo_limit, owner, owner_dept_id,
                       method, tool_type_id, tool_id, tool_no, freq, note, tpl_id, lock_ctrl, lock_q,
-                      ctrl_pat, q_pat, input_kind)
+                      ctrl_pat, q_pat, input_kind, reaction_plan)
                   SELECT ?, seq, ctrl_point, q_char, up_limit, lo_limit, owner, owner_dept_id,
                       method, tool_type_id, tool_id, tool_no, freq, note, tpl_id, lock_ctrl, lock_q,
-                      ctrl_pat, q_pat, input_kind
+                      ctrl_pat, q_pat, input_kind, reaction_plan
                   FROM ss_item WHERE ver_id=?")->execute([$targetId, $verId]);
 
     $db->prepare("DELETE FROM ss_step WHERE ver_id=?")->execute([$targetId]);
@@ -1954,15 +1958,16 @@ function ss_items_replace(PDO $db, int $verId, array $rows): void
         }
         $db->prepare("INSERT INTO ss_item (ver_id, seq, ctrl_point, q_char, up_limit, lo_limit, owner, owner_dept_id,
                           method, tool_type_id, tool_id, tool_no, freq, note, tpl_id, lock_ctrl, lock_q,
-                          ctrl_pat, q_pat, input_kind)
-                      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+                          ctrl_pat, q_pat, input_kind, reaction_plan)
+                      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
            ->execute([$verId, $seq, $f('ctrl_point', $r), $f('q_char', $r), $f('up_limit', $r), $f('lo_limit', $r),
                       $owner ?: null, $deptId ?: null, $f('method', $r), $toolTt,
                       $toolId ?: null, $toolNo, $f('freq', $r), $f('note', $r),
                       (int)($r['tpl_id'] ?? 0) ?: null,
                       (int)($r['lock_ctrl'] ?? 0) === 1 ? 1 : 0, (int)($r['lock_q'] ?? 0) === 1 ? 1 : 0,
                       $f('ctrl_pat', $r), $f('q_pat', $r),
-                      isset(ss_input_kinds()[(string)($r['input_kind'] ?? '')]) ? ((string)$r['input_kind'] ?: null) : null]);
+                      isset(ss_input_kinds()[(string)($r['input_kind'] ?? '')]) ? ((string)$r['input_kind'] ?: null) : null,
+                      mb_substr((string)$f('reaction_plan', $r), 0, 500) ?: null]);
     }
 }
 
@@ -3519,8 +3524,8 @@ function ss_tpl_replace(PDO $db, string $kind, int $processNo, array $rows, int 
         }
         $db->prepare("INSERT INTO ss_item_tpl (tpl_kind, process_no, seq, ctrl_point, q_char, up_limit, lo_limit,
                           owner_dept_id, owner, method, tool_type_id, tool_id, tool_no, freq, note,
-                          lock_ctrl, lock_q, input_kind, is_active, modified_at, modified_by)
-                      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,NOW(),?)")
+                          lock_ctrl, lock_q, input_kind, reaction_plan, is_active, modified_at, modified_by)
+                      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,NOW(),?)")
            ->execute([$kind, $isProc ? $processNo : null, $seq,
                       $f('ctrl_point', $r), $f('q_char', $r), $f('up_limit', $r), $f('lo_limit', $r),
                       $deptId ?: null, $deptId > 0 ? ss_owner_label($db, $deptId) : $f('owner', $r),
@@ -3530,6 +3535,7 @@ function ss_tpl_replace(PDO $db, string $kind, int $processNo, array $rows, int 
                       // 輸入方式一律過白名單（ss_input_kinds），前端亂送的代碼不寫進去
                       isset(ss_input_kinds()[(string)($r['input_kind'] ?? '')])
                           ? ((string)($r['input_kind'] ?? '') ?: null) : null,
+                      mb_substr((string)$f('reaction_plan', $r), 0, 500) ?: null,
                       $uid]);
     }
 }
@@ -3674,6 +3680,7 @@ function ss_default_items(PDO $db, int $processNo, ?bool $withStd = null, string
             'tool_no'    => (string)($r['tool_no'] ?? ''),    'tool_label' => (string)($r['tool_label'] ?? ''),
             'freq'       => (string)($r['freq'] ?? ''),
             'note'       => (string)($r['note'] ?? ''),       'from_tpl' => 1,
+            'reaction_plan' => (string)($r['reaction_plan'] ?? ''),
         ];
     }
     return $out;
@@ -3784,13 +3791,13 @@ function ss_tpl_suggest(PDO $db, string $kind, int $processNo = 0): array
     }
     try {
         $st = $db->prepare("SELECT i.ctrl_point, i.q_char, i.owner, i.owner_dept_id, i.method, i.tool_type_id,
-                                   i.tool_no, i.freq, i.note, COUNT(DISTINCT d.doc_id) AS docs
+                                   i.tool_no, i.freq, i.note, i.reaction_plan, COUNT(DISTINCT d.doc_id) AS docs
                             FROM ss_item i
                             JOIN ss_ver v ON v.ver_id = i.ver_id
                             JOIN ss_doc d ON d.doc_id = v.doc_id
                             WHERE " . implode(' AND ', $w) . "
                             GROUP BY i.ctrl_point, i.q_char, i.owner, i.owner_dept_id, i.method, i.tool_type_id,
-                                     i.tool_no, i.freq, i.note
+                                     i.tool_no, i.freq, i.note, i.reaction_plan
                             HAVING docs >= 2
                             ORDER BY docs DESC, i.ctrl_point LIMIT 40");
         $st->execute($p);

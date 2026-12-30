@@ -414,7 +414,7 @@ foreach ($KIND_SCOPES_NEW as $k => $ss) foreach ($ss as $sc) {
 </div></div>
 
 <!-- ══════════ 編輯／檢視跳窗 ══════════ -->
-<div class="ss-mask" id="maskDoc"><div class="ss-modal" style="width:1180px;">
+<div class="ss-mask" id="maskDoc"><div class="ss-modal" style="width:1400px;">
     <div class="m-head"><span id="docTitle">文件</span>
         <span class="as-tag" id="docAsNo"></span>
         <span class="st" id="docStatus"></span>
@@ -538,7 +538,7 @@ foreach ($KIND_SCOPES_NEW as $k => $ss) foreach ($ss as $sc) {
 <?php if ($P['canAdmin']): ?>
 <!-- 寬度比照編輯跳窗：檢驗項目預設值那張表欄位跟文件裡的檢驗項目一樣多，
      900px 放不下會把「品質特性」擠成一條（使用者 2026-09-21 回報） -->
-<div class="ss-mask" id="maskSet"><div class="ss-modal" style="width:1180px;">
+<div class="ss-mask" id="maskSet"><div class="ss-modal" style="width:1400px;">
     <div class="m-head">SOP／SIP 設定<button class="x" data-close="maskSet">&times;</button></div>
     <div class="m-body" id="setBody"></div>
     <div class="m-foot"><span class="muted-help">自動簽核會在送出當下把審核與核准一起蓋好，時間依表單日期錯開且不跨日。</span>
@@ -644,6 +644,10 @@ foreach ($KIND_SCOPES_NEW as $k => $ss) foreach ($ss as $sc) {
                 （設備操作說明書綁量具時，機器製造商／名稱／規格會由量具主檔自動帶入）。</li>
             <li><b>綁料號的文件一定要帶一張圖面才送得出去</b>；存檔時可以先不放，送簽前補上就好。</li>
         </ul>
+        <h4>反應計畫</h4>
+        <p>每一個檢驗項目（含預設值）都可以填「反應計畫」＝量出來不合格時要怎麼處理。上方下拉挑常用語帶入，帶入後仍可改，
+        也可以直接自己打。常用語在<b>管制計畫→設定→反應計畫常用語</b>維護。轉管制計畫時以這裡填的為準，沒填才帶管制計畫的預設值。</p>
+
         <h4>檢驗項目的預設值</h4>
         <ul>
             <li>設定分兩層：<b>標準項目</b>（每份都有的那幾列，如精度等級／外觀／包裝）與

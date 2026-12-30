@@ -1175,11 +1175,11 @@ function itemsHtml() {
            + '代入之後仍然可以逐列刪掉不要的。</div>';
     }
     // 品質特性給明確寬度：不給的話它是唯一的彈性欄，欄位一多就會被壓成一條（表頭變直書）
-    h += '<div class="gridwrap"><table class="grid" id="tblItems" style="min-width:1060px;"><thead><tr>'
+    h += '<div class="gridwrap"><table class="grid" id="tblItems" style="min-width:1280px;"><thead><tr>'
           + '<th style="width:46px;">#</th><th style="width:140px;">管理重點</th><th style="width:200px;">品質特性</th>'
           + '<th style="width:74px;">上限</th><th style="width:74px;">下限</th>'
           + '<th style="width:86px;">擔當者</th><th style="width:122px;">檢驗方法</th>'
-          + '<th style="width:130px;">檢具編號</th><th style="width:104px;">檢驗頻率</th><th>備註</th>'
+          + '<th style="width:130px;">檢具編號</th><th style="width:104px;">檢驗頻率</th><th style="width:220px;">反應計畫</th><th>備註</th>'
           + (CUR.can_edit ? '<th style="width:38px;"></th>' : '') + '</tr></thead><tbody data-eg-row-add="itemAdd" data-eg-row-del="itemDel">';
     var rows = CUR.items.length ? CUR.items : (CUR.can_edit ? [{}] : []);
     $.each(rows, function (i, r) { h += itemRow(i, r, ro); });
@@ -1298,6 +1298,22 @@ function qCharCell(r, ro) {
          + (ro ? '' : '<button class="btn btn-xs btn-warm-o sym-open" style="margin-top:2px;"'
                     + ' title="插入符號（Ø ± 幾何公差…）">Ø±</button>');
 }
+/** 反應計畫：常用語下拉（管制計畫「設定」維護的同一份）挑了就帶進文字框，也可以直接自己打 */
+function reactCell(val, ro) {
+    var h = '';
+    if (!ro) {
+        h = '<select class="i-react-sel" data-eg-skip><option value="">選常用語…</option>';
+        $.each(CUR.reaction_opts || [], function (i, s) { h += '<option value="' + esc(s) + '">' + esc(s) + '</option>'; });
+        h += '</select>';
+    }
+    return h + '<textarea class="i-react" rows="3" maxlength="500" style="width:100%;margin-top:2px;"' + ro + '>'
+             + esc(val || '') + '</textarea>';
+}
+$(document).on('change', '.i-react-sel', function () {
+    var v = $(this).val();
+    if (v) $(this).siblings('.i-react').val(v);
+    $(this).val('');
+});
 function itemRow(i, r, ro) {
     r = r || {};
     var dis = ro ? ' disabled' : '';
@@ -1322,6 +1338,7 @@ function itemRow(i, r, ro) {
             + (ro ? '' : '<div style="margin-top:2px;"><button class="btn btn-xs btn-warm-o i-pick">挑檢具</button>'
                        + ' <button class="btn btn-xs i-toolclr" title="改成 N/A">清除</button></div>') + '</td>'
         + '<td>' + freqCell(r.freq, ro) + '</td>'
+        + '<td>' + reactCell(r.reaction_plan, ro) + '</td>'
         + '<td><input class="i-note" value="' + esc(r.note || '') + '"' + ro + '></td>'
         + (CUR.can_edit ? '<td class="c"><button class="btn btn-xs i-del"' + dis + '>×</button></td>' : '')
         + '</tr>';
@@ -1370,7 +1387,7 @@ $(document).on('click', '#btnApplyTpl', function () {
            連隱藏欄位一起算的話「空白列」就永遠判不出來。 */
         $tb.children('tr').each(function () {
             var any = false;
-            $(this).find('input:not([type=hidden])').each(function () {
+            $(this).find('input:not([type=hidden]), textarea').each(function () {
                 var v = $.trim($(this).val() || '');
                 if (v !== '' && v !== 'N/A') any = true;
             });
@@ -1910,6 +1927,7 @@ function collectItems() {
                    tool_type_id: num($t.attr('data-tt')),
                    tool_id: num($t.attr('data-tool')),
                    tool_no: $t.find('.i-tool').val() || '', freq: fv,
+                   reaction_plan: $t.find('.i-react').val() || '',
                    note: $t.find('.i-note').val() || '' });
     });
     return out;
@@ -3128,7 +3146,8 @@ function tplSnapshot() {
             $t.find('.i-own').val() || '', $t.find('.i-mth').val() || '', $t.find('.i-tool').val() || '',
             $t.find('.i-freq-sel').val() || '', $t.find('.i-freq-txt').val() || '',
             $t.find('.i-lc').is(':checked') ? '1' : '0', $t.find('.i-lq').is(':checked') ? '1' : '0',
-            $t.find('.i-ik').val() || '', $t.find('.i-note').val() || ''].join(TPL_SNAP_SEP1));
+            $t.find('.i-ik').val() || '', $t.find('.i-note').val() || '',
+            $t.find('.i-react').val() || ''].join(TPL_SNAP_SEP1));
     });
     return parts.join(TPL_SNAP_SEP2);
 }
@@ -3154,6 +3173,8 @@ function setPaneTpl(pno) {
         // 頻率下拉與符號面板：設定頁的表格也要用，所以先掛到 CUR 上（tplRow 會暫時把 CUR 換成 TPLCTX）
         CUR = CUR || {};
         CUR.freq_options = res.freq_options || CUR.freq_options || [];
+        CUR.reaction_opts = res.reaction_opts || CUR.reaction_opts || [];
+        TPLCTX.reaction_opts = CUR.reaction_opts;
         CUR.symbols      = res.symbols || CUR.symbols || [];
         CUR.tool_types   = res.tool_types || CUR.tool_types || [];
         CUR.gear_grades  = res.gear_grades || CUR.gear_grades || {};
@@ -3211,11 +3232,11 @@ function setPaneTpl(pno) {
                + '</div></div>';
         }
         // 欄位與文件裡的檢驗項目一樣多，品質特性一定要給寬度，否則會被擠成一條（表頭變直書）
-        h += '<div class="gridwrap"><table class="grid" id="tblTpl" style="min-width:1060px;"><thead><tr>'
+        h += '<div class="gridwrap"><table class="grid" id="tblTpl" style="min-width:1280px;"><thead><tr>'
            + '<th style="width:46px;">#</th><th style="width:140px;">管理重點</th><th style="width:200px;">品質特性</th>'
            + '<th style="width:74px;">上限</th><th style="width:74px;">下限</th>'
            + '<th style="width:86px;">擔當者</th><th style="width:122px;">檢驗方法</th>'
-           + '<th style="width:130px;">檢具編號</th><th style="width:104px;">檢驗頻率</th><th>備註</th>'
+           + '<th style="width:130px;">檢具編號</th><th style="width:104px;">檢驗頻率</th><th style="width:220px;">反應計畫</th><th>備註</th>'
            + '<th style="width:38px;"></th></tr></thead><tbody data-eg-row-add="tplAdd" data-eg-row-del="tplDel">';
         var rows = (res.rows || []).length ? res.rows : [{}];
         // TPLCTX（ownerSel/methodSel 讀的替身）在這支函式開頭就建好了，這裡不要再建第二份
@@ -3271,6 +3292,7 @@ function tplRow(i, r) {
             + '<div style="margin-top:2px;"><button class="btn btn-xs btn-warm-o i-pick">挑檢具</button>'
             + ' <button class="btn btn-xs i-toolclr" title="改成 N/A">清除</button></div></td>'
         + '<td>' + freqCell(r.freq, '') + '</td>'
+        + '<td>' + reactCell(r.reaction_plan, '') + '</td>'
         + '<td><input class="i-note" value="' + esc(r.note || '') + '"></td>'
         + '<td class="c"><button class="btn btn-xs tpl-rm">×</button></td></tr>';
 }
@@ -3315,7 +3337,7 @@ $(document).on('click', '#tplSuggest', function () {
         var $tb = $('#tblTpl tbody');
         $tb.children('tr').each(function () {
             var any = false;
-            $(this).find('input').each(function () { if ($(this).val().trim() !== '') any = true; });
+            $(this).find('input, textarea').each(function () { if ($(this).val().trim() !== '') any = true; });
             if (!any) $(this).remove();
         });
         $.each(rows, function (i, r) { $tb.append(tplRow($tb.children('tr').length, r)); });
@@ -3353,6 +3375,7 @@ $(document).on('click', '#tplSave', function () {
                     lock_ctrl: $t.find('.i-lc').is(':checked') ? 1 : 0,
                     lock_q: $t.find('.i-lq').is(':checked') ? 1 : 0,
                     input_kind: $t.find('.i-ik').val() || '',
+                    reaction_plan: $t.find('.i-react').val() || '',
                     note: $t.find('.i-note').val() || '' });
     });
     post('tpl_save', {

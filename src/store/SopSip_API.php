@@ -296,6 +296,8 @@ case 'detail': {
         $full['tpl_count'] = count(ss_tpl_rows($db, 'std'));
         foreach ($pnos as $pno) $full['tpl_count'] += count(ss_tpl_rows($db, 'proc', $pno));
         $full['freq_options'] = ss_freq_options($db);
+        require_once __DIR__ . '/../common/control_plan_lib.php';   // 反應計畫常用語與管制計畫共用同一份
+        $full['reaction_opts'] = array_column(cp_reaction_opts($db), 'opt_text');
         $full['symbols']      = ss_symbols($db);
         $full['gear_grades']  = ss_gear_grades($db);
         $full['input_kinds']  = ss_input_kinds();
@@ -838,6 +840,7 @@ case 'msop_apply': {
 case 'tpl_get': {
     $k   = (string)($_GET['tpl_kind'] ?? 'std');
     $pno = (int)($_GET['process_no'] ?? 0);
+    require_once __DIR__ . '/../common/control_plan_lib.php';
     jout(true, [
         'tpl_kinds' => ss_tpl_kinds(),
         'rows'      => ss_tpl_rows($db, $k, $pno),
@@ -847,6 +850,7 @@ case 'tpl_get': {
         'methods'     => ss_method_options($db)['list'],
         'tool_types'  => ss_tool_types($db),
         'freq_options'=> ss_freq_options($db),
+        'reaction_opts' => array_column(cp_reaction_opts($db), 'opt_text'),
         'symbols'     => ss_symbols($db),
         'gear_grades' => ss_gear_grades($db),
         'input_kinds' => ss_input_kinds(),

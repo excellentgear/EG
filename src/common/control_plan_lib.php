@@ -850,6 +850,7 @@ function cp_sip_items(PDO $db, ?int $partDId, ?int $processNo): array
 {
     if ($processNo === null) return ['items' => [], 'src' => '', 'src_ref' => ''];
     require_once __DIR__ . '/sopsip_lib.php';
+    ss_ensure_schema($db);
 
     $try = function ($scope) use ($db, $partDId, $processNo) {
         $sql = "SELECT d.doc_id, v.ver_id, v.ver_no
@@ -876,7 +877,7 @@ function cp_sip_items(PDO $db, ?int $partDId, ?int $processNo): array
         try {
             $st = $db->prepare(
                 "SELECT i.item_id, i.seq, i.ctrl_point, i.q_char, i.up_limit, i.lo_limit,
-                        i.method, i.tool_no, i.tool_id, i.freq, i.note
+                        i.method, i.tool_no, i.tool_id, i.freq, i.note, i.reaction_plan
                    FROM ss_item i WHERE i.ver_id=? ORDER BY i.seq, i.item_id"
             );
             $st->execute([(int)$doc['ver_id']]);
@@ -906,7 +907,7 @@ function cp_sip_items(PDO $db, ?int $partDId, ?int $processNo): array
         try {
             $st = $db->prepare(
                 "SELECT tpl_id AS item_id, seq, ctrl_point, q_char, up_limit, lo_limit,
-                        method, tool_no, tool_id, freq, note
+                        method, tool_no, tool_id, freq, note, reaction_plan
                    FROM ss_item_tpl
                   WHERE is_active=1 AND tpl_kind='proc' AND process_no=? ORDER BY seq, tpl_id"
             );
@@ -1000,7 +1001,7 @@ function cp_sip_items_for_switch(PDO $db, int $processNo, string $stageFreq = ''
             'special_class_id' => null, 'special_class_text' => '', 'spec_text' => $specText,
             'up_limit' => $up, 'lo_limit' => $lo, 'eval_method' => trim((string)($it['method'] ?? '')),
             'tool_no' => trim((string)($it['tool_no'] ?? '')), 'tool_id' => (int)($it['tool_id'] ?? 0) ?: null,
-            'sample_size' => '', 'sample_freq' => $freq, 'control_method' => cp_ctrl_method_match($db, $ctrlPoint), 'reaction_plan' => '',
+            'sample_size' => '', 'sample_freq' => $freq, 'control_method' => cp_ctrl_method_match($db, $ctrlPoint), 'reaction_plan' => trim((string)($it['reaction_plan'] ?? '')),
             'src' => $sip['src'] ?: 'manual', 'src_ref' => $sip['src_ref'] ?? '', 'note' => trim((string)($it['note'] ?? '')),
         ];
     }
@@ -1571,6 +1572,7 @@ function cp_build_items(PDO $db, array $src, int $seq, ?string $freqOverride, st
         $lo = trim((string)($it['lo_limit'] ?? ''));
         $own = trim((string)($it['freq'] ?? ''));
         $ctrlPoint = trim((string)($it['ctrl_point'] ?? ''));
+        $ownReact = trim((string)($it['reaction_plan'] ?? ''));   // 文件逐項寫的反應計畫優先
         $items[] = [
             'seq'                => $k + 1,
             'char_no'            => $seq . '-' . ($k + 1),
@@ -1587,7 +1589,8 @@ function cp_build_items(PDO $db, array $src, int $seq, ?string $freqOverride, st
             'sample_size'        => '',
             'sample_freq'        => $freqOverride ?? ($own !== '' ? $own : $stageFreq),
             'control_method'     => cp_ctrl_method_match($db, $ctrlPoint),
-            'reaction_plan'      => $defReact,
+            'reaction_plan'      => $ownReact !== '' ? $ownReact : $defReact,
+            'react_own'          => $ownReact !== '',
             'src'                => $src['src'] ?: 'manual',
             'src_ref'            => $src['src_ref'] ? ($src['src_ref'] . '#' . ($it['item_id'] ?? '')) : '',
             'note'               => trim((string)($it['note'] ?? '')),
@@ -1605,6 +1608,7 @@ function cp_sop_items(PDO $db, ?int $partDId, ?int $processNo): array
     $none = ['items' => [], 'src' => '', 'src_ref' => ''];
     if ($processNo === null) return $none;
     require_once __DIR__ . '/sopsip_lib.php';
+    ss_ensure_schema($db);
     $try = function ($scope) use ($db, $partDId, $processNo) {
         $sql = "SELECT d.doc_id, v.ver_id FROM ss_doc d
                   JOIN ss_ver v ON v.ver_id = d.cur_ver_id AND v.status='approved'
@@ -1622,7 +1626,7 @@ function cp_sop_items(PDO $db, ?int $partDId, ?int $processNo): array
     if (!$doc && ($doc = $try('general'))) $src = 'sop_general';
     if (!$doc && ($doc = cp_sip_general_doc_by_type($db, 'process', $processNo))) $src = 'sop_general_cat';
     if (!$doc) return $none;
-    $st = $db->prepare("SELECT item_id, seq, ctrl_point, q_char, up_limit, lo_limit, method, tool_no, tool_id, freq, note
+    $st = $db->prepare("SELECT item_id, seq, ctrl_point, q_char, up_limit, lo_limit, method, tool_no, tool_id, freq, note, reaction_plan
                           FROM ss_item WHERE ver_id=? ORDER BY seq, item_id");
     $st->execute([(int)$doc['ver_id']]);
     $items = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
@@ -1922,7 +1926,7 @@ function cp_apply_station_tpl(array &$row, array $tpls, string $stageCode, strin
         foreach ($items as &$it) {
             if (trim((string)($it['control_method'] ?? '')) === '') $it['control_method'] = $t['control_method'];
             $re = trim((string)($it['reaction_plan'] ?? ''));
-            if ($t['reaction_plan'] !== '' && ($re === '' || $re === $defReact)) $it['reaction_plan'] = $t['reaction_plan'];
+            if (empty($it['react_own']) && $t['reaction_plan'] !== '' && ($re === '' || $re === $defReact)) $it['reaction_plan'] = $t['reaction_plan'];
             if (trim((string)($it['sample_freq'] ?? '')) === '') $it['sample_freq'] = $freq;
         }
         unset($it);
