@@ -193,6 +193,23 @@ $(document).on('click', '.cp-view button', function () {
     renderProcs();
 });
 
+/* 同一站點內、相鄰且內容相同的反應計畫合併儲存格：回傳每列的 rowspan（0＝被上一列併掉） */
+function reactSpans(items) {
+    var sp = [], i = 0;
+    var t = function (it) { return it ? String(it.reaction_plan || '').trim() : ''; };
+    while (i < items.length) {
+        var j = i + 1;
+        while (t(items[i]) && j < items.length && t(items[j]) === t(items[i])) { sp[j] = 0; j++; }
+        sp[i] = j - i; i = j;
+    }
+    return sp;
+}
+$(document).on('change', '#procWrap select[data-if="reaction_plan"][data-n]', function () {
+    var pi = +$(this).data('pi'), ii = +$(this).data('ii'), n = +$(this).data('n'), v = $(this).val();
+    for (var k = ii; k < ii + n; k++) if (DOC.processes[pi].items[k]) DOC.processes[pi].items[k].reaction_plan = v;
+    renderProcs();
+});
+
 /* ── 表格檢視 ── */
 function renderGrid() {
     var procs = DOC.processes || [];
@@ -232,6 +249,7 @@ function renderGrid() {
     var h = '';
     list.forEach(function (pi) {
         var p = procs[pi], items = (p.items || []).length ? p.items : [null], rs = ' rowspan="' + items.length + '"';
+        var rsp = reactSpans(items);
         items.forEach(function (it, ii) {
             h += '<tr>';
             if (ii === 0) {
@@ -264,8 +282,8 @@ function renderGrid() {
                + '<td' + w('tool') + '>' + toolPickHtml(pi, ii, it) + (bad.tool ? '<div>' + esc(bad.tool) + '</div>' : '') + '</td>'
                + '<td' + w('freq') + '>' + freqPickHtml(pi, ii) + area('data-if="sample_freq"' + key, it.sample_freq, 2) + '</td>'
                + '<td' + w('ctrl') + '>' + area('data-if="control_method"' + key, it.control_method, 2) + asBtnHtml(key) + '</td>'
-               + '<td' + w('react') + '><select data-if="reaction_plan"' + key + '>' + reOpt + '</select>'
-               + (it.reaction_plan ? '<div>' + esc(it.reaction_plan) + '</div>' : '') + '</td></tr>';
+               + (rsp[ii] ? '<td' + (rsp[ii] > 1 ? ' rowspan="' + rsp[ii] + '"' : '') + w('react') + '><select data-if="reaction_plan" data-n="' + rsp[ii] + '"' + key + '>' + reOpt + '</select>'
+               + (it.reaction_plan ? '<div>' + esc(it.reaction_plan) + '</div>' : '') + '</td>' : '') + '</tr>';
         });
     });
     if (!h) h = '<tr><td colspan="12" style="text-align:center;color:#8a6d45;">' + (procs.length ? '沒有符合篩選的站點' : '還沒有製程列，請切到「區塊編輯」新增，或用「自動帶入」') + '</td></tr>';
