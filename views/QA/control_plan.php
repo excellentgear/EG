@@ -645,7 +645,7 @@ $roleLabel = $P['admin'] ? '管制計畫管理員' : ($P['approve'] ? '可核准
                 <li><b>檢驗項目來源</b>：有獨立檢驗站（例：成品量測）時，加工檢驗站（例：齒研加工）帶 <b>SOP</b> 的檢驗項目、檢驗站帶 <b>SIP</b> 的檢驗項目（包裝前一道即 FQC）；沒有獨立檢驗站時，製程中檢驗先取 SOP、沒有才取 SIP；客供料與包裝取 SIP。都只取已核准版次。</li>
                 <li>到「自動帶入／建議建立」→ 搜尋並點選訂單 → 選階段 →「預覽帶入內容」→ 確認後「建立」。</li>
                 <li>或在「管制計畫清單」按「建立管制計畫」從空白開始，製程列自己新增。</li>
-                <li>編輯畫面可逐列增刪特性、改規格與頻率、挑量具大類或小類、快選抽樣頻率、按「+AS」在管制方法插入 AS 文件編號、挑反應計畫。同一站點相鄰且相同的反應計畫在表格、預覽與列印會合併成一格，在合併格改選會一起改，要單獨改某一列請切到「區塊編輯」。客戶欄在料號主檔有設客戶時自動帶入、不可修改。管制方法要自動帶出 AS 文件編號，請在「設定」的管制方法快選庫或站點管制特性範本按「+AS」寫進預設內容（已帶入的特性列要按「重新由來源帶入」才會更新）。特性下方的來源標籤可點開到原始資料（SOP／SIP／線上檢驗／站點範本）修改。</li>
+                <li>編輯畫面可逐列增刪特性、改規格與頻率、挑量具大類或小類、快選抽樣頻率、按「+AS」在管制方法插入 AS 文件編號、挑反應計畫。同一站點相鄰且相同的抽樣頻率、管制方法、反應計畫在表格、預覽與列印會合併成一格，在合併格修改會一起改，要單獨改某一列請切到「區塊編輯」。客戶欄在料號主檔有設客戶時自動帶入、不可修改。管制方法要自動帶出 AS 文件編號，請在「設定」的管制方法快選庫或站點管制特性範本按「+AS」寫進預設內容（已帶入的特性列要按「重新由來源帶入」才會更新）。特性下方的來源標籤可點開到原始資料（SOP／SIP／線上檢驗／站點範本）修改。</li>
                 <li>填完按「儲存」，再按「送出核准」。核准人按「核准」或「退回」（退回要填原因）。</li>
                 <li>已核准的不能直接改，要按「改版」產生新版次（A→B→C），舊版保留。</li>
             </ul>
@@ -1615,7 +1615,8 @@ function flowRows(procs, classes, partNo, forPrint){
     procs.forEach(function(p, k){
         var items = (p.items || []).length ? p.items : [null];
         var rs = ' rowspan="' + items.length + '"';
-        var rsp = reactSpans(items);
+        var rsp = cellSpans(items, 'reaction_plan'), fsp = cellSpans(items, 'sample_freq'), csp = cellSpans(items, 'control_method');
+        var sp = function(n){ return n > 1 ? ' rowspan="' + n + '"' : ''; };
         items.forEach(function(it, ii){
             rows += '<tr>';
             if (ii === 0) {
@@ -1646,9 +1647,9 @@ function flowRows(procs, classes, partNo, forPrint){
                  + '<td>' + esc(it.spec_text || '') + '</td>'
                  + '<td>' + esc(it.eval_method || '') + '</td>'
                  + '<td' + w('tool') + '>' + esc(tp[0] || (tp[1] === '' ? '' : tp[1])) + (tp[0] && tp[1] ? '<div class="sm">' + esc(tp[1]) + '</div>' : '') + (bad.tool ? '<div class="sm">' + bad.tool + '</div>' : '') + '</td>'
-                 + '<td' + w('freq') + '>' + esc([it.sample_size, it.sample_freq].filter(Boolean).join('／')) + '</td>'
-                 + '<td' + w('ctrl') + ' style="white-space:pre-line;">' + esc(it.control_method || '') + '</td>'
-                 + (rsp[ii] ? '<td' + (rsp[ii] > 1 ? ' rowspan="' + rsp[ii] + '"' : '') + w('react') + '>' + esc(it.reaction_plan || '') + '</td>' : '') + '</tr>';
+                 + (fsp[ii] ? '<td' + sp(fsp[ii]) + w('freq') + '>' + esc([it.sample_size, it.sample_freq].filter(Boolean).join('／')) + '</td>' : '')
+                 + (csp[ii] ? '<td' + sp(csp[ii]) + w('ctrl') + ' style="white-space:pre-line;">' + esc(it.control_method || '') + '</td>' : '')
+                 + (rsp[ii] ? '<td' + sp(rsp[ii]) + w('react') + '>' + esc(it.reaction_plan || '') + '</td>' : '') + '</tr>';
         });
     });
     return rows;

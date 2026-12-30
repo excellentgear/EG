@@ -62,13 +62,12 @@ function freqOptions() {
     STCHARS.forEach(function (r) { out.push(r.freq_proto, r.freq_prod); });
     return out.concat(FREQOPTS).filter(function (v, i, a) { return v && a.indexOf(v) === i; });
 }
-function freqPickHtml(pi, ii) {
-    return '<select class="freq-pick" data-pi="' + pi + '" data-ii="' + ii + '" data-eg-skip style="width:100%;font-size:11px;height:20px;"><option value="">快選頻率…</option>'
+function freqPickHtml(pi, ii, n) {
+    return '<select class="freq-pick" data-pi="' + pi + '" data-ii="' + ii + '" data-n="' + (n || 1) + '" data-eg-skip style="width:100%;font-size:11px;height:20px;"><option value="">快選頻率…</option>'
         + freqOptions().map(function (f) { return '<option>' + esc(f) + '</option>'; }).join('') + '</select>';
 }
 $(document).on('change', '.freq-pick', function () {
-    var it = DOC.processes[+$(this).data('pi')].items[+$(this).data('ii')];
-    if (this.value) { it.sample_freq = this.value; renderProcs(); }
+    if (this.value) { setSpan($(this), 'sample_freq', this.value); renderProcs(); }
 });
 function asBtnHtml(attrs) {
     return '<button type="button" class="btn-w2 btn-xs2 cp-as"' + attrs + ' title="插入 AS 文件編號"><i class="fa fa-file-text-o"></i> +AS</button>';
@@ -86,10 +85,9 @@ function asAppend(text, full, no) {
     return text ? text + '／' + full : full;
 }
 $(document).on('click', '.cp-as[data-ii]', function () {
-    var pi = +$(this).data('pi'), ii = +$(this).data('ii');
+    var $b = $(this), pi = +$b.data('pi'), ii = +$b.data('ii');
     asPick(function (full, no) {
-        var it = DOC.processes[pi].items[ii];
-        it.control_method = asAppend(it.control_method, full, no);
+        setSpan($b, 'control_method', asAppend(DOC.processes[pi].items[ii].control_method, full, no));
         renderProcs();
     });
 });
@@ -193,10 +191,15 @@ $(document).on('click', '.cp-view button', function () {
     renderProcs();
 });
 
-/* 同一站點內、相鄰且內容相同的反應計畫合併儲存格：回傳每列的 rowspan（0＝被上一列併掉） */
-function reactSpans(items) {
+/* 同一站點內、相鄰且內容相同的欄位合併儲存格：回傳每列的 rowspan（0＝被上一列併掉）。空白不併 */
+function cellSpans(items, f) {
     var sp = [], i = 0;
-    var t = function (it) { return it ? String(it.reaction_plan || '').trim() : ''; };
+    var t = function (it) {
+        if (!it) return '';
+        if (f !== 'sample_freq') return String(it[f] || '').trim();
+        var s = String(it.sample_size || '').trim(), q = String(it.sample_freq || '').trim();
+        return s || q ? s + '|' + q : '';
+    };
     while (i < items.length) {
         var j = i + 1;
         while (t(items[i]) && j < items.length && t(items[j]) === t(items[i])) { sp[j] = 0; j++; }
@@ -204,9 +207,14 @@ function reactSpans(items) {
     }
     return sp;
 }
+/* 合併格的值寫回它涵蓋的每一列 */
+function setSpan($el, f, v) {
+    var pi = +$el.data('pi'), ii = +$el.data('ii'), n = +$el.data('n') || 1;
+    for (var k = ii; k < ii + n; k++) if (DOC.processes[pi].items[k]) DOC.processes[pi].items[k][f] = v;
+}
+$(document).on('input change', '#procWrap textarea[data-n]', function () { setSpan($(this), $(this).data('if'), $(this).val()); });
 $(document).on('change', '#procWrap select[data-if="reaction_plan"][data-n]', function () {
-    var pi = +$(this).data('pi'), ii = +$(this).data('ii'), n = +$(this).data('n'), v = $(this).val();
-    for (var k = ii; k < ii + n; k++) if (DOC.processes[pi].items[k]) DOC.processes[pi].items[k].reaction_plan = v;
+    setSpan($(this), 'reaction_plan', $(this).val());
     renderProcs();
 });
 
@@ -249,7 +257,8 @@ function renderGrid() {
     var h = '';
     list.forEach(function (pi) {
         var p = procs[pi], items = (p.items || []).length ? p.items : [null], rs = ' rowspan="' + items.length + '"';
-        var rsp = reactSpans(items);
+        var rsp = cellSpans(items, 'reaction_plan'), fsp = cellSpans(items, 'sample_freq'), csp = cellSpans(items, 'control_method');
+        var sp = function (n) { return n > 1 ? ' rowspan="' + n + '"' : ''; };
         items.forEach(function (it, ii) {
             h += '<tr>';
             if (ii === 0) {
@@ -280,9 +289,9 @@ function renderGrid() {
                + '<td>' + area('data-if="spec_text"' + key, it.spec_text, 2) + '</td>'
                + '<td>' + area('data-if="eval_method"' + key, it.eval_method, 2) + '</td>'
                + '<td' + w('tool') + '>' + toolPickHtml(pi, ii, it) + (bad.tool ? '<div>' + esc(bad.tool) + '</div>' : '') + '</td>'
-               + '<td' + w('freq') + '>' + freqPickHtml(pi, ii) + area('data-if="sample_freq"' + key, it.sample_freq, 2) + '</td>'
-               + '<td' + w('ctrl') + '>' + area('data-if="control_method"' + key, it.control_method, 2) + asBtnHtml(key) + '</td>'
-               + (rsp[ii] ? '<td' + (rsp[ii] > 1 ? ' rowspan="' + rsp[ii] + '"' : '') + w('react') + '><select data-if="reaction_plan" data-n="' + rsp[ii] + '"' + key + '>' + reOpt + '</select>'
+               + (fsp[ii] ? '<td' + sp(fsp[ii]) + w('freq') + '>' + freqPickHtml(pi, ii, fsp[ii]) + area('data-if="sample_freq" data-n="' + fsp[ii] + '"' + key, it.sample_freq, 2) + '</td>' : '')
+               + (csp[ii] ? '<td' + sp(csp[ii]) + w('ctrl') + '>' + area('data-if="control_method" data-n="' + csp[ii] + '"' + key, it.control_method, 2) + asBtnHtml(key + ' data-n="' + csp[ii] + '"') + '</td>' : '')
+               + (rsp[ii] ? '<td' + sp(rsp[ii]) + w('react') + '><select data-if="reaction_plan" data-n="' + rsp[ii] + '"' + key + '>' + reOpt + '</select>'
                + (it.reaction_plan ? '<div>' + esc(it.reaction_plan) + '</div>' : '') + '</td>' : '') + '</tr>';
         });
     });
