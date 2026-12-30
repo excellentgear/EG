@@ -153,7 +153,7 @@ $followers = $fw->fetchAll(PDO::FETCH_COLUMN);
 
 function h($s){ return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); }
 $fieldNames = ['phenomenon'=>'異常現象', 'defect_detail'=>'原因說明', 'qa_ps'=>'品管備註'];
-$statusMap  = ['Pending'=>['待送交','#8a9bab'], 'Received'=>['處理中','#c77c1a'], 'Returned'=>['已回覆','#169a80']];
+$statusMap  = ['Pending'=>['待送交','#8a9bab'], 'Received'=>['處理中','#c77c1a'], 'Returned'=>['已回覆','#169a80'], 'Voided'=>['未回覆（已決策撤銷）','#A8713A']];
 ?>
 <!DOCTYPE html>
 <html lang="zh-TW">

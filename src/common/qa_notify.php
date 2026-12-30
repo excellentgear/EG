@@ -331,8 +331,8 @@ if (!function_exists('eg_qa_create_notice')) {
 
 if (!function_exists('eg_qa_reply_recipients')) {
     /** 開單人＋追蹤人員（排除觸發者本人） */
-    function eg_qa_reply_recipients(PDO $db, array $order, int $actorUid): array {
-        $ids = [];
+    function eg_qa_reply_recipients(PDO $db, array $order, int $actorUid, array $extra = []): array {
+        $ids = array_map('intval', $extra);
         if (!empty($order['created_by'])) $ids[] = (int)$order['created_by'];
         try {
             $st = $db->prepare("SELECT user_id FROM qa_abnormal_follower WHERE abnormal_order_id=?");
@@ -348,12 +348,12 @@ if (!function_exists('eg_qa_notify_reply')) {
      * 通知系統內對異常單通知「回簽/回覆」後 → 建立含回覆內容的已閱通知給開單人＋追蹤人員。
      * 由 _eventRespond.php 在 ref_type='QA' 時呼叫。失敗不影響回覆本身。
      */
-    function eg_qa_notify_reply(PDO $db, int $orderId, int $actorUid, string $action, string $content): void {
+    function eg_qa_notify_reply(PDO $db, int $orderId, int $actorUid, string $action, string $content, array $askers = []): void {
         try {
             eg_qa_notify_schema($db);
             $o = eg_qa_order_brief($db, $orderId);
             if (!$o) return;
-            $recipients = eg_qa_reply_recipients($db, $o, $actorUid);
+            $recipients = eg_qa_reply_recipients($db, $o, $actorUid, $askers);
             if (empty($recipients)) return;
 
             $nm = $db->prepare("SELECT user_cname FROM user WHERE id=?");
@@ -379,31 +379,34 @@ if (!function_exists('eg_qa_sync_flow_reply')) {
      * 讓回覆資料保存在異常單內（IR/異常單頁面看到的流程狀態一致）。
      * 比對規則：flow 指定人員=本人，或 flow 未指定人員且部門為本人所屬部門(含兼任)。
      */
-    function eg_qa_sync_flow_reply(PDO $db, int $orderId, int $uid, ?string $content): void {
+    function eg_qa_sync_flow_reply(PDO $db, int $orderId, int $uid, ?string $content): array {
+        $askers = [];
         try {
             $ds = $db->prepare("SELECT department_id FROM user_department_position_map WHERE user_id=?");
             $ds->execute([$uid]);
             $myDepts = array_map('intval', $ds->fetchAll(PDO::FETCH_COLUMN));
 
-            $fs = $db->prepare("SELECT flow_id, dept_id, user_id, status, event_id FROM qa_abnormal_order_flow WHERE abnormal_order_id=?");
+            $fs = $db->prepare("SELECT flow_id, dept_id, user_id, status, event_id, asked_by FROM qa_abnormal_order_flow WHERE abnormal_order_id=?");
             $fs->execute([$orderId]);
             $upd = $db->prepare("UPDATE qa_abnormal_order_flow
                                  SET status='Returned', user_id=COALESCE(user_id, ?),
                                      receive_date=COALESCE(receive_date, NOW()), return_date=NOW(),
-                                     reply_content=COALESCE(?, reply_content), updated_at=NOW()
+                                     reply_content=COALESCE(?, reply_content), replied_by=?, updated_at=NOW()
                                  WHERE flow_id=?");
             foreach ($fs->fetchAll(PDO::FETCH_ASSOC) as $f) {
-                if ($f['status'] === 'Returned') continue;
+                if ($f['status'] === 'Returned' || $f['status'] === 'Voided') continue;
                 $mine = ((int)$f['user_id'] === $uid)
                      || (empty($f['user_id']) && in_array((int)$f['dept_id'], $myDepts, true));
                 if ($mine) {
-                    $upd->execute([$uid, ($content !== null && trim($content) !== '' ? trim($content) : null), $f['flow_id']]);
+                    $upd->execute([$uid, ($content !== null && trim($content) !== '' ? trim($content) : null), $uid, $f['flow_id']]);
+                    if (!empty($f['asked_by'])) $askers[] = (int)$f['asked_by'];
                     if (!empty($f['event_id'])) eg_qa_retire_event($db, (int)$f['event_id'], $uid);   // 同部門其他人的待回覆通知收回
                 }
             }
         } catch (Throwable $e) {
             error_log('[qa_notify] sync flow reply failed: ' . $e->getMessage());
         }
+        return array_values(array_unique($askers));
     }
 }
 
@@ -797,12 +800,17 @@ if (!function_exists('eg_qa_retire_event')) {
 
 if (!function_exists('eg_qa_notify_flow_return')) {
     /** 部門於異常單流程回覆歸還(flow_return)時 → 通知開單人＋追蹤人員 */
-    function eg_qa_notify_flow_return(PDO $db, int $orderId, string $deptName, int $actorUid, string $content): void {
+    function eg_qa_notify_flow_return(PDO $db, int $orderId, string $deptName, int $actorUid, string $content, array $askers = []): void {
         try {
             eg_qa_notify_schema($db);
             $o = eg_qa_order_brief($db, $orderId);
             if (!$o) return;
-            $recipients = eg_qa_reply_recipients($db, $o, $actorUid);
+            if (!$askers) {   // 舊版檢驗頁的歸還沒帶徵詢人：取這張單所有送出徵詢的人
+                $as = $db->prepare("SELECT DISTINCT asked_by FROM qa_abnormal_order_flow WHERE abnormal_order_id=? AND asked_by IS NOT NULL");
+                $as->execute([$orderId]);
+                $askers = $as->fetchAll(PDO::FETCH_COLUMN);
+            }
+            $recipients = eg_qa_reply_recipients($db, $o, $actorUid, $askers);
             if (empty($recipients)) return;
 
             $title = '🔔 異常單 ' . $o['abnormal_order_no'] . ' 部門已回覆' . ($deptName ? '（' . $deptName . '）' : '') . ($o['ref_tag'] ? '｜' . $o['ref_tag'] : '');

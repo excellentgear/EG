@@ -98,8 +98,13 @@ if (!empty($user_permissions) && isset($user_permissions[0]['KPI_vw'])) {
         // （例如管理員用「批次改對象」調整），算好的值就是舊的。
         // 全站超級管理員（id=1，IT 用帳號）獨立於員工之外：不收任何公告／通知／簽核／回簽，
         // 只使用「設定好自動核准」的功能；所以鈴鐺與我的待辦一律是空的。
+        // 品質異常單「要填資料的待辦通知」：填完才消失、填完就不顯示（src/common/qab_todo_notice_lib.php）
+        require_once __DIR__ . '/../../src/common/qab_todo_notice_lib.php';
+        $qabTodo = qab_todo_context($conn->getPDO());
+        $qabSt = $qabTodo['expr'];
+        $qabKeep = "(le.id > " . (int)$qabTodo['after'] . " AND $qabSt = 1)";
         $event = ((int)$id === 1) ? [] : $conn->getAll(
-            "SELECT le.*, MAX(CASE WHEN t.mode='reply' THEN 3 WHEN t.mode='sign' THEN 2 ELSE 1 END) AS need_mode,
+            "SELECT le.*, $qabKeep AS qab_keep, MAX(CASE WHEN t.mode='reply' THEN 3 WHEN t.mode='sign' THEN 2 ELSE 1 END) AS need_mode,
                     MAX(CASE WHEN t.target_type='user' AND t.target_id <> ".(int)$id." THEN t.target_id END) AS for_uid,
                     MAX(CASE WHEN t.target_type='user' AND t.target_id <> ".(int)$id." THEN fu.user_cname END) AS for_name
              FROM `live_event` le
@@ -114,6 +119,9 @@ if (!empty($user_permissions) && isset($user_permissions[0]['KPI_vw'])) {
                     ON resp.live_event_id = le.id
                    AND resp.user_id = IF(t.target_type='user' AND t.target_id <> ".(int)$id.", t.target_id, ".(int)$id.")
              WHERE (le.enddate IS NULL OR le.enddate >= CURDATE())
+               AND COALESCE($qabSt, 1) = 1
+               -- 報價單審核完成（核准／駁回結果）不顯示在小鈴鐺
+               AND (le.ref_type IS NULL OR le.ref_type <> 'QUOTATION_APPROVAL_RESULT')
                -- 品質異常單通知：該單已刪除／不存在就不再顯示（QA_EDIT_REQ 的 ref_id 是修改請求 id，不比對）
                AND (le.ref_type IS NULL OR le.ref_type NOT LIKE 'QA%' OR le.ref_type = 'QA_EDIT_REQ'
                     OR EXISTS (SELECT 1 FROM qa_abnormal_order qx WHERE qx.id = le.ref_id AND qx.deleted_at IS NULL))
@@ -128,6 +136,7 @@ if (!empty($user_permissions) && isset($user_permissions[0]['KPI_vw'])) {
                     (t.mode = 'reply' AND (le.reply_deadline IS NULL OR le.reply_deadline >= CURDATE()) AND (resp.id IS NULL OR (resp.replied_at IS NULL AND resp.signed_at IS NULL)))
                  OR (t.mode = 'sign'  AND (le.reply_deadline IS NULL OR le.reply_deadline >= CURDATE()) AND (resp.id IS NULL OR resp.signed_at IS NULL))
                  OR ((t.mode NOT IN ('sign','reply') OR (le.reply_deadline IS NOT NULL AND le.reply_deadline < CURDATE())) AND lr.id IS NULL)
+                 OR $qabKeep
                )
              GROUP BY le.id
              ORDER BY le.eventdate DESC"
@@ -408,6 +417,7 @@ if (!empty($user_permissions) && isset($user_permissions[0]['KPI_vw'])) {
                                        data-refid="<?= (int)($ev['ref_id'] ?? 0) ?>"
                                        data-source="<?= htmlspecialchars((string)($ev['source'] ?? ''), ENT_QUOTES) ?>"
                                        data-needmode="<?= (int)($ev['need_mode'] ?? 1) ?>"
+                                       data-qabkeep="<?= !empty($ev['qab_keep']) ? 1 : 0 ?>"
                                        data-foruid="<?= (int)($ev['for_uid'] ?? 0) ?>"
                                        data-forname="<?= htmlspecialchars((string)($ev['for_name'] ?? ''), ENT_QUOTES) ?>"
                                        data-title="<?= htmlspecialchars($ev['title'], ENT_QUOTES) ?>"
@@ -672,7 +682,12 @@ window.addEventListener('load', function(){
             if (refType === 'QAB_L1' || refType === 'QAB_VENDOR') {
                 // 雙層快速決策／補登廠商通知：直接開異常單處理頁
                 window.open('../QA/qa_abnormal_form.php?id=' + $(this).data('refid'));
-                nmMarkRead(nmRemoveFromList);
+                // 要填資料的待辦：點開不算完成，留在鈴鐺直到填完
+                if (!parseInt($(this).attr('data-qabkeep'), 10)) nmMarkRead(nmRemoveFromList);
+                return;
+            }
+            if (refType === 'QA_QC_REVIEW' && parseInt($(this).attr('data-qabkeep'), 10)) {
+                window.open('../QA/qa_abnormal_form.php?id=' + $(this).data('refid'));
                 return;
             }
             if (refType === 'QA_DECIDE' || refType === 'QA_DECIDE_F') {
@@ -1081,7 +1096,9 @@ window.addEventListener('load', function(){
             // 屬性就是舊的，症狀是「資料庫明明已經是自動已閱，點開卻還是要自己按」。
             // 共用帳號代收(nmForUid>0)刻意排除：那必須由本人輸入密碼才算數(ai-rules/13)，
             // 自動標會讓已讀名單變成「共用帳號已閱」而失真。
-            if (res.my_mode === 'autoread' && !nmForUid && !(res.my_status && res.my_status.read_at)) {
+            // 首頁公告卡片點開（window.egNmOpenIsRead，home_dashboard 設定）：純「已閱」需求的通知也是點開即已閱。
+            // 鈴鐺本身不設此旗標，行為不變；簽收／回覆類一律仍要本人動作。
+            if ((res.my_mode === 'autoread' || (res.my_mode === 'read' && window.egNmOpenIsRead)) && !nmForUid && !(res.my_status && res.my_status.read_at)) {
                 nmAutoMarked = true;
                 nmMarkRead(nmRemoveFromList);
             }
@@ -1115,7 +1132,7 @@ window.addEventListener('load', function(){
 
             var done = st && (((mode === 'read' || mode === 'autoread') && st.read_at) || (mode === 'sign' && st.signed_at) || (mode === 'reply' && (st.replied_at || st.signed_at)));
             // autoread：開啟當下已自動標記（nmAutoMarked），即使詳情是在寫入前取回的也直接顯示已完成
-            if (mode === 'autoread' && nmAutoMarked) done = true;
+            if ((mode === 'autoread' || (mode === 'read' && window.egNmOpenIsRead)) && nmAutoMarked) done = true;
             // 已結束的通知(2026-08-26新增)：發起的模組已把這件事結案／撤回（例：會議記錄同一項目已由其他人
             // 回簽完成＝任一人回覆即完成）。不再顯示回覆表單，避免使用者以為系統還在等他回覆；仍可確認已閱。
             if (res.closed && !done && (mode === 'sign' || mode === 'reply')) {

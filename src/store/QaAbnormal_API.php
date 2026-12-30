@@ -680,7 +680,7 @@ case 'round_add': {
 
     $canBackfill = !empty($o['is_backfill']) && $perms['canBackfill'];
     $pending = [];
-    foreach ($o['rounds'] as $r) if (($r['status'] ?? '') !== 'Returned') $pending[(int)$r['dept_id']] = true;
+    foreach ($o['rounds'] as $r) if (!in_array($r['status'] ?? '', ['Returned', 'Voided'], true)) $pending[(int)$r['dept_id']] = true;
 
     // 先全部驗完再寫，任何一列不合法就整批不寫（免得送出一半）
     $prep = [];
@@ -789,6 +789,7 @@ case 'round_reply': {
     foreach ($o['rounds'] as $r) if ((int)$r['flow_id'] === $flowId) $row = $r;
     if (!$row) jerr('找不到這一輪徵詢');
     if (($row['status'] ?? '') === 'Returned') jerr('這一輪已經回覆過了，請重新整理頁面');
+    if (($row['status'] ?? '') === 'Voided') jerr('本單已做出決策，這一輪徵詢已撤銷，不需要再回覆');
     // 可回覆者：被指定的本人／該部門的人／管理員
     $can = $perms['canAdmin'];
     if (!$can && (int)$row['user_id'] > 0) $can = ((int)$row['user_id'] === $uid);
@@ -800,7 +801,7 @@ case 'round_reply': {
     $db->prepare("UPDATE qa_abnormal_order_flow SET status='Returned', reply_content=?, replied_by=?, return_date=NOW(), receive_date=COALESCE(receive_date,NOW()) WHERE flow_id=?")
        ->execute([mb_substr($content, 0, 2000), $uid, $flowId]);
     try { eg_qa_retire_event($db, (int)($row['event_id'] ?? 0), $uid); } catch (Throwable $e) {}   // 已有人回覆，同部門其他人的待回覆通知收回
-    try { eg_qa_notify_flow_return($db, (int)$o['id'], (string)($row['department_name'] ?? ''), $uid, $content); } catch (Throwable $e) {}
+    try { eg_qa_notify_flow_return($db, (int)$o['id'], (string)($row['department_name'] ?? ''), $uid, $content, [(int)($row['asked_by'] ?? 0)]); } catch (Throwable $e) {}
     $log((int)$o['id'], 'round_reply', '', mb_substr($content, 0, 200));
     jout(true, ['order' => qab_order($db, (int)$o['id'])]);
 }
@@ -813,6 +814,7 @@ case 'round_cancel': {
     foreach ($o['rounds'] as $r) if ((int)$r['flow_id'] === $flowId) $row = $r;
     if (!$row) jerr('找不到這一輪徵詢');
     if (($row['status'] ?? '') === 'Returned') jerr('已經回覆的那一輪不可取消（那是紀錄）');
+    if (($row['status'] ?? '') === 'Voided') jerr('這一輪已因決策撤銷（保留紀錄），不需要再取消');
     $db->prepare("DELETE FROM qa_abnormal_order_flow WHERE flow_id=?")->execute([$flowId]);
     try { eg_qa_retire_event($db, (int)($row['event_id'] ?? 0), 0); } catch (Throwable $e) {}   // 徵詢取消，通知一併收回
     $log((int)$o['id'], 'round_cancel', (string)($row['department_name'] ?? ''), '');
@@ -1140,7 +1142,7 @@ case 'close': {
     if (!$o['cause_ids']) jerr('結案前請先勾選「異常原因分類」');
     if (!$o['disp_ids'] && !$o['gm_ids']) jerr('結案前請先完成「異常處置方式」或「' . qab_gm_label($db) . '裁示」');
     if (!empty($o['need_gm'])) jerr('已勾「整批轉呈' . qab_gm_label($db) . '裁示」，要等最終裁示完成才能結案');
-    foreach ($o['rounds'] as $r) if (($r['status'] ?? '') !== 'Returned') jerr('還有單位尚未回覆，請等回覆或先取消該輪徵詢');
+    foreach ($o['rounds'] as $r) if (!in_array($r['status'] ?? '', ['Returned', 'Voided'], true)) jerr('還有單位尚未回覆，請等回覆或先取消該輪徵詢');
 
     $db->beginTransaction();
     try {

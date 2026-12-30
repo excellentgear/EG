@@ -147,6 +147,18 @@ try {
             foreach ($db->query("SELECT live_event_id, title, content FROM live_event_i18n WHERE lang='vi' AND live_event_id IN ($in) AND title<>''")->fetchAll(PDO::FETCH_ASSOC) as $t) $viTr[(int)$t['live_event_id']] = $t;
         }
     } catch (Throwable $e) { $viTr = []; }
+    // 品質異常單要填資料的待辦通知：是否完成以異常單資料為準
+    $qabState = [];
+    if (!empty($ids) && $hasRef) {
+        require_once __DIR__ . '/../common/qab_todo_notice_lib.php';
+        $qabTodo = qab_todo_context($db);
+        $in3 = implode(',', array_map('intval', $ids));
+        foreach ($db->query("SELECT le.id, {$qabTodo['expr']} AS s FROM live_event le WHERE le.id IN ($in3)")->fetchAll(PDO::FETCH_ASSOC) as $x) {
+            if ($x['s'] === null) continue;
+            if (!(int)$x['s']) $qabState[(int)$x['id']] = true;                                   // 已填完
+            elseif ((int)$x['id'] > $qabTodo['after']) $qabState[(int)$x['id']] = false;          // 還沒填：看過不算完成
+        }
+    }
     foreach ($rows as $r) {
         $eid = (int)$r['id'];
         if (isset($viTr[$eid])) { $r['title'] = $viTr[$eid]['title']; if (trim((string)$viTr[$eid]['content']) !== '') $r['content'] = $viTr[$eid]['content']; }
@@ -164,6 +176,7 @@ try {
             if (!empty($r['enddate']) && $r['enddate'] < $today) $done = true;
             elseif (isset($anyDone[$eid])) $done = true;
         }
+        if (isset($qabState[$eid])) $done = $qabState[$eid] || (!empty($r['enddate']) && $r['enddate'] < $today);
         $expired = !empty($r['reply_deadline']) && $r['reply_deadline'] < $today;
         $data[] = [
             'id'        => $eid,

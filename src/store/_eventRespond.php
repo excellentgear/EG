@@ -100,8 +100,8 @@ try {
             require_once __DIR__ . '/../common/qa_notify.php';
             $orderId = (int)$event['ref_id'];
             $replyContent = $action === 'reply' ? trim($_POST['reply_content'] ?? '') : '';
-            eg_qa_sync_flow_reply($db, $orderId, $uid, $replyContent !== '' ? $replyContent : null);
-            eg_qa_notify_reply($db, $orderId, $uid, $action, $replyContent);
+            $askers = eg_qa_sync_flow_reply($db, $orderId, $uid, $replyContent !== '' ? $replyContent : null);
+            eg_qa_notify_reply($db, $orderId, $uid, $action, $replyContent, $askers);
         } catch (Throwable $e) {
             error_log('[qa_notify] respond hook failed: ' . $e->getMessage());
         }

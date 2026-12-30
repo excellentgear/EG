@@ -481,7 +481,7 @@ $cats    = qab_cats($db, true);        // 工具列的類別篩選只列啟用�
                     <label class="qk-sw" style="margin-top:6px;display:block;"><input type="checkbox" id="qkL2Notify"> 第二層決策後，同步通知第一層裁決者 <span class="muted-help">（預設開啟）</span></label>
                     <div class="muted-help" style="margin-top:4px;">請假或整天外出時，由品管檢驗表 2.0「異常單處置決策設定」的次要決策者代理。</div></div>
                 <div class="qk-sec"><div class="qk-h">③ 開放第一層直接決策的製程大類<span class="muted-help">　沒選的大類被驗出異常時，第二層先收到通知，可自己決策或轉回第一層</span></div><div id="qkPt" class="qk-chips"></div></div>
-                <div class="qk-sec"><div class="qk-h">④ 第一層裁決項目與通知對象<span class="muted-help">　固定另通知檢驗人員；「轉呈決策」是固定項目，一律通知第二層</span></div>
+                <div class="qk-sec"><div class="qk-h">④ 第一層裁決項目與通知對象<span class="muted-help">　2026-12-30 起不再發裁決結果通知，只有「重工」會通知生管部門（下面的通知對象設定目前不使用）；「轉呈決策」是固定項目，一律通知第二層</span></div>
                     <div id="qkActs"></div>
                     <button class="btn btn-warm-o btn-sm" id="qkAdd" style="margin-top:6px;"><i class="fa fa-plus"></i> 新增裁決項目</button></div>
                 <div class="qk-sec"><div class="qk-h">⑤ 圖面標註可選的料號附件類別<span class="muted-help">　品管在線上檢驗開立異常單、標註問題尺寸時，除了 BOM 圖面，也可從這些類別的料號附件挑圖（圖片／PDF）；點選切換</span></div>

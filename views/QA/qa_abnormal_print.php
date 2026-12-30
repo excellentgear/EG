@@ -96,6 +96,14 @@ $slotMap  = qab_dept_slot_map($db);
 $slotData = [];                       // slot => ['content'=>, 'who'=>, 'date'=>, 'on'=>bool]
 $unmapped = [];
 foreach ($o['rounds'] as $r) {
+    if (($r['status'] ?? '') === 'Voided') {   // 決策時尚未回覆：紙本該格註記未回覆（不蓋章）
+        $k = $slotMap[(int)$r['dept_id']] ?? '';
+        if ($k !== '' && isset(qab_ask_slots()[$k])) {
+            if (!isset($slotData[$k])) $slotData[$k] = ['content' => [], 'who' => '', 'date' => '', 'dept' => '', 'pos' => '', 'on' => true];
+            $slotData[$k]['content'][] = '（' . $r['department_name'] . '未回覆，已決策撤銷徵詢）';
+        }
+        continue;
+    }
     if (($r['status'] ?? '') !== 'Returned') continue;
     $k = $slotMap[(int)$r['dept_id']] ?? '';
     if ($k === '' || !isset(qab_ask_slots()[$k])) { $unmapped[] = (string)$r['department_name']; continue; }

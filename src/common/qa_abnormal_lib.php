@@ -295,6 +295,11 @@ function qab_ensure_schema(PDO $db): void
     ];
     foreach ($fneed as $c => $sql) if (!in_array($c, $fcols, true)) $fadd[] = $sql;
     if ($fadd) $db->exec("ALTER TABLE qa_abnormal_order_flow " . implode(', ', $fadd));
+    // 2026-12-30：決策後撤銷未回覆的徵詢（status='Voided'，紀錄保留）
+    if (!in_array('voided_at', $fcols, true)) {
+        $db->exec("ALTER TABLE qa_abnormal_order_flow MODIFY status ENUM('Pending','Received','Returned','Voided') NOT NULL DEFAULT 'Pending'");
+        $db->exec("ALTER TABLE qa_abnormal_order_flow ADD COLUMN voided_at DATETIME NULL COMMENT '撤銷時間', ADD COLUMN void_reason VARCHAR(60) NULL COMMENT '撤銷原因'");
+    }
 
     // 報工NG自動開單：一筆報工最多對到一張異常單（累積開單時同一張單會蓋到好幾筆），靠這欄防止被重複歸入
     try {
@@ -2889,6 +2894,70 @@ function qab_quick_notify(PDO $db, int $orderId, array $userIds, string $title, 
     ]);
 }
 
+/** 決策含「重工」才通知生管部門（2026-12-30 起裁決結果／已結案不再發知會通知） */
+function qab_notify_rework(PDO $db, int $orderId, array $optIds, int $actorUid, string $whoText): void
+{
+    $optMap = qab_option_map($db);
+    $names = [];
+    foreach ($optIds as $oi) if (!empty($optMap[(int)$oi]['is_rework'])) $names[(int)$oi] = $optMap[(int)$oi]['name'];
+    if (!$names) return;
+    require_once __DIR__ . '/org_role_lib.php';
+    require_once __DIR__ . '/people_lib.php';
+    $deptIds = array_map('intval', eg_org_dept_ids($db, 'pm_dept'));
+    if (!$deptIds) return;
+    $ids = [];
+    foreach (eg_people_list($db, ['dept_ids' => $deptIds]) as $p) $ids[] = (int)$p['id'];
+    $o = qab_order($db, $orderId);
+    if (!$o) return;
+    $no = (string)$o['abnormal_order_no'];
+    $nm = implode('、', array_unique($names));
+    qab_quick_notify($db, $orderId, $ids, '品質異常單裁決：' . $no . '（' . $nm . '）',
+        '異常單 ' . $no . ((string)($o['bom_no'] ?? '') !== '' ? '（製令 ' . $o['bom_no'] . '）' : '') . ' 已由' . $whoText . '裁決為「' . $nm . '」，請生管安排重工。', $actorUid);
+}
+
+/**
+ * 已做出決策 → 還沒回覆的相關單位徵詢一律撤銷（紀錄保留、註記原因），
+ * 收回原「請回覆」通知，改發「因已決策撤銷未回應之徵詢」給當初被通知的人。失敗不影響決策存檔。
+ */
+function qab_void_pending_rounds(PDO $db, int $orderId, int $actorUid): void
+{
+    try {
+        $st = $db->prepare("SELECT f.flow_id, f.dept_id, f.user_id, f.event_id, f.asked_at, d.name AS dept_name
+                              FROM qa_abnormal_order_flow f LEFT JOIN department d ON d.id=f.dept_id
+                             WHERE f.abnormal_order_id=? AND f.status IN ('Pending','Received')");
+        $st->execute([$orderId]);
+        $rows = $st->fetchAll(PDO::FETCH_ASSOC);
+        if (!$rows) return;
+        require_once __DIR__ . '/qa_notify.php';
+        $o = qab_order($db, $orderId);
+        $no = (string)($o['abnormal_order_no'] ?? '');
+        foreach ($rows as $f) {
+            $up = $db->prepare("UPDATE qa_abnormal_order_flow SET status='Voided', voided_at=NOW(), void_reason='已決策'
+                                 WHERE flow_id=? AND status IN ('Pending','Received')");
+            $up->execute([(int)$f['flow_id']]);
+            if ($up->rowCount() < 1) continue;
+            $targets = [];
+            if ((int)$f['event_id'] > 0) {
+                $t = $db->prepare("SELECT target_type, target_id FROM live_event_target WHERE live_event_id=?");
+                $t->execute([(int)$f['event_id']]);
+                foreach ($t->fetchAll(PDO::FETCH_ASSOC) as $x) {
+                    if ($x['target_type'] === 'user' && (int)$x['target_id'] === $actorUid) continue;
+                    $targets[] = ['type' => $x['target_type'] === 'dept' ? 'dept' : 'user', 'id' => (int)$x['target_id'], 'mode' => 'read'];
+                }
+                eg_qa_retire_event($db, (int)$f['event_id'], 0);
+            }
+            $db->prepare("INSERT INTO qa_abnormal_edit_log (abnormal_order_id, action, reason, before_json, after_json, changed_by, changed_at)
+                          VALUES (?,?,?,?,?,?,NOW())")
+               ->execute([$orderId, 'round_void', '已決策，撤銷未回覆的徵詢', '', json_encode([(string)$f['dept_name']], JSON_UNESCAPED_UNICODE), $actorUid ?: null]);
+            if ($targets) {
+                eg_qa_insert_event($db, $orderId, '【品質異常單 ' . $no . '】因已決策，撤銷未回應之徵詢（' . $f['dept_name'] . '）',
+                    "異常單號：{$no}\n{$f['dept_name']} 的相關單位意見徵詢（" . substr((string)$f['asked_at'], 0, 16) . "）尚未回覆，因本單已做出決策，該徵詢已撤銷，不需要再回覆。",
+                    $targets, null, $actorUid, ['url' => '/EGsystem/views/QA/qa_abnormal_form.php?id=' . $orderId]);
+            }
+        }
+    } catch (Throwable $e) { error_log('[qab] void pending rounds: ' . $e->getMessage()); }
+}
+
 /** 裁決後要通知誰：檢驗人員（開單人）＋這個裁決項目設定的部門與人員，扣掉按下的人自己 */
 function qab_quick_result_targets(PDO $db, array $o, array $action): array
 {
@@ -2908,37 +2977,9 @@ function qab_quick_notify_decision(PDO $db, int $orderId, array $optIds, int $ac
 {
     $o = qab_order($db, $orderId);
     if (!$o) return;
-    // 2026-11-12：一般（非快速決策）單做完處置／裁示，也要照裁決項目設定通知部門與人員（原本只有快速決策單才會發）。
-    // 非快速決策單只有「對應到裁決項目」時才發，對應不到就維持原本不通知，不改變既有行為。
-    $isQuick = !empty($o['quick_mode']);
-    if ($isQuick) qab_quick_retire_notices($db, $orderId);
-    $optMap = qab_option_map($db);
-    $c = qab_quick_cfg($db);
-    $raw = qab_setting_get($db, 'quick_cfg', []);
-    $stored = [];
-    foreach ((array)($raw['actions'] ?? []) as $ra) $stored[(string)($ra['key'] ?? '')] = (int)($ra['opt_id'] ?? 0);
-    $targets = []; $names = [];
-    foreach ($c['actions'] as $a) {
-        if (!$a['active']) continue;
-        foreach ($optIds as $oi) {
-            $oi = (int)$oi;
-            if (!isset($optMap[$oi])) continue;
-            if (($stored[$a['key']] ?? 0) === $oi || ($optMap[$oi]['name'] === $a['name'] && (int)$optMap[$oi]['is_scrap'] === (int)$a['is_scrap'])) {
-                $targets = array_merge($targets, qab_quick_result_targets($db, $o, $a));
-                $names[] = $a['name'];
-                break;
-            }
-        }
-    }
-    if (!$names && !$isQuick) return;
-    if (!$names) {
-        $targets = [(int)$o['created_by']];
-        foreach ($optIds as $oi) if (isset($optMap[(int)$oi])) $names[] = $optMap[(int)$oi]['name'];
-    }
-    $no = (string)$o['abnormal_order_no'];
-    $nm = implode('、', array_unique($names));
-    qab_quick_notify($db, $orderId, $targets, '品質異常單裁決：' . $no . '（' . $nm . '）',
-        '異常單 ' . $no . ' 已由' . $whoText . '裁決為「' . $nm . '」。', $actorUid);
+    if (!empty($o['quick_mode'])) qab_quick_retire_notices($db, $orderId);
+    // 2026-12-30 使用者定案：裁決結果不再發知會（報廢另有扣款確認／補做通知），只有重工通知生管
+    qab_notify_rework($db, $orderId, $optIds, $actorUid, $whoText);
 }
 
 /**
@@ -2984,11 +3025,7 @@ function qab_quick_decide(PDO $db, int $orderId, int $uid, string $act, string $
     $db->prepare("UPDATE qa_abnormal_order SET $set WHERE id=?")->execute($par);
     qab_quick_retire_notices($db, $orderId);   // 任一層決策即完成：收掉另一層還掛著的待裁決通知
     $who = qab_quick_names($db, [$uid])[$uid] ?? '';
-    $resTargets = qab_quick_result_targets($db, $o, $action);
-    if ($v['layer'] === 'l2' && !empty($c['l2_notify_l1'])) $resTargets = array_merge($resTargets, $c['l1_users']);   // 第二層決策後也通知第一層
-    qab_quick_notify($db, $orderId, $resTargets,
-        '品質異常單裁決：' . $no . '（' . $action['name'] . '）',
-        '異常單 ' . $no . ' 已由' . ($v['layer'] === 'l1' ? '第一層' : '第二層') . ($who !== '' ? '（' . $who . '）' : '') . '裁決為「' . $action['name'] . '」。', $uid);
+    qab_notify_rework($db, $orderId, [$oid], $uid, ($v['layer'] === 'l1' ? '第一層' : '第二層') . ($who !== '' ? '（' . $who . '）' : ''));
     return qab_order($db, $orderId);
 }
 
@@ -3051,16 +3088,6 @@ function qab_quick_auto_scrap(PDO $db, int $id, int $scrapQty, int $createdBy, s
     $par[] = $id;
     $db->prepare("UPDATE qa_abnormal_order SET $set WHERE id=?")->execute($par);
     $cl = qab_close_order($db, $id, $actor, true);
-    try {
-        $tg = $scrapAct ?: ['notify_users' => [], 'notify_depts' => []];
-        // 快速決策的兩層（第一層＋第二層）一定要收到：系統代為核准，兩層都該知道結果（不再扣掉代為核准的那一位）
-        $targets = qab_quick_result_targets($db, $o, $tg);
-        $targets = array_merge($targets, $c['l1_users']);
-        try { $targets = array_merge($targets, qab_quick_l2_pool($db)['ids']); } catch (Throwable $e2) {}
-        qab_quick_notify($db, $id, $targets,
-            '廠商提報報廢已自動核准結案：' . $no,
-            $vendorTxt . '（製令 ' . $bomNo . '）提報報廢 ' . $scrapQty . ' 件，已自動核准結案，報廢單號 ' . ($cl['scrap_no'] ?: '—') . '。', 0);
-    } catch (Throwable $e) {}
     return ['auto_closed' => 1, 'vendor_pending' => 0, 'scrap_no' => $cl['scrap_no']];
 }
 
@@ -3846,9 +3873,10 @@ function qab_close_notify_list(PDO $db, array $o, int $exceptUid = 0): array
     return array_values($out);
 }
 
-/** 結案後實際發送通知（失敗不影響結案） */
+/** 結案後實際發送通知（失敗不影響結案）。2026-12-30 使用者定案：「已結案」知會不再發送。 */
 function qab_close_notify_send(PDO $db, int $id, int $actorUid): void
 {
+    return;
     try {
         $o = qab_order($db, $id);
         if (!$o) return;
@@ -3871,7 +3899,7 @@ function qab_close_order(PDO $db, int $id, int $uid, bool $skipChecks = false): 
         $gmL = qab_gm_label($db);
         if (!$o['disp_ids'] && !$o['gm_ids']) throw new Exception('結案前請先完成「異常處置方式」或「' . $gmL . '裁示」');
         if (!empty($o['need_gm'])) throw new Exception('已勾「整批轉呈' . $gmL . '裁示」，要等最終裁示完成才能結案');
-        foreach ($o['rounds'] as $r) if (($r['status'] ?? '') !== 'Returned') throw new Exception('還有單位尚未回覆，請等回覆或先取消該輪徵詢');
+        foreach ($o['rounds'] as $r) if (!in_array($r['status'] ?? '', ['Returned', 'Voided'], true)) throw new Exception('還有單位尚未回覆，請等回覆或先取消該輪徵詢');
     }
     $own = !$db->inTransaction();
     if ($own) $db->beginTransaction();
@@ -3978,6 +4006,7 @@ function qab_save_decision(PDO $db, int $id, string $which, array $items, string
         } catch (Throwable $e) { $db->rollBack(); throw $e; }
         $released = qab_scrap_no_sync($db, $id);
         qab_retire_pending_notices($db, $id, $which, $actorUid);
+        qab_void_pending_rounds($db, $id, $actorUid);
         return ['order' => qab_order($db, $id), 'children' => [], 'released_scrap_no' => $released];
     }
 
@@ -3999,7 +4028,7 @@ function qab_save_decision(PDO $db, int $id, string $which, array $items, string
     }
     if ($sum !== $ngQty) throw new Exception("各項數量加總（{$sum}）必須等於不良數（{$ngQty}）");
     if (!$o['cause_ids']) throw new Exception('拆分之前請先勾選「異常原因分類」');
-    foreach ($o['rounds'] as $r) if (($r['status'] ?? '') !== 'Returned') throw new Exception('還有單位尚未回覆，請等回覆或先取消該輪徵詢');
+    foreach ($o['rounds'] as $r) if (!in_array($r['status'] ?? '', ['Returned', 'Voided'], true)) throw new Exception('還有單位尚未回覆，請等回覆或先取消該輪徵詢');
 
     $children = [];
     $db->beginTransaction();
@@ -4035,6 +4064,7 @@ function qab_save_decision(PDO $db, int $id, string $which, array $items, string
     } catch (Throwable $e) { $db->rollBack(); throw $e; }
     qab_close_order($db, $id, $actorUid, true);   // 母單也一起結案（自己已無決策可待，不會配到報廐單號）
     qab_retire_pending_notices($db, $id, $which, $actorUid);
+    qab_void_pending_rounds($db, $id, $actorUid);
     return ['order' => qab_order($db, $id), 'children' => $children, 'released_scrap_no' => ''];
 }
 
@@ -4071,7 +4101,7 @@ function qab_retire_pending_notices(PDO $db, int $orderId, string $which, int $a
         if ($which === 'closed') {
             // 結案＝這張單的舊通知（逾期未處理、請處理、待裁決、回覆提醒…）全部作廢，只留最新的「已結案」；
             // 結案後仍要做的事（扣款確認、報廢補做）與結案通知本身不收回
-            $conds[] = "(ref_type IN ('QA','QAB_L1','QAB_VENDOR','QA_DECIDE','QA_DECIDE_F','QA_QC_REVIEW') AND title NOT REGEXP '扣款|補做|已結案')";
+            $conds[] = "(ref_type IN ('QA','QAB_L1','QAB_VENDOR','QA_DECIDE','QA_DECIDE_F','QA_QC_REVIEW') AND title NOT REGEXP '扣款|補做|已結案|撤銷')";
         }
         $st = $db->prepare("SELECT id FROM live_event WHERE ref_id=? AND (enddate IS NULL OR enddate >= CURDATE()) AND (" . implode(' OR ', $conds) . ")");
         $st->execute([$orderId]);
@@ -4858,7 +4888,7 @@ function qab_status(array $o): array
     // 品管填寫完整後才送主管決策，不可以自動送決策。
     if (!empty($o['auto_opened']) && empty($o['qc_review_by'])) return ['code' => 'qcreview', 'label' => '待品管確認說明'];
     foreach ($o['rounds'] ?? [] as $r) {
-        if (($r['status'] ?? '') !== 'Returned') {
+        if (!in_array($r['status'] ?? '', ['Returned', 'Voided'], true)) {
             // 雙層快速決策的單：相關單位意見決策前後都能填，所以「還沒決策」時徵詢不擋決策（繼續往下判斷）；
             // 決策完成後還有單位沒回覆，才顯示等待回覆（結案前要回完）
             if (!empty($o['quick_mode']) && empty($o['disp_ids']) && empty($o['gm_ids']) && empty($o['need_gm']) && empty($o['escalate_gm'])) break;
@@ -5024,7 +5054,7 @@ function qab_list(PDO $db, array $f = []): array
     $in  = implode(',', array_fill(0, count($ids), '?'));
     $pend = [];
     $st = $db->prepare("SELECT abnormal_order_id, COUNT(*) c FROM qa_abnormal_order_flow
-                        WHERE abnormal_order_id IN ($in) AND status<>'Returned' GROUP BY abnormal_order_id");
+                        WHERE abnormal_order_id IN ($in) AND status NOT IN ('Returned','Voided') GROUP BY abnormal_order_id");
     $st->execute($ids);
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $pend[(int)$r['abnormal_order_id']] = (int)$r['c'];
     $opts = [];
@@ -5092,7 +5122,7 @@ function qab_status_map(PDO $db, array $orderIds): array
         if (isset($out[(int)$r['order_id']])) $out[(int)$r['order_id']][$k][] = (int)$r['opt_id'];
     }
     $st = $db->prepare("SELECT abnormal_order_id, COUNT(*) c FROM qa_abnormal_order_flow
-                        WHERE abnormal_order_id IN ($in) AND status<>'Returned' GROUP BY abnormal_order_id");
+                        WHERE abnormal_order_id IN ($in) AND status NOT IN ('Returned','Voided') GROUP BY abnormal_order_id");
     $st->execute($orderIds);
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) if (isset($out[(int)$r['abnormal_order_id']])) $out[(int)$r['abnormal_order_id']]['pending'] = (int)$r['c'];
 
@@ -5550,6 +5580,7 @@ function qab_notify_info_legacy(PDO $db, array $orderIds, array $out): array
             $oid = (int)$f['oid'];
             $who = $uname($f['replied_by'] ?: $f['user_id']) ?: (string)($f['dept_name'] ?? '');
             if ($who === '' || $has($oid, '單位意見', $who)) continue;
+            if ($f['status'] === 'Voided') continue;
             $done = ($f['status'] === 'Returned');
             $out[$oid][] = ['label' => '單位意見', 'name' => $who, 'date' => $md($done ? $f['return_date'] : $f['receive_date']),
                             'status' => $done ? '已回覆' : '已通知', 'state' => $done ? 'acted' : 'notified'];

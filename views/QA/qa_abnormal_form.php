@@ -642,9 +642,9 @@ $roleLabel = $perms['isAdmin'] ? '系統管理者' : ($perms['canAdmin'] ? '異�
     <div class="m-box" style="width:640px;">
         <div class="m-hd"><i class="fa fa-archive"></i> 結案確認<span class="x" data-close="closeMask">&times;</span></div>
         <div class="m-bd">
-            <div class="note-box">結案後這張單就不能再修改（要改須由管理員取消結案）；最終決策含「報廢」時會在此刻配發報廢單號。<br>結案後<b>會通知下列人員</b>（依已選好的決策帶出），可補加通知人員。</div>
-            <div id="closeNotifyList" style="margin:8px 0;"></div>
-            <div style="display:flex;gap:6px;align-items:center;">
+            <div class="note-box">結案後這張單就不能再修改（要改須由管理員取消結案）；最終決策含「報廢」時會在此刻配發報廢單號。<br>結案後<b>不另外發送通知</b>（裁決結果與已結案不再通知；報廢的扣款確認與補做、重工的生管通知，在決策當下就已發出）。</div>
+            <div id="closeNotifyList" style="display:none;"></div>
+            <div style="display:none;">
                 <select id="closeAddSel" data-eg-filter="輸入姓名／部門篩選…" style="flex:1;"><option value="">加入通知人員…</option></select>
                 <button class="btn btn-warm-o btn-sm" id="btnCloseAdd"><i class="fa fa-plus"></i> 加入</button>
             </div>
@@ -747,6 +747,7 @@ $roleLabel = $perms['isAdmin'] ? '系統管理者' : ($perms['canAdmin'] ? '異�
             </ul>
             <h4>重要行為</h4>
             <ul>
+                <li><b>通知規則</b>：裁決結果與已結案不再發通知（報廢會通知填扣款確認與業務回覆補做／不補；重工會通知生管部門）。部門回覆意見時一定通知當初送出徵詢的人；做出決策時，還沒回覆的徵詢自動撤銷並註記「未回覆」。要填資料的通知（扣款、核准扣款、補做、補登廠商、裁決、品管確認）要填完才會從鈴鐺消失。</li>
                 <li><b>製令編號與客退單號一定要從清單選</b>：只打字不選就存不進去（客戶、料號、扣款金額都是靠這個綁定帶出來的）。
                     同一個客退單號可能有好幾筆明細，所以一定要選到是哪一筆。</li>
                 <li><b>檢驗數</b>依線上檢驗的<b>抽樣規則</b>自動帶建議值（與 QC 用同一份規則）；自己改過就不再自動蓋掉。
@@ -1463,6 +1464,7 @@ function renderViewOnly(){
     h += sec('fa-sitemap', '異常原因分類', causes + (o.cause_note ? '<div class="hl-lbl">簡易說明</div><div class="hl-text">' + esc(o.cause_note) + '</div>' : ''));
     var rows = (o.rounds || []).map(function(r){
         var done = r.status === 'Returned';
+        if (r.status === 'Voided') return '<div class="hl-kv"><b>' + esc(askDeptName(Number(r.dept_id))) + '</b>未回覆（已決策，徵詢撤銷　' + esc(dispDate(r.voided_at)) + '）</div>';
         return '<div class="hl-kv"><b>' + esc(askDeptName(Number(r.dept_id))) + '</b>' + (done ? '已回覆　' + esc(r.replied_name || '') + '　' + esc(dispDate(r.return_date)) + (r.reply_content ? '：' + esc(r.reply_content) : '') : '等待回覆') + '</div>';
     }).join('');
     h += sec('fa-comments-o', '相關單位意見', rows);
@@ -2187,6 +2189,7 @@ function renderSignTable(){
         (ASK_EXTRA || []).forEach(function(d){ if (!seen[d]) { seen[d] = 1; order.push(Number(d)); } });
         order.forEach(function(deptId){
             var r = (o.rounds || []).filter(function(x){ return Number(x.dept_id) === deptId; }).slice(-1)[0];
+            if (r && r.status === 'Voided') r = null;
             var done = r && r.status === 'Returned';
             var dt = done ? String(r.return_date || '').substring(0, 10) : biz;
             h += '<tr class="sg-ask" data-askdept="' + deptId + '"' + (r ? (' data-flow="' + r.flow_id + '"') : '') + '>'
@@ -2705,6 +2708,8 @@ function renderRounds(){
     var h = '';
     order.forEach(function(deptId){
         var r = rows.filter(function(x){ return Number(x.dept_id) === deptId; }).slice(-1)[0];
+        var voided = null;
+        if (r && r.status === 'Voided') { voided = r; r = null; }   // 已撤銷：可重新送出，狀態欄註記未回覆
         var done = r && r.status === 'Returned';
         var defs = cfg[deptId] || [];
         var sel = r ? (r.position_id_list || []) : defs.map(function(x){ return x.position_id; });
@@ -2722,7 +2727,8 @@ function renderRounds(){
            + '<td>' + posHtml + '</td>'
            + '<td class="c">' + (r ? ('<span class="rtg ' + (done ? 'rtg-done' : 'rtg-wait') + '">' + (done ? '已回覆' : '等待回覆') + '</span>'
                                       + '<div class="muted-help" style="font-size:11px;">' + dispDate(r.asked_at) + '</div>')
-                                   : '<span class="muted-help">未徵詢</span>') + '</td>'
+                                   : (voided ? '<span class="rtg rtg-wait">未回覆</span><div class="muted-help" style="font-size:11px;">已決策，' + dispDate(voided.voided_at) + ' 撤銷</div>'
+                                             : '<span class="muted-help">未徵詢</span>')) + '</td>'
            + '<td>' + (done
                 ? ('<div>' + esc(r.reply_content || '') + '</div><div class="muted-help">' + dispDate(r.return_date) + '　' + esc(r.replied_name || '') + '</div>')
                 : (bf && !r
@@ -3260,7 +3266,7 @@ $('#btnClose2').on('click', function(){
         var $tr = $(this);
         if ($tr.find('.ak-on').prop('checked') && !$tr.attr('data-flow')) unsent.push($.trim($tr.children('td').eq(1).text()));
     });
-    ((D.order && D.order.rounds) || []).forEach(function(x){ if (x.status !== 'Returned') waiting.push(x.department_name || ''); });
+    ((D.order && D.order.rounds) || []).forEach(function(x){ if (x.status !== 'Returned' && x.status !== 'Voided') waiting.push(x.department_name || ''); });
     if (unsent.length) { alert('相關單位意見：「' + unsent.join('、') + '」已勾選但還沒送出徵詢。\n請先按「送出勾選的徵詢」，等所有單位回覆後再結案（或取消勾選）。'); return; }
     if (waiting.length) { alert('還有單位尚未回覆相關單位意見：' + waiting.join('、') + '。\n收到所有回覆後才能結案（也可先取消該輪徵詢）。'); return; }
     post('close_preview', { id:OID }, function(res){
