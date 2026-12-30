@@ -11,7 +11,7 @@ if (!defined('RF_PR_JOIN_COND')) define('RF_PR_JOIN_COND', '((pr.position_id = m
  * 設計拍板（使用者以 AskUserQuestion 決定，2026-08-20）：
  *   - 單一主頁＋分頁；訂單為主軸（料號由訂單帶出，亦可在還沒訂單時先掛料號）
  *   - 專案代號 7 碼＝類型1碼(D/C/P/S)＋西元年後2碼＋月2碼＋流水2碼（例 C260801），流水依「同一年月」遞增
- *   - 立案走完整線上會簽＋核准（原掛在 2-GM-02-01 的會簽移到專案本身，對應程序書 §6.9.1「權責主管核可之後」）
+ *   - 立案走完整線上會簽＋核准（原掛在 2-GM-02-01 的會簽移到專案本身，對應程序書 §6.7「權責主管核可之後」）
  *   - 管理卡一專案多張（每次檢討一張）；目標/主辦單位/承辦人自動帶入，「目前應達成基準」由甘特日程自動判定
  *   - BOM 開立時自動帶入製程，另有手動「同步 BOM」鈕；BOM 製程有變更要主動提示專案管理人
  *   - 四個文件頁（產品開發評估表/型態識別文件管制表/PFMEA/外來文件清單）的既有偵測鈕增加「專案」來源
@@ -34,6 +34,7 @@ require_once __DIR__ . '/date_fmt_lib.php';
 require_once __DIR__ . '/position_history_lib.php';
 require_once __DIR__ . '/car_lib.php';   // 工作日行事曆唯一來源：car_holiday_sets()／car_working_days_between()
 require_once __DIR__ . '/bom_dir_lib.php';   // ERP/資材報告檔名標籤與報告檔案掃描（eg_bom_report_files_for_part 等）
+require_once __DIR__ . '/project_ext_lib.php';        // 客戶告知紀錄／出貨後彙整／事前審查／半年案數（2026-12-30）
 require_once __DIR__ . '/unit_supervisor_lib.php';   // 單位主管解析（管理卡簽核欄，見 prj_tasks_attach_supervisor）
 
 /** AS 文件綁定模組代碼（一表一碼，值只存 id，見 ai-rules/16 第一之三節） */
@@ -47,7 +48,7 @@ const PRJ_ASDOC_CARD = 'project_card';   // 2-GM-02-03 專案管理卡
  * 不可以再拿這個常數當顯示來源，否則管理員改了名稱、畫面還是印舊的（鐵律4）。
  * 代號是**專案代號的第一碼**（例 C260501），所以只能一個英文字母且不可重複。
  */
-const PRJ_TYPES = ['C' => '客製', 'P' => '生產', 'S' => '服務'];
+const PRJ_TYPES = ['P' => '生產', 'S' => '服務'];
 
 /**
  * 目前的專案性質 code => name（唯一顯示來源，**不要再讀 PRJ_TYPES 常數**）。
@@ -155,7 +156,7 @@ function prj_type_usage(PDO $db, string $code): int
     return (int)$st->fetchColumn();
 }
 
-/** 專案生命週期（程序書 §6.7.1 五個作業流程） */
+/** 專案生命週期（程序書 §6.6.1 作業流程） */
 /**
  * 專案目前階段。**2026-09-22 起改成系統自動判斷，畫面不再讓人選**（使用者指定），
  * 並依指示**取消「籌備」**——專案一建立就已經在規劃了，籌備那一格永遠停在那裡沒人會去改。
@@ -200,7 +201,7 @@ function prj_phase_auto(PDO $db, array $prj): string
 /** 標籤種類（自訂標籤，可按標籤篩選；名稱/顏色全部由使用者維護，不在別處寫死對照表＝鐵律4） */
 const PRJ_TAG_KINDS = ['project' => '專案分類', 'goal' => '目標分類', 'task' => '任務分類'];
 
-/** 專案內容欄位（§6.8 籌備階段的提案內容；每個欄位各有一組可自訂的常用語句） */
+/** 專案內容欄位（§6.7 專案之規劃；每個欄位各有一組可自訂的常用語句） */
 const PRJ_PHRASE_FIELDS = ['purpose' => '專案目的', 'goal_desc' => '專案目標'];
 
 /** 文件檢核項目（key => [顯示名稱, 頁面路徑]） */
@@ -288,7 +289,7 @@ function prj_ensure_schema(PDO $db): void
     $db->exec("CREATE TABLE IF NOT EXISTS project (
         project_id     INT AUTO_INCREMENT PRIMARY KEY,
         project_no     VARCHAR(20) NOT NULL COMMENT '專案代號 7碼：類型1+西元年後2+月2+流水2（例 C260801）',
-        project_type   CHAR(1) NOT NULL DEFAULT 'C' COMMENT 'D開發/C客製/P生產/S服務',
+        project_type   CHAR(1) NOT NULL DEFAULT 'P' COMMENT 'P生產/S服務',
         project_name   VARCHAR(200) NOT NULL,
         customer_id    VARCHAR(11) NULL COMMENT 'customer_list.customer_id',
         customer_name  VARCHAR(100) NULL COMMENT '建立當下快照（顯示一律即時查主檔）',
@@ -305,7 +306,7 @@ function prj_ensure_schema(PDO $db): void
         plan_date      DATE NULL COMMENT '執行規劃表表頭日期（＝該表業務日期）',
         start_date     DATE NULL COMMENT '專案起日（甘特軸左界）',
         end_date       DATE NULL COMMENT '專案迄日（甘特軸右界）',
-        budget         DECIMAL(14,2) NULL COMMENT '核定預算（程序書 §6.5）',
+        budget         DECIMAL(14,2) NULL COMMENT '核定預算',
         tag_ids        VARCHAR(255) NULL COMMENT 'project_tag.tag_id 逗號串（kind=project）',
         note           TEXT NULL,
         submit_date    DATE NULL COMMENT '送簽業務日期（與 submitted_at 分離，ai-rules/21）',
@@ -316,7 +317,7 @@ function prj_ensure_schema(PDO $db): void
         decide_note    VARCHAR(500) NULL COMMENT '退回原因',
         is_auto        TINYINT NOT NULL DEFAULT 0 COMMENT '1=管理員批次自動簽核',
         close_date     DATE NULL,
-        close_summary  TEXT NULL COMMENT '專案總結報告（程序書 §6.11.1 A）',
+        close_summary  TEXT NULL COMMENT '專案總結報告（程序書 §6.9.1 A）',
         source         VARCHAR(20) NOT NULL DEFAULT 'manual' COMMENT 'manual/order（訂單轉專案）',
         is_deleted     TINYINT NOT NULL DEFAULT 0,
         created_by     INT NULL, created_by_name VARCHAR(60) NULL, created_at DATETIME NULL,
@@ -658,6 +659,7 @@ function prj_ensure_schema(PDO $db): void
                ->execute([$r[0], $r[1]]);
         }
     }
+    prjx_ensure_schema($db);
 }
 
 /* ══════════════════════════ 使用者與權限 ══════════════════════════ */
@@ -740,7 +742,7 @@ function prj_company_name(PDO $db): string
 }
 
 /**
- * 專案代號：類型1碼＋西元年後2碼＋月2碼＋流水2碼（程序書 §6.13，例 S170945）
+ * 專案代號：類型1碼＋西元年後2碼＋月2碼＋流水2碼（程序書 §6.11，例 S170945）
  * 流水碼依「同一類型＋同一年月」遞增 01~99；業務日期優先用傳入日期（補歷史專案時編號才對得起來）。
  */
 function prj_next_no(PDO $db, string $type, ?string $bizDate = null, int $excludeId = 0): string
@@ -1224,6 +1226,7 @@ function prj_progress(PDO $db, int $projectId): int
  */
 function prj_act_dates_open(?array $prj): bool
 {
+    if (prj_is_retro($prj)) return true;      // 出貨後彙整：只填實際日期
     return in_array((string)($prj['status'] ?? ''), ['approved', 'closed'], true);
 }
 
@@ -1234,6 +1237,7 @@ function prj_act_dates_open(?array $prj): bool
  */
 function prj_task_status_open(?array $prj): bool
 {
+    if (prj_is_retro($prj)) return true;
     return in_array((string)($prj['status'] ?? ''), ['submitted', 'approved', 'closed', 'terminated'], true);
 }
 
@@ -1380,7 +1384,7 @@ function prj_fai_confirm_status(PDO $db, int $projectId): array
         $out['seq']       = (int)$r['seq'];
         $out['result']    = (string)$r['result'];
         $out['pass_date'] = (string)($r['result_date'] ?: $r['send_date']) ?: null;
-        $out['count']     = count(prj_fai_attaches($db, $out['fai_id']));
+        $out['count']     = count(prj_notices($db, $projectId));   // 2026-12-30：改看客戶告知紀錄
         $out['need']      = ($out['count'] === 0);
         break;
     }
@@ -1484,14 +1488,32 @@ function prj_seed_template_default(): array
  *   [ ['goal'=>階段名稱, 'dept_id'=>主辦單位, 'tasks'=>[ ['name'=>步驟, 'kind'=>'', 'dept_id'=>預設負責部門, 'owner_id'=>預設負責人, 'days'=>預設工作天數] … ] ] … ]
  * 內建預設也一律轉成同一種形狀，呼叫端只要認得這一種。
  */
-function prj_seed_template(?PDO $db = null): array
+/** 範本清單：'' ＝原標準流程、'short' ＝短交期單一製程 */
+const PRJ_SEED_TEMPLATES = ['' => '標準流程', 'short' => '短交期單製程'];
+
+/** 步驟名稱是範本固定的、但佐證種類不可靠名稱猜（「訂單與圖面審查」含「圖面」會被當成圖面附件），一律用 kind */
+const PRJ_TASK_KINDS = ['fai' => '首件', 'rca' => 'RCA', 'delta_fai' => '差異首件',
+                        'review' => '事前審查', 'docs' => '文件確認', 'massqc' => '量產與檢驗', 'notice_ship' => '告知與出貨'];
+
+function prj_seed_short_default(): array
+{
+    return ['短交期單製程' => [
+        ['name' => '訂單與圖面審查', 'kind' => 'review'],
+        ['name' => '文件確認（PFMEA／SOP／SIP）', 'kind' => 'docs'],
+        ['name' => '首件', 'kind' => 'fai'],
+        ['name' => '量產與檢驗', 'kind' => 'massqc'],
+        ['name' => '告知客戶並出貨', 'kind' => 'notice_ship'],
+    ]];
+}
+
+function prj_seed_template(?PDO $db = null, string $key = ''): array
 {
     if ($db) {
-        $rows = prj_seed_template_rows($db);
+        $rows = prj_seed_template_rows($db, $key);
         if ($rows) return $rows;
     }
     $out = [];
-    foreach (prj_seed_template_default() as $goal => $tasks) {
+    foreach (($key === 'short' ? prj_seed_short_default() : prj_seed_template_default()) as $goal => $tasks) {
         $ts = [];
         foreach ($tasks as $t) {
             $ts[] = ['name' => $t['name'], 'kind' => (string)($t['kind'] ?? ''), 'dept_id' => 0, 'owner_id' => 0,
@@ -1503,9 +1525,9 @@ function prj_seed_template(?PDO $db = null): array
 }
 
 /** 設定裡存的範本（沒設定過回空陣列）；壞掉的 JSON 一律當成沒設定，不讓帶入功能整個掛掉 */
-function prj_seed_template_rows(PDO $db): array
+function prj_seed_template_rows(PDO $db, string $key = ''): array
 {
-    $raw = trim((string)prj_setting_get($db, 'seed_template', ''));
+    $raw = trim((string)prj_setting_get($db, $key === 'short' ? 'seed_template_short' : 'seed_template', ''));
     if ($raw === '') return [];
     $arr = json_decode($raw, true);
     return is_array($arr) ? prj_seed_template_normalize($arr) : [];
@@ -1529,7 +1551,7 @@ function prj_seed_template_normalize(array $arr): array
             $tname = trim((string)($t['name'] ?? ''));
             if ($tname === '') continue;
             $kind = (string)($t['kind'] ?? '');
-            if (!in_array($kind, ['fai', 'rca', 'delta_fai'], true)) $kind = '';
+            if (!isset(PRJ_TASK_KINDS[$kind])) $kind = '';
             if ($kind === 'fai') { if ($faiUsed) $kind = ''; else $faiUsed = true; }
             /* 預設工作天數（使用者 2026-09-30 拍板：每一步預設幾天由管理員在範本逐步設定）。
                0＝沒設定，帶入時一律視同 1 天；上限比照規劃表的天數欄（999）。 */
@@ -1573,7 +1595,7 @@ function prj_seed_owner(PDO $db, int $deptId, int $userId): array
     return [$dId, $dName, $uId, $uName];
 }
 
-function prj_seed_apply(PDO $db, int $projectId): array
+function prj_seed_apply(PDO $db, int $projectId, string $tplKey = ''): array
 {
     $addG = 0; $addT = 0;
     $st = $db->prepare("SELECT goal_name FROM project_goal WHERE project_id=?");
@@ -1589,12 +1611,12 @@ function prj_seed_apply(PDO $db, int $projectId): array
        起算點：這個專案原本已經排到的最後一天（沒有就用專案起日）；每一步的天數取範本設定，
        沒設就算 1 天；下一步從前一步完成日的**次一個工作日**開始（＝prj_plan_next_workday）。 */
     $prj0    = prj_get($db, $projectId);
-    $projSt  = trim((string)($prj0['start_date'] ?? ''));
+    $projSt  = prj_is_retro($prj0) ? '' : trim((string)($prj0['start_date'] ?? ''));   // 彙整專案不排預計日
     $st = $db->prepare("SELECT MAX(plan_end) FROM project_task WHERE project_id=?");
     $st->execute([$projectId]);
-    $cursor = (string)($st->fetchColumn() ?: '');
+    $cursor = prj_is_retro($prj0) ? '' : (string)($st->fetchColumn() ?: '');
 
-    foreach (prj_seed_template($db) as $g) {
+    foreach (prj_seed_template($db, $tplKey) as $g) {
         $goalName = (string)$g['goal'];
         $tasks    = $g['tasks'];
         if (in_array($goalName, $exists, true)) continue;
@@ -1839,6 +1861,15 @@ function prj_shipments(PDO $db, int $projectId): array
     $pks = array_values(array_filter(array_unique($pks)));
     if (!$pks) return [];
 
+    // ERP 重匯後 IS_id 會換：用出貨單號＋料號＋數量對回來
+    $st = $db->prepare("SELECT ps.id, s.IS_id FROM project_shipment ps
+                          JOIN is_list s ON s.IS_number=ps.is_number AND s.d_setting_id<=>ps.ds_pk AND s.Qty=ps.qty
+                     LEFT JOIN is_list cur ON cur.IS_id=ps.is_id
+                         WHERE ps.project_id=? AND cur.IS_id IS NULL");
+    $st->execute([$projectId]);
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        $db->prepare("UPDATE IGNORE project_shipment SET is_id=? WHERE id=?")->execute([(int)$r['IS_id'], (int)$r['id']]);
+    }
     // 手動綁定的出貨單一定要列出來，即使它的料號或日期不在自動範圍內
     // （使用者就是為了「方便確認資料」才綁的，綁了卻看不到等於白綁）
     $st = $db->prepare("SELECT is_id FROM project_shipment WHERE project_id=?");
@@ -1919,6 +1950,7 @@ const PRJ_AUTO_KINDS = [
     'fai'         => '試作與首件檢驗',
     'mass_done'   => '整批加工完工',
     'final_qc'    => '最終檢驗結案',
+    'cust_notice' => '客戶告知紀錄',
 ];
 
 /**
@@ -1929,6 +1961,10 @@ const PRJ_AUTO_KINDS = [
 function prj_auto_kinds_of(string $taskName, string $taskKind = ''): array
 {
     $n = $taskName; $out = [];
+    if ($taskKind === 'review')      return [];
+    if ($taskKind === 'docs')        return ['doc_pfmea', 'doc_sop', 'doc_sip'];
+    if ($taskKind === 'massqc')      return ['mass_done', 'final_qc'];
+    if ($taskKind === 'notice_ship') return ['cust_notice'];
     if ($taskKind === 'fai' || mb_strpos($n, '首件') !== false) $out[] = 'fai';
     if (mb_strpos($n, '製令') !== false)      $out[] = 'bom_create';
     if (mb_strpos($n, '圖面') !== false)      $out[] = 'part_drawing';
@@ -2306,6 +2342,14 @@ function prj_task_evidence(PDO $db, int $projectId, ?array $prj = null): array
         $out['incoming_qc']['note'] = 'BOM 上找不到「客供料」製程、線上檢驗紀錄，或還沒有回廠日。';
     }
 
+    foreach (prj_notices($db, $projectId) as $nt) {
+        $out['cust_notice']['options'][] = ['date' => (string)$nt['notice_date'],
+            'label' => (PRJ_NOTICE_METHODS[$nt['method']] ?? $nt['method'])
+                     . ((string)$nt['customer_person'] !== '' ? '　' . $nt['customer_person'] : ''),
+            'ref' => 'notice:' . (int)$nt['id']];
+    }
+    if (!$out['cust_notice']['options']) $out['cust_notice']['note'] = '還沒有客戶告知紀錄。';
+
     // 同一天同來源的重複項收掉（報工一天常有好幾筆）
     foreach ($out as $k => $v) {
         $seen = []; $keep = [];
@@ -2363,7 +2407,7 @@ function prj_auto_fill_tasks(PDO $db, int $projectId, ?array $prj = null): int
     $n = 0;
     try {
         $prj = $prj ?: prj_get($db, $projectId);
-        if (!$prj || !prj_act_dates_open($prj)) return 0;   // 核准之後才有「實際完成」可言
+        if (!$prj || prj_is_retro($prj) || !prj_act_dates_open($prj)) return 0;   // 彙整專案一律人工填
         $ev    = prj_task_evidence($db, $projectId, $prj);
         $tasks = prj_tasks($db, $projectId);
         if (!$tasks) return 0;
@@ -2487,7 +2531,7 @@ function prj_auto_fill_tasks(PDO $db, int $projectId, ?array $prj = null): int
 function prj_seed_days_map(PDO $db): array
 {
     $out = [];
-    foreach (prj_seed_template($db) as $g) {
+    foreach (array_merge(prj_seed_template($db, 'short'), prj_seed_template($db)) as $g) {
         foreach ((array)($g['tasks'] ?? []) as $t) {
             $n = trim((string)($t['name'] ?? ''));
             if ($n !== '') $out[$n] = max(0, (int)($t['days'] ?? 0));
@@ -2508,6 +2552,7 @@ function prj_plan_autofill(PDO $db, int $projectId, ?array $prj = null, string $
     try {
         $prj = $prj ?: prj_get($db, $projectId);
         if (!$prj) { $out['note'] = '找不到這個專案'; return $out; }
+        if (prj_is_retro($prj)) { $out['note'] = '出貨後彙整的專案不自動產生預計日期，只填實際日期'; return $out; }
         $projSt = trim((string)($prj['start_date'] ?? ''));
         if ($projSt === '') { $out['note'] = '這個專案還沒有填「專案起日」，排不出日程'; return $out; }
 
@@ -2840,12 +2885,13 @@ function prj_scope_candidates(PDO $db, int $projectId): array
 /** 綁一張出貨單到專案（只寫 project_shipment，不動 is_list 任何欄位） */
 function prj_ship_bind(PDO $db, int $projectId, int $isId, string $by): string
 {
-    $st = $db->prepare("SELECT IS_number FROM is_list WHERE IS_id=?");
+    $st = $db->prepare("SELECT IS_number, d_setting_id, Qty FROM is_list WHERE IS_id=?");
     $st->execute([$isId]);
-    $no = $st->fetchColumn();
-    if ($no === false) throw new RuntimeException('找不到這筆出貨明細');
-    $db->prepare("INSERT IGNORE INTO project_shipment (project_id, is_id, added_by, added_at) VALUES (?,?,?,NOW())")
-       ->execute([$projectId, $isId, $by]);
+    $row = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$row) throw new RuntimeException('找不到這筆出貨明細');
+    $no = $row['IS_number'];
+    $db->prepare("INSERT IGNORE INTO project_shipment (project_id, is_id, is_number, ds_pk, qty, added_by, added_at) VALUES (?,?,?,?,?,?,NOW())")
+       ->execute([$projectId, $isId, $no, $row['d_setting_id'], $row['Qty'], $by]);
     return (string)$no;
 }
 
@@ -3554,6 +3600,7 @@ function prj_data_readiness(PDO $db, int $projectId): array
         foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $b) $shipExact[(string)$b] = 1;
     } catch (Throwable $e) {}
     $shipByPart = [];   // ds_pk => 最晚出貨日
+    $shipListOf = [];   // ds_pk => 訂單日之後的出貨單
     $pks = array_values(array_unique(array_filter(array_map(static fn($b) => (int)$b['ds_pk'], $boms))));
     if ($pks) {
         try {
@@ -3564,6 +3611,16 @@ function prj_data_readiness(PDO $db, int $projectId): array
             }
         } catch (Throwable $e) {}
     }
+
+    try {
+        $st = $db->prepare("SELECT s.d_setting_id pk, s.IS_number no, s.Order_date d, SUM(s.Qty) qty
+                              FROM project_order po JOIN order_track o ON o.Order_id=po.order_id
+                              JOIN is_list s ON s.d_setting_id=o.d_id_ID AND s.Order_date>=o.Order_date
+                             WHERE po.project_id=? GROUP BY s.d_setting_id, s.IS_number, s.Order_date ORDER BY s.Order_date");
+        $st->execute([$projectId]);
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $x) $shipListOf[(int)$x['pk']][] = ['no' => $x['no'], 'date' => $x['d'], 'qty' => (int)$x['qty']];
+    } catch (Throwable $e) {}
+    $missOwner = prj_missing_owners($db);
 
     // 異常單／矯正單（只顯示，不算缺件）
     $abnOf = []; $carOf = [];
@@ -3586,6 +3643,10 @@ function prj_data_readiness(PDO $db, int $projectId): array
             if (!empty($t['is_report']) && !empty($t['process_type_id'])) $reportTypeIds[(int)$t['process_type_id']] = true;
         }
     } catch (Throwable $e) {}
+
+    $st = $db->prepare("SELECT 1 FROM project_order WHERE project_id=? LIMIT 1");
+    $st->execute([$projectId]);
+    $orderPks = (bool)$st->fetchColumn();
 
     $out = [];
     foreach ($boms as $bom => $b) {
@@ -3632,9 +3693,14 @@ function prj_data_readiness(PDO $db, int $projectId): array
             if (!$f) $missing[] = ($s['process_type_name'] ?: $s['process_name']) . '（報告）';
         }
 
+        /* 出貨：訂單日之後的出貨就算（2026-12-30 修正）。原本要求出貨日不早於各製程最晚的回廠／發包日，
+           包裝回廠晚一天登錄就整張被判成未出貨；日期矛盾改由 prj_date_warnings() 警示，不影響判定。
+           手動預掛、沒有訂單的料號才退回舊規則。 */
+        $shipList = $shipListOf[(int)$b['ds_pk']] ?? [];
         $shipMode = '';
         if (!empty($shipExact[$bom])) { $shipMode = 'exact'; }
-        else {
+        elseif ($shipList) { $shipMode = 'guess'; }
+        elseif (!$orderPks) {
             $lastShip = $shipByPart[(int)$b['ds_pk']] ?? '';
             if ($lastShip !== '' && ($finishDate === '' || $lastShip >= $finishDate)) $shipMode = 'guess';
         }
@@ -3652,7 +3718,18 @@ function prj_data_readiness(PDO $db, int $projectId): array
             'steps' => $stepRows, 'fai' => $hasFai ? 1 : 0, 'work' => $hasWork ? 1 : 0,
             'ship' => $shipMode !== '' ? 1 : 0, 'ship_mode' => $shipMode,
             'reports' => $reportRows,
+            'ship_list' => $shipList,
             'missing' => $missing, 'missing_cnt' => count($missing),
+            'missing_owner' => array_map(static function ($m) use ($missOwner) {
+                $k = 'report';
+                if (strpos($m, '（包裝檢驗）') !== false) $k = 'pack';
+                elseif (strpos($m, '（線上檢驗）') !== false) $k = 'insp';
+                elseif (strpos($m, 'FAI') === 0) $k = 'fai';
+                elseif ($m === '報工紀錄') $k = 'work';
+                elseif ($m === '出貨單') $k = 'ship';
+                elseif (strpos($m, '報廢單') === 0) $k = 'scrap';
+                return $missOwner[$k] ?? '';
+            }, $missing),
             'abnormal' => $abnOf[$bom] ?? [], 'car' => $carOf[$bom] ?? [],
         ];
     }
