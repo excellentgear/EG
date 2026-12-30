@@ -180,6 +180,7 @@ $roleLabel = $P['admin'] ? '管制計畫管理員' : ($P['approve'] ? '可核准
             <button id="btnPageHelp" class="page-help-btn" style="margin-left:auto;"><i class="fa fa-question-circle"></i> 使用說明</button>
         </div>
         <div class="clearfix"></div>
+        <?php $APQP_CUR = 'cp'; include '../partPage/apqp_switch.php'; ?>
 
 <?php if (!$P['view']): ?>
         <div class="cp-note warn">
@@ -295,6 +296,7 @@ $roleLabel = $P['admin'] ? '管制計畫管理員' : ($P['approve'] ? '可核准
                     <b style="color:#8A5A2B;">製程與管制特性</b>
                     <span class="muted">製程以 BOM 為主；每道製程下面是該製程要管制的特性列</span>
                     <button class="btn-w2 btn-xs2" id="btnAddProc" style="margin-left:auto;"><i class="fa fa-plus"></i> 新增製程</button>
+                    <button class="btn-w2 btn-xs2" id="btnPfdFill" title="把每道製程依「製程流程設定」展開成站點（原有特性列保留在加工站）"><i class="fa fa-sitemap"></i> 從製程流程展開</button>
                     <button class="btn-w2 btn-xs2" id="btnRefillFromSrc"><i class="fa fa-refresh"></i> 重新由來源帶入</button>
                     <button class="btn-w2 btn-xs2" id="btnRecalcInsp" title="依客供料自動判定／「設定」分頁的包裝代號／AS稽核製程規則，重新判定每一列的檢驗類別（只套在目前畫面，按儲存才會留下）"><i class="fa fa-stethoscope"></i> 重新判定檢驗類別</button>
                 </div>
@@ -584,6 +586,7 @@ $roleLabel = $P['admin'] ? '管制計畫管理員' : ($P['approve'] ? '可核准
 
             <h4>操作步驟</h4>
             <ul>
+                <li><b>從製程流程展開</b>（編輯畫面）：依「製程流程設定」把每道製程拆成站點（例：齒研→裝夾校正、齒研加工、清潔、成品量測），原有特性列會保留在加工站；展開後要按「儲存」。</li>
                 <li>到「自動帶入／建議建立」→ 搜尋並點選訂單 → 選階段 →「預覽帶入內容」→ 確認後「建立」。</li>
                 <li>或在「管制計畫清單」按「建立管制計畫」從空白開始，製程列自己新增。</li>
                 <li>編輯畫面可逐列增刪特性、改規格與頻率、選檢具、挑反應計畫。</li>
@@ -650,6 +653,7 @@ $roleLabel = $P['admin'] ? '管制計畫管理員' : ($P['approve'] ? '可核准
 <script src="../../resource/js/eg_date_fmt.js?v=<?= @filemtime(__DIR__.'/../../resource/js/eg_date_fmt.js') ?>"></script>
 <script src="../../resource/js/eg_input_rules.js?v=<?= @filemtime(__DIR__.'/../../resource/js/eg_input_rules.js') ?>"></script>
 <script src="../../resource/js/eg_print_log.js?v=<?= @filemtime(__DIR__.'/../../resource/js/eg_print_log.js') ?>"></script>
+<script src="../../resource/js/eg_pfd_import.js?v=<?= @filemtime(__DIR__.'/../../resource/js/eg_pfd_import.js') ?>"></script>
 <script>
 $(document).ready(function(){
     var $am = $('#sidebar-menu .nav.side-menu > li.active');
@@ -933,6 +937,7 @@ function renderProcs(){
           +   '<span class="pname">'+(pi+1)+'. '+esc(p.process_name || ('製程 ' + (p.process_no || '')))+'</span>'
           +   (p.process_no ? '<span class="src-tag">#'+esc(p.process_no)+'</span>' : '')
           +   (p.src === 'bom' ? '<span class="src-tag">來自製令</span>'
+               : p.src === 'pfd' ? '<span class="src-tag">製程流程</span>'
                : p.src === 'fqc_insert' ? '<span class="src-tag" title="包裝前一道自動插入，內容借用前一道製程的SIP，可自行調整或刪除">自動插入(FQC)</span>'
                : p.src === 'fqc_insert_ship' ? '<span class="src-tag" title="包裝前一道自動插入，製程數超過門檻改用出貨檢驗內容，可自行調整或刪除">自動插入(FQC/出貨檢驗)</span>'
                : '<span class="src-tag">手動</span>')
@@ -1150,6 +1155,47 @@ $('#btnAddProc').on('click', function(){
     DOC.processes.push({ process_name: '', src: 'manual', items: [] });
     renderProcs();
 });
+/* 從製程流程展開：每道製程換成它的站點列，原有特性列掛到第一個「加工」站（沒有就檢驗站、再沒有就第一站）。
+   自動插入的 FQC 列與已展開過的製程不動。 */
+$('#btnPfdFill').on('click', function(){
+    if (!DOC) return;
+    var expandable = function(p){ return p.process_no && p.src !== 'pfd' && String(p.src||'').indexOf('fqc_insert') !== 0; };
+    var targets = (DOC.processes || []).filter(expandable);
+    if (!targets.length) { toast('沒有可展開的製程列（需有製程代號、且尚未展開過）。', true); return; }
+    EGPfd.open({ processNos: targets.map(function(p){ return p.process_no; }), onApply: function(chain){
+        var byNo = {};
+        chain.forEach(function(c){ if (c.source !== 'none') (byNo[c.process_no] = byNo[c.process_no] || []).push(c); });
+        var out = [], n = 0;
+        (DOC.processes || []).forEach(function(p){
+            var c = expandable(p) && byNo[p.process_no] ? byNo[p.process_no].shift() : null;
+            if (!c) { out.push(p); return; }
+            var main = -1;
+            ['加工','檢驗'].forEach(function(a){
+                if (main < 0) c.steps.forEach(function(s, i){ if (main < 0 && s.attrs.indexOf(a) >= 0) main = i; });
+            });
+            if (main < 0) main = 0;
+            c.steps.forEach(function(s, i){
+                var row = $.extend({}, p, {
+                    cp_proc_id: 0, src: 'pfd',
+                    process_name: s.op + ' ' + s.station,
+                    op_desc: (s.step || '') + (s.attrs.length ? '（' + s.attrs.join('／') + '）' : ''),
+                    items: i === main ? (p.items || []) : []
+                });
+                if (i !== main) { row.insp_stage = ''; row.insp_gap = ''; row.pfmea_note = ''; row.hint = ''; row.machine = ''; row.jig_tool = ''; }
+                else if (p.op_desc) row.op_desc = p.op_desc;
+                out.push(row);
+            });
+            n++;
+        });
+        DOC.processes = out;
+        renderProcs();
+        toast(n ? ('已展開 ' + n + ' 道製程，確認後請按「儲存」。') : '勾選的製程都還沒有設定站點。', !n);
+    }});
+});
+window.apqpContext = function(){
+    var editing = $('#pane-edit').hasClass('on') && !!DOC;
+    return { part: editing ? ($('#ePart').val() || '') : '', editing: editing };
+};
 $('#btnRefillFromSrc').on('click', function(){
     var oid = +$('#eOrderId').val() || 0, bom = $('#eBom').val() || '';
     if (!oid && !bom) { toast('這份 CP 沒有來源訂單或製令，無法重新帶入。請到「自動帶入」分頁操作。', true); return; }
@@ -2136,6 +2182,8 @@ function buildPrintHtml(d, meta, classes){
 }
 
 /* ────────────────── 啟動 ────────────────── */
+var KW0 = new URLSearchParams(location.search).get('kw');   // 由製程流程／PFMEA 切換過來時帶料號
+if (KW0) $('#fKw').val(KW0);
 boot();
 </script>
 </body>

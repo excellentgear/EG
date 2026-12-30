@@ -1,0 +1,195 @@
+<?php
+/**
+ * 製程流程設定（PFD）唯一實作 —— PFMEA 與 CP 的共同上游
+ *
+ * 依「製程大類」（process_type）設定展開後有哪些站點、每個站點的細部作業步驟與屬性；
+ * 「製程小類」（process_no）可另外設定，沒設定就沿用大類。
+ * BOM 只寫大站點（客供料→齒研→包裝），展開在這一層做，不動 ERP／BOM／報工。
+ *
+ * OP 編號不存資料庫：一律依「整條製程鏈」展開時由 10 起、每列 +5 即時編，
+ * 存下來的話不同料號的鏈一接起來就會撞號。
+ */
+if (!defined('PFD_LIB_LOADED')) {
+define('PFD_LIB_LOADED', 1);
+
+require_once __DIR__ . '/control_plan_lib.php';   // cp_perms()、cp_bom_processes()
+require_once __DIR__ . '/pfmea_lib.php';          // pfmea_perms()
+
+/** 站點屬性（可複選），順序即顯示順序 */
+define('PFD_ATTRS', ['搬運', '檢驗', '加工', '儲存']);
+
+function pfd_ensure_schema(PDO $db): void
+{
+    static $done = false;
+    if ($done || $db->inTransaction()) return;   // DDL 會隱式 commit，不可在交易中執行
+    $done = true;
+    if ($db->query("SHOW TABLES LIKE 'pfd_step'")->fetch()) return;
+    $db->exec("CREATE TABLE IF NOT EXISTS pfd_step (
+        step_id INT AUTO_INCREMENT PRIMARY KEY,
+        type_id INT NOT NULL COMMENT 'process_type.process_type_id',
+        process_no INT NOT NULL DEFAULT 0 COMMENT '0=大類設定；>0=該小類自己的設定',
+        seq INT NOT NULL DEFAULT 0,
+        station_name VARCHAR(60) NOT NULL DEFAULT '' COMMENT '站點',
+        step_desc VARCHAR(100) NOT NULL DEFAULT '' COMMENT '細部作業步驟',
+        attrs VARCHAR(60) NOT NULL DEFAULT '' COMMENT '屬性(逗號分隔)',
+        modified_at DATETIME NULL, modified_by INT NULL, modified_by_name VARCHAR(50) NULL,
+        KEY idx_node (type_id, process_no),
+        KEY idx_proc (process_no)
+    ) DEFAULT CHARSET=utf8mb4 COMMENT='製程流程(PFD)-大類/小類展開的站點'");
+}
+
+/** 權限沿用 PFMEA 與管制計畫兩邊的角色（任一邊有就算），不另立一套角色 */
+function pfd_perms(PDO $db): array
+{
+    $cp = cp_perms($db);
+    $pf = pfmea_perms($db, pfmea_current_user($db));
+    return [
+        'view' => !empty($cp['view']) || !empty($pf['canView']),
+        'edit' => !empty($cp['edit']) || !empty($pf['canEdit']),
+    ];
+}
+
+/** 大類→小類樹，附各節點已設定的站點數 */
+function pfd_tree(PDO $db): array
+{
+    $cnt = [];
+    foreach ($db->query("SELECT type_id, process_no, COUNT(*) n FROM pfd_step GROUP BY type_id, process_no") as $r) {
+        $cnt[(int)$r['process_no'] > 0 ? 'p' . (int)$r['process_no'] : 't' . (int)$r['type_id']] = (int)$r['n'];
+    }
+    $subs = [];
+    foreach ($db->query("SELECT ProcessNo, ProcessName, process_type_id FROM process_no ORDER BY ProcessNo") as $r) {
+        $no = (int)$r['ProcessNo'];
+        $subs[(int)$r['process_type_id']][] = ['process_no' => $no, 'name' => (string)$r['ProcessName'], 'n' => $cnt['p' . $no] ?? 0];
+    }
+    $out = [];
+    $st = $db->query("SELECT process_type_id, process_type, is_active FROM process_type ORDER BY sort_order, process_type_id");
+    foreach ($st as $r) {
+        $id = (int)$r['process_type_id'];
+        $list = $subs[$id] ?? [];
+        $n = $cnt['t' . $id] ?? 0;
+        // 停用的大類只在「已經有設定」時才列，避免設定過的內容看不到也刪不掉
+        if (!(int)$r['is_active'] && !$n && !array_sum(array_column($list, 'n'))) continue;
+        $out[] = ['type_id' => $id, 'name' => (string)$r['process_type'], 'n' => $n, 'subs' => $list];
+    }
+    return $out;
+}
+
+function pfd_process_info(PDO $db, int $processNo): ?array
+{
+    $st = $db->prepare("SELECT ProcessNo, ProcessName, process_type_id FROM process_no WHERE ProcessNo=?");
+    $st->execute([$processNo]);
+    return $st->fetch(PDO::FETCH_ASSOC) ?: null;
+}
+
+/** 某節點「自己」設定的站點（不含沿用） */
+function pfd_own_steps(PDO $db, int $typeId, int $processNo): array
+{
+    if ($processNo > 0) {
+        $st = $db->prepare("SELECT station_name, step_desc, attrs FROM pfd_step WHERE process_no=? ORDER BY seq, step_id");
+        $st->execute([$processNo]);
+    } else {
+        $st = $db->prepare("SELECT station_name, step_desc, attrs FROM pfd_step WHERE type_id=? AND process_no=0 ORDER BY seq, step_id");
+        $st->execute([$typeId]);
+    }
+    return array_map(function ($r) {
+        return ['station' => $r['station_name'], 'step' => $r['step_desc'],
+                'attrs' => $r['attrs'] === '' ? [] : explode(',', $r['attrs'])];
+    }, $st->fetchAll(PDO::FETCH_ASSOC));
+}
+
+/** 某製程小類實際會用到的站點：小類自己的 → 大類的 → 無 */
+function pfd_steps_for_process(PDO $db, int $processNo): array
+{
+    $info = pfd_process_info($db, $processNo);
+    if (!$info) return ['source' => 'none', 'steps' => [], 'name' => ''];
+    $name = (string)$info['ProcessName'];
+    $own = pfd_own_steps($db, (int)$info['process_type_id'], $processNo);
+    if ($own) return ['source' => 'sub', 'steps' => $own, 'name' => $name];
+    $type = pfd_own_steps($db, (int)$info['process_type_id'], 0);
+    return ['source' => $type ? 'type' : 'none', 'steps' => $type, 'name' => $name];
+}
+
+/**
+ * 依製程順序展開整條鏈並編 OP 號。
+ * 沒設定過的製程保留一列（站點＝製程名稱），讓 OP 編號在 PFMEA 與 CP 之間維持一致。
+ */
+function pfd_expand(PDO $db, array $processNos): array
+{
+    $op = 10;
+    $chain = [];
+    foreach ($processNos as $no) {
+        $no = (int)$no;
+        if ($no <= 0) continue;
+        $r = pfd_steps_for_process($db, $no);
+        $steps = $r['steps'] ?: [['station' => $r['name'] !== '' ? $r['name'] : ('製程 ' . $no), 'step' => '', 'attrs' => []]];
+        foreach ($steps as &$s) { $s['op'] = 'OP' . $op; $op += 5; }
+        unset($s);
+        $chain[] = ['process_no' => $no, 'process_name' => $r['name'], 'source' => $r['source'], 'steps' => $steps];
+    }
+    return $chain;
+}
+
+/**
+ * 料號最近一張製令的製程鏈。
+ * bom.d_id 是料號「文字」、bom.d_setting_id 才是主檔主鍵（多數為 NULL），
+ * 所以先比主鍵，比不到才用料號文字＋客戶名稱。
+ */
+function pfd_part_chain(PDO $db, int $partDId, string $partNo = '', string $customer = ''): array
+{
+    $partNo = trim($partNo);
+    $customer = trim($customer);
+    $find = function (string $where, array $args) use ($db) {
+        // 製令編號本身帶開立日（B-民國年MMDD流水），字串倒序即最新
+        $st = $db->prepare("SELECT b.bom FROM bom b WHERE $where AND EXISTS(SELECT 1 FROM bom_ing i WHERE i.bom=b.bom AND i.process_no IS NOT NULL) ORDER BY b.bom DESC LIMIT 1");
+        $st->execute($args);
+        return (string)($st->fetchColumn() ?: '');
+    };
+    $bom = '';
+    $by = '';
+    if ($partDId > 0 && ($bom = $find('b.d_setting_id=?', [$partDId])) !== '') $by = '料號主鍵';
+    if ($bom === '' && $partNo !== '' && $customer !== '' && ($bom = $find('b.d_id=? AND b.Client_Name LIKE ?', [$partNo, "%$customer%"])) !== '') $by = '料號文字＋客戶';
+    if ($bom === '' && $partNo !== '' && $customer === '' && ($bom = $find('b.d_id=?', [$partNo])) !== '') $by = '料號文字';
+    if ($bom === '') return ['bom' => '', 'match_by' => '', 'process_nos' => []];
+    $nos = [];
+    foreach (cp_bom_processes($db, $bom) as $p) if ($p['process_no']) $nos[] = (int)$p['process_no'];
+    return ['bom' => $bom, 'match_by' => $by, 'process_nos' => $nos];
+}
+
+/** 整個節點覆蓋存檔；$rows 為空＝清掉這個節點的設定（小類回到沿用大類） */
+function pfd_save_node(PDO $db, int $typeId, int $processNo, array $rows, int $uid, string $uname): array
+{
+    if ($processNo > 0) {
+        $info = pfd_process_info($db, $processNo);
+        if (!$info) return ['ok' => false, 'msg' => '找不到這個製程小類'];
+        $typeId = (int)$info['process_type_id'];
+    } else {
+        $st = $db->prepare("SELECT 1 FROM process_type WHERE process_type_id=?");
+        $st->execute([$typeId]);
+        if (!$st->fetchColumn()) return ['ok' => false, 'msg' => '找不到這個製程大類'];
+    }
+    $clean = [];
+    foreach (array_values($rows) as $i => $r) {
+        $station = trim((string)($r['station'] ?? ''));
+        $step = trim((string)($r['step'] ?? ''));
+        $attrs = array_values(array_intersect(PFD_ATTRS, (array)($r['attrs'] ?? [])));
+        if ($station === '' && $step === '' && !$attrs) continue;          // 整列空白不存
+        $line = '第 ' . ($i + 1) . ' 列：';
+        if ($station === '') return ['ok' => false, 'msg' => $line . '請填站點名稱'];
+        if (!$attrs) return ['ok' => false, 'msg' => $line . '請至少勾一個屬性'];
+        if (mb_strlen($station) > 60 || mb_strlen($step) > 100) return ['ok' => false, 'msg' => $line . '文字過長（站點 60 字、步驟 100 字）'];
+        $clean[] = [$station, $step, implode(',', $attrs)];
+    }
+    $db->beginTransaction();
+    try {
+        if ($processNo > 0) $db->prepare("DELETE FROM pfd_step WHERE process_no=?")->execute([$processNo]);
+        else $db->prepare("DELETE FROM pfd_step WHERE type_id=? AND process_no=0")->execute([$typeId]);
+        $ins = $db->prepare("INSERT INTO pfd_step (type_id, process_no, seq, station_name, step_desc, attrs, modified_at, modified_by, modified_by_name) VALUES (?,?,?,?,?,?,NOW(),?,?)");
+        foreach ($clean as $i => $c) $ins->execute([$typeId, $processNo, $i + 1, $c[0], $c[1], $c[2], $uid, $uname]);
+        $db->commit();
+    } catch (Throwable $e) {
+        $db->rollBack();
+        return ['ok' => false, 'msg' => '儲存失敗：' . $e->getMessage()];
+    }
+    return ['ok' => true, 'count' => count($clean)];
+}
+}
