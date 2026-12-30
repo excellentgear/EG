@@ -5,6 +5,7 @@ require_once __DIR__ . '/../../src/common/gear_spec_lib.php';   // 模數要印 
 require_once __DIR__ . '/../../src/common/order_bom_filter_tag_lib.php';   // ot_bom_order_urgent_sql＝BOM總覽「訂單是急件」的唯一判定
 require_once __DIR__ . '/../../src/common/ps_plan_lib.php';     // 生管預排／排序紀錄／是否依序加工（唯一實作）
 require_once __DIR__ . '/../../src/common/ps_machine_cat_lib.php';  // 機台分類（唯一實作）
+require_once __DIR__ . '/../../src/common/pm_report_group_lib.php';   // 查詢已報工的合併規則（唯一實作）
 require_once __DIR__ . '/../../src/common/gear_save_lib.php';   // 存齒輪時不要洗掉本表單沒管到的欄位（唯一實作）
 
 /**
@@ -1418,8 +1419,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         $fid = $_POST['bom_ing_fid'] ?? null;
         $process_no = $_POST['process_no'] ?? null;
         $report_id = $_POST['report_id'] ?? null;
+        // 「查詢已報工」的合併列：一次列出整組紀錄
+        $group_rids = array_values(array_filter(array_map('intval', explode(',', (string)($_POST['report_ids'] ?? '')))));
+        $group_fids = array_values(array_filter(array_map('intval', explode(',', (string)($_POST['group_fids'] ?? '')))));
 
-        if ($report_id) {
+        if ($group_rids || $group_fids) {
+            $col = $group_rids ? 'r.report_id' : 'r.bom_ing_fid';
+            $ids = $group_rids ?: $group_fids;
+            $stmt = $pdo->prepare("
+                SELECT r.*, r.process_face, u1.user_cname as setup_user_name, u2.user_cname as prod_user_name,
+                COALESCE(NULLIF(TRIM(m.field_no),''), m.machine) as machine_name,
+                (SELECT SUM(ng_qty) FROM pm_process_daily_ng WHERE report_id = r.report_id) as total_ng
+                FROM pm_process_daily_report r
+                LEFT JOIN user u1 ON r.setup_user_id = u1.id
+                LEFT JOIN user u2 ON r.production_user_id = u2.id
+                LEFT JOIN machine_list m ON r.machine_id = m.machine_id
+                WHERE $col IN (" . implode(',', array_fill(0, count($ids), '?')) . ")
+                ORDER BY COALESCE(r.setup_start_time, r.production_start_time, r.report_date) DESC, r.report_id DESC
+                LIMIT 50
+            ");
+            $stmt->execute($ids);
+        } elseif ($report_id) {
             // 針對特定 report_id (如 TEMP 臨時加工)
             $stmt = $pdo->prepare("
                 SELECT r.*, r.process_face, u1.user_cname as setup_user_name, u2.user_cname as prod_user_name,
@@ -1535,8 +1555,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             }
         }
 
-        // 2. 針對每個 FID 獲取詳細資料與彙總
+        // 2. 針對每個 FID 獲取詳細資料與彙總（同一物件併成一列，規則見 pm_report_group_lib.php）
         $results = [];
+        $seen = [];
+        $temp_groups = null;
         foreach ($items_to_process as $item) {
             $fid = $item['bom_ing_fid'];
             $source = $item['report_source'] ?? 'NORMAL';
@@ -1544,51 +1566,66 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 
             // --- 處理臨時加工 (TEMP) ---
             if ($source === 'TEMP') {
-                $stmt_temp = $pdo->prepare("
-                    SELECT r.*, u1.user_cname as setup_user, u2.user_cname as prod_user, COALESCE(NULLIF(TRIM(m.field_no),''), m.machine) AS machine, pn.ProcessName, pn.process_type_id AS pn_type_id
-                    FROM pm_process_daily_report r
-                    LEFT JOIN user u1 ON r.setup_user_id = u1.id
-                    LEFT JOIN user u2 ON r.production_user_id = u2.id
-                    LEFT JOIN machine_list m ON r.machine_id = m.machine_id
-                    LEFT JOIN process_no pn ON r.process_no = pn.ProcessNo
-                    WHERE r.report_id = ?
-                ");
-                $stmt_temp->execute([$rid]);
-                $tRow = $stmt_temp->fetch(PDO::FETCH_ASSOC);
+                if ($temp_groups === null) $temp_groups = pmg_temp_groups($pdo);
+                $grp = $temp_groups[(int)$rid] ?? null;
+                if (!$grp || isset($seen[$grp['key']])) continue;
+                $seen[$grp['key']] = true;
 
-                if ($tRow) {
-                    $results[] = [
-                        'bom_ing_fid' => null,
-                        'bom' => '臨時加工',
-                        'd_id' => $tRow['remark'] ? $tRow['remark'] : '(無備註)',
-                        'Client_Name' => $tRow['source_reason'] ?? '其他',
-                        'ProcessName' => $tRow['ProcessName'],
-                        'process_no' => $tRow['process_no'],
-                        'process_type_id' => 0,
-                        'filter_type_id' => (int)($tRow['pn_type_id'] ?? 0), // 只給清單上方的製程大類篩選鈕用，不影響點開後的編輯行為
-                        'sqty' => 0,
-                        'total_ok_qty' => $tRow['produced_qty'],
-                        'total_ng_qty' => 0, // 臨時加工通常不計累計NG，或需額外查詢
-                        'is_finished' => $tRow['is_finished'],
-                        'setup_hours' => 0,
-                        'prod_hours' => 0,
-                        'gear_spec' => '',
-                        'face_info' => (trim((string)($tRow['process_face'] ?? '')) !== '')
-                            ? htmlspecialchars(trim($tRow['process_face']), ENT_QUOTES, 'UTF-8') . 'x' . (float)$tRow['produced_qty']
-                                . ((int)($tRow['is_finished'] ?? 0) >= 1 ? ' <i class="fa fa-check text-success"></i>' : '')
-                            : '-',
-                        'machine' => $tRow['machine'],
-                        'report_date' => $tRow['report_date'],
-                        'logs' => [$tRow], // 直接使用本身作為 log
-                        'is_report_list' => true,
-                        'report_source' => 'TEMP',
-                        'report_id' => $rid
-                    ];
-                }
+                $rows = $grp['rows'];          // 新到舊
+                $tRow = $rows[0];
+                $merged = count($rows) > 1;
+                [$t_face, $t_qty] = pmg_face_summary($rows);
+                $reasons = array_unique(array_filter(array_column($rows, 'source_reason')));
+                $remarks = array_unique(array_map('trim', array_column($rows, 'remark')));
+                $remark_base = pmg_base_remark($tRow['remark']);
+
+                $results[] = [
+                    'bom_ing_fid' => null,
+                    'bom' => '臨時加工',
+                    'd_id' => $tRow['remark'] ? (count($remarks) > 1 ? $remark_base : $tRow['remark']) : '(無備註)',
+                    'remark_base' => $remark_base,
+                    'Client_Name' => $reasons ? implode('、', $reasons) : '其他',
+                    'ProcessName' => $tRow['ProcessName'],
+                    'process_no' => $tRow['process_no'],
+                    'process_type_id' => 0,
+                    'filter_type_id' => (int)($tRow['pn_type_id'] ?? 0), // 只給清單上方的製程大類篩選鈕用，不影響點開後的編輯行為
+                    'sqty' => 0,
+                    'total_ok_qty' => $merged ? $t_qty : $tRow['produced_qty'],
+                    'total_ng_qty' => 0, // 臨時加工通常不計累計NG，或需額外查詢
+                    'is_finished' => $tRow['is_finished'],
+                    'setup_hours' => 0,
+                    'prod_hours' => 0,
+                    'gear_spec' => '',
+                    'face_info' => $t_face,
+                    'machine' => $tRow['machine'],
+                    'report_date' => max(array_column($rows, 'report_date')),
+                    'logs' => $rows,
+                    'group_rids' => array_map('intval', array_column($rows, 'report_id')),
+                    'run_no' => $grp['run_no'],
+                    'run_total' => $grp['run_total'],
+                    'is_report_list' => true,
+                    'report_source' => 'TEMP',
+                    'report_id' => (int)$tRow['report_id']
+                ];
                 continue;
             }
 
             // --- 處理正常工單 ---
+            // 同 BOM＋同製程＋同站序併成一列
+            $grp = pmg_bom_group($pdo, $fid);
+            if (isset($seen[$grp['key']])) continue;
+            $seen[$grp['key']] = true;
+            $fid_in = implode(',', $grp['fids']);   // 皆為整數
+            $merged = count($grp['fids']) > 1;
+
+            // 點這一列要接著報工的工單：最近有報工且該單尚未「本站完工」者，全部完工就取最近一筆
+            $done_map = $pdo->query("SELECT bom_ing_fid, MAX(CASE WHEN is_finished = 1 THEN 1 ELSE 0 END) FROM pm_process_daily_report WHERE bom_ing_fid IN ($fid_in) GROUP BY bom_ing_fid")->fetchAll(PDO::FETCH_KEY_PAIR);
+            $fid = $grp['fids'][0];
+            foreach ($grp['fids'] as $f) {
+                if (empty($done_map[$f])) { $fid = $f; break; }
+            }
+            $all_finished = $done_map && min($done_map) == 1;
+
             // 基本資訊
             $sql_info = "SELECT bi.bom_ing_fid, bi.bom, bi.sqty, bi.process_no, bi.pti01_ps, bi.`1_side`, bi.PS2,
                                 b.d_id, b.Client_Name, pn.ProcessName, pn.process_type_id,
@@ -1611,53 +1648,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             // 統計數據 (總良品、總NG)
             $sql_agg = "SELECT 
                             SUM(pdr.produced_qty) as total_ok,
-                            (SELECT COALESCE(SUM(ng_qty), 0) FROM pm_process_daily_ng WHERE report_id IN (SELECT report_id FROM pm_process_daily_report WHERE bom_ing_fid = ?)) as total_ng,
+                            (SELECT COALESCE(SUM(ng_qty), 0) FROM pm_process_daily_ng WHERE report_id IN (SELECT report_id FROM pm_process_daily_report WHERE bom_ing_fid IN ($fid_in))) as total_ng,
                             MAX(pdr.is_finished) as max_is_finished,
-                            MAX(CASE WHEN pdr.is_finished = 1 THEN 1 ELSE 0 END) as has_task_finished,
                             SUM(TIMESTAMPDIFF(SECOND, pdr.setup_start_time, pdr.setup_end_time)) as total_setup_sec,
                             SUM(TIMESTAMPDIFF(SECOND, pdr.production_start_time, pdr.production_end_time)) as total_prod_sec
                         FROM pm_process_daily_report pdr
-                        WHERE pdr.bom_ing_fid = ?";
+                        WHERE pdr.bom_ing_fid IN ($fid_in)";
             $stmt_agg = $pdo->prepare($sql_agg);
-            $stmt_agg->execute([$fid, $fid]);
+            $stmt_agg->execute();
             $agg = $stmt_agg->fetch(PDO::FETCH_ASSOC);
 
             // 加工面統計 (Face Info)
-            $face_info_str = '-';
-            $sql_face = "SELECT process_face, SUM(produced_qty) as qty, MAX(is_finished) as status 
-                         FROM pm_process_daily_report 
-                         WHERE bom_ing_fid = ? AND process_face IS NOT NULL AND process_face != '' 
-                         GROUP BY process_face";
-            $stmt_face = $pdo->prepare($sql_face);
-            $stmt_face->execute([$fid]);
-            $faces = $stmt_face->fetchAll(PDO::FETCH_ASSOC);
-
-            $final_ok_qty = $agg['total_ok'] ?? 0;
-
-            if (!empty($faces)) {
-                usort($faces, function ($a, $b) {
-                    return strcmp($a['process_face'], $b['process_face']);
-                });
-
-                // 若有加工面，只計算「未標示此面完工(2)」的面
-                $recalc_qty = 0;
-                foreach ($faces as $f) {
-                    if ($f['status'] != 2) {
-                        $recalc_qty += $f['qty'];
-                    }
-                }
-                $final_ok_qty = $recalc_qty;
-
-                $f_parts = [];
-                foreach ($faces as $f) {
-                    $icon = '';
-                    if ($f['status'] >= 1) { // 1=完工, 2=換面(此面完工)
-                        $icon = ' <i class="fa fa-check text-success"></i>';
-                    }
-                    $f_parts[] = $f['process_face'] . 'x' . $f['qty'] . $icon;
-                }
-                $face_info_str = implode(' ', $f_parts);
-            }
+            $face_rows = $pdo->query("SELECT process_face, produced_qty, is_finished FROM pm_process_daily_report WHERE bom_ing_fid IN ($fid_in)")->fetchAll(PDO::FETCH_ASSOC);
+            [$face_info_str, $face_qty] = pmg_face_summary($face_rows);
+            $final_ok_qty = $face_info_str === '-' ? ($agg['total_ok'] ?? 0) : $face_qty;
 
             // 報工紀錄 (最近 10 筆)
             // Requirement 2: Fetch more log details
@@ -1668,11 +1672,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                          LEFT JOIN machine_list m ON pdr.machine_id = m.machine_id
                          LEFT JOIN user u1 ON pdr.setup_user_id = u1.id
                          LEFT JOIN user u2 ON pdr.production_user_id = u2.id
-                         WHERE pdr.bom_ing_fid = ?
+                         WHERE pdr.bom_ing_fid IN ($fid_in)
                          ORDER BY pdr.report_date DESC, pdr.report_id DESC
-                         LIMIT 10";
+                         LIMIT " . ($merged ? 30 : 10);
             $stmt_logs = $pdo->prepare($sql_logs);
-            $stmt_logs->execute([$fid]);
+            $stmt_logs->execute();
             $logs = $stmt_logs->fetchAll(PDO::FETCH_ASSOC);
 
             // 格式化齒輪規格
@@ -1694,16 +1698,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             // 這一站是否有「補加工」報工（供清單在日期下方標示小標籤）
             $has_partial = 0;
             try {
-                $stmt_hp = $pdo->prepare("SELECT 1 FROM pm_process_daily_report WHERE bom_ing_fid = ? AND report_source = 'PARTIAL' LIMIT 1");
-                $stmt_hp->execute([$fid]);
+                $stmt_hp = $pdo->prepare("SELECT 1 FROM pm_process_daily_report WHERE bom_ing_fid IN ($fid_in) AND report_source = 'PARTIAL' LIMIT 1");
+                $stmt_hp->execute();
                 $has_partial = $stmt_hp->fetchColumn() ? 1 : 0;
             } catch (Throwable $e) {}
 
             // 優先顯示本站完工(1)，否則顯示最大狀態(可能為2)
-            $display_is_finished = ($agg['has_task_finished'] == 1) ? 1 : ($agg['max_is_finished'] ?? 0);
+            // 合併列要每一張拆分工單都完工才打勾
+            $display_is_finished = $all_finished ? 1 : (($agg['max_is_finished'] ?? 0) == 2 ? 2 : 0);
 
             $results[] = [
                 'bom_ing_fid' => $info['bom_ing_fid'],
+                'group_fids' => $grp['fids'],
+                'run_no' => $grp['run_no'],
+                'run_total' => $grp['run_total'],
                 'bom' => $info['bom'],
                 'd_id' => $info['d_id'],
                 'Client_Name' => $info['Client_Name'],
@@ -7748,11 +7756,15 @@ function get_state_badge($state)
                     // --- 載入歷史紀錄函式 ---
                     function loadReportHistory(fid, processNo, reportId = null) {
                         $('#historyTable tbody').html('<tr><td colspan="8" class="text-center">載入中...</td></tr>');
+                        var grp = window.pmHistGroup || { fids: [], rids: [] };
+                        var inGroup = fid && grp.fids.map(String).indexOf(String(fid)) >= 0;
                         $.post('process_schedule_V2.php', {
                             action: 'get_report_history',
                             bom_ing_fid: fid,
                             process_no: processNo,
-                            report_id: reportId
+                            report_id: reportId,
+                            group_fids: inGroup ? grp.fids.join(',') : '',
+                            report_ids: fid ? '' : grp.rids.join(',')
                         }, function(res) {
                             if (res.success) {
                                 existingReports = res.history; // 更新全域變數
@@ -7953,6 +7965,9 @@ function get_state_badge($state)
                             if (res.success) {
                                 var r = res.report;
                                 $('#modal_report_id').val(r.report_id);
+                                // 合併列裡的紀錄可能屬於另一張拆分工單：存檔時要對回它自己的工單
+                                if (r.bom_ing_fid) $('#modal_bom_ing_fid').val(r.bom_ing_fid);
+                                $('textarea[name="remark"]').prop('readonly', false);
                                 $('input[name="report_date"]').val(r.report_date);
 
                                 // 嘗試設定機台 (若選單中有該機台)
@@ -8737,6 +8752,18 @@ function get_state_badge($state)
                         doFinishedSearch(); // 開啟時自動載入最近資料
                     });
 
+                    // 這一列可接著報工的那一筆：有任一加工面的最新紀錄尚未完工（紀錄已由新到舊）
+                    function pmOpenLog(item) {
+                        var logs = item.logs || [], seen = {};
+                        for (var i = 0; i < logs.length; i++) {
+                            var face = 'f' + (logs[i].process_face || '');
+                            if (seen[face]) continue;
+                            seen[face] = true;
+                            if (Number(logs[i].is_finished || 0) === 0) return logs[i];
+                        }
+                        return (logs[0] && Number(logs[0].is_finished) === 2) ? logs[0] : null;
+                    }
+
                     function doFinishedSearch() {
                         var term = $('#finished_search_term').val().trim();
                         var $list = $('#finished_search_results');
@@ -8811,7 +8838,7 @@ function get_state_badge($state)
                                             var finishedMark = (item.is_finished == 1) ? ' <i class="fa fa-check-circle text-success" title="本站完工"></i>' : '';
 
                                             // 補加工／臨時加工且最新一筆未勾「本站完工」：標示點這一列可新增下一筆報工
-                                            var canAddMore = userPerms.canReport && (item.report_source === 'TEMP' || item.has_partial == 1) && item.logs && item.logs.length > 0 && item.logs[0].is_finished != 1;
+                                            var canAddMore = userPerms.canReport && (item.report_source === 'TEMP' || item.has_partial == 1) && !!pmOpenLog(item);
                                             var addMoreTag = canAddMore ? `<div><span style="display:inline-block;line-height:16px;padding:0 6px;font-size:11px;border-radius:3px;background:#F0A24B;color:#4A2A05;"><i class="fa fa-plus"></i> 新增報工</span></div>` : '';
 
                                             var jsonStr = JSON.stringify(item).replace(/'/g, "&#39;").replace(/"/g, "&quot;");
@@ -8828,7 +8855,7 @@ function get_state_badge($state)
                                 <td>${item.report_date}${item.report_source === 'TEMP' ? `<div><span style="display:inline-block;line-height:16px;padding:0 6px;font-size:11px;border-radius:3px;background:#FDE3BF;color:#8A4B0F;border:1px solid #F0A24B;"><i class="fa fa-bolt"></i> 臨時加工</span></div>` : ``}${item.has_partial ? `<div><span style="display:inline-block;line-height:16px;padding:0 6px;font-size:11px;border-radius:3px;background:#DCEDC8;color:#33691E;border:1px solid #AED581;"><i class="fa fa-wrench"></i> 補加工</span></div>` : ``}${addMoreTag}</td>
                                     <td>${item.Client_Name}</td>
                                 <td>${bomPartCell}</td> 
-                                    <td>${item.ProcessName || item.process_no || ''}</td>
+                                    <td>${item.ProcessName || item.process_no || ''}${item.run_total > 1 ? `<div style="font-size:11px;line-height:16px;color:#8A4B0F;">第${item.run_no}次</div>` : ''}</td>
                                     <td>${item.face_info || '-'}</td>
                                     <td><span class="text-primary" style="font-weight:bold;">${item.total_ok_qty}</span> / ${item.sqty}${finishedMark}</td>
                                     <td>${item.total_ng_qty > 0 ? '<span class="text-danger">'+item.total_ng_qty+'</span>' : '0'}</td>
@@ -8978,8 +9005,15 @@ function get_state_badge($state)
 
                         // 從清單點開一律是「新增下一筆」（修改既有紀錄走下方歷史紀錄雙擊）
                         $('#modal_report_id').val('');
-                        var lastLog = (item.logs && item.logs.length > 0) ? item.logs[0] : null;
-                        var isOpenExtra = (item.report_source === 'TEMP' || item.has_partial == 1) && lastLog && lastLog.is_finished != 1;
+                        var openLog = pmOpenLog(item);
+                        var lastLog = openLog || ((item.logs && item.logs.length > 0) ? item.logs[0] : null);
+                        var isOpenExtra = (item.report_source === 'TEMP' || item.has_partial == 1) && !!openLog;
+                        // 合併列：歷史紀錄要列出整組
+                        window.pmHistGroup = {
+                            fids: (item.group_fids && item.group_fids.length > 1) ? item.group_fids : [],
+                            rids: item.group_rids || []
+                        };
+                        $('textarea[name="remark"]').prop('readonly', false);
 
                         // 臨時加工沒有 BOM，清單帶的製程大類是 0：改用此筆的製程重建機台選單
                         if (item.report_source === 'TEMP') {
@@ -9000,7 +9034,9 @@ function get_state_badge($state)
                         }
                         // 臨時加工沒有工單可帶，備註（料號欄顯示的內容）與例外原因沿用前一筆
                         if (item.report_source === 'TEMP' && isOpenExtra) {
-                            $('textarea[name="remark"]').val(lastLog.remark || '');
+                            // 物件已鎖定：備註帶入後不可改，新紀錄才會併在同一列
+                            var lockRemark = item.remark_base || '';
+                            $('textarea[name="remark"]').val(lockRemark).prop('readonly', lockRemark !== '');
                             if (lastLog.source_reason) $('#source_reason').val(lastLog.source_reason);
                         }
 
@@ -9729,6 +9765,8 @@ function get_state_badge($state)
 
                     // Modal 關閉時清空表單
                     $('#quickReportModal').on('hidden.bs.modal', function() {
+                        window.pmHistGroup = null;
+                        $('textarea[name="remark"]').prop('readonly', false);
                         $('#quickReportForm')[0].reset();
                         $('#ngTable tbody').empty();
                         // 重置隱藏欄位
@@ -10781,7 +10819,8 @@ $(document).on('submit', '.dynamic-modal-form', function(e) {
                         </ul>
                         <h5><b>其他功能</b></h5>
                         <ul>
-                            <li>補加工／臨時加工還沒做完（未勾「本站完工」）：到「查詢已報工」點那一列（有「新增報工」標示）就能再報一筆，機台會帶入前一筆的機台；臨時加工另帶入製程、備註與例外原因。要修改舊紀錄請雙擊下方的歷史紀錄。</li>
+                            <li>補加工／臨時加工還沒做完（未勾「本站完工」）：到「查詢已報工」點那一列（有「新增報工」標示）就能再報一筆，機台會帶入前一筆的機台；臨時加工另帶入製程、備註與例外原因，備註鎖定不可改（才會併在同一列）。要修改舊紀錄請雙擊下方的歷史紀錄。</li>
+                            <li>「查詢已報工」的合併：同 BOM、同製程、同站序併成一列（各加工面、拆機台都在一起）；同一製程在 BOM 排了兩次以上會分開並標「第幾次」。臨時加工沒有工單，依「同製程＋備註裡的 BOM 編號」併列，備註沒寫 BOM 編號就比整段備註（尾端的 A面／B面 不算）；同一面完工後又報同一面算下一次。</li>
                             <li>全廠看板、排程列表、機台時程表、臨時加工在上方；查詢已報工、報工紀錄、顯示設定、製程分類設定、設定生產部門、NG原因設定（增減／停用／排序、是否帶入報工人員、刪除前檢查並移轉）、設定機台在「更多」。</li>
                             <li>搜尋框可跨所有製程大類搜尋 BOM／料號／客戶／備註，分頁上紅色數字是各類命中筆數。</li>
                         </ul>
