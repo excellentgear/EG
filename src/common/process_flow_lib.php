@@ -299,14 +299,12 @@ function pfd_create_sop(PDO $db, int $processNo, int $uid): array
     $r = pfd_steps_for_process($db, $processNo);
     if (!$r['steps']) return ['ok' => false, 'msg' => '這個製程還沒有設定站點，請先設定並儲存'];
 
-    // 每個細部作業步驟各佔 SOP 的一列；站點名稱每列都帶，屬性只寫在該站點第一列（項次由 sopsip_lib 編）
-    $rows = [];
-    foreach ($r['steps'] as $s) {
-        $note = implode('／', $s['attrs']) . ($s['note'] !== '' ? '（' . $s['note'] . '）' : '');
-        foreach ($s['subs'] ?: [''] as $i => $t) {
-            $rows[] = ['step_name' => $s['station'], 'step_text' => $t, 'note' => $i === 0 ? $note : ''];
-        }
-    }
+    $rows = array_map(function ($s) {
+        $lines = [];
+        foreach ($s['subs'] as $i => $t) $lines[] = ($i + 1) . '. ' . $t;
+        return ['step_name' => $s['station'], 'step_text' => implode("\n", $lines),
+                'note' => implode('／', $s['attrs']) . ($s['note'] !== '' ? '（' . $s['note'] . '）' : '')];
+    }, $r['steps']);
 
     $own = !$db->inTransaction();
     if ($own) $db->beginTransaction();
