@@ -1217,62 +1217,62 @@ $(document).on('click', '.att-del', function(){
 });
 
 /* ───────── 附件區：貼圖（Ctrl+V）／拖曳／選檔，一律即時上傳到這張單（新 API att_upload） ───────── */
-
-/* 扣款確認／報廢補做不補 各自的附件（含附件說明；結案後仍可上傳，2026-12-17） */
-function kattLoad(kind){
-    var $b = $('.katt[data-kind="' + kind + '"]');
-    if (!$b.length) return;
-    $.get(API, { action:'att_list', id:OID, kind:kind }, function(res){
-        var rows = (res && res.success) ? (res.rows || []) : [];
-        var h = '<div style="font-weight:bold;margin-bottom:4px;"><i class="fa fa-paperclip"></i> 附件' + (rows.length ? '（' + rows.length + '）' : '（尚無）') + '</div>';
-        h += rows.map(function(a){
-            var href = '../../src/store/qa_attachment_download.php?id=' + a.id;
-            return '<div style="display:flex;gap:8px;align-items:center;padding:3px 0;border-bottom:1px solid var(--line);">'
-                + '<a href="' + href + '" target="_blank" style="flex:0 1 38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' + esc(a.name + '　' + (a.by || '') + '　' + (a.at || '')) + '"><i class="fa fa-file-o"></i> ' + esc(a.name) + '</a>'
-                + '<span style="flex:1;color:var(--ink2);">' + (a.desc ? esc(a.desc) : '<span class="muted-help">（無說明）</span>') + '</span>'
-                + (Number(a.can_del) ? '<button type="button" class="btn btn-default btn-xs katt-ed" data-id="' + a.id + '" data-desc="' + esc(a.desc || '') + '" title="修改說明">說明</button>'
-                    + '<button type="button" class="btn btn-default btn-xs katt-del" data-id="' + a.id + '" title="刪除">×</button>' : '')
-                + '</div>';
-        }).join('');
-        if (Number(res && res.can_up)) h += '<div style="display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap;">'
-           + '<input type="file" class="katt-file" multiple style="max-width:240px;">'
-           + '<input type="text" class="katt-desc" maxlength="255" placeholder="附件說明（選填，同一次上傳的檔案共用）" style="flex:1;min-width:200px;">'
-           + '<button type="button" class="btn btn-warm-o btn-xs katt-up"><i class="fa fa-upload"></i> 上傳</button></div>';
-        $b.html(h);
-    }, 'json');
-}
-function kattLoadAll(){ kattLoad('deduct'); kattLoad('remake'); }
-$(document).on('click', '.katt-up', function(){
-    var $b = $(this).closest('.katt'), kind = $b.data('kind'), files = $b.find('.katt-file')[0].files, desc = $.trim($b.find('.katt-desc').val());
-    if (!files || !files.length) { alert('請先選擇要上傳的檔案'); return; }
-    var list = Array.prototype.slice.call(files), i = 0, fail = '', $btn = $(this).prop('disabled', true);
-    (function next(){
-        if (i >= list.length) { $btn.prop('disabled', false); if (fail) alert(fail); kattLoad(kind); return; }
-        var fd = new FormData();
-        fd.append('action', 'att_upload'); fd.append('csrf', CSRF); fd.append('id', OID); fd.append('kind', kind); fd.append('description', desc);
-        fd.append('file', list[i], list[i].name);
-        $.ajax({ url:API, type:'POST', data:fd, processData:false, contentType:false, dataType:'json' })
-            .done(function(res){ if (!res || !res.success) fail += list[i].name + '：' + ((res && res.message) || '上傳失敗') + '\n'; })
-            .fail(function(){ fail += list[i].name + '：上傳失敗，請稍後再試\n'; })
-            .always(function(){ i++; next(); });
-    })();
-});
-$(document).on('click', '.katt-del', function(){
-    var kind = $(this).closest('.katt').data('kind');
-    if (!confirm('確定刪除這個附件？')) return;
-    $.post(API, { action:'att_delete', csrf:CSRF, id:OID, att_id:$(this).data('id') }, function(res){
-        if (!res || !res.success) { alert((res && res.message) || '刪除失敗'); return; }
-        kattLoad(kind);
-    }, 'json');
-});
-$(document).on('click', '.katt-ed', function(){
-    var kind = $(this).closest('.katt').data('kind'), d = prompt('附件說明：', $(this).data('desc') || '');
-    if (d === null) return;
-    $.post(API, { action:'att_desc_save', csrf:CSRF, id:OID, att_id:$(this).data('id'), description:d }, function(res){
-        if (!res || !res.success) { alert((res && res.message) || '儲存失敗'); return; }
-        kattLoad(kind);
-    }, 'json');
-});
+
+/* 扣款確認／報廢補做不補 各自的附件（含附件說明；結案後仍可上傳，2026-12-17） */
+function kattLoad(kind){
+    var $b = $('.katt[data-kind="' + kind + '"]');
+    if (!$b.length) return;
+    $.get(API, { action:'att_list', id:OID, kind:kind }, function(res){
+        var rows = (res && res.success) ? (res.rows || []) : [];
+        var h = '<div style="font-weight:bold;margin-bottom:4px;"><i class="fa fa-paperclip"></i> 附件' + (rows.length ? '（' + rows.length + '）' : '（尚無）') + '</div>';
+        h += rows.map(function(a){
+            var href = '../../src/store/qa_attachment_download.php?id=' + a.id;
+            return '<div style="display:flex;gap:8px;align-items:center;padding:3px 0;border-bottom:1px solid var(--line);">'
+                + '<a href="' + href + '" target="_blank" style="flex:0 1 38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' + esc(a.name + '　' + (a.by || '') + '　' + (a.at || '')) + '"><i class="fa fa-file-o"></i> ' + esc(a.name) + '</a>'
+                + '<span style="flex:1;color:var(--ink2);">' + (a.desc ? esc(a.desc) : '<span class="muted-help">（無說明）</span>') + '</span>'
+                + (Number(a.can_del) ? '<button type="button" class="btn btn-default btn-xs katt-ed" data-id="' + a.id + '" data-desc="' + esc(a.desc || '') + '" title="修改說明">說明</button>'
+                    + '<button type="button" class="btn btn-default btn-xs katt-del" data-id="' + a.id + '" title="刪除">×</button>' : '')
+                + '</div>';
+        }).join('');
+        if (Number(res && res.can_up)) h += '<div style="display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap;">'
+           + '<input type="file" class="katt-file" multiple style="max-width:240px;">'
+           + '<input type="text" class="katt-desc" maxlength="255" placeholder="附件說明（選填，同一次上傳的檔案共用）" style="flex:1;min-width:200px;">'
+           + '<button type="button" class="btn btn-warm-o btn-xs katt-up"><i class="fa fa-upload"></i> 上傳</button></div>';
+        $b.html(h);
+    }, 'json');
+}
+function kattLoadAll(){ kattLoad('deduct'); kattLoad('remake'); }
+$(document).on('click', '.katt-up', function(){
+    var $b = $(this).closest('.katt'), kind = $b.data('kind'), files = $b.find('.katt-file')[0].files, desc = $.trim($b.find('.katt-desc').val());
+    if (!files || !files.length) { alert('請先選擇要上傳的檔案'); return; }
+    var list = Array.prototype.slice.call(files), i = 0, fail = '', $btn = $(this).prop('disabled', true);
+    (function next(){
+        if (i >= list.length) { $btn.prop('disabled', false); if (fail) alert(fail); kattLoad(kind); return; }
+        var fd = new FormData();
+        fd.append('action', 'att_upload'); fd.append('csrf', CSRF); fd.append('id', OID); fd.append('kind', kind); fd.append('description', desc);
+        fd.append('file', list[i], list[i].name);
+        $.ajax({ url:API, type:'POST', data:fd, processData:false, contentType:false, dataType:'json' })
+            .done(function(res){ if (!res || !res.success) fail += list[i].name + '：' + ((res && res.message) || '上傳失敗') + '\n'; })
+            .fail(function(){ fail += list[i].name + '：上傳失敗，請稍後再試\n'; })
+            .always(function(){ i++; next(); });
+    })();
+});
+$(document).on('click', '.katt-del', function(){
+    var kind = $(this).closest('.katt').data('kind');
+    if (!confirm('確定刪除這個附件？')) return;
+    $.post(API, { action:'att_delete', csrf:CSRF, id:OID, att_id:$(this).data('id') }, function(res){
+        if (!res || !res.success) { alert((res && res.message) || '刪除失敗'); return; }
+        kattLoad(kind);
+    }, 'json');
+});
+$(document).on('click', '.katt-ed', function(){
+    var kind = $(this).closest('.katt').data('kind'), d = prompt('附件說明：', $(this).data('desc') || '');
+    if (d === null) return;
+    $.post(API, { action:'att_desc_save', csrf:CSRF, id:OID, att_id:$(this).data('id'), description:d }, function(res){
+        if (!res || !res.success) { alert((res && res.message) || '儲存失敗'); return; }
+        kattLoad(kind);
+    }, 'json');
+});
 
 var QATT_BUSY = false;
 function qattLoad(){
@@ -1781,13 +1781,13 @@ function render(){
 
     // ② 原因分類
     CAUSE_SEL = (o.cause_ids || []).slice();
-    CAUSE_CAN_EDIT = (canEdit || (p.canDecide && !o.is_closed)
+    CAUSE_CAN_EDIT = (canEdit || (p.canDecide && !o.is_closed) || (Number(D.can_cause_extra) === 1)
         || !!(D.quick && D.quick.on && !Number(D.quick.done) && D.quick.can && D.quick.can.decide));   // 第一層／第二層決策前要能填原因分類
     $('#btnPickCause').toggle(CAUSE_CAN_EDIT && (D.causes || []).length > 0);
     $('#f_cause_note').val(o.cause_note || '').prop('readonly', !CAUSE_CAN_EDIT);
     causeNoteCnt();
     renderCauseChips();
-    $('#btnSaveCause').toggle(!o.is_closed && (D.can_edit || p.canDecide));
+    $('#btnSaveCause').toggle(!o.is_closed && (D.can_edit || p.canDecide || Number(D.can_cause_extra) === 1));
 
     // ③ 相關單位意見
     renderRounds();

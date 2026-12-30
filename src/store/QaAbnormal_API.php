@@ -336,6 +336,7 @@ case 'get': {
         'can_ask'   => $canAskG ? 1 : 0,
         'can_withdraw' => $canWithdrawG ? 1 : 0,
         'can_edit'  => qab_can_edit_form($db, $perms, $o),
+        'can_cause_extra' => qab_can_edit_cause_extra($db, $perms, $o) ? 1 : 0,
         'head_locked' => qab_head_locked($db, $o, (int)$uid, !empty($perms['canAdmin'])) ? 1 : 0,
         'can_change_decision' => qab_can_change_decision($db, $o, $uid, !empty($perms['canAdmin'])) ? 1 : 0,
         'causes'    => qab_cause_tree($db, true),
@@ -629,7 +630,7 @@ case 'save_cause': {
     // 雙層快速決策：第一層／第二層（含代理）決策前要能填異常原因分類（報工開立的單由決策者填）
     $qvC = qab_quick_view($db, $o, $uid);
     $quickCause = ($qvC['on'] && !$qvC['done'] && !empty($qvC['can']['decide']));
-    if (!qab_can_edit_form($db, $perms, $o) && !$perms['canDecide'] && !$quickCause) jerr('沒有修改異常原因分類的權限');
+    if (!qab_can_edit_form($db, $perms, $o) && !$perms['canDecide'] && !$quickCause && !qab_can_edit_cause_extra($db, $perms, $o)) jerr('沒有修改異常原因分類的權限');
     $id = (int)$o['id'];
     $ids = array_values(array_unique(array_map('intval', json_decode((string)($_POST['cause_ids'] ?? '[]'), true) ?: [])));
     $map = qab_cause_map($db);
@@ -1612,6 +1613,23 @@ case 'deduct_notify_save': {
     foreach (qab_deduct_notify_candidates($db) as $p) $valid[(int)$p['id']] = 1;
     $ids = array_values(array_unique(array_filter(array_map('intval', json_decode((string)($_POST['user_ids'] ?? '[]'), true) ?: []), function ($u) use ($valid) { return isset($valid[$u]); })));
     qab_setting_set($db, 'deduct_notify_users', $ids);
+    jout(true, ['selected' => $ids]);
+}
+case 'cause_edit_meta': {   // 異常原因額外可填人員：候選＝全公司在職（一職務一列）與目前已選
+    require_once __DIR__ . '/../common/people_lib.php';
+    $sel = qab_cause_extra_users($db);
+    $cands = eg_people_list($db, ['all_posts' => true]);
+    jout(true, ['candidates' => array_map(function ($p) {
+        return ['id' => (int)$p['id'], 'name' => $p['user_cname'], 'dept_name' => $p['dept_name'] ?? '', 'position_name' => $p['position_name'] ?? ''];
+    }, $cands), 'selected' => $sel]);
+}
+case 'cause_edit_save': {
+    if (!$perms['canAdmin']) jerr('只有管理員可以設定異常原因的額外可填人員');
+    require_once __DIR__ . '/../common/people_lib.php';
+    $valid = [];
+    foreach (eg_people_list($db, ['all_posts' => true]) as $p) $valid[(int)$p['id']] = 1;
+    $ids = array_values(array_unique(array_filter(array_map('intval', json_decode((string)($_POST['user_ids'] ?? '[]'), true) ?: []), function ($u) use ($valid) { return isset($valid[$u]); })));
+    qab_setting_set($db, 'cause_edit_users', $ids);
     jout(true, ['selected' => $ids]);
 }
 case 'qc_notify_save': {

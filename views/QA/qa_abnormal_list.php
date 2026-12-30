@@ -454,6 +454,13 @@ $cats    = qab_cats($db, true);        // 工具列的類別篩選只列啟用�
                 <div style="margin-top:10px;"><button class="btn btn-warm btn-sm" id="btnQcNotifySave"><i class="fa fa-save"></i> 儲存通知名單</button>
                     <span id="qcNotifySaved" class="muted-help" style="margin-left:8px;"></span></div>
                 <hr>
+                <div class="note-box"><b>異常原因額外可填人員</b>：勾選的人（或被指派角色 <code>qab_cause_edit</code> 者）可對<b>未結案的自動開立單</b>選／改「異常原因分類」。
+                    這是額外放行，不會收回原本開單人、決策者、管理員的權限。候選＝全公司在職人員（一個職務一列）。</div>
+                <input type="text" id="causeEditFilter" class="form-control input-sm" placeholder="輸入姓名／部門篩選" style="max-width:260px;margin-bottom:6px;" data-eg-skip>
+                <div id="causeEditList" class="muted-help">載入中…</div>
+                <div style="margin-top:10px;"><button class="btn btn-warm btn-sm" id="btnCauseEditSave"><i class="fa fa-save"></i> 儲存異常原因可填人員</button>
+                    <span id="causeEditSaved" class="muted-help" style="margin-left:8px;"></span></div>
+                <hr>
                 <div class="note-box"><b>報廢後通知誰填扣款確認</b>：異常單決策含報廢（決策有更動也會再通知）時，系統會通知這裡勾選的人去填扣款確認。
                     <b>沒有勾選任何人時，通知整個生管部門</b>。候選＝生管部門與業務部門的在職人員。</div>
                 <div id="deductNotifyList" class="muted-help">載入中…</div>
@@ -1325,7 +1332,7 @@ function loadCfg(){
     if (!DEPTS.length) $.get(API, { action:'depts' }, function(res){ if (res && res.success) { DEPTS = res.rows; renderDec(); renderAsk(); renderGmCfg(); } }, 'json');
     // 職稱清單要先載好，否則已存的那幾列會顯示成「不限職稱」（看起來像設定不見了）
     if (!POSITIONS.length) $.get(API, { action:'positions' }, function(res){ if (res && res.success) { POSITIONS = res.rows; renderDec(); } }, 'json');
-    loadQcNotify(); loadDeductNotify();
+    loadQcNotify(); loadDeductNotify(); loadCauseEdit();
     loadQuick();
 }
 
@@ -1344,6 +1351,26 @@ function loadQcNotify(){
             : '<span class="muted-help">目前品管部門沒有在職人員（先到「組織角色綁定」確認品管部門設定）</span>');
     }, 'json');
 }
+function loadCauseEdit(){
+    $.get(API, { action:'cause_edit_meta' }, function(res){
+        if (!res || !res.success) { $('#causeEditList').text('載入失敗'); return; }
+        var sel = {}; (res.selected || []).forEach(function(i){ sel[i] = 1; });
+        var rows = res.candidates || [];
+        $('#causeEditList').html('<div class="ask-pos">' + rows.map(function(p){
+            var t = p.name + '（' + p.dept_name + (p.position_name ? ' ' + p.position_name : '') + '）';
+            return '<label data-t="' + esc(t) + '"><input type="checkbox" class="ce-ck" value="' + p.id + '"' + (sel[p.id] ? ' checked' : '') + '> ' + esc(t) + '</label>'; }).join('') + '</div>');
+    }, 'json');
+}
+$('#causeEditFilter').on('input', function(){
+    var q = $.trim(this.value);
+    $('#causeEditList label').each(function(){ $(this).toggle(!q || String($(this).data('t')).indexOf(q) >= 0); });
+});
+$('#btnCauseEditSave').on('click', function(){
+    // 同一人多個職務列會重複，去重後送出
+    var seen = {}, ids = [];
+    $('.ce-ck:checked').each(function(){ var v = Number(this.value); if (!seen[v]) { seen[v] = 1; ids.push(v); } });
+    post('cause_edit_save', { user_ids:JSON.stringify(ids) }, function(){ $('#causeEditSaved').text('已儲存（' + ids.length + ' 人）'); });
+});
 function loadDeductNotify(){
     $.get(API, { action:'deduct_notify_meta' }, function(res){
         if (!res || !res.success) { $('#deductNotifyList').text('載入失敗'); return; }

@@ -2466,6 +2466,24 @@ function qab_in_auto_qc_notify(PDO $db, int $uid): bool
     return false;
 }
 
+/**
+ * 「自動開立異常單的異常原因」額外可填對象（2026-12-23，只放行、不收回任何既有權限）。
+ * 管理員在設定→品管通知名單分頁勾選人員，或把 RBAC 角色 qab_cause_edit 指派給人，
+ * 這些人可對「未結案的自動開立單」選／改異常原因分類。判定唯一入口，API 與畫面共用。
+ */
+function qab_cause_extra_users(PDO $db): array
+{
+    return array_values(array_unique(array_map('intval', (array)qab_setting_get($db, 'cause_edit_users', []))));
+}
+function qab_can_edit_cause_extra(PDO $db, array $perms, array $order): bool
+{
+    if (empty($order['auto_opened']) || !empty($order['is_closed'])) return false;
+    $uid = (int)($perms['uid'] ?? 0);
+    if ($uid <= 0) return false;
+    if (in_array($uid, qab_cause_extra_users($db), true)) return true;
+    return in_array('qab_cause_edit', qab_user_role_codes($db, $uid), true);
+}
+
 /** 管理員儲存通知名單（整批覆蓋，人員必須是目前的品管部門在職成員） */
 function qab_auto_qc_notify_save(PDO $db, array $userIds): array
 {
@@ -3409,6 +3427,7 @@ function qab_perms(PDO $db, int $uid): array
     // 在原異常現象加註說明、標記「已確認」讓單子可以送決策，用的就是這個權限（與 canQcSign 是不同用途）
     $canQcNotify = $canAdmin || qab_in_auto_qc_notify($db, $uid);
     $canView = $canCreate || $canDecide || $canGm || $canDeductFill || $canDeductApprove || $canQcNotify
+               || in_array($uid, qab_cause_extra_users($db), true) || $has(['qab_cause_edit'])
                || $has(['qab_view', 'qc_view_readonly', 'ncr_view', 'ncr_admin']);
 
     return ['uid' => $uid, 'name' => (string)($u['user_cname'] ?: $u['user_uname']),
@@ -3867,6 +3886,7 @@ function qab_close_order(PDO $db, int $id, int $uid, bool $skipChecks = false): 
         if ($own) $db->commit();
     } catch (Throwable $e) { if ($own && $db->inTransaction()) $db->rollBack(); throw $e; }
     qab_retire_pending_notices($db, $id, 'gm', $uid);   // 結案＝所有待決策／待裁示通知都已無意義
+    qab_retire_pending_notices($db, $id, 'closed', $uid);   // 其餘舊通知（逾期未處理等）一併收回，只顯示最新的已結案狀態
     if ($scrapNo !== '') qab_remake_ensure($db, $id, $uid);   // 拆分出來的報廢子單在這裡才第一次被判定（冪等）
     return ['scrap_no' => $scrapNo];
 }
@@ -4047,6 +4067,11 @@ function qab_retire_pending_notices(PDO $db, int $orderId, string $which, int $a
         if ($which === 'gm') {
             $conds[] = "(ref_type='QA_DECIDE_F')";
             $conds[] = "(ref_type='QA' AND title REGEXP '待.*裁示')";
+        }
+        if ($which === 'closed') {
+            // 結案＝這張單的舊通知（逾期未處理、請處理、待裁決、回覆提醒…）全部作廢，只留最新的「已結案」；
+            // 結案後仍要做的事（扣款確認、報廢補做）與結案通知本身不收回
+            $conds[] = "(ref_type IN ('QA','QAB_L1','QAB_VENDOR','QA_DECIDE','QA_DECIDE_F','QA_QC_REVIEW') AND title NOT REGEXP '扣款|補做|已結案')";
         }
         $st = $db->prepare("SELECT id FROM live_event WHERE ref_id=? AND (enddate IS NULL OR enddate >= CURDATE()) AND (" . implode(' OR ', $conds) . ")");
         $st->execute([$orderId]);
