@@ -100,7 +100,7 @@
 
             function render() {
                 var terms = kw.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-                var keep = lst.value || cur, html = '<option value="0">（不綁定）</option>', n = 0;
+                var keep = lst.value || cur, html = '<option value="0">' + esc(opt.emptyText || '（不綁定）') + '</option>', n = 0;
                 docs.forEach(function (d) {
                     var t = (d.doc_no + ' ' + d.doc_name).toLowerCase();
                     var ok = !terms.length || terms.every(function (k) { return t.indexOf(k) >= 0; });
@@ -137,6 +137,7 @@
                 }
             });
             lst.addEventListener('dblclick', save);
+            if (opt.okText) mask.querySelector('.eg-asdoc-btn-ok').textContent = opt.okText;
             mask.querySelector('.eg-asdoc-btn-ok').addEventListener('click', save);
             mask.querySelector('.eg-asdoc-btn-no').addEventListener('click', close);
             mask.querySelector('.eg-asdoc-close').addEventListener('click', close);

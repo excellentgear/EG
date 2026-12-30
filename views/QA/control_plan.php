@@ -122,6 +122,7 @@ $roleLabel = $P['admin'] ? '管制計畫管理員' : ($P['approve'] ? '可核准
         .cp-scroll { overflow-x:auto; border:1px solid #e6d5bb; border-radius:4px; background:#fff; }
         .cp-scroll table { min-width:1180px; margin:0; border:none; }
 
+        @media print { .src-tag { display:none !important; } }
         .cp-hcard { border:1px solid #e6d5bb; border-radius:6px; margin-bottom:10px; background:#fff; }
         .cp-hcard .t { background:#F7E0BD; color:#6b4a28; font-weight:bold; font-size:15px; padding:7px 12px; border-radius:6px 6px 0 0; }
         .cp-hcard .g { display:grid; grid-template-columns:repeat(auto-fit, minmax(180px,1fr)); }
@@ -330,7 +331,7 @@ $roleLabel = $P['admin'] ? '管制計畫管理員' : ($P['approve'] ? '可核准
                 <div class="cp-toolbar">
                     <span class="cp-view"><button type="button" class="btn-w2 btn-xs2" data-view="grid">表格檢視</button><button type="button" class="btn-w2 btn-xs2" data-view="block">區塊編輯</button></span>
                     <span id="cpFilters">
-                        <input type="text" id="gKw" placeholder="搜尋特性、檢具、步驟或站點" style="min-width:240px;">
+                        <input type="text" id="gKw" placeholder="搜尋特性、量具、步驟或站點" style="min-width:240px;">
                         <select id="gStation"></select>
                         <select id="gAttr"><option value="">所有屬性</option><option>搬運</option><option>檢驗</option><option>加工</option><option>儲存</option></select>
                         <span class="muted" id="gCount"></span>
@@ -610,7 +611,7 @@ $roleLabel = $P['admin'] ? '管制計畫管理員' : ($P['approve'] ? '可核准
             <ul>
                 <li><b>製程列</b>＝該訂單綁定的<b>製令（BOM）</b>的製程鏈，依製程序排列。
                     機台是從<b>報工紀錄</b>抓該製程實際用過的機台（製令本身的機台欄幾乎沒人填）。</li>
-                <li><b>產品特性／規格公差／檢驗方法／檢具編號／頻率</b>＝該料號該製程的
+                <li><b>產品特性／規格公差／檢驗方法／量具類型／頻率</b>＝該料號該製程的
                     <b>SIP 標準檢驗指導書</b>的檢驗項目（只取已核准的版次）。找不到時退回「該製程的檢驗項目預設值範本」。</li>
                 <li><b>特殊分類／管制方法</b>＝<b>一律留白，由人逐列填</b>。PFMEA 的失效模式是「製程」粒度、
                     不是逐一特性分別記錄，同一製程常同時有好幾種失效模式（例：尺寸偏擺／外觀刮傷／咬合精度），
@@ -646,13 +647,13 @@ $roleLabel = $P['admin'] ? '管制計畫管理員' : ($P['approve'] ? '可核准
                 <li><b>檢驗項目來源</b>：有獨立檢驗站（例：成品量測）時，加工檢驗站（例：齒研加工）帶 <b>SOP</b> 的檢驗項目、檢驗站帶 <b>SIP</b> 的檢驗項目（包裝前一道即 FQC）；沒有獨立檢驗站時，製程中檢驗先取 SOP、沒有才取 SIP；客供料與包裝取 SIP。都只取已核准版次。</li>
                 <li>到「自動帶入／建議建立」→ 搜尋並點選訂單 → 選階段 →「預覽帶入內容」→ 確認後「建立」。</li>
                 <li>或在「管制計畫清單」按「建立管制計畫」從空白開始，製程列自己新增。</li>
-                <li>編輯畫面可逐列增刪特性、改規格與頻率、選檢具、挑反應計畫。</li>
+                <li>編輯畫面可逐列增刪特性、改規格與頻率、挑量具大類或小類、快選抽樣頻率、按「+AS」在管制方法插入 AS 文件編號、挑反應計畫。特性下方的來源標籤可點開到原始資料（SOP／SIP／線上檢驗／站點範本）修改。</li>
                 <li>填完按「儲存」，再按「送出核准」。核准人按「核准」或「退回」（退回要填原因）。</li>
                 <li>已核准的不能直接改，要按「改版」產生新版次（A→B→C），舊版保留。</li>
             </ul>
 
             <h4>送出前會檢查什麼</h4>
-            <p>每一列特性至少要有<b>檢驗方法或檢具編號</b>、以及<b>樣本或頻率</b>——這兩欄是稽核必查的。
+            <p>每一列特性至少要有<b>檢驗方法或量具類型</b>、以及<b>樣本或頻率</b>——這兩欄是稽核必查的。
             其餘欄位留白不擋，由核准人判斷。</p>
 
             <h4>權限角色</h4>
@@ -711,6 +712,7 @@ $roleLabel = $P['admin'] ? '管制計畫管理員' : ($P['approve'] ? '可核准
 <script src="../../resource/js/eg_input_rules.js?v=<?= @filemtime(__DIR__.'/../../resource/js/eg_input_rules.js') ?>"></script>
 <script src="../../resource/js/eg_print_log.js?v=<?= @filemtime(__DIR__.'/../../resource/js/eg_print_log.js') ?>"></script>
 <script src="../../resource/js/eg_pfd_import.js?v=<?= @filemtime(__DIR__.'/../../resource/js/eg_pfd_import.js') ?>"></script>
+<script src="../../resource/js/eg_asdoc_picker.js?v=<?= @filemtime(__DIR__.'/../../resource/js/eg_asdoc_picker.js') ?>"></script>
 <script src="../../resource/js/eg_cp_grid.js?v=<?= @filemtime(__DIR__.'/../../resource/js/eg_cp_grid.js') ?>"></script>
 <script>
 $(document).ready(function(){
@@ -794,6 +796,7 @@ function boot(){
         KGCODES = res.kg_codes || []; PACKCODES = res.pack_codes || []; FQC_THRESHOLD = res.fqc_threshold || 4;
         ASTAGINSP = res.as_tag_insp || {};
         STCHARS = res.station_chars || []; TOOLCATS = res.tool_cats || {};
+        TOOLTYPES = res.tool_types || []; TOOLS = res.tools || []; FREQOPTS = res.freq_options || []; ASDOCS = res.as_docs || [];
         fillStageSelects();
         loadList();
         renderAutoNote();
@@ -1032,7 +1035,7 @@ function renderProcs(){
         h += '<div class="cp-scroll"><table class="cp-t"><thead><tr>'
           +   '<th style="width:58px;">特性號</th><th style="width:150px;">產品特性</th><th style="width:130px;">製程特性</th>'
           +   '<th style="width:92px;">分類</th><th style="width:170px;">規格／公差</th>'
-          +   '<th style="width:130px;">檢驗方法</th><th style="width:110px;">檢具編號</th>'
+          +   '<th style="width:130px;">檢驗方法</th><th style="width:160px;">量具類型</th>'
           +   '<th style="width:74px;">樣本</th><th style="width:120px;">頻率</th>'
           +   '<th style="width:190px;">管制方法</th><th style="width:170px;">反應計畫</th><th style="width:40px;"></th>'
           +  '</tr></thead><tbody>';
@@ -1041,7 +1044,7 @@ function renderProcs(){
             h += '<tr><td colspan="12" style="text-align:center;color:#8a6d45;">這道製程還沒有特性列，按「新增特性」加入</td></tr>';
         }
         items.forEach(function(it, ii){
-            var clsOpt = '<option value="">—</option>';
+            var clsOpt = '<option value="">-</option>';
             CLASSES.forEach(function(c){
                 var selById = +it.special_class_id === +c.class_id;
                 var selByTxt = !it.special_class_id && it.special_class_text &&
@@ -1064,11 +1067,10 @@ function renderProcs(){
               + '<td><select data-if="special_class_id" data-pi="'+pi+'" data-ii="'+ii+'" style="width:86px;font-size:12px;height:26px;">'+clsOpt+'</select></td>'
               + td(pi,ii,'spec_text',it.spec_text,'width:164px;')
               + td(pi,ii,'eval_method',it.eval_method,'width:124px;')
-              + '<td><input type="text" data-if="tool_no" data-pi="'+pi+'" data-ii="'+ii+'" value="'+esc(it.tool_no||'')+'" class="tool-pick" style="width:104px;font-size:12px;height:26px;" autocomplete="off">'
-              +   '<input type="hidden" data-if="tool_id" data-pi="'+pi+'" data-ii="'+ii+'" value="'+esc(it.tool_id||'')+'"></td>'
+              + '<td>' + toolPickHtml(pi, ii, it) + '</td>'
               + td(pi,ii,'sample_size',it.sample_size,'width:68px;')
-              + td(pi,ii,'sample_freq',it.sample_freq,'width:114px;')
-              + '<td>' + ctrlMethodPickHtml(pi,ii) + td(pi,ii,'control_method',it.control_method,'width:184px;margin-top:2px;',true,true) + '</td>'
+              + '<td>' + freqPickHtml(pi,ii) + td(pi,ii,'sample_freq',it.sample_freq,'width:114px;',false,true) + '</td>'
+              + '<td>' + ctrlMethodPickHtml(pi,ii) + td(pi,ii,'control_method',it.control_method,'width:184px;margin-top:2px;',true,true) + asBtnHtml(' data-pi="'+pi+'" data-ii="'+ii+'"') + '</td>'
               + '<td><select data-if="reaction_plan" data-pi="'+pi+'" data-ii="'+ii+'" style="width:164px;font-size:12px;height:26px;">'+reOpt+'</select></td>'
               + '<td style="text-align:center;"><a href="#" data-delitem="1" data-pi="'+pi+'" data-ii="'+ii+'" style="color:#8c2d18;"><i class="fa fa-times"></i></a></td>'
               + '</tr>';
@@ -1076,7 +1078,7 @@ function renderProcs(){
         h += '</tbody></table></div></div></div>';
     });
     $('#procWrap').html(h || '<div class="cp-note">還沒有製程列。按「新增製程」手動加入，或到「自動帶入／建議建立」從訂單的製令帶入。</div>');
-    if (DOC.status === 'approved' && !CANADMIN) $('#procWrap').find('input,select').prop('disabled', true);
+    if (DOC.status === 'approved' && !CANADMIN) $('#procWrap').find('input,select,.cp-as').prop('disabled', true);
 }
 /* 檢驗類別（IQC/IPQC/FQC）：顯示徽章＋可改的下拉，自動帶入會算好，之後是人工可覆蓋欄位。
    gap='sop'/'sip' 時另外標一顆警示角標——分類本身不變，只是提醒該製程背後該有的
@@ -1473,27 +1475,6 @@ bindOrderAc($('#aOrder'), $('#aOrderId'), function(r){
 });
 
 /* 量具挑選（走共用 qc_tool_pick_rows，顯示字串由後端算） */
-$(document).on('input', '.tool-pick', function(){
-    var $me = $(this), kw = $me.val().trim();
-    clearTimeout(acTimer);
-    acTimer = setTimeout(function(){
-        get('search_tool', { kw: kw, asof: $('#eFormDate').val() || '' }, function(res){
-            acShow($me, res.rows || [], function(r){
-                return '<b>'+esc(r.Tool_No)+'</b> <small>'+esc(r.disp || r.spec_desc || '')+'</small>'
-                     + (r.state && +r.state === 1 ? ' <small style="color:#8c2d18;">（已停用）</small>' : '');
-            }, function(r){
-                var pi = +$me.data('pi'), ii = +$me.data('ii');
-                $me.val(r.Tool_No);
-                $me.siblings('[data-if=tool_id]').val(r.Tool_id);
-                if (DOC && DOC.processes[pi] && DOC.processes[pi].items[ii]) {
-                    DOC.processes[pi].items[ii].tool_no = r.Tool_No;
-                    DOC.processes[pi].items[ii].tool_id = r.Tool_id;
-                }
-            });
-        });
-    }, 300);
-});
-
 /* ────────────────── 分頁三：自動帶入／建議建立 ────────────────── */
 function renderAutoNote(){
     var h = '';
@@ -1505,7 +1486,7 @@ function renderAutoNote(){
         h += '<div style="color:#8c2d18;margin-bottom:6px;">' + esc(TAGSTATUS.reason || '') + '</div>';
     }
     h += '<b>資料從哪裡來</b>：製程列＝該訂單綁定的<b>製令</b>的製程鏈（依製程序）；'
-      +  '產品特性／規格公差／檢驗方法／檢具編號／頻率＝該料號該製程的 <b>SIP</b>（只取已核准版次），'
+      +  '產品特性／規格公差／檢驗方法／量具類型／頻率＝該料號該製程的 <b>SIP</b>（只取已核准版次），'
       +  '找不到時退回該製程的<b>檢驗項目預設值範本</b>；<b>分類（特殊分類）／管制方法一律留白由人逐列填</b>'
       +  '（PFMEA 是製程粒度、不是逐特性記錄，自動套用會出現語意錯誤，整理過的 PFMEA 參考改顯示在每道製程下方）。'
       +  '機台是從<b>報工紀錄</b>抓該製程實際用過的機台。帶不出來的欄位會標示要人工填，不會假裝有資料。';
@@ -1636,7 +1617,6 @@ function flowRows(procs, classes, partNo, forPrint){
                     + (forPrint ? (p.insp_stage ? '（' + esc(p.insp_stage) + '）' : '')
                                 : ' ' + inspBadge(p.insp_stage, p.insp_gap, partNo))
                     + '<div class="pre-steps">' + esc(p.op_desc || '') + '</div></td>'
-                    + '<td' + rs + '>' + esc(attrText(p)) + '</td>'
                     + '<td' + rs + '>' + esc(p.machine || '')
                     + (p.jig_tool ? '<div class="sm">' + esc(p.jig_tool) + '</div>' : '')
                     + (+p.is_outsource && p.maker_name ? '<div class="sm">' + esc(p.maker_name) + '</div>' : '') + '</td>';
@@ -1650,12 +1630,13 @@ function flowRows(procs, classes, partNo, forPrint){
             var sym = c ? ((c.symbol || '') + ' ' + c.class_name) : (it.special_class_text || '');
             var bad = forPrint ? {} : cpIssues(it);
             var w = function(k){ return bad[k] ? ' class="cp-warn"' : ''; };
+            var tp = toolParts(it);
             rows += '<td>' + esc(it.char_product || '') + (it.char_process ? '<div class="sm">' + esc(it.char_process) + '</div>' : '')
                  + (forPrint ? '' : '<span class="src-tag">' + esc(itemSrcLabel(it.src)) + '</span>') + '</td>'
-                 + '<td class="c">' + esc(sym) + '</td>'
+                 + '<td class="c">' + esc(sym || '-') + '</td>'
                  + '<td>' + esc(it.spec_text || '') + '</td>'
                  + '<td>' + esc(it.eval_method || '') + '</td>'
-                 + '<td' + w('tool') + '>' + esc(it.tool_no || '') + (bad.tool ? '<div class="sm">' + bad.tool + '</div>' : '') + '</td>'
+                 + '<td' + w('tool') + '>' + esc(tp[0] || (tp[1] === '' ? '' : tp[1])) + (tp[0] && tp[1] ? '<div class="sm">' + esc(tp[1]) + '</div>' : '') + (bad.tool ? '<div class="sm">' + bad.tool + '</div>' : '') + '</td>'
                  + '<td' + w('freq') + '>' + esc([it.sample_size, it.sample_freq].filter(Boolean).join('／')) + '</td>'
                  + '<td' + w('ctrl') + ' style="white-space:pre-line;">' + esc(it.control_method || '') + '</td>'
                  + '<td' + w('react') + '>' + esc(it.reaction_plan || '') + '</td></tr>';
@@ -1678,7 +1659,7 @@ function mapPrevProc(p){
                  return { char_no: it.char_no, char_product: it.char_product, char_process: it.char_process,
                           special_class_id: it.special_class_id || null, special_class_text: it.special_class_text,
                           spec_text: it.spec_text, up_limit: it.up_limit, lo_limit: it.lo_limit,
-                          eval_method: it.eval_method, tool_id: it.tool_id, tool_no: it.tool_no,
+                          eval_method: it.eval_method, tool_type_id: it.tool_type_id || null, tool_id: it.tool_id, tool_no: it.tool_no,
                           sample_size: it.sample_size, sample_freq: it.sample_freq,
                           control_method: it.control_method, reaction_plan: it.reaction_plan,
                           src: it.src, src_ref: it.src_ref, note: it.note };
@@ -2148,7 +2129,7 @@ function printDoc(cpId){
 function buildPrintHtml(d, meta, classes){
     var procs = d.processes || [];
     var rows = flowRows(procs, classes, d.part_no_text, true)
-             || '<tr><td colspan="13" class="c">（尚無製程與特性資料）</td></tr>';
+             || '<tr><td colspan="12" class="c">（尚無製程與特性資料）</td></tr>';
 
     var stageBoxes = '';
     (window.STAGES_FOR_PRINT || STAGES).forEach(function(s){
@@ -2210,9 +2191,9 @@ function buildPrintHtml(d, meta, classes){
      + '</tr></table>'
      + '<table><thead><tr>'
      +   '<th style="width:12mm;">站點<br>編號</th><th style="width:16mm;">BOM<br>製程</th><th style="width:72mm;">站點名稱／細部作業步驟</th>'
-     +   '<th style="width:22mm;">屬性</th><th style="width:20mm;">機器／廠商</th><th style="width:36mm;">產品／製程特性</th>'
+     +   '<th style="width:22mm;">機器／廠商</th><th style="width:36mm;">產品／製程特性</th>'
      +   '<th style="width:13mm;">分類<br>KC/CC</th><th style="width:34mm;">規格／公差</th><th style="width:24mm;">檢驗方法</th>'
-     +   '<th style="width:18mm;">檢具編號</th><th style="width:30mm;">抽樣頻率</th><th style="width:36mm;">管制方法</th>'
+     +   '<th style="width:26mm;">量具類型</th><th style="width:30mm;">抽樣頻率</th><th style="width:36mm;">管制方法</th>'
      +   '<th style="width:50mm;">反應計畫</th>'
      + '</tr></thead><tbody>' + rows + '</tbody></table>'
      + (d.note ? '<div class="ft"><b>備註：</b>' + esc(d.note).replace(/\n/g,'<br>') + '</div>' : '')

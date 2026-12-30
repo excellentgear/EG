@@ -58,6 +58,9 @@ switch ($action) {
 
 /* ── 共用參考資料（頁面載入時抓一次）──────────────────── */
 case 'bootstrap': {
+    require_once __DIR__ . '/../common/qc_tool_display_lib.php';
+    require_once __DIR__ . '/../common/sopsip_lib.php';
+    require_once __DIR__ . '/../common/asdoc_lib.php';
     $tagInfo = cp_order_tag_status($db);
     jout(true, [
         'perm'            => $perm,
@@ -74,6 +77,10 @@ case 'bootstrap': {
         'pack_codes'      => cp_pack_codes_detail($db),
         'fqc_threshold'   => cp_fqc_threshold($db),
         'station_chars'   => cp_station_chars($db),
+        'tool_types'      => $db->query("SELECT QC_Tool_List_id id, QC_Tool name FROM qc_tool_list ORDER BY sort_order, QC_Tool_List_id")->fetchAll(PDO::FETCH_ASSOC),
+        'tools'           => qc_tool_pick_rows($db, ['with_off' => true, 'limit' => 2000]),
+        'freq_options'    => ss_freq_options($db),
+        'as_docs'         => eg_asdoc_list($db),
         // 檢具類別：畫面用來提示「檢驗方法與所選檢具不符」
         'tool_cats'       => $db->query("SELECT t.Tool_id, l.QC_Tool FROM qc_tool t JOIN qc_tool_list l ON l.QC_Tool_List_id=t.QC_Tool_List_id")->fetchAll(PDO::FETCH_KEY_PAIR),
         'as_tag_insp'     => cp_as_tag_insp($db),

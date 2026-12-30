@@ -76,6 +76,9 @@ function cp_ensure_schema(PDO $db): void
                     ADD COLUMN op_no VARCHAR(10) NOT NULL DEFAULT '' COMMENT '站點編號(OP10…)' AFTER process_no,
                     ADD COLUMN bom_process VARCHAR(100) NOT NULL DEFAULT '' COMMENT 'BOM製程名稱(process_name存站點)' AFTER op_no");
             }
+            if (!$db->query("SHOW COLUMNS FROM cp_item LIKE 'tool_type_id'")->fetch()) {
+                $db->exec("ALTER TABLE cp_item ADD COLUMN tool_type_id INT NULL COMMENT '量具類型 qc_tool_list.QC_Tool_List_id' AFTER eval_method");
+            }
             return;
         }
         // 表還沒建：請執行 views/QA/migrations/2026-10-02_control_plan.php --run
@@ -877,7 +880,7 @@ function cp_sip_items(PDO $db, ?int $partDId, ?int $processNo): array
         try {
             $st = $db->prepare(
                 "SELECT i.item_id, i.seq, i.ctrl_point, i.q_char, i.up_limit, i.lo_limit,
-                        i.method, i.tool_no, i.tool_id, i.freq, i.note, i.reaction_plan
+                        i.method, i.tool_type_id, i.tool_no, i.tool_id, i.freq, i.note, i.reaction_plan
                    FROM ss_item i WHERE i.ver_id=? ORDER BY i.seq, i.item_id"
             );
             $st->execute([(int)$doc['ver_id']]);
@@ -907,7 +910,7 @@ function cp_sip_items(PDO $db, ?int $partDId, ?int $processNo): array
         try {
             $st = $db->prepare(
                 "SELECT tpl_id AS item_id, seq, ctrl_point, q_char, up_limit, lo_limit,
-                        method, tool_no, tool_id, freq, note, reaction_plan
+                        method, tool_type_id, tool_no, tool_id, freq, note, reaction_plan
                    FROM ss_item_tpl
                   WHERE is_active=1 AND tpl_kind='proc' AND process_no=? ORDER BY seq, tpl_id"
             );
@@ -1000,7 +1003,7 @@ function cp_sip_items_for_switch(PDO $db, int $processNo, string $stageFreq = ''
             'seq' => $k + 1, 'char_product' => $ctrlPoint, 'char_process' => '',
             'special_class_id' => null, 'special_class_text' => '', 'spec_text' => $specText,
             'up_limit' => $up, 'lo_limit' => $lo, 'eval_method' => trim((string)($it['method'] ?? '')),
-            'tool_no' => trim((string)($it['tool_no'] ?? '')), 'tool_id' => (int)($it['tool_id'] ?? 0) ?: null,
+            'tool_type_id' => (int)($it['tool_type_id'] ?? 0) ?: null, 'tool_no' => trim((string)($it['tool_no'] ?? '')), 'tool_id' => (int)($it['tool_id'] ?? 0) ?: null,
             'sample_size' => '', 'sample_freq' => $freq, 'control_method' => cp_ctrl_method_match($db, $ctrlPoint), 'reaction_plan' => trim((string)($it['reaction_plan'] ?? '')),
             'src' => $sip['src'] ?: 'manual', 'src_ref' => $sip['src_ref'] ?? '', 'note' => trim((string)($it['note'] ?? '')),
         ];
@@ -1538,8 +1541,8 @@ function cp_compute_insp_stages(PDO $db, array $procs): array
 }
 
 /** FQC（最終檢驗）的頻率寫法：與線上檢驗查同一張 qc_sampling_rule 表 */
-if (!defined('CP_FQC_FREQ')) define('CP_FQC_FREQ', '首件100%；量產依抽樣規則表');
-if (!defined('CP_FQC_FREQ_PROTO')) define('CP_FQC_FREQ_PROTO', '100%（首件）');   // 量產以外的階段
+if (!defined('CP_FQC_FREQ')) define('CP_FQC_FREQ', '單件／小批：100% 全檢；多件批次：依抽樣規則表（3-QA-03）抽驗');
+if (!defined('CP_FQC_FREQ_PROTO')) define('CP_FQC_FREQ_PROTO', CP_FQC_FREQ);   // 單件／小批與多件批次寫在同一句，各階段相同
 
 /** 規格／公差文字。上下限跨 0（例 0／-0.25）而品質特性是數字＝基準值加公差，不是上下界 */
 function cp_spec_text(string $q, string $up, string $lo): string
@@ -1584,10 +1587,12 @@ function cp_build_items(PDO $db, array $src, int $seq, ?string $freqOverride, st
             'up_limit'           => $up,
             'lo_limit'           => $lo,
             'eval_method'        => trim((string)($it['method'] ?? '')),
+            'tool_type_id'       => (int)($it['tool_type_id'] ?? 0) ?: null,
             'tool_no'            => trim((string)($it['tool_no'] ?? '')),
             'tool_id'            => (int)($it['tool_id'] ?? 0) ?: null,
             'sample_size'        => '',
             'sample_freq'        => $freqOverride ?? ($own !== '' ? $own : $stageFreq),
+            'freq_own'           => $freqOverride !== null || $own !== '',   // 沒有的才讓站點範本的寫法蓋過階段預設
             'control_method'     => cp_ctrl_method_match($db, $ctrlPoint),
             'reaction_plan'      => $ownReact !== '' ? $ownReact : $defReact,
             'react_own'          => $ownReact !== '',
@@ -1626,7 +1631,7 @@ function cp_sop_items(PDO $db, ?int $partDId, ?int $processNo): array
     if (!$doc && ($doc = $try('general'))) $src = 'sop_general';
     if (!$doc && ($doc = cp_sip_general_doc_by_type($db, 'process', $processNo))) $src = 'sop_general_cat';
     if (!$doc) return $none;
-    $st = $db->prepare("SELECT item_id, seq, ctrl_point, q_char, up_limit, lo_limit, method, tool_no, tool_id, freq, note, reaction_plan
+    $st = $db->prepare("SELECT item_id, seq, ctrl_point, q_char, up_limit, lo_limit, method, tool_type_id, tool_no, tool_id, freq, note, reaction_plan
                           FROM ss_item WHERE ver_id=? ORDER BY seq, item_id");
     $st->execute([(int)$doc['ver_id']]);
     $items = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
@@ -1754,7 +1759,14 @@ function cp_expand_by_pfd(PDO $db, array $procs, ?array $only = null, array $ctx
             $mainHint = $mainItems ? '' : '查無已核准的 SOP 檢驗項目（製程中檢驗），請到 SOP／SIP 模組補建或人工填。';
             $finalHint = $finalItems ? '' : '查無 SIP 檢驗項目（最終檢驗），請到 SOP／SIP 模組補建或人工填。';
             if (!empty($p['_final_fqc'])) {
-                foreach ($finalItems as &$it) $it['sample_freq'] = $fqcFreq;
+                // 站點範本有寫這一站的通用頻率就用它（管理員可改），沒有才用內建寫法
+                $f = $fqcFreq;
+                foreach ($tpls as $t) {
+                    if ($t['station_name'] !== $c['steps'][$final]['station'] || $t['char_product'] !== '') continue;
+                    $v = $stageCode === 'production' ? $t['freq_prod'] : $t['freq_proto'];
+                    if ($v !== '') $f = $v;
+                }
+                foreach ($finalItems as &$it) { $it['sample_freq'] = $f; $it['freq_own'] = true; }
                 unset($it);
             }
         } elseif ($autoSop && ($sop = $sopItems($p))) {
@@ -1857,15 +1869,15 @@ function cp_station_char_ensure(PDO $db): void
     $seed = [
         ['客供料收料', '', '', '', '', '', '進料簽收紀錄／ERP收料單', '暫停收料，隔離並通知客戶／業務確認'],
         ['客供料收料', '料號、數量與送貨單一致', '與送貨單／工單相符', '核對', '每批', '每批', '', ''],
-        ['入料檢驗', '', '', '', '100% 全檢（首件）', '依抽樣規則表抽驗', '進料檢驗紀錄表 (IQC)', '標示異常隔離，停止入庫並通知客戶／業務確認處置'],
-        ['入料檢驗', '外觀（碰傷、生鏽、毛邊、刮傷）', '不可有碰傷／生鏽／毛邊／刮傷', '目視', '', '', '', ''],
-        ['裝夾校正', '裝夾偏擺（徑向／端面跳動）', '允收值依圖面／工單', '千分錶', '每次裝夾', '每次裝夾', '首件設定點檢表', '重新清潔基準面與校正偏擺，合格後方可開機加工'],
-        ['齒研加工', '', '', '', '100% 全尺寸（首件）', '首件100%；製程依頻率抽檢', '首件檢驗表／機台補償紀錄', '立即停機、隔離前次抽檢後可疑品、調整補償或修整砂輪，複測合格方可續做；異常開立 NCR'],
+        ['入料檢驗', '', '', '', '每批首件／抽檢（依工單批量）', '每批首件／抽檢（依工單批量）', '進料檢驗紀錄表 (IQC)', '標示異常隔離，停止入庫並通知客戶／業務確認處置'],
+        ['入料檢驗', '外觀（碰傷、生鏽、毛邊、刮傷）', '不可有碰傷／生鏽／毛邊／刮傷', '目視', '每批 100% 外觀檢查', '每批 100% 外觀檢查', '', ''],
+        ['裝夾校正', '裝夾偏擺（徑向／端面跳動）', '允收值依圖面／工單', '千分錶', '每次裝夾（每件／換件）', '每次裝夾（每件／換件）', '首件設定點檢表', '重新清潔基準面與校正偏擺，合格後方可開機加工'],
+        ['齒研加工', '', '', '', '每批首件 100% 全檢；同批後續依實際批量抽檢（或必要時逐件確認）', '每批首件 100% 全檢；同批後續依實際批量抽檢（或必要時逐件確認）', '首件檢驗表／機台補償紀錄', '立即停機、隔離前次抽檢後可疑品、調整補償或修整砂輪，複測合格方可續做；異常開立 NCR'],
         ['清潔防銹', '無鐵屑殘留、已塗佈防鏽油', '齒溝清潔無異物、均勻覆油', '目視', '每件', '每件', '製程自主檢查紀錄', '退回重新吹屑／清潔並補塗防鏽油，確認合格後始得移至成品量測'],
-        ['成品量測', '', '', '', '', '', '成品檢驗報告', $ncr],
-        ['成品量測', '偏擺（徑向／端面跳動）', '依圖面／含於精度等級報告', '齒輪檢測機／千分錶', '100%（首件）', '首件100%；量產依抽樣規則表', '', ''],
-        ['包裝防護', '', '', '', '', '', '包裝作業點檢表', '暫停包裝，退回重檢或隔離異常品並通知主管'],
-        ['出貨確認', '隨貨文件、數量、標籤與工單一致', '文件齊全、數量與標籤 100% 相符', '核對／目視', '每批', '每批', '出貨檢核表／ERP出貨單', '暫停出貨，重新清點補件或更正文件後始得放行'],
+        ['成品量測', '', '', '', '單件／小批：100% 全檢；多件批次：依抽樣規則表（3-QA-03）抽驗', '單件／小批：100% 全檢；多件批次：依抽樣規則表（3-QA-03）抽驗', '成品檢驗報告', $ncr],
+        ['成品量測', '偏擺（徑向／端面跳動）', '依圖面／含於精度等級報告', '齒輪檢測機／千分錶', '單件／小批：100% 全檢；多件批次：依抽樣規則表（3-QA-03）抽驗', '單件／小批：100% 全檢；多件批次：依抽樣規則表（3-QA-03）抽驗', '', ''],
+        ['包裝防護', '', '', '', '每件（防護）／每箱（標籤）', '每件（防護）／每箱（標籤）', '包裝作業點檢表', '暫停包裝，退回重檢或隔離異常品並通知主管'],
+        ['出貨確認', '隨貨文件、數量、標籤與工單一致', '文件齊全、數量與標籤 100% 相符', '核對／目視', '每批（文件核對）', '每批（文件核對）', '出貨檢核表／ERP出貨單', '暫停出貨，重新清點補件或更正文件後始得放行'],
     ];
     $ins = $db->prepare("INSERT INTO cp_station_char (station_name,char_product,spec_text,eval_method,freq_proto,freq_prod,control_method,reaction_plan,sort_order) VALUES (?,?,?,?,?,?,?,?,?)");
     foreach ($seed as $i => $r) { $r[] = $i + 1; $ins->execute($r); }
@@ -1927,6 +1939,7 @@ function cp_apply_station_tpl(array &$row, array $tpls, string $stageCode, strin
             if (trim((string)($it['control_method'] ?? '')) === '') $it['control_method'] = $t['control_method'];
             $re = trim((string)($it['reaction_plan'] ?? ''));
             if (empty($it['react_own']) && $t['reaction_plan'] !== '' && ($re === '' || $re === $defReact)) $it['reaction_plan'] = $t['reaction_plan'];
+            if ($freq !== '' && (empty($it['freq_own']) || trim((string)($it['sample_freq'] ?? '')) === '') && ($it['src'] ?? '') !== 'station') $it['sample_freq'] = $freq;
             if (trim((string)($it['sample_freq'] ?? '')) === '') $it['sample_freq'] = $freq;
         }
         unset($it);
@@ -2129,7 +2142,7 @@ function cp_copy_from_cp(PDO $db, int $srcCpId): array
                 'char_no' => $it['char_no'], 'char_product' => $it['char_product'], 'char_process' => $it['char_process'],
                 'special_class_id' => $it['special_class_id'], 'special_class_text' => $it['special_class_text'],
                 'spec_text' => $it['spec_text'], 'up_limit' => $it['up_limit'], 'lo_limit' => $it['lo_limit'],
-                'eval_method' => $it['eval_method'], 'tool_id' => $it['tool_id'], 'tool_no' => $it['tool_no'],
+                'eval_method' => $it['eval_method'], 'tool_type_id' => $it['tool_type_id'], 'tool_id' => $it['tool_id'], 'tool_no' => $it['tool_no'],
                 'sample_size' => $it['sample_size'], 'sample_freq' => $it['sample_freq'],
                 'control_method' => $it['control_method'], 'reaction_plan' => $it['reaction_plan'],
                 'src' => 'copy_cp', 'src_ref' => 'cp' . $srcCpId, 'note' => $it['note'],
@@ -2571,8 +2584,8 @@ function cp_save(PDO $db, array $in, array $perm): array
             "INSERT INTO cp_item
                (cp_proc_id, seq, char_no, char_product, char_process, special_class_id,
                 special_class_text, spec_text, up_limit, lo_limit, eval_method, tool_id,
-                tool_no, sample_size, sample_freq, control_method, reaction_plan, src, src_ref, note)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+                tool_no, tool_type_id, sample_size, sample_freq, control_method, reaction_plan, src, src_ref, note)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
         );
         $nProc = 0; $nItem = 0;
         foreach ($procs as $pi => $p) {
@@ -2617,6 +2630,7 @@ function cp_save(PDO $db, array $in, array $perm): array
                     trim((string)($it['eval_method'] ?? '')),
                     (int)($it['tool_id'] ?? 0) ?: null,
                     trim((string)($it['tool_no'] ?? '')),
+                    (int)($it['tool_type_id'] ?? 0) ?: null,
                     trim((string)($it['sample_size'] ?? '')),
                     trim((string)($it['sample_freq'] ?? '')),
                     trim((string)($it['control_method'] ?? '')),
@@ -2672,7 +2686,7 @@ function cp_validate_for_submit(array $doc): array
         foreach (($p['items'] ?? []) as $it) {
             $nItem++;
             $miss = [];
-            if (trim((string)($it['eval_method'] ?? '')) === '' && trim((string)($it['tool_no'] ?? '')) === '') $miss[] = '檢驗方法';
+            if (trim((string)($it['eval_method'] ?? '')) === '' && trim((string)($it['tool_no'] ?? '')) === '' && empty($it['tool_type_id'])) $miss[] = '檢驗方法';
             if (trim((string)($it['sample_freq'] ?? '')) === '' && trim((string)($it['sample_size'] ?? '')) === '') $miss[] = '樣本/頻率';
             if ($miss) {
                 $bad[] = ($p['process_name'] ?: ('製程' . $p['process_no'])) . '「'
@@ -2788,8 +2802,8 @@ function cp_revise(PDO $db, int $cpId, string $note, array $perm): array
             "INSERT INTO cp_item
                (cp_proc_id, seq, char_no, char_product, char_process, special_class_id,
                 special_class_text, spec_text, up_limit, lo_limit, eval_method, tool_id,
-                tool_no, sample_size, sample_freq, control_method, reaction_plan, src, src_ref, note)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+                tool_no, tool_type_id, sample_size, sample_freq, control_method, reaction_plan, src, src_ref, note)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
         );
         foreach (($doc['processes'] ?? []) as $p) {
             $pSt->execute([$newId, $p['seq'], $p['process_no'], $p['op_no'], $p['bom_process'], $p['process_name'], $p['op_desc'],
@@ -2800,7 +2814,7 @@ function cp_revise(PDO $db, int $cpId, string $note, array $perm): array
                 $iSt->execute([$np, $it['seq'], $it['char_no'], $it['char_product'], $it['char_process'],
                     $it['special_class_id'], $it['special_class_text'], $it['spec_text'],
                     $it['up_limit'], $it['lo_limit'], $it['eval_method'], $it['tool_id'],
-                    $it['tool_no'], $it['sample_size'], $it['sample_freq'], $it['control_method'],
+                    $it['tool_no'], $it['tool_type_id'], $it['sample_size'], $it['sample_freq'], $it['control_method'],
                     $it['reaction_plan'], $it['src'], $it['src_ref'], $it['note']]);
             }
         }
