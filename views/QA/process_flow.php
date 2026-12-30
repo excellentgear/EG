@@ -171,7 +171,7 @@ if (empty($_SESSION['pfd_csrf'])) $_SESSION['pfd_csrf'] = bin2hex(random_bytes(1
     <div class="m-hd">產出 SOP 草稿</div>
     <div class="m-bd" style="font-size:13px;color:#5b3a1e;">
         <p>會在「SOP／SIP」建一份<b>製造製程說明書</b>草稿：站點＝操作步驟、細部作業步驟＝步驟內容。</p>
-        <div>製程小類：<select id="sopSel" style="height:30px;min-width:220px;border:1px solid #d8c3a0;border-radius:4px;"></select></div>
+        <div>製程：<select id="sopSel" style="height:30px;min-width:220px;border:1px solid #d8c3a0;border-radius:4px;"></select></div>
         <div id="sopMsg" style="margin-top:8px;"></div>
     </div>
     <div class="m-ft">
@@ -192,7 +192,7 @@ if (empty($_SESSION['pfd_csrf'])) $_SESSION['pfd_csrf'] = bin2hex(random_bytes(1
             <li><b>細部作業步驟</b>：按 Enter 加下一步，拖左邊的編號調順序（也可拖到別的站點）；直接貼上多行「1. … 2. …」會自動拆開。</li>
             <li><b>固定製程</b>（例：出貨）：BOM 不會出現、但展開時固定排在包裝之後（沒有包裝的料號排在最後）。左下可新增、選取後可改名或刪除，站點設定方式相同。</li>
             <li>做法相近的製程用「<b>從其他製程帶入</b>」複製過來再改。</li>
-            <li>儲存後可按「<b>產出 SOP 草稿</b>」，到 SOP／SIP 補圖面、檢查內容後送簽。同一製程已有通用 SOP 時不會重複建立；之後改這裡的站點<b>不會</b>回頭改已建的 SOP。</li>
+            <li>儲存後可按「<b>產出 SOP 草稿</b>」，到 SOP／SIP 補圖面、檢查內容後送簽。同一製程已有通用 SOP 時不會重複建立；之後改這裡的站點<b>不會</b>回頭改已建的 SOP。固定製程（出貨）也可產出，建成以固定製程名稱命名的通用 SOP。</li>
             <li>上方切換列的「<b>SOP</b>」可直接到 SOP／SIP 頁，並自動帶入左邊目前選的製程名稱查詢（沒選製程時帶預覽中的料號）。</li>
             <li>到 PFMEA 或管制計畫的編輯畫面，按「<b>從製程流程帶入</b>」。</li>
         </ol>
@@ -241,8 +241,8 @@ $('#btnPageHelp').on('click', function(){ $('#helpUseMask').show(); });
 $('#helpClose').on('click', function(){ $('#helpUseMask').hide(); });
 $('#helpUseMask').on('click', function(e){ if (e.target === this) $(this).hide(); });
 window.apqpContext = function(){
-    var p = CUR ? CUR.process_no : -1, n = p >= 0 ? nodeInfo(CUR.type_id, p) : {};   // 固定製程沒有 SOP
-    var node = n.sub || n.type;
+    var p = CUR ? CUR.process_no : -1, n = p >= 0 ? nodeInfo(CUR.type_id, p) : {};
+    var node = (CUR && p < 0 ? fixedOf(p) : null) || n.sub || n.type;
     return { part: PV_PART, editing: isDirty(), sopKw: node ? node.name : '' };
 };
 
@@ -408,7 +408,7 @@ function loadNode(t, p){
         $('#nodeHint').text(hint);
         $('#nodeEmpty').hide(); $('#stTable').show();
         $('#btnAdd,#btnSave,#btnCopy,#btnSop').prop('disabled', false);
-        $('#btnSop').toggle(p >= 0);   // SOP 綁製程主檔，固定製程不產出
+        $('#btnSop').show();
         renderTree();
     });
 }
@@ -489,11 +489,13 @@ $('#copyReplace').on('click', function(){ doCopy(false); });
 /* ── 產出 SOP 草稿 ── */
 $('#btnSop').on('click', function(){
     if (isDirty()) { toast('請先按「儲存」，SOP 依已儲存的站點產出。', true); return; }
-    var n = nodeInfo(CUR.type_id, CUR.process_no);
+    var fx = CUR.process_no < 0 ? fixedOf(CUR.process_no) : null;
+    var n = fx ? null : nodeInfo(CUR.type_id, CUR.process_no);
     // SOP 綁的是製程小類；停在大類時讓使用者挑（只列沒有自己另外設定的小類，也就是沿用大類的）
-    var list = CUR.process_no ? [n.sub] : n.type.subs.filter(function(s){ return !s.n; });
+    var list = fx ? [{process_no: CUR.process_no, name: fx.name}]
+             : (CUR.process_no ? [n.sub] : n.type.subs.filter(function(s){ return !s.n; }));
     if (!list.length) { toast('這個大類底下沒有沿用大類設定的小類，請直接點要產出的小類。', true); return; }
-    $('#sopSel').html(list.map(function(s){ return '<option value="'+s.process_no+'">'+esc(s.name)+' #'+s.process_no+'</option>'; }).join('')).prop('disabled', !!CUR.process_no);
+    $('#sopSel').html(list.map(function(s){ return '<option value="'+s.process_no+'">'+esc(s.name)+(s.process_no > 0 ? ' #'+s.process_no : '（固定製程）')+'</option>'; }).join('')).prop('disabled', !!CUR.process_no);
     $('#sopMsg').empty(); $('#sopOk').prop('disabled', false); $('#sopMask').show();
 });
 $('#sopOk').on('click', function(){

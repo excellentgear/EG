@@ -296,7 +296,21 @@ function pfd_create_sop(PDO $db, int $processNo, int $uid): array
     ss_ensure_schema($db);                       // DDL 要在交易外
     $P = ss_perms($db, $uid);
     if (!ss_perm_for_kind($P, 'process', 'edit')) return ['ok' => false, 'msg' => '您沒有建立 SOP 的權限'];
-    $r = pfd_steps_for_process($db, $processNo);
+    // 負數＝固定製程（出貨等）：製程主檔沒有它，建一份不綁製程、以固定製程名稱命名的通用 SOP
+    $fixedName = '';
+    if ($processNo < 0) {
+        $st = $db->prepare("SELECT fixed_name FROM pfd_fixed WHERE fixed_id=?");
+        $st->execute([-$processNo]);
+        $fixedName = (string)$st->fetchColumn();
+        if ($fixedName === '') return ['ok' => false, 'msg' => '找不到這個固定製程'];
+        $r = ['steps' => pfd_own_steps($db, 0, $processNo)];
+        $st = $db->prepare("SELECT 1 FROM ss_doc WHERE is_deleted=0 AND kind='process' AND scope='general'
+                              AND process_no IS NULL AND title=? LIMIT 1");
+        $st->execute([$fixedName]);
+        if ($st->fetchColumn()) return ['ok' => false, 'msg' => '已經有「' . $fixedName . '」的通用 SOP 了，請到 SOP／SIP 更新那一份'];
+    } else {
+        $r = pfd_steps_for_process($db, $processNo);
+    }
     if (!$r['steps']) return ['ok' => false, 'msg' => '這個製程還沒有設定站點，請先設定並儲存'];
 
     $rows = array_map(function ($s) {
@@ -309,7 +323,11 @@ function pfd_create_sop(PDO $db, int $processNo, int $uid): array
     $own = !$db->inTransaction();
     if ($own) $db->beginTransaction();
     try {
-        $docId = ss_doc_save($db, ['kind' => 'process', 'scope' => 'general', 'process_no' => $processNo], $uid, (string)$P['name']);
+        $in = ['kind' => 'process', 'scope' => 'general'];
+        // 固定製程沒有製程編號，重複判定分不出彼此（上面已用名稱擋過），故略過
+        $in += $fixedName !== '' ? ['title' => $fixedName, '_dup_ok' => true] : ['process_no' => $processNo];
+        $docId = ss_doc_save($db, $in, $uid, (string)$P['name']);
+        if ($fixedName !== '') $db->prepare("UPDATE ss_doc SET proc_name=? WHERE doc_id=?")->execute([$fixedName, $docId]);
         $today = (string)$db->query("SELECT CURDATE()")->fetchColumn();
         $verId = ss_ver_create($db, $docId, ['form_date' => $today], $uid);
         ss_steps_replace($db, $verId, $rows);

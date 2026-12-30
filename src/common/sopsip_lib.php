@@ -1424,7 +1424,9 @@ function ss_doc_save(PDO $db, array $in, int $uid, string $uname): int
         if (!ss_proc_row($db, $pn)) throw new RuntimeException('請從清單挑製程（找不到製程編號 ' . $pn . '）');
     }
     $procNo = $procNos[0] ?? 0;          // ss_doc.process_no 只放第一個（快取）
-    $procNm = $procNos ? ss_proc_names($db, $procNos) : null;
+    // 本來就沒綁製程的文件（固定製程「出貨」等）保留原本的工程名稱，不在存檔時洗掉
+    $procNm = $procNos ? ss_proc_names($db, $procNos)
+            : (($old && !$oldProcs && $scope !== 'tool') ? ($old['proc_name'] ?: null) : null);
 
     /* 沒送的欄位一律不動（`array_key_exists` 判「有沒有送這個欄位」，送空字串才是清空）。
        本專案已經踩過好幾次：「調整機器編號」「改綁定對象」那兩支只送了一部分欄位，
