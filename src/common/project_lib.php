@@ -1493,16 +1493,22 @@ const PRJ_SEED_TEMPLATES = ['' => '標準流程', 'short' => '短交期單製程
 
 /** 步驟名稱是範本固定的、但佐證種類不可靠名稱猜（「訂單與圖面審查」含「圖面」會被當成圖面附件），一律用 kind */
 const PRJ_TASK_KINDS = ['fai' => '首件', 'rca' => 'RCA', 'delta_fai' => '差異首件',
-                        'review' => '事前審查', 'docs' => '文件確認', 'massqc' => '量產與檢驗', 'notice_ship' => '告知與出貨'];
+                        'review' => '事前審查', 'docs' => '文件確認', 'massqc' => '量產與檢驗', 'notice_ship' => '告知與出貨',
+                        'mass' => '加工', 'finalqc' => '檢驗'];
 
 function prj_seed_short_default(): array
 {
     return ['短交期單製程' => [
-        ['name' => '訂單與圖面審查', 'kind' => 'review'],
-        ['name' => '文件確認（PFMEA／SOP／SIP）', 'kind' => 'docs'],
-        ['name' => '首件', 'kind' => 'fai'],
-        ['name' => '量產與檢驗', 'kind' => 'massqc'],
-        ['name' => '告知客戶並出貨', 'kind' => 'notice_ship'],
+        // role＝負責部門的組織角色綁定鍵（org_role_lib），不寫死部門 id
+        ['name' => '訂單審查', 'kind' => 'review', 'role' => 'sales_dept'],
+        ['name' => '圖面審查', 'kind' => 'review', 'role' => 'rd_dept'],
+        ['name' => '文件確認：PFMEA', 'kind' => 'docs', 'role' => 'rd_dept'],
+        ['name' => '文件確認：SOP', 'kind' => 'docs', 'role' => 'prod_dept'],
+        ['name' => '文件確認：SIP', 'kind' => 'docs', 'role' => 'qc_dept'],
+        ['name' => '首件', 'kind' => 'fai', 'role' => 'prod_dept'],
+        ['name' => '加工', 'kind' => 'mass', 'role' => 'prod_dept'],
+        ['name' => '檢驗', 'kind' => 'finalqc', 'role' => 'qc_dept'],
+        ['name' => '告知客戶並出貨', 'kind' => 'notice_ship', 'role' => 'sales_dept'],
     ]];
 }
 
@@ -1516,7 +1522,8 @@ function prj_seed_template(?PDO $db = null, string $key = ''): array
     foreach (($key === 'short' ? prj_seed_short_default() : prj_seed_template_default()) as $goal => $tasks) {
         $ts = [];
         foreach ($tasks as $t) {
-            $ts[] = ['name' => $t['name'], 'kind' => (string)($t['kind'] ?? ''), 'dept_id' => 0, 'owner_id' => 0,
+            $ts[] = ['name' => $t['name'], 'kind' => (string)($t['kind'] ?? ''),
+                     'dept_id' => ($db && !empty($t['role'])) ? (int)eg_org_dept($db, $t['role']) : 0, 'owner_id' => 0,
                      'days' => (int)($t['days'] ?? 0)];
         }
         $out[] = ['goal' => $goal, 'dept_id' => 0, 'tasks' => $ts];
@@ -1962,7 +1969,14 @@ function prj_auto_kinds_of(string $taskName, string $taskKind = ''): array
 {
     $n = $taskName; $out = [];
     if ($taskKind === 'review')      return [];
-    if ($taskKind === 'docs')        return ['doc_pfmea', 'doc_sop', 'doc_sip'];
+    if ($taskKind === 'docs') {
+        // 分列的「文件確認：SOP」只看自己那一種；舊的合併列（三種都寫在名稱上）照舊三種都看
+        foreach (['PFMEA' => 'doc_pfmea', 'SOP' => 'doc_sop', 'SIP' => 'doc_sip'] as $word => $k)
+            if (mb_strpos($n, $word) !== false) $out[] = $k;
+        return $out ?: ['doc_pfmea', 'doc_sop', 'doc_sip'];
+    }
+    if ($taskKind === 'mass')        return ['mass_done'];
+    if ($taskKind === 'finalqc')     return ['final_qc'];
     if ($taskKind === 'massqc')      return ['mass_done', 'final_qc'];
     if ($taskKind === 'notice_ship') return ['cust_notice'];
     if ($taskKind === 'fai' || mb_strpos($n, '首件') !== false) $out[] = 'fai';

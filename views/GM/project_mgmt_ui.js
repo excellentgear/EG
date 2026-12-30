@@ -1176,6 +1176,16 @@ function drawGanttList(res) {
 function autoKindsOf(t) {
     var n = String(t.task_name || ''), k = String(t.task_kind || ''), out = [];
     var has = function (s) { return n.indexOf(s) >= 0; };
+    // 系統固定環節看 kind 不看名稱（「圖面審查」含「圖面」，用名稱猜會被當成圖面附件）
+    if (k === 'review') return [];
+    if (k === 'docs') {
+        $.each({ PFMEA: 'doc_pfmea', SOP: 'doc_sop', SIP: 'doc_sip' }, function (w, key) { if (has(w)) out.push(key); });
+        return out.length ? out : ['doc_pfmea', 'doc_sop', 'doc_sip'];
+    }
+    if (k === 'massqc') return ['mass_done', 'final_qc'];
+    if (k === 'mass') return ['mass_done'];
+    if (k === 'finalqc') return ['final_qc'];
+    if (k === 'notice_ship') return ['cust_notice'];
     if (k === 'fai' || has('首件')) out.push('fai');
     if (has('製令')) out.push('bom_create');
     if (has('圖面')) out.push('part_drawing');
@@ -4272,7 +4282,7 @@ function renderSeedTpl() {
               + '<div style="font-size:11px;color:#8a6d45;">' + (ti + 1) + '</div></td>'
               + '<td><input type="text" class="st-name" value="' + esc(t.name || '') + '">'
               + (sys ? '<span class="pj-hint" style="margin-left:6px;">🔒 '
-                       + ({ fai: '首件', rca: 'RCA', delta_fai: '差異首件', review: '事前審查', docs: '文件確認', massqc: '量產與檢驗', notice_ship: '告知與出貨' }[sys] || sys) + '（系統固定環節）</span>' : '')
+                       + ({ fai: '首件', rca: 'RCA', delta_fai: '差異首件', review: '事前審查', docs: '文件確認', massqc: '量產與檢驗', notice_ship: '告知與出貨', mass: '加工', finalqc: '檢驗' }[sys] || sys) + '（系統固定環節）</span>' : '')
               + '</td>'
               /* 提示走 data-eg-hint（點了才浮出）不可用 placeholder＝「1」本身就是合法值，
                  放 placeholder 會被當成「已經填好 1 天」（CLAUDE.md 欄位提示鐵則） */

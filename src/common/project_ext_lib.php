@@ -258,7 +258,7 @@ function prj_date_warnings(PDO $db, int $projectId): array
     $fai = (string)prj_fai_pass_date($db, $projectId);
     if ($fai !== '' && $fai > $ship) $out[] = '出貨日 ' . $d($ship) . ' 早於首件通過日 ' . $d($fai);
     $st = $db->prepare("SELECT task_name, act_end FROM project_task WHERE project_id=? AND act_end>?
-                         AND (task_name LIKE '%最終檢驗%' OR task_name LIKE '%整批%' OR task_kind='massqc')");
+                         AND (task_name LIKE '%最終檢驗%' OR task_name LIKE '%整批%' OR task_kind IN ('massqc','mass','finalqc'))");
     $st->execute([$projectId, $ship]);
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
         $out[] = '出貨日 ' . $d($ship) . ' 早於任務「' . $r['task_name'] . '」的實際完成日 ' . $d($r['act_end']);
