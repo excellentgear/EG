@@ -515,6 +515,14 @@ $roleLabel = $P['admin'] ? '管制計畫管理員' : ($P['approve'] ? '可核准
                 <button class="btn-w2" id="btnSaveFqcThreshold"><i class="fa fa-save"></i> 儲存門檻</button>
             </div>
 
+            <div style="margin-bottom:6px;"><b>③哪些量具大類算「量測儀器」</b>
+                <span class="muted">（特性列選了量具大類，檢驗方法就自動顯示：勾選的顯示「量測儀器」，其餘顯示「量具」；
+                不需校驗也沒有編號的類別如目視，顯示類別名稱）</span></div>
+            <div style="margin-bottom:18px;">
+                <div id="instTypeList" style="margin-bottom:6px;"></div>
+                <button class="btn-w2" id="btnSaveInstTypes"><i class="fa fa-save"></i> 儲存量測儀器類別</button>
+            </div>
+
             <div class="cp-note <?= $tagInfo['ready'] ? '' : 'warn' ?>">
                 <b>哪些訂單需要建管制計畫</b>
                 <?php if ($tagInfo['ready']): ?>
@@ -645,7 +653,7 @@ $roleLabel = $P['admin'] ? '管制計畫管理員' : ($P['approve'] ? '可核准
                 <li><b>檢驗項目來源</b>：有獨立檢驗站（例：成品量測）時，加工檢驗站（例：齒研加工）帶 <b>SOP</b> 的檢驗項目、檢驗站帶 <b>SIP</b> 的檢驗項目（包裝前一道即 FQC）；沒有獨立檢驗站時，製程中檢驗先取 SOP、沒有才取 SIP；客供料與包裝取 SIP。都只取已核准版次。</li>
                 <li>到「自動帶入／建議建立」→ 搜尋並點選訂單 → 選階段 →「預覽帶入內容」→ 確認後「建立」。</li>
                 <li>或在「管制計畫清單」按「建立管制計畫」從空白開始，製程列自己新增。</li>
-                <li>編輯畫面可逐列增刪特性、改規格與頻率、挑量具大類或小類、快選抽樣頻率、按「+AS」在管制方法插入 AS 文件編號、挑反應計畫。同一站點相鄰且相同的抽樣頻率、管制方法、反應計畫在表格、預覽與列印會合併成一格，在合併格修改會一起改，要單獨改某一列請切到「區塊編輯」。客戶欄在料號主檔有設客戶時自動帶入、不可修改。管制方法要自動帶出 AS 文件編號，請在「設定」的管制方法快選庫或站點管制特性範本按「+AS」寫進預設內容（已帶入的特性列要按「重新由來源帶入」才會更新）。特性下方的來源標籤可點開到原始資料（SOP／SIP／線上檢驗／站點範本）修改。</li>
+                <li>編輯畫面可逐列增刪特性、改規格與頻率、挑量具大類或小類、快選抽樣頻率、按「+AS」在管制方法插入 AS 文件編號、挑反應計畫。同一站點相鄰且相同的抽樣頻率、管制方法、反應計畫在表格、預覽與列印會合併成一格，在合併格修改會一起改，要單獨改某一列請切到「區塊編輯」。量具類型可直接點選大類（點一下列出大類，打字可搜量具編號）；選了之後檢驗方法自動顯示「量具」或「量測儀器」。客戶欄在料號主檔有設客戶時自動帶入、不可修改。管制方法要自動帶出 AS 文件編號，請在「設定」的管制方法快選庫或站點管制特性範本按「+AS」寫進預設內容（已帶入的特性列要按「重新由來源帶入」才會更新）。特性下方的來源標籤可點開到原始資料（SOP／SIP／線上檢驗／站點範本）修改。</li>
                 <li>填完按「儲存」，再按「送出核准」。核准人按「核准」或「退回」（退回要填原因）。</li>
                 <li>已核准的不能直接改，要按「改版」產生新版次（A→B→C），舊版保留。</li>
             </ul>
@@ -794,7 +802,7 @@ function boot(){
         KGCODES = res.kg_codes || []; PACKCODES = res.pack_codes || []; FQC_THRESHOLD = res.fqc_threshold || 4;
         ASTAGINSP = res.as_tag_insp || {};
         STCHARS = res.station_chars || []; TOOLCATS = res.tool_cats || {};
-        TOOLTYPES = res.tool_types || []; TOOLS = res.tools || []; FREQOPTS = res.freq_options || []; ASDOCS = res.as_docs || [];
+        TOOLTYPES = res.tool_types || []; TOOLS = res.tools || []; FREQOPTS = res.freq_options || []; TOOLMETHOD = res.tool_methods || {}; INSTTYPES = res.instrument_types || []; ASDOCS = res.as_docs || [];
         fillStageSelects();
         loadList();
         renderAutoNote();
@@ -1084,6 +1092,7 @@ function renderProcs(){
         h += '</tbody></table></div></div></div>';
     });
     $('#procWrap').html(h || '<div class="cp-note">還沒有製程列。按「新增製程」手動加入，或到「自動帶入／建議建立」從訂單的製令帶入。</div>');
+    lockToolMethod();
     if (DOC.status === 'approved' && !CANADMIN) $('#procWrap').find('input,select,.cp-as').prop('disabled', true);
 }
 /* 檢驗類別（IQC/IPQC/FQC）：顯示徽章＋可改的下拉，自動帶入會算好，之後是人工可覆蓋欄位。
@@ -1884,6 +1893,10 @@ function renderCfg(){
     renderCodeChips('#kgCodeList', KGCODES, true);
     renderCodeChips('#packCodeList', PACKCODES, true);
     $('#fqcThreshold').val(FQC_THRESHOLD);
+    $('#instTypeList').html(TOOLTYPES.map(function(t){
+        return '<label style="display:inline-block;margin-right:14px;font-weight:normal;"><input type="checkbox" value="'+t.id+'"'
+             + (INSTTYPES.indexOf(+t.id) >= 0 ? ' checked' : '') + '> ' + esc(t.name) + '</label>';
+    }).join(''));
     renderTagCfg();
 }
 
@@ -1896,6 +1909,13 @@ function renderCodeChips(sel, list){
     });
     $(sel).html(h || '<span class="muted">尚未設定</span>');
 }
+$('#btnSaveInstTypes').on('click', function(){
+    var ids = $('#instTypeList input:checked').map(function(){ return +this.value; }).get();
+    post('instrument_types_save', { ids: JSON.stringify(ids) }, function(res){
+        INSTTYPES = res.instrument_types || []; TOOLMETHOD = res.tool_methods || {};
+        toast('已儲存。');
+    });
+});
 $('#btnSaveFqcThreshold').on('click', function(){
     var v = +$('#fqcThreshold').val() || 0;
     if (v <= 0) { toast('門檻需為正整數。', true); return; }

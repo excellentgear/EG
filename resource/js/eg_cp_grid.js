@@ -2,7 +2,7 @@
  * 管制計畫 CP 的表格檢視、表頭卡片、定稿前確認與站點範本設定（views/QA/control_plan.php 專用）。
  * 寫回 DOC 沿用該頁既有的 [data-if]／[data-pf]／[data-additem]／[data-delitem] 委派事件，不另寫一套。
  */
-var CP_VIEW = 'grid', CP_SHOW_WARN = true, STCHARS = [], TOOLCATS = {}, TOOLTYPES = [], TOOLS = [], FREQOPTS = [], ASDOCS = [];
+var CP_VIEW = 'grid', CP_SHOW_WARN = true, STCHARS = [], TOOLCATS = {}, TOOLTYPES = [], TOOLS = [], FREQOPTS = [], ASDOCS = [], TOOLMETHOD = {}, INSTTYPES = [];
 try { CP_VIEW = localStorage.getItem('cp_view') || 'grid'; } catch (e) {}
 
 var CP_GRID_HEAD = '<th style="width:68px;">BOM 製程</th><th style="width:58px;">站點編號</th><th style="width:260px;">站點名稱／細部作業步驟</th>'
@@ -29,15 +29,36 @@ function toolPickHtml(pi, ii, it) {
 function toolSet(pi, ii, typeId, toolId, toolNo) {
     var it = DOC && DOC.processes[pi] && DOC.processes[pi].items[ii];
     if (!it) return;
+    var old = TOOLMETHOD[toolTypeId(it)];
     it.tool_type_id = typeId || null; it.tool_id = toolId || null; it.tool_no = toolNo || '';
+    var m = TOOLMETHOD[toolTypeId(it)];
+    if (m) it.eval_method = m;
+    else if (old && it.eval_method === old) it.eval_method = '';
+}
+function toolTypeId(it) {
+    if (+it.tool_type_id) return +it.tool_type_id;
+    var t = TOOLS.filter(function (x) { return +x.tool_id === +it.tool_id; })[0];
+    return t ? +t.type_id : 0;
+}
+/* 有選量具大類的列：檢驗方法由大類推導、唯讀（後端 cp_derive_method 同規則） */
+function lockToolMethod() {
+    $('#procWrap [data-if="eval_method"]').each(function () {
+        var p = DOC.processes[+$(this).data('pi')], it = p && p.items[+$(this).data('ii')];
+        var m = it && TOOLMETHOD[toolTypeId(it)];
+        if (m && DOC.status !== 'approved') { it.eval_method = m; $(this).val(m); }
+        $(this).prop('readonly', !!m).toggleClass('ro', !!m).attr('title', m ? '由量具類型帶出' : '');
+    });
 }
 function toolList($me, kw) {
     kw = String(kw || '').toLowerCase().split(/\s+/).filter(Boolean);
     var hit = function (s) { s = s.toLowerCase(); return kw.every(function (k) { return s.indexOf(k) >= 0; }); };
-    var rows = [];
+    var rows = [], item = DOC.processes[+$me.data('pi')].items[+$me.data('ii')];
+    var cur = item ? toolTypeId(item) : 0;
+    // 沒打字時只列大類（已選大類者接著列它底下的量具編號），打字才搜全部
     TOOLTYPES.forEach(function (t) {
         var kids = TOOLS.filter(function (x) { return +x.type_id === +t.id && +x.usable === 1; });
         if (hit(t.name)) rows.push({ type: t, tool: null });
+        if (!kw.length && +t.id !== cur) return;
         kids.forEach(function (x) { if (hit(t.name + ' ' + x.tool_no + ' ' + x.label)) rows.push({ type: t, tool: x }); });
     });
     acShow($me, rows.slice(0, 200), function (r) {
@@ -53,6 +74,9 @@ $(document).on('focus click', '.tool-pick', function () { toolList($(this), '');
 $(document).on('input', '.tool-pick', function () {
     var $me = $(this), pi = +$me.data('pi'), ii = +$me.data('ii');
     toolSet(pi, ii, null, null, $me.val().trim());   // 自己打的字照存（主檔沒有的治具等）
+    var $ev = $('#procWrap [data-if="eval_method"][data-pi="' + pi + '"][data-ii="' + ii + '"]');
+    $ev.val(DOC.processes[pi].items[ii].eval_method || '');
+    lockToolMethod();
     toolList($me, $me.val());
 });
 
@@ -126,7 +150,7 @@ function cpIssues(it) {
     if (!String(it.sample_freq || '').trim() && !String(it.sample_size || '').trim()) r.freq = '缺抽樣頻率';
     var cat = toolTypeName(it);
     if (m && !/目視|核對|點檢|包裝/.test(m) && !cat && (!no || no === 'N/A')) r.tool = '待選量具類型';
-    if (cat && m) {
+    if (cat && m && m !== TOOLMETHOD[toolTypeId(it)]) {
         var groups = [['分厘卡'], ['卡尺'], ['千分錶', '量錶', '千分表'], ['缸徑規'], ['量測儀', '檢測機']];
         var has = function (s) { return function (g) { return g.some(function (k) { return s.indexOf(k) >= 0; }); }; };
         var want = groups.filter(has(m));
@@ -297,6 +321,7 @@ function renderGrid() {
     });
     if (!h) h = '<tr><td colspan="12" style="text-align:center;color:#8a6d45;">' + (procs.length ? '沒有符合篩選的站點' : '還沒有製程列，請切到「區塊編輯」新增，或用「自動帶入」') + '</td></tr>';
     $('#procWrap').html('<div class="cp-scroll"><table class="cp-t cp-grid"><thead><tr>' + CP_GRID_HEAD + '</tr></thead><tbody>' + h + '</tbody></table></div>');
+    lockToolMethod();
     if (ro) $('#procWrap').find('input,select,textarea,.cp-as').prop('disabled', true);
 }
 var gTimer = null;

@@ -1335,6 +1335,12 @@ function cp_autofill_preview(PDO $db, array $opt): array
         }
     }
 
+    $tm = cp_tool_methods($db);
+    foreach ($res['processes'] as &$pp) {
+        foreach ($pp['items'] as &$pi) $pi['eval_method'] = cp_derive_method($db, $pi, $tm);
+        unset($pi);
+    }
+    unset($pp);
     return $res;
 }
 
@@ -2386,6 +2392,40 @@ function cp_part_customer(PDO $db, int $partDId): ?array
     return ['id' => (string)$r['customer_id'], 'name' => (string)$r['customer']];
 }
 
+/** 哪些量具大類算「量測儀器」；管理員沒設定過時＝量測儀器校驗有歸到合併分頁（檢測機）的類別 */
+function cp_instrument_types(PDO $db): array
+{
+    $v = cp_param($db, 'instrument_types');
+    if (!is_array($v)) {
+        $v = $db->query("SELECT QC_Tool_List_id FROM qc_tool_list WHERE calib_tab_group IS NOT NULL")->fetchAll(PDO::FETCH_COLUMN);
+    }
+    return array_values(array_map('intval', $v));
+}
+
+/** 量具大類 id => 檢驗方法要顯示的字。不需校驗也沒有編號的類別（目視、合治具…）直接用類別名 */
+function cp_tool_methods(PDO $db): array
+{
+    $inst = array_flip(cp_instrument_types($db));
+    $out = [];
+    foreach ($db->query("SELECT QC_Tool_List_id id, QC_Tool name, calib_required c, has_tool_no h FROM qc_tool_list") as $r) {
+        $id = (int)$r['id'];
+        $out[$id] = isset($inst[$id]) ? '量測儀器' : (!(int)$r['c'] && !(int)$r['h'] ? (string)$r['name'] : '量具');
+    }
+    return $out;
+}
+
+/** 有選量具大類（或指定量具）的特性列，檢驗方法一律由大類推導 */
+function cp_derive_method(PDO $db, array $it, array $methods): string
+{
+    static $toolType = null;
+    $type = (int)($it['tool_type_id'] ?? 0);
+    if (!$type && !empty($it['tool_id'])) {
+        if ($toolType === null) $toolType = $db->query("SELECT Tool_id, QC_Tool_List_id FROM qc_tool")->fetchAll(PDO::FETCH_KEY_PAIR);
+        $type = (int)($toolType[(int)$it['tool_id']] ?? 0);
+    }
+    return $methods[$type] ?? trim((string)($it['eval_method'] ?? ''));
+}
+
 function cp_get(PDO $db, int $cpId): ?array
 {
     $st = $db->prepare(
@@ -2570,6 +2610,7 @@ function cp_save(PDO $db, array $in, array $perm): array
         }
     }
 
+    $toolMethods = cp_tool_methods($db);
     $own = $db->inTransaction() ? false : true;
     if ($own) $db->beginTransaction();
     try {
@@ -2674,7 +2715,7 @@ function cp_save(PDO $db, array $in, array $perm): array
                     trim((string)($it['spec_text'] ?? '')),
                     trim((string)($it['up_limit'] ?? '')),
                     trim((string)($it['lo_limit'] ?? '')),
-                    trim((string)($it['eval_method'] ?? '')),
+                    cp_derive_method($db, $it, $toolMethods),
                     (int)($it['tool_id'] ?? 0) ?: null,
                     trim((string)($it['tool_no'] ?? '')),
                     (int)($it['tool_type_id'] ?? 0) ?: null,

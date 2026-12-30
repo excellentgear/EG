@@ -80,6 +80,8 @@ case 'bootstrap': {
         'tool_types'      => $db->query("SELECT QC_Tool_List_id id, QC_Tool name FROM qc_tool_list ORDER BY sort_order, QC_Tool_List_id")->fetchAll(PDO::FETCH_ASSOC),
         'tools'           => qc_tool_pick_rows($db, ['with_off' => true, 'limit' => 2000]),
         'freq_options'    => ss_freq_options($db),
+        'tool_methods'    => cp_tool_methods($db),
+        'instrument_types'=> cp_instrument_types($db),
         'as_docs'         => eg_asdoc_list($db),
         // 檢具類別：畫面用來提示「檢驗方法與所選檢具不符」
         'tool_cats'       => $db->query("SELECT t.Tool_id, l.QC_Tool FROM qc_tool t JOIN qc_tool_list l ON l.QC_Tool_List_id=t.QC_Tool_List_id")->fetchAll(PDO::FETCH_KEY_PAIR),
@@ -528,6 +530,12 @@ case 'fqc_threshold_save': {
     if ($v <= 0) jerr('門檻需為正整數。');
     cp_fqc_threshold_save($db, $v);
     jout(true, ['message' => '已儲存。', 'fqc_threshold' => cp_fqc_threshold($db)]);
+}
+
+case 'instrument_types_save': {
+    if (!$perm['admin']) { http_response_code(403); jerr('只有管制計畫管理員可以改設定'); }
+    cp_param_save($db, 'instrument_types', array_values(array_map('intval', $jsonArr('ids'))));
+    jout(true, ['message' => '已儲存。', 'instrument_types' => cp_instrument_types($db), 'tool_methods' => cp_tool_methods($db)]);
 }
 
 /* AS稽核製程逐個標籤設定「下一站固定IQC」（map: tag_id=>'IQC'/''；FQC 選項已移除，見上方說明） */
