@@ -1358,8 +1358,16 @@ $('#btnSave').on('click', function(){
 });
 $('#btnSubmit').on('click', function(){
     if (!DOC.cp_id) { toast('請先儲存。', true); return; }
-    if (!confirm('送出後進入待核准，期間不可修改。確定送出？')) return;
-    post('submit', { cp_id: DOC.cp_id }, function(res){ toast(res.message); openDoc(DOC.cp_id); loadList(); });
+    // 送出前先抓一次最新：SOP／SIP 剛有更新就停下來讓人看過再送
+    get('get', { cp_id: DOC.cp_id }, function(r){
+        if (+r.doc.src_synced) {
+            DOC = r.doc; renderEdit();
+            toast('SOP／SIP 有更新，已帶入 ' + r.doc.src_synced + ' 列，請確認內容後再按一次送出。', true);
+            return;
+        }
+        if (!confirm('送出後進入待核准，期間不可修改。確定送出？')) return;
+        post('submit', { cp_id: DOC.cp_id }, function(res){ toast(res.message); openDoc(DOC.cp_id); loadList(); });
+    });
 });
 $('#btnApprove').on('click', function(){
     if (!confirm('確定核准這份管制計畫？\n核准後不可直接修改，要改需另外改版。')) return;

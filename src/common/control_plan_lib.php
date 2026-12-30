@@ -2440,9 +2440,10 @@ function cp_derive_method(PDO $db, array $it, array $methods): string
  * 草稿／退回的 CP：來自 SOP／SIP 的特性列，開啟時依該文件「目前已核准版次」更新並寫回。
  * 對應靠 src_ref 的「ver版次#項目」；文件改版後用管理重點名稱（退回用順序）對到新版那一列。
  * 只跟來源有的欄位走（量具、頻率、反應計畫來源沒填就保留 CP 的值）。回傳更新列數。
+ * 文件改版時，新版新增的檢驗項目一併加列、移除的項目一併刪列（同版次內使用者自己刪的列不補回）。
  * 每列另外標 src_lock（名稱與規格由來源決定）／src_tool（量具也由來源決定）供畫面鎖定。
  */
-function cp_sync_sources(PDO $db, array &$procs, bool $write): int
+function cp_sync_sources(PDO $db, array &$procs, bool $write, string $stageFreq = ''): int
 {
     require_once __DIR__ . '/sopsip_lib.php';
     $verItems = [];
@@ -2457,13 +2458,18 @@ function cp_sync_sources(PDO $db, array &$procs, bool $write): int
                                 tool_type_id=?, tool_id=?, tool_no=?, sample_freq=?, reaction_plan=?, src_ref=? WHERE cp_item_id=?");
     $cols = ['char_product', 'spec_text', 'up_limit', 'lo_limit', 'eval_method', 'tool_type_id', 'tool_id', 'tool_no', 'sample_freq', 'reaction_plan', 'src_ref'];
     $n = 0;
+    $key = function (array $s) { return trim((string)($s['ctrl_point'] ?? '')) . '|' . trim((string)($s['q_char'] ?? '')); };
+    $del = $db->prepare("DELETE FROM cp_item WHERE cp_item_id=?");
     foreach ($procs as &$p) {
-        foreach ($p['items'] as &$it) {
+        $changed = [];      // 舊版次 => [新版次, 來源類別, 是否 FQC 列]
+        $matched = [];      // 新版次已對到的項目 id
+        foreach ($p['items'] as $idx => &$it) {
             if (!preg_match('/^(sip|sop)/', (string)$it['src']) || !preg_match('/^ver(\d+)#(\d+)$/', (string)$it['src_ref'], $m)) continue;
             $old = (int)$m[1]; $itemId = (int)$m[2];
             if (!array_key_exists($old, $curVer)) { $cur->execute([$old]); $curVer[$old] = (int)$cur->fetchColumn(); }
             $ver = $curVer[$old];
             if (!$ver) continue;                       // 文件沒有已核准版次：維持 CP 現值
+            if ($ver !== $old) $changed[$old] = [$ver, (string)$it['src'], $it['sample_freq'] === CP_FQC_FREQ];
             $hit = null;
             if ($ver === $old) {
                 foreach ($items($ver) as $s) if ((int)$s['item_id'] === $itemId) { $hit = $s; break; }
@@ -2472,11 +2478,19 @@ function cp_sync_sources(PDO $db, array &$procs, bool $write): int
                 foreach ($items($old) as $s) if ((int)$s['item_id'] === $itemId) { $was = $s; break; }
                 if ($was) {
                     $same = array_values(array_filter($items($ver), function ($s) use ($was) { return $s['ctrl_point'] === $was['ctrl_point']; }));
-                    foreach ($same as $s) if ((int)$s['seq'] === (int)$was['seq']) { $hit = $s; break; }
+                    foreach ($same as $s) if ($key($s) === $key($was)) { $hit = $s; break; }
+                    if (!$hit) foreach ($same as $s) if ((int)$s['seq'] === (int)$was['seq']) { $hit = $s; break; }
                     if (!$hit && count($same) === 1) $hit = $same[0];
+                    if (!$hit && !$same) {             // 新版已拿掉這一項
+                        if ($write) $del->execute([(int)$it['cp_item_id']]);
+                        unset($p['items'][$idx]);
+                        $n++;
+                        continue;
+                    }
                 }
             }
             if (!$hit) continue;
+            $matched[$ver][(int)$hit['item_id']] = 1;
             $new = $it;
             $up = trim((string)($hit['up_limit'] ?? '')); $lo = trim((string)($hit['lo_limit'] ?? ''));
             $new['char_product'] = trim((string)($hit['ctrl_point'] ?? ''));
@@ -2507,6 +2521,35 @@ function cp_sync_sources(PDO $db, array &$procs, bool $write): int
             $n++;
         }
         unset($it);
+        $p['items'] = array_values($p['items']);
+
+        foreach ($changed as $old => [$ver, $src, $isFqc]) {
+            $oldKeys = array_flip(array_map($key, $items($old)));
+            $add = array_values(array_filter($items($ver), function ($s) use ($matched, $ver, $oldKeys, $key) {
+                return empty($matched[$ver][(int)$s['item_id']]) && !isset($oldKeys[$key($s)]);
+            }));
+            if (!$add) continue;
+            $rows = cp_build_items($db, ['items' => $add, 'src' => $src, 'src_ref' => 'ver' . $ver],
+                                   (int)($p['seq'] ?? 0), $isFqc ? CP_FQC_FREQ : null, $stageFreq, cp_default_reaction($db));
+            foreach ($rows as $r) {
+                $r['cp_proc_id'] = (int)$p['cp_proc_id'];
+                $r['seq'] = count($p['items']) + 1;
+                $r['char_no'] = (int)($p['seq'] ?? 0) . '-' . $r['seq'];
+                $r['eval_method'] = cp_derive_method($db, $r, $methods);
+                $r['tool_no'] = cp_tool_no($r);
+                if ($write) {
+                    $f = ['cp_proc_id', 'seq', 'char_no', 'char_product', 'char_process', 'special_class_id', 'special_class_text',
+                          'spec_text', 'up_limit', 'lo_limit', 'eval_method', 'tool_id', 'tool_no', 'tool_type_id',
+                          'sample_size', 'sample_freq', 'control_method', 'reaction_plan', 'src', 'src_ref', 'note'];
+                    $db->prepare("INSERT INTO cp_item (" . implode(',', $f) . ") VALUES (" . implode(',', array_fill(0, count($f), '?')) . ")")
+                       ->execute(array_map(function ($c) use ($r) { return $r[$c]; }, $f));
+                    $r['cp_item_id'] = (int)$db->lastInsertId();
+                }
+                $r['src_lock'] = 1;
+                $p['items'][] = $r;
+                $n++;
+            }
+        }
     }
     unset($p);
     return $n;
@@ -2548,7 +2591,7 @@ function cp_get(PDO $db, int $cpId): ?array
         }
         unset($p);
 
-        $doc['src_synced'] = in_array($doc['status'], ['draft', 'rejected'], true) ? cp_sync_sources($db, $procs, true) : 0;
+        $doc['src_synced'] = in_array($doc['status'], ['draft', 'rejected'], true) ? cp_sync_sources($db, $procs, true, (string)($doc['stage_default_freq'] ?? '')) : 0;
 
         // 文件缺口即時查（不落庫，見 cp_insp_gap_annotate 說明）——已存檔的 CP 一樣要看得到
         // 目前查無 SOP/SIP 的提示，不是只有自動帶入那一刻才算一次。
@@ -2840,6 +2883,9 @@ function cp_submit(PDO $db, int $cpId, array $perm): array
     if (!$doc) return ['ok' => false, 'msg' => '找不到這份管制計畫。'];
     if ($doc['status'] !== 'draft') {
         return ['ok' => false, 'msg' => '目前狀態是「' . cp_status_label($doc['status']) . '」，不是草稿（畫面可能不是最新的，請重新整理）。'];
+    }
+    if (!empty($doc['src_synced'])) {
+        return ['ok' => false, 'msg' => 'SOP／SIP 有更新，已帶入 ' . $doc['src_synced'] . ' 列，請重新開啟確認內容後再送出。'];
     }
     $chk = cp_validate_for_submit($doc);
     if (!$chk['ok']) return $chk;
