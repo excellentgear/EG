@@ -235,7 +235,7 @@ $roleLabel = $P['admin'] ? '管制計畫管理員' : ($P['approve'] ? '可核准
                     <option value="submitted">待核准</option>
                     <option value="approved">已核准</option>
                 </select>
-                <input type="text" id="fKw" placeholder="編號／料號／品名／客戶／訂單／製令" style="min-width:260px;">
+                <input type="text" id="fKw" placeholder="編號／料號／客戶／訂單／製令" style="min-width:260px;">
                 <select id="fPer"><option>5</option><option selected>10</option><option>20</option><option>50</option></select>
                 <span class="muted">筆/頁</span>
 <?php if ($P['edit']): ?>
@@ -248,13 +248,13 @@ $roleLabel = $P['admin'] ? '管制計畫管理員' : ($P['approve'] ? '可核准
                 <table class="cp-t" id="tList">
                     <thead><tr>
                         <th style="width:140px;">CP 編號</th><th style="width:88px;">階段</th>
-                        <th style="width:150px;">料號／產品族</th><th>品名</th>
+                        <th style="width:150px;">料號／產品族</th>
                         <th style="width:90px;">客戶</th><th style="width:52px;">版次</th>
                         <th style="width:96px;">表單日期</th><th style="width:74px;">狀態</th>
                         <th style="width:120px;">來源</th><th style="width:70px;">製程/特性</th>
                         <th style="width:210px;">操作</th>
                     </tr></thead>
-                    <tbody><tr><td colspan="11" style="text-align:center;color:#8a6d45;">載入中…</td></tr></tbody>
+                    <tbody><tr><td colspan="10" style="text-align:center;color:#8a6d45;">載入中…</td></tr></tbody>
                 </table>
             </div>
         </div>
@@ -286,8 +286,9 @@ $roleLabel = $P['admin'] ? '管制計畫管理員' : ($P['approve'] ? '可核准
                         <input type="hidden" id="ePartId"><div class="muted" id="ePartInfo"></div></div>
                     <div id="wFamily" style="display:none;"><label>產品族名稱 <span style="color:#DD5138;">*</span></label>
                         <input type="text" id="eFamily" placeholder="例：SMA 系列齒輪"></div>
-                    <div><label>品名</label><input type="text" id="eProdName"></div>
-                    <div><label>客戶</label><input type="text" id="eCustName"><input type="hidden" id="eCustId"></div>
+                    <input type="hidden" id="eProdName"><input type="hidden" id="eKeyContact"><input type="hidden" id="eOrgCode"><input type="hidden" id="eCustQa"><input type="hidden" id="eOtherAppr">
+                    <div><label>客戶</label><input type="text" id="eCustName"><input type="hidden" id="eCustId">
+                        <div class="muted" id="eCustNote"></div></div>
                     <div><label>圖面版次</label><input type="text" id="ePartRev"></div>
                     <div><label>CP 版次</label><input type="text" id="eVer" class="ro" readonly></div>
                     <div><label>表單日期 <span style="color:#DD5138;">*</span></label><input type="date" id="eFormDate">
@@ -300,11 +301,8 @@ $roleLabel = $P['admin'] ? '管制計畫管理員' : ($P['approve'] ? '可核准
                     <div><label>對應 PFMEA</label><input type="text" id="ePfmeaTxt" class="ro" readonly>
                         <input type="hidden" id="ePfmeaId"></div>
                     <div><label>核心小組</label><input type="text" id="eCoreTeam" placeholder="例：品管課 高志宏、技術課 何沐桐"></div>
-                    <div><label>主要聯絡人／電話</label><input type="text" id="eKeyContact"></div>
-                    <div><label>組織／工廠代碼</label><input type="text" id="eOrgCode"></div>
-                    <div><label>客戶工程核准／日期</label><input type="text" id="eCustEng"></div>
-                    <div><label>客戶品保核准／日期</label><input type="text" id="eCustQa"></div>
-                    <div><label>其他核准</label><input type="text" id="eOtherAppr"></div>
+                    <div><label>客戶工程核准／日期</label><input type="text" id="eCustEng">
+                        <div class="muted">客戶要求須經其工程單位核准時才填，沒有要求留空</div></div>
                     <div style="grid-column:1/-1;"><label>備註</label><textarea id="eNote"></textarea></div>
                 </div>
 
@@ -367,7 +365,7 @@ $roleLabel = $P['admin'] ? '管制計畫管理員' : ($P['approve'] ? '可核准
             <div class="cp-scroll">
                 <table class="cp-t" id="tSug" style="min-width:1120px;">
                     <thead><tr>
-                        <th style="width:150px;">料號</th><th style="width:120px;">品名</th>
+                        <th style="width:150px;">料號</th>
                         <th style="width:80px;">客戶</th><th style="width:50px;">版次</th>
                         <th style="width:110px;">稽核製程標籤</th>
                         <th style="width:120px;">最近訂單</th>
@@ -375,7 +373,7 @@ $roleLabel = $P['admin'] ? '管制計畫管理員' : ($P['approve'] ? '可核准
                         <th style="width:110px;">已有的階段</th>
                         <th style="width:160px;">操作</th>
                     </tr></thead>
-                    <tbody><tr><td colspan="9" style="text-align:center;color:#8a6d45;">按「重新整理」載入</td></tr></tbody>
+                    <tbody><tr><td colspan="8" style="text-align:center;color:#8a6d45;">按「重新整理」載入</td></tr></tbody>
                 </table>
             </div>
         </div>
@@ -647,7 +645,7 @@ $roleLabel = $P['admin'] ? '管制計畫管理員' : ($P['approve'] ? '可核准
                 <li><b>檢驗項目來源</b>：有獨立檢驗站（例：成品量測）時，加工檢驗站（例：齒研加工）帶 <b>SOP</b> 的檢驗項目、檢驗站帶 <b>SIP</b> 的檢驗項目（包裝前一道即 FQC）；沒有獨立檢驗站時，製程中檢驗先取 SOP、沒有才取 SIP；客供料與包裝取 SIP。都只取已核准版次。</li>
                 <li>到「自動帶入／建議建立」→ 搜尋並點選訂單 → 選階段 →「預覽帶入內容」→ 確認後「建立」。</li>
                 <li>或在「管制計畫清單」按「建立管制計畫」從空白開始，製程列自己新增。</li>
-                <li>編輯畫面可逐列增刪特性、改規格與頻率、挑量具大類或小類、快選抽樣頻率、按「+AS」在管制方法插入 AS 文件編號、挑反應計畫。特性下方的來源標籤可點開到原始資料（SOP／SIP／線上檢驗／站點範本）修改。</li>
+                <li>編輯畫面可逐列增刪特性、改規格與頻率、挑量具大類或小類、快選抽樣頻率、按「+AS」在管制方法插入 AS 文件編號、挑反應計畫。客戶欄在料號主檔有設客戶時自動帶入、不可修改。管制方法要自動帶出 AS 文件編號，請在「設定」的管制方法快選庫或站點管制特性範本按「+AS」寫進預設內容（已帶入的特性列要按「重新由來源帶入」才會更新）。特性下方的來源標籤可點開到原始資料（SOP／SIP／線上檢驗／站點範本）修改。</li>
                 <li>填完按「儲存」，再按「送出核准」。核准人按「核准」或「退回」（退回要填原因）。</li>
                 <li>已核准的不能直接改，要按「改版」產生新版次（A→B→C），舊版保留。</li>
             </ul>
@@ -830,7 +828,7 @@ function loadList(){
     function(res){
         var rows = res.rows || [], tb = '';
         if (!rows.length) {
-            tb = '<tr><td colspan="11" style="text-align:center;color:#8a6d45;padding:18px;">'
+            tb = '<tr><td colspan="10" style="text-align:center;color:#8a6d45;padding:18px;">'
                + (res.total ? '這一頁沒有資料' : '還沒有任何管制計畫。' + (CANEDIT ? '請按右上角「建立管制計畫」，或到「自動帶入／建議建立」從訂單帶入。' : '')) + '</td></tr>';
         }
         rows.forEach(function(r){
@@ -846,7 +844,6 @@ function loadList(){
                + '<td><span class="tag-s '+sg+'">'+esc(r.stage_name || '—')+'</span></td>'
                + '<td>'+esc(r.scope === 'family' ? (r.family_name || '') : (r.part_no_text || ''))
                +   (r.scope === 'family' ? '<span class="src-tag">產品族</span>' : '') + '</td>'
-               + '<td>'+esc(r.product_name || '')+'</td>'
                + '<td>'+esc(r.customer_name || '')+'</td>'
                + '<td style="text-align:center;">'+esc(r.ver_no || '')+'</td>'
                + '<td>'+esc(r.form_date_disp || '')+'</td>'
@@ -931,6 +928,7 @@ function renderEdit(){
     $('#eBomInfo').text(DOC.src_bom_date ? ('製令開立日 ' + dispDate(DOC.src_bom_date)) : '');
 
     toggleScope();
+    lockCustomer();
     renderStageNote();
     renderFamily();
     renderProcs();
@@ -972,7 +970,15 @@ function renderStageNote(){
     var s = STAGES.filter(function(x){ return +x.stage_id === +$('#eStage').val(); })[0];
     $('#eStageNote').text(s ? (s.default_freq ? ('預設頻率：' + s.default_freq) : (s.note || '')) : '');
 }
-$('#eScope').on('change', toggleScope);
+$('#eScope').on('change', function(){ toggleScope(); lockCustomer(); });
+/* 料號主檔有設客戶時，客戶欄一律由料號帶入、不可修改（後端 cp_save 同規則） */
+function lockCustomer(){
+    var pc = DOC && DOC.part_customer;
+    var lock = $('#eScope').val() !== 'family' && !!(pc && pc.id);
+    if (lock && DOC.status !== 'approved') { $('#eCustName').val(pc.name); $('#eCustId').val(pc.id); }
+    $('#eCustName').prop('readonly', lock).toggleClass('ro', lock);
+    $('#eCustNote').text(lock ? '由料號主檔帶入，要改請到料號主檔' : '');
+}
 function toggleScope(){
     var f = $('#eScope').val() === 'family';
     $('#wPart').toggle(!f); $('#wFamily').toggle(f); $('#wFamilyParts').toggle(f);
@@ -1421,6 +1427,8 @@ bindPartAc($('#ePart'), function(r){
     if (!$('#ePartRev').val()) $('#ePartRev').val(r.Revision || '');
     $('#eCustName').val(r.customer || ''); $('#eCustId').val(r.Customer_Id || '');
     $('#ePartInfo').text('料號主檔 #' + r.d_id + (r.customer ? '（' + r.customer + '）' : ''));
+    DOC.part_customer = r.customer ? { id: r.Customer_Id, name: r.customer } : null;
+    lockCustomer(); renderCpHead();
 });
 bindPartAc($('#eFamAdd'), function(r){
     DOC.family_parts = DOC.family_parts || [];
@@ -1672,6 +1680,7 @@ $(document).on('click', '#btnCreateFromPrev', function(){
         cp_id: 0, stage_id: src.stage_id || $('#aStage').val(), scope: 'part',
         part_d_id: hd.part_d_id, part_no_text: hd.part_no_text, product_name: hd.product_name,
         customer_id: hd.customer_id, customer_name: hd.customer_name, part_rev: hd.part_rev,
+        part_customer: hd.customer_id ? { id: hd.customer_id, name: hd.customer_name } : null,
         ver_no: 'A', status: 'draft', form_date: new Date().toISOString().substring(0,10),
         src_order_id: src.order_id, src_order_oo: src.order_oo,
         src_bom: src.bom, src_bom_date: src.bom_date, pfmea_doc_id: hd.pfmea_doc_id,
@@ -1732,14 +1741,14 @@ function renderSugSummary(s){
 function renderSugPage(){
     var rows = SUG_ROWS, tb = '';
     if (!SUG_TOTAL) {
-        $('#tSug tbody').html('<tr><td colspan="9" style="text-align:center;color:#8a6d45;padding:16px;">沒有需要建立的項目</td></tr>');
+        $('#tSug tbody').html('<tr><td colspan="8" style="text-align:center;color:#8a6d45;padding:16px;">沒有需要建立的項目</td></tr>');
         $('#pgSug').html(''); return;
     }
     var st = (SUG_PAGE - 1) * SUG_PER;
     var pageRows = rows.slice(st, st + SUG_PER);
     if (!pageRows.length && SUG_LOADING_MORE) {
         // 背景還在補齊全部筆數，使用者已經先翻到還沒載到的那一頁——一瞬間的事，不要顯示空白表格
-        $('#tSug tbody').html('<tr><td colspan="9" style="text-align:center;color:#8a6d45;padding:16px;">載入中…</td></tr>');
+        $('#tSug tbody').html('<tr><td colspan="8" style="text-align:center;color:#8a6d45;padding:16px;">載入中…</td></tr>');
         renderSugPager();
         return;
     }
@@ -1759,7 +1768,6 @@ function renderSugPage(){
                                        : '<span class="tag-s st-draft">無 SIP</span>');
         tb += '<tr>'
            + '<td><b>'+esc(r.part_no_text)+'</b> <span class="muted">#'+r.part_d_id+'</span></td>'
-           + '<td>'+esc(r.product_name||'')+'</td>'
            + '<td>'+esc(r.customer_name||'')+'</td>'
            + '<td style="text-align:center;">'+esc(r.part_rev||'')+'</td>'
            + '<td>'+(r.as_tag_label ? '<span class="tag-s sg-3">'+esc(r.as_tag_label)+'</span>' : '<span class="muted">—</span>')+'</td>'
@@ -1926,7 +1934,7 @@ function reactRow(o){
 function ctrlMethodRow(o){
     return '<tr data-cmid="'+(o.id||'')+'">'
       + '<td><input type="text" data-cmf="match_text" value="'+esc(o.match_text||'')+'" style="width:100%;height:26px;font-size:13px;" placeholder="例：外觀"></td>'
-      + '<td><textarea data-cmf="control_method" style="width:100%;min-height:26px;height:46px;font-size:13px;padding:2px 4px;border:1px solid #d8c3a0;border-radius:3px;">'+esc(o.control_method||'')+'</textarea></td>'
+      + '<td><textarea data-cmf="control_method" style="width:100%;min-height:26px;height:46px;font-size:13px;padding:2px 4px;border:1px solid #d8c3a0;border-radius:3px;">'+esc(o.control_method||'')+'</textarea>'+asBtnHtml(' data-cmas="1"')+'</td>'
       + '<td><input type="number" data-cmf="sort_order" value="'+(o.sort_order||0)+'" style="width:56px;height:26px;font-size:13px;"></td>'
       + '<td style="text-align:center;"><input type="checkbox" data-cmf="is_active"'+(o.id?(+o.is_active===1?' checked':''):' checked')+'></td>'
       + '<td style="text-align:center;"><a href="#" class="rowdel" style="color:#8c2d18;"><i class="fa fa-times"></i></a></td></tr>';
@@ -2174,15 +2182,10 @@ function buildPrintHtml(d, meta, classes){
      +   '<td class="lb">圖面版次</td><td>' + esc(d.part_rev||'') + '</td>'
      +   '<td class="lb">CP 版次</td><td>' + esc(d.ver_no||'') + '</td>'
      + '</tr><tr>'
-     +   '<td class="lb">品名</td><td>' + esc(d.product_name||'') + '</td>'
      +   '<td class="lb">客戶</td><td>' + esc(d.customer_name||'') + '</td>'
      +   '<td class="lb">表單日期</td><td>' + dispDate(d.form_date) + '</td>'
      +   '<td class="lb">核心小組</td><td>' + esc(d.core_team||'') + '</td>'
-     + '</tr><tr>'
-     +   '<td class="lb">主要聯絡人</td><td>' + esc(d.key_contact||'') + '</td>'
-     +   '<td class="lb">組織／工廠</td><td>' + esc(d.org_code||'') + '</td>'
      +   '<td class="lb">客戶工程核准</td><td>' + esc(d.customer_eng_appr||'') + '</td>'
-     +   '<td class="lb">客戶品保核准</td><td>' + esc(d.customer_qa_appr||'') + '</td>'
      + '</tr><tr>'
      +   '<td class="lb">編製</td><td>' + esc(d.created_by_name||'') + '</td>'
      +   '<td class="lb">審查（送審）</td><td>' + esc(d.submitted_by_name||'') + '</td>'

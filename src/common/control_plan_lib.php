@@ -2346,6 +2346,18 @@ function cp_status_label(string $s): string
     return $s;
 }
 
+/** 料號主檔設定的客戶；沒設回 null */
+function cp_part_customer(PDO $db, int $partDId): ?array
+{
+    if ($partDId <= 0) return null;
+    $st = $db->prepare("SELECT c.customer_id, c.customer FROM d_setting d
+                          JOIN customer_list c ON c.customer_id = d.Customer_Id WHERE d.d_id=?");
+    $st->execute([$partDId]);
+    $r = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$r || (string)$r['customer'] === '') return null;
+    return ['id' => (string)$r['customer_id'], 'name' => (string)$r['customer']];
+}
+
 function cp_get(PDO $db, int $cpId): ?array
 {
     $st = $db->prepare(
@@ -2359,6 +2371,7 @@ function cp_get(PDO $db, int $cpId): ?array
 
     $doc['form_date_disp'] = eg_fmt_date($doc['form_date']);
     $doc['status_label']   = cp_status_label((string)$doc['status']);
+    $doc['part_customer']  = $doc['scope'] === 'family' ? null : cp_part_customer($db, (int)$doc['part_d_id']);
     $un = $db->prepare("SELECT user_cname FROM user WHERE id=?");
     foreach (['submitted_by' => 'submitted_by_name', 'approved_by' => 'approved_by_name'] as $k => $to) {
         $doc[$to] = '';
@@ -2497,6 +2510,12 @@ function cp_save(PDO $db, array $in, array $perm): array
         'other_appr' => trim((string)($in['other_appr'] ?? '')),
         'note' => (string)($in['note'] ?? ''),
     ];
+
+    // 料號主檔有設客戶就以它為準，不採信前端送來的值
+    if ($scope === 'part' && ($pc = cp_part_customer($db, $partDId))) {
+        $fields['customer_id']   = $pc['id'];
+        $fields['customer_name'] = $pc['name'];
+    }
 
     /* 有來源訂單時，標籤快照一律重新解析一次（不採信前端）。
        刻意只在「新建」或「快照還是空的」時候寫入：已經建好的 CP 事後若訂單標籤被改，
