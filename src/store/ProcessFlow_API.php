@@ -28,6 +28,12 @@ if (!$P['view']) { http_response_code(403); jerr('沒有製程流程的檢視權
 
 $action = $_POST['action'] ?? $_GET['action'] ?? '';
 
+$needCsrf = function () {
+    if (empty($_SESSION['pfd_csrf']) || !hash_equals((string)$_SESSION['pfd_csrf'], (string)($_POST['csrf'] ?? ''))) {
+        jerr('連線憑證失效，請重新整理頁面後再試 (CSRF)', 'CSRF');
+    }
+};
+
 switch ($action) {
 
 case 'tree':
@@ -43,14 +49,19 @@ case 'node': {
 
 case 'save': {
     if (!$P['edit']) { http_response_code(403); jerr('沒有修改製程流程的權限'); }
-    if (empty($_SESSION['pfd_csrf']) || !hash_equals((string)$_SESSION['pfd_csrf'], (string)($_POST['csrf'] ?? ''))) {
-        jerr('連線憑證失效，請重新整理頁面後再試 (CSRF)', 'CSRF');
-    }
+    $needCsrf();
     $rows = json_decode((string)($_POST['rows'] ?? '[]'), true);
     $st = $db->prepare("SELECT user_cname FROM user WHERE id=?");
     $st->execute([$uid]);
     $r = pfd_save_node($db, (int)($_POST['type_id'] ?? 0), (int)($_POST['process_no'] ?? 0),
                        is_array($rows) ? $rows : [], $uid, (string)$st->fetchColumn());
+    if (!$r['ok']) jerr($r['msg']);
+    jout(true, $r);
+}
+
+case 'make_sop': {
+    $needCsrf();
+    $r = pfd_create_sop($db, (int)($_POST['process_no'] ?? 0), $uid);   // SOP 權限在函式內判定
     if (!$r['ok']) jerr($r['msg']);
     jout(true, $r);
 }

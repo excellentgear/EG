@@ -617,7 +617,7 @@ $roleLabel = $perms['isAdmin'] ? '管理者' : ($perms['canAdmin'] ? 'PFMEA管�
             <button type="button" class="pf-row-btn" id="btnBomFill" style="display:none;background:#F0A24B;color:#fff;border-color:#DD9A45;"
                 onclick="openBomFill()" title="依此料號 BOM 上跑過的製程，勾選要帶入哪些製程的整組樣板"><i class="fa fa-magic"></i> 依 BOM 製程帶入</button>
 <?php if ($perms['canEdit']): ?>
-            <button type="button" class="pf-row-btn" onclick="openPfdFill()" title="依「製程流程設定」的站點展開，一個站點長出一張分析卡"><i class="fa fa-sitemap"></i> 從製程流程帶入</button>
+            <button type="button" class="pf-row-btn" onclick="openPfdFill()" title="依「製程流程設定」的站點展開，一個細部作業步驟長出一張分析卡"><i class="fa fa-sitemap"></i> 從製程流程帶入</button>
 <?php endif; ?>
         </div>
     </div>
@@ -923,7 +923,7 @@ d. 當其中任何一項是大於9時，必須進行設計變更或是適當的�
         <p>製程潛在失效模式及效應分析（PFMEA，AS 3-TD-01-02），每個料號一份分析表。表頭欄位（料號／客戶名稱／產品名稱／規格描述／業務日期／分類／相關部門）與分析表格欄位皆比照官方紙本表單(F-11210-UE2-0001)。逐列記錄一個潛在失效模式：從項目、功能、要求、潛在失效模式、失效模式潛在後果、分類、失效潛在原因，評出嚴重度(S)/發生率(O)，填現行設計管制（控制預防／控制偵測）、評出偵測度(D)，系統自動算出風險優先指數 RPN=S×O×D；針對高 RPN 項目填建議措施、目標完成日，改善後填生效日期，再評一次新的 S/O/D/RPN（改善後RPN=評價S×評價O×評價D）。</p>
         <h4>操作步驟</h4>
         <ul>
-            <li><b>建議順序</b>：先到「製程流程設定」設定各製程的站點，再在編輯畫面按「<b>從製程流程帶入</b>」，一個站點步驟長出一張分析卡（含 OP 編號，與管制計畫一致）。</li>
+            <li><b>建議順序</b>：先到「製程流程設定」設定各製程的站點，再在編輯畫面按「<b>從製程流程帶入</b>」，一個細部作業步驟長出一張分析卡（含 OP 編號，與管制計畫一致）。</li>
             <li>按「新增」→ 選擇「料號」（打部分字元搜尋，查無此料號時可直接手動輸入；選定後客戶名稱與「分類」零件/組合件自動帶入，可手動修改；「規格描述」自動偵測齒輪規格、「產品名稱」自動帶入預設值，皆可手動改）。綁定料號後「料號」欄旁出現「開圖」按鈕（開新視窗看圖面），右側出現此料號的訂單/報價製程履歷面板可對照填寫。</li>
             <li><b>表單編號</b>：存檔時<b>依「業務日期」自動產生</b>（YYYYMMDD＋3位流水號，2026-08-20 起；先前是用建檔當天日期，補歷史資料時編號會跟表單上的日期對不起來，既有資料已一次全部重編）。之後若修改業務日期，表單編號會跟著重新產生，永遠保持編號前八碼＝業務日期。</li>
             <li><b>業務日期</b>：手動新建的紀錄，綁定料號後下方會列出「套用BOM日期／套用最早報工日期／套用最早訂單日期」按鈕，點擊即帶入（帶入後會同步回填各項次還空白的目標完成日／生效日期）（比照建議建立清單同一套參考日期邏輯）；由「建議建立清單」批次轉入的紀錄，此欄自動沿用該料號產品開發評估表(2-TD-02-01)上的<b>填表日期</b>（不是它被登錄進系統的建檔時間；同一料號有多張時取最早那張），候選清單上就會先顯示會帶入哪個日期。新增失效模式分析列時，「目標完成日」「生效日期」預設帶入業務日期，可個別修改；編輯既有文件時若某列內容有異動，存檔前會詢問是否要一併把該列這兩個日期更新為業務日期。</li>
@@ -1300,27 +1300,23 @@ window.openPfdFill = function(){
     var pno = ($('#fPartNo').val()||'').trim();
     if (!pid && !pno){ alert('請先輸入或綁定料號（製程順序要靠料號的製令查）'); return; }
     EGPfd.open({ partDId: pid, partNo: pno, customer: ($('#fCustomerName').val()||'').trim(), onApply: function(chain){
-        var bizDate = $('#fBizDate').val(), added = 0, have = {};
-        $('#itemBody .pf-card').each(function(){
-            have[($(this).find('[data-f="process_desc"]').val()||'').trim()] = true;
-        });
+        var bizDate = $('#fBizDate').val(), added = 0;
         chain.forEach(function(p){
             p.steps.forEach(function(s){
-                var name = s.op + ' ' + s.station;
-                var desc = s.step || '';
-                if (have[name]) {   // 同站多步驟：項目相同時看功能欄是否已存在
+                var name = s.op + ' ' + s.station;          // 項目＝站點
+                var subs = (s.subs && s.subs.length) ? s.subs : [''];
+                subs.forEach(function(desc){                // 功能＝細部作業步驟，一個步驟一張卡
                     var dup = $('#itemBody .pf-card').filter(function(){
                         return ($(this).find('[data-f="process_desc"]').val()||'').trim() === name
                             && ($(this).find('[data-f="function_desc"]').val()||'').trim() === desc;
                     }).length;
                     if (dup) return;
-                }
-                have[name] = true;
-                $('#itemBody').append(itemCardHtml({ process_code: String(p.process_no), process_desc: name,
-                    function_desc: desc, target_date: bizDate || '', action_date: bizDate || '' },
-                    $('#itemBody .pf-card').length, false));
-                populateCardControlDatalists($('#itemBody .pf-card').last());
-                added++;
+                    $('#itemBody').append(itemCardHtml({ process_code: String(p.process_no), process_desc: name,
+                        function_desc: desc, target_date: bizDate || '', action_date: bizDate || '' },
+                        $('#itemBody .pf-card').length, false));
+                    populateCardControlDatalists($('#itemBody .pf-card').last());
+                    added++;
+                });
             });
         });
         renumberRows();

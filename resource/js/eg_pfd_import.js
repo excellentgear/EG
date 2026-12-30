@@ -51,8 +51,9 @@ window.EGPfd = (function ($) {
                  '<span style="color:#A8906E;font-size:12px;">' + (p.source === 'sub' ? '小類設定' : (p.source === 'type' ? '沿用大類設定' : '尚未設定站點（勾選只帶製程名稱）')) + '</span>' +
                  '<div style="padding:2px 0 0 22px;font-size:12px;color:#8a6d45;">' +
                  p.steps.map(function (s) {
-                     return '<div>' + esc(s.op) + '　' + esc(s.station) + (s.step ? '：' + esc(s.step) : '') +
-                            (s.attrs.length ? '　［' + esc(s.attrs.join('/') + (s.note ? '（' + s.note + '）' : '')) + '］' : '') + '</div>';
+                     return '<div>' + esc(s.op) + '　' + esc(s.station) +
+                            (s.attrs.length ? '　［' + esc(s.attrs.join('/') + (s.note ? '（' + s.note + '）' : '')) + '］' : '') +
+                            (s.subs || []).map(function (t, k) { return '<div style="padding-left:52px;">' + (k + 1) + '. ' + esc(t) + '</div>'; }).join('') + '</div>';
                  }).join('') + '</div></div>';
         });
         if (none) h += '<div style="margin-top:8px;color:#8c2d18;">有 ' + none + ' 個製程還沒設定站點，建議先到「製程流程設定」補齊再帶入。</div>';

@@ -28,6 +28,10 @@ function pfd_ensure_schema(PDO $db): void
         if (!$db->query("SHOW COLUMNS FROM pfd_step LIKE 'attr_note'")->fetch()) {
             $db->exec("ALTER TABLE pfd_step ADD COLUMN attr_note VARCHAR(60) NOT NULL DEFAULT '' COMMENT '屬性備註(例:加工準備)' AFTER attrs");
         }
+        $col = $db->query("SHOW COLUMNS FROM pfd_step LIKE 'step_desc'")->fetch(PDO::FETCH_ASSOC);
+        if ($col && stripos($col['Type'], 'text') === false) {
+            $db->exec("ALTER TABLE pfd_step MODIFY step_desc TEXT NULL COMMENT '細部作業步驟(一行一個)'");
+        }
         return;
     }
     $db->exec("CREATE TABLE IF NOT EXISTS pfd_step (
@@ -36,7 +40,7 @@ function pfd_ensure_schema(PDO $db): void
         process_no INT NOT NULL DEFAULT 0 COMMENT '0=大類設定；>0=該小類自己的設定',
         seq INT NOT NULL DEFAULT 0,
         station_name VARCHAR(60) NOT NULL DEFAULT '' COMMENT '站點',
-        step_desc VARCHAR(100) NOT NULL DEFAULT '' COMMENT '細部作業步驟',
+        step_desc TEXT NULL COMMENT '細部作業步驟(一行一個)',
         attrs VARCHAR(60) NOT NULL DEFAULT '' COMMENT '屬性(逗號分隔)',
         attr_note VARCHAR(60) NOT NULL DEFAULT '' COMMENT '屬性備註(例:加工準備)',
         modified_at DATETIME NULL, modified_by INT NULL, modified_by_name VARCHAR(50) NULL,
@@ -88,6 +92,18 @@ function pfd_process_info(PDO $db, int $processNo): ?array
     return $st->fetch(PDO::FETCH_ASSOC) ?: null;
 }
 
+/** 細部作業步驟：一行一個；使用者自己打的項次（1. 2、3)）拿掉，編號一律由畫面與輸出端產生 */
+function pfd_sub_steps(string $text): array
+{
+    $out = [];
+    foreach (preg_split('/\R/u', $text) ?: [] as $line) {
+        // 後面緊接數字的不當項次（例「3.5mm 倒角」）
+        $line = trim(preg_replace('/^\s*\d{1,2}\s*[\.、．\)](?!\d)\s*/u', '', $line));
+        if ($line !== '') $out[] = $line;
+    }
+    return $out;
+}
+
 /** 某節點「自己」設定的站點（不含沿用） */
 function pfd_own_steps(PDO $db, int $typeId, int $processNo): array
 {
@@ -99,7 +115,8 @@ function pfd_own_steps(PDO $db, int $typeId, int $processNo): array
         $st->execute([$typeId]);
     }
     return array_map(function ($r) {
-        return ['station' => $r['station_name'], 'step' => $r['step_desc'],
+        $subs = pfd_sub_steps((string)$r['step_desc']);
+        return ['station' => $r['station_name'], 'step' => implode("\n", $subs), 'subs' => $subs,
                 'attrs' => $r['attrs'] === '' ? [] : explode(',', $r['attrs']), 'note' => $r['attr_note']];
     }, $st->fetchAll(PDO::FETCH_ASSOC));
 }
@@ -128,7 +145,7 @@ function pfd_expand(PDO $db, array $processNos): array
         $no = (int)$no;
         if ($no <= 0) continue;
         $r = pfd_steps_for_process($db, $no);
-        $steps = $r['steps'] ?: [['station' => $r['name'] !== '' ? $r['name'] : ('製程 ' . $no), 'step' => '', 'attrs' => [], 'note' => '']];
+        $steps = $r['steps'] ?: [['station' => $r['name'] !== '' ? $r['name'] : ('製程 ' . $no), 'step' => '', 'subs' => [], 'attrs' => [], 'note' => '']];
         foreach ($steps as &$s) { $s['op'] = 'OP' . $op; $op += 5; }
         unset($s);
         $chain[] = ['process_no' => $no, 'process_name' => $r['name'], 'source' => $r['source'], 'steps' => $steps];
@@ -177,14 +194,18 @@ function pfd_save_node(PDO $db, int $typeId, int $processNo, array $rows, int $u
     $clean = [];
     foreach (array_values($rows) as $i => $r) {
         $station = trim((string)($r['station'] ?? ''));
-        $step = trim((string)($r['step'] ?? ''));
+        $subs = pfd_sub_steps((string)($r['step'] ?? ''));
+        $step = implode("\n", $subs);
+        foreach ($subs as $s) {
+            if (mb_strlen($s) > 100) return ['ok' => false, 'msg' => '第 ' . ($i + 1) . ' 列：每個細部作業步驟最多 100 字'];
+        }
         $attrs = array_values(array_intersect(PFD_ATTRS, (array)($r['attrs'] ?? [])));
         $note = trim((string)($r['note'] ?? ''));
         if ($station === '' && $step === '' && !$attrs && $note === '') continue;          // 整列空白不存
         $line = '第 ' . ($i + 1) . ' 列：';
         if ($station === '') return ['ok' => false, 'msg' => $line . '請填站點名稱'];
         if (!$attrs) return ['ok' => false, 'msg' => $line . '請至少勾一個屬性'];
-        if (mb_strlen($station) > 60 || mb_strlen($step) > 100 || mb_strlen($note) > 60) return ['ok' => false, 'msg' => $line . '文字過長（站點 60 字、步驟 100 字、屬性備註 60 字）'];
+        if (mb_strlen($station) > 60 || mb_strlen($note) > 60) return ['ok' => false, 'msg' => $line . '文字過長（站點名稱 60 字、屬性備註 60 字）'];
         $clean[] = [$station, $step, implode(',', $attrs), $note];
     }
     $db->beginTransaction();
@@ -199,5 +220,41 @@ function pfd_save_node(PDO $db, int $typeId, int $processNo, array $rows, int $u
         return ['ok' => false, 'msg' => '儲存失敗：' . $e->getMessage()];
     }
     return ['ok' => true, 'count' => count($clean)];
+}
+
+/**
+ * 依某製程小類實際適用的站點，建一份「製造製程說明書」草稿（通用 SOP）。
+ * 建檔一律走 sopsip_lib（權限、重複判定、版次、項次編號都是那邊的規則）。
+ */
+function pfd_create_sop(PDO $db, int $processNo, int $uid): array
+{
+    require_once __DIR__ . '/sopsip_lib.php';
+    ss_ensure_schema($db);                       // DDL 要在交易外
+    $P = ss_perms($db, $uid);
+    if (!ss_perm_for_kind($P, 'process', 'edit')) return ['ok' => false, 'msg' => '您沒有建立 SOP 的權限'];
+    $r = pfd_steps_for_process($db, $processNo);
+    if (!$r['steps']) return ['ok' => false, 'msg' => '這個製程還沒有設定站點，請先設定並儲存'];
+
+    $rows = array_map(function ($s) {
+        $lines = [];
+        foreach ($s['subs'] as $i => $t) $lines[] = ($i + 1) . '. ' . $t;
+        return ['step_name' => $s['station'], 'step_text' => implode("\n", $lines),
+                'note' => implode('／', $s['attrs']) . ($s['note'] !== '' ? '（' . $s['note'] . '）' : '')];
+    }, $r['steps']);
+
+    $own = !$db->inTransaction();
+    if ($own) $db->beginTransaction();
+    try {
+        $docId = ss_doc_save($db, ['kind' => 'process', 'scope' => 'general', 'process_no' => $processNo], $uid, (string)$P['name']);
+        $today = (string)$db->query("SELECT CURDATE()")->fetchColumn();
+        $verId = ss_ver_create($db, $docId, ['form_date' => $today], $uid);
+        ss_steps_replace($db, $verId, $rows);
+        $doc = ss_doc_get($db, $docId);
+        if ($own) $db->commit();
+    } catch (Throwable $e) {
+        if ($own) $db->rollBack();
+        return ['ok' => false, 'msg' => $e->getMessage()];
+    }
+    return ['ok' => true, 'doc_id' => $docId, 'ver_id' => $verId, 'title' => (string)$doc['title']];
 }
 }
