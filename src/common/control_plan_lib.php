@@ -2497,12 +2497,16 @@ function cp_sync_sources(PDO $db, array &$procs, bool $write, string $stageFreq 
             $new['spec_text'] = cp_spec_text(trim((string)($hit['q_char'] ?? '')), $up, $lo);
             $new['up_limit'] = $up; $new['lo_limit'] = $lo;
             $it['src_lock'] = 1;
-            $hasTool = (int)($hit['tool_id'] ?? 0) || (int)($hit['tool_type_id'] ?? 0);
+            // 來源指定到編號＝照抄並鎖定(src_tool=1)；只指定大類＝大類照抄、編號由 CP 自己選(src_tool=2)
+            $srcTool = (int)($hit['tool_id'] ?? 0); $srcType = (int)($hit['tool_type_id'] ?? 0);
+            $hasTool = $srcTool || $srcType;
             if ($hasTool) {
-                $new['tool_type_id'] = (int)($hit['tool_type_id'] ?? 0) ?: null;
-                $new['tool_id'] = (int)($hit['tool_id'] ?? 0) ?: null;
-                $new['tool_no'] = trim((string)($hit['tool_no'] ?? ''));
-                $it['src_tool'] = 1;
+                if ($srcTool || (int)($it['tool_type_id'] ?? 0) !== $srcType) {
+                    $new['tool_type_id'] = $srcType ?: null;
+                    $new['tool_id'] = $srcTool ?: null;
+                    $new['tool_no'] = trim((string)($hit['tool_no'] ?? ''));
+                }
+                $it['src_tool'] = $srcTool ? 1 : 2;
             }
             $new['eval_method'] = cp_derive_method($db, $hasTool ? ['eval_method' => $hit['method'] ?? ''] + $new : $new, $methods);
             $new['tool_no'] = cp_tool_no($new);

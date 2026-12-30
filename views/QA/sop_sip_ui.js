@@ -1388,7 +1388,10 @@ function itemDel($tr) {
 $(document).on('click', '.i-del', function () { itemDel($(this).closest('tr')); });
 /* 檢驗方法選到的如果本身就是一種量具類型，檢具編號的挑選就直接限定在那個類型底下 */
 $(document).on('change', '.i-mth', function () {
-    $(this).closest('tr').attr('data-tt', num($(this).find('option:selected').data('tt')));
+    var $tr = $(this).closest('tr'), tt = num($(this).find('option:selected').data('tt'));
+    if (tt && tt !== num($tr.attr('data-tt')) && toolIsCat($tr)) $tr.find('.i-tool').val('N/A');   // 換了類型，舊大類不算數
+    if (!tt && toolIsCat($tr)) return;          // 方法不是量具類型：保留指定的大類
+    $tr.attr('data-tt', tt);
 });
 
 /** 代入預設項目（接在現有內容後面，不覆蓋使用者已經填好的） */
@@ -2246,6 +2249,8 @@ function toolNums(typeId) {
                + '</button>';
         });
         h += '</div>';
+        h += '<div style="margin-top:8px;"><button class="btn btn-sm btn-warm tc-go" data-id="' + typeId + '" data-name="' + esc(name) + '">只指定大類「'
+           + esc(name) + '」</button> <span class="muted-help">不指定編號，管制計畫可在這個大類內自由選</span></div>';
         if (!(res.rows || []).length) {
             h += '<div class="muted-help" style="margin-top:6px;">這個類型底下一支量具都沒有。'
                + '請先到「量測儀器校驗管理」建立，或按欄位下面的「清除」填成 N/A。</div>';
@@ -2257,6 +2262,25 @@ function toolNums(typeId) {
     });
 }
 $(document).on('click', '#ttBack', toolTypes);
+/* 只指定大類：tool_id=0、檢具欄寫大類名稱 */
+$(document).on('click', '.tc-go', function () {
+    if (TOOL_FOR) {
+        var tt = num($(this).data('id'));
+        TOOL_FOR.attr('data-tool', 0).attr('data-tt', tt).attr('data-toolauto', 0);
+        TOOL_FOR.find('.i-tool').val(String($(this).data('name')));
+        TOOL_FOR.find('.toolhint').remove();
+        var $m = TOOL_FOR.find('.i-mth');
+        if ($m.length && !$m.val()) $m.val($m.find('option[data-tt="' + tt + '"]').first().val() || '');
+    }
+    closeMask('maskPick');
+});
+/** 這一列的檢具是不是「只指定大類」 */
+function toolIsCat($tr) {
+    if (num($tr.attr('data-tool'))) return false;
+    var tt = num($tr.attr('data-tt')), v = $tr.find('.i-tool').val(), hit = false;
+    $.each((CUR && CUR.tool_types) || [], function (i, t) { if (num(t.id) === tt && String(t.name) === v) hit = true; });
+    return hit;
+}
 $(document).on('click', '.tn-go', function () {
     if (TOOL_FOR) {
         // 存的是 Tool_id（量具改名不會失聯），畫面上顯示的是設定好的那組欄位
@@ -3391,7 +3415,7 @@ $(document).on('click', '#tplSave', function () {
         rows.push({ ctrl_point: $t.find('.i-ctrl').val() || '', q_char: $t.find('.i-q').val() || '',
                     up_limit: $t.find('.i-up').val() || '', lo_limit: $t.find('.i-lo').val() || '',
                     owner_dept_id: num($t.find('.i-own').val()), method: $t.find('.i-mth').val() || '',
-                    tool_type_id: num($t.find('.i-mth option:selected').data('tt')) || num($t.attr('data-tt')),
+                    tool_type_id: num($t.attr('data-tt')) || num($t.find('.i-mth option:selected').data('tt')),
                     tool_id: num($t.attr('data-tool')),
                     tool_no: $t.find('.i-tool').val() || '', freq: fv,
                     lock_ctrl: $t.find('.i-lc').is(':checked') ? 1 : 0,
@@ -4535,6 +4559,7 @@ function gsSpanSyncAll(force) {
     }
     /* **data-tt 一律跟著目前選到的方法重算**：舊文件存的 tool_type_id 是 0，
        不重算的話量具永遠對應不出來，而且畫面上完全看不出為什麼（實測踩到）。 */
+    if (!force && toolIsCat($tr)) return;       // 只指定大類的列，不自動代入編號
     if ($m.length) {
         var tt0 = num($m.find('option:selected').data('tt'));
         if (tt0) $tr.attr('data-tt', tt0);

@@ -49,6 +49,7 @@ function lockSource() {
         if (!it) return;
         var lock = $(this).hasClass('tool-pick') ? +it.src_tool === 1 : +it.src_lock === 1;
         if (lock) $(this).prop('disabled', $(this).hasClass('tool-pick')).prop('readonly', true).addClass('ro').attr('title', tip);
+        else if ($(this).hasClass('tool-pick') && +it.src_tool === 2) $(this).prop('readonly', true).attr('title', '大類由 SOP／SIP 指定，點一下挑這個大類的量具編號');
     });
 }
 /* 有選量具大類的列：檢驗方法由大類推導、唯讀（後端 cp_derive_method 同規則） */
@@ -66,7 +67,9 @@ function toolList($me, kw) {
     var rows = [], item = DOC.processes[+$me.data('pi')].items[+$me.data('ii')];
     var cur = item ? toolTypeId(item) : 0;
     // 沒打字時只列大類（已選大類者接著列它底下的量具編號），打字才搜全部
+    var typeOnly = item && +item.src_tool === 2;      // 來源只指定大類：只能在該大類內挑
     TOOLTYPES.forEach(function (t) {
+        if (typeOnly && +t.id !== cur) return;
         var kids = TOOLS.filter(function (x) { return +x.type_id === +t.id && +x.usable === 1; });
         if (hit(t.name)) rows.push({ type: t, tool: null });
         if (!kw.length && +t.id !== cur) return;
