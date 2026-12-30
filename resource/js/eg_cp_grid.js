@@ -41,6 +41,16 @@ function toolTypeId(it) {
     var t = TOOLS.filter(function (x) { return +x.tool_id === +it.tool_id; })[0];
     return t ? +t.type_id : 0;
 }
+/* SOP／SIP 帶出的欄位唯讀：改了也會被來源蓋回去，要改請到原文件 */
+function lockSource() {
+    var tip = '由 SOP／SIP 帶出，請點特性下方的來源標籤到原文件修改';
+    $('#procWrap [data-if="char_product"], #procWrap [data-if="spec_text"], #procWrap .tool-pick').each(function () {
+        var p = DOC.processes[+$(this).data('pi')], it = p && p.items[+$(this).data('ii')];
+        if (!it) return;
+        var lock = $(this).hasClass('tool-pick') ? +it.src_tool === 1 : +it.src_lock === 1;
+        if (lock) $(this).prop('disabled', $(this).hasClass('tool-pick')).prop('readonly', true).addClass('ro').attr('title', tip);
+    });
+}
 /* 有選量具大類的列：檢驗方法由大類推導、唯讀（後端 cp_derive_method 同規則） */
 function lockToolMethod() {
     $('#procWrap [data-if="eval_method"]').each(function () {
@@ -328,6 +338,7 @@ function renderGrid() {
     if (!h) h = '<tr><td colspan="12" style="text-align:center;color:#8a6d45;">' + (procs.length ? '沒有符合篩選的站點' : '還沒有製程列，請切到「區塊編輯」新增，或用「自動帶入」') + '</td></tr>';
     $('#procWrap').html('<div class="cp-scroll"><table class="cp-t cp-grid"><thead><tr>' + CP_GRID_HEAD + '</tr></thead><tbody>' + h + '</tbody></table></div>');
     lockToolMethod();
+    lockSource();
     if (ro) $('#procWrap').find('input,select,textarea,.cp-as').prop('disabled', true);
 }
 var gTimer = null;
