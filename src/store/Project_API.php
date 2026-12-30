@@ -198,7 +198,7 @@ case 'meta':
 /* ══════════════════════════ 專案清單／明細 ══════════════════════════ */
 case 'list':
     if (!$P['canView']) jerr('無權限', 403);
-    jout(['rows' => prj_list($db, $_GET)]);
+    jout(['rows' => prj_list($db, $_GET), 'quota' => prj_quota_status($db, $NOW['date'])]);
 
 case 'get':
     $pid = (int)($_GET['project_id'] ?? 0);
@@ -240,6 +240,17 @@ case 'get':
         // 首件通過了沒有／客戶首件確認書收到了沒有（畫面紅字提示與結案閘門都看這一份）
         'fai_confirm'  => prj_fai_confirm_status($db, $pid),
         'fai_results'  => PRJ_FAI_RESULTS,
+        'notices'      => prj_notices($db, $pid),
+        'notice_methods' => PRJ_NOTICE_METHODS,
+        'pre_reviews'  => prj_pre_reviews($db, $pid),
+        'can_process_opts' => PRJ_CAN_PROCESS,
+        'fixture_opts' => PRJ_FIXTURES,
+        'date_warnings' => prj_date_warnings($db, $pid),
+        'retro_deleted' => prj_retro_deleted($db, $pid),
+        'first_ship_date' => prj_first_ship_date($db, $pid),
+        'docs_after_fai' => prj_docs_after_fai($db, $pid, prj_fai_pass_date($db, $pid)),
+        'missing_owners' => prj_missing_owners($db),
+        'seed_templates' => PRJ_SEED_TEMPLATES,
         'doc_phase'    => PRJ_DOC_PHASE,
         'cards'     => prj_cards($db, $pid),
         'cosigns'   => prj_cosigns($db, $pid),
@@ -258,7 +269,7 @@ case 'save':
     if (!$P['canEdit'] && !$P['canView']) jerr('無權限', 403);
     $pid  = (int)($_POST['project_id'] ?? 0);
     $data = [
-        'project_type' => strtoupper(trim((string)($_POST['project_type'] ?? 'C'))),
+        'project_type' => strtoupper(trim((string)($_POST['project_type'] ?? 'P'))),
         'project_name' => trim((string)($_POST['project_name'] ?? '')),
         'customer_id'  => trim((string)($_POST['customer_id'] ?? '')) ?: null,
         'owner_id'     => (int)($_POST['owner_id'] ?? 0),
@@ -439,9 +450,9 @@ case 'order_to_project':
             if (!$prj) throw new RuntimeException('目標專案不存在');
             if (!prj_can_edit_project($P, $prj)) throw new RuntimeException('無權編輯目標專案');
         } else {
-            $type = strtoupper(trim((string)($_POST['project_type'] ?? 'C')));
+            $type = strtoupper(trim((string)($_POST['project_type'] ?? 'P')));
             $tps = prj_types($db, true);
-            if (!isset($tps[$type])) $type = (string)(array_key_first($tps) ?: 'C');
+            if (!isset($tps[$type])) $type = (string)(array_key_first($tps) ?: 'P');
             $name = trim((string)($_POST['project_name'] ?? ''));
             if ($name === '') {
                 // 沒填名稱時用「客戶＋料號」自動命名（多料號取第一個並標示還有幾項）
@@ -694,11 +705,11 @@ case 'report_save':
     }
 
     $db->prepare("UPDATE project_task SET act_start=?, act_end=?, progress=?, progress_auto=?, status_code=?,
-                         report_note=?, evidence_json=?, reported_by=?, reported_by_name=?, reported_at=?
+                         report_note=?, evidence_json=?, reported_by=?, reported_by_name=?, reported_at=?, input_by=?, input_at=?
                   WHERE task_id=? AND project_id=?")
        ->execute([$as, $ae, $pg, $ae ? 1 : 0, $sc,
                   mb_substr(trim((string)($_POST['report_note'] ?? '')), 0, 500), $evJson,
-                  $uid, $uname, $NOW['dt'], $tid, $pid]);
+                  $uid, $uname, $NOW['dt'], $uname, $NOW['dt'], $tid, $pid]);
     jout(['message' => '已回報', 'progress' => prj_progress($db, $pid)]);
 
 /** 佐證附件：上傳／刪除／下載（鐵律5：DB 只存檔名，路徑即時組） */
@@ -755,6 +766,7 @@ case 'report_attach_del':
     if (!prj_can_report_task($row, $prj, $P, $uid)) jerr('無權限刪除', 403);
     $db->prepare("UPDATE project_task_attach SET deleted_at=?, deleted_by=? WHERE id=?")
        ->execute([$NOW['dt'], $uname, $aid]);
+    if (prj_is_retro($prj)) prj_retro_log($db, $pid, 'attach', (string)$row['orig_name'], $uname);
     jout(['message' => '已刪除', 'attaches' => prj_task_attaches($db, (int)$row['task_id'])]);
 
 case 'report_attach_dl':
@@ -950,6 +962,13 @@ case 'plan_save':
             unset($t);
             $i++;
         }
+        if (prj_is_retro($prjPlan)) {
+            $st = $db->prepare("SELECT goal_id, goal_name FROM project_goal WHERE project_id=?");
+            $st->execute([$pid]);
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $x) {
+                if (!in_array((int)$x['goal_id'], $keepG, true)) prj_retro_log($db, $pid, 'goal', (string)$x['goal_name'], $uname);
+            }
+        }
         if ($keepG) {
             $in = implode(',', array_fill(0, count($keepG), '?'));
             $st = $db->prepare("DELETE FROM project_goal WHERE project_id=? AND goal_id NOT IN ($in)");
@@ -1036,6 +1055,18 @@ case 'plan_save':
             }
             $keepT[] = $tid;
             $j++;
+        }
+        if (prj_is_retro($prjPlan)) {
+            $st = $db->prepare("SELECT task_id, task_name FROM project_task WHERE project_id=?");
+            $st->execute([$pid]);
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $x) {
+                if (!in_array((int)$x['task_id'], $keepT, true)) prj_retro_log($db, $pid, 'task', (string)$x['task_name'], $uname);
+            }
+        }
+        // 本次新增或有變動的列記下輸入人（input_at 由資料庫自動寫）
+        foreach (['project_task', 'project_goal'] as $tb) {
+            $db->prepare("UPDATE $tb SET input_by=?, input_at=input_at WHERE project_id=? AND input_at>=?")
+               ->execute([$uname, $pid, $NOW['dt']]);
         }
         if ($keepT) {
             $in = implode(',', array_fill(0, count($keepT), '?'));
@@ -1227,6 +1258,58 @@ case 'fai_attach_dl':
     readfile($fp);
     exit;
 
+case 'notice_save':
+    $pid = (int)($_POST['project_id'] ?? 0);
+    prj_need($db, $P, $pid, true);
+    $method = (string)($_POST['method'] ?? '');
+    $date   = trim((string)($_POST['notice_date'] ?? ''));
+    if (!isset(PRJ_NOTICE_METHODS[$method])) jerr('請選擇現場確認或電話確認', 400, ['fields' => ['method' => '必選']]);
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) jerr('請填確認日期', 400, ['fields' => ['notice_date' => '必填']]);
+    if ($date > $NOW['date']) jerr('確認日期不可以是未來', 400, ['fields' => ['notice_date' => '不可以是未來']]);
+    $db->prepare("INSERT INTO project_customer_notice (project_id, method, notice_date, customer_person, note, created_by, created_by_name, created_at)
+                  VALUES (?,?,?,?,?,?,?,?)")
+       ->execute([$pid, $method, $date, mb_substr(trim((string)($_POST['customer_person'] ?? '')), 0, 60),
+                  mb_substr(trim((string)($_POST['note'] ?? '')), 0, 200), $uid, $uname, $NOW['dt']]);
+    jout(['message' => '已新增客戶告知紀錄', 'notices' => prj_notices($db, $pid), 'fai_confirm' => prj_fai_confirm_status($db, $pid)]);
+
+case 'notice_del':
+    $pid = (int)($_POST['project_id'] ?? 0);
+    $prjN = prj_need($db, $P, $pid, true);
+    $st = $db->prepare("SELECT * FROM project_customer_notice WHERE id=? AND project_id=? AND deleted_at IS NULL");
+    $st->execute([(int)($_POST['notice_id'] ?? 0), $pid]);
+    $row = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$row) jerr('找不到這筆紀錄');
+    $db->prepare("UPDATE project_customer_notice SET deleted_at=?, deleted_by=? WHERE id=?")->execute([$NOW['dt'], $uname, (int)$row['id']]);
+    if (prj_is_retro($prjN)) prj_retro_log($db, $pid, 'notice', (PRJ_NOTICE_METHODS[$row['method']] ?? '') . ' ' . $row['notice_date'], $uname);
+    jout(['message' => '已刪除', 'notices' => prj_notices($db, $pid), 'fai_confirm' => prj_fai_confirm_status($db, $pid)]);
+
+/** 出貨後彙整：只能標上、不能取消（使用者指定） */
+case 'retro_mark':
+    $pid = (int)($_POST['project_id'] ?? 0);
+    $prjR = prj_need($db, $P, $pid, true);
+    if (prj_is_retro($prjR)) jerr('這個專案已經是出貨後彙整');
+    $db->prepare("UPDATE project SET is_retro=1, retro_date=?, retro_by_name=?, retro_at=? WHERE project_id=?")
+       ->execute([$NOW['date'], $uname, $NOW['dt'], $pid]);
+    jout(['message' => '已標記為出貨後彙整']);
+
+case 'review_save':
+    $pid = (int)($_POST['project_id'] ?? 0);
+    prj_need($db, $P, $pid, true);
+    $oid = (int)($_POST['order_id'] ?? 0);
+    $qid = (int)($_POST['quote_id'] ?? 0);
+    $st = $db->prepare("SELECT 1 FROM project_order WHERE project_id=? AND order_id=?");
+    $st->execute([$pid, $oid]);
+    if (!$st->fetchColumn()) jerr('這張訂單不屬於本專案');
+    if ($qid > 0) {   // 只接受含本料號的報價單
+        $st = $db->prepare("SELECT 1 FROM quotation_item i JOIN order_track o ON o.d_id_ID=i.d_setting_d_id
+                             WHERE o.Order_id=? AND i.quote_id=? LIMIT 1");
+        $st->execute([$oid, $qid]);
+        if (!$st->fetchColumn()) jerr('這張報價單沒有本訂單的料號');
+    }
+    $db->prepare("UPDATE project_order SET quote_id=?, drawing_rev=?, review_by=?, review_at=? WHERE project_id=? AND order_id=?")
+       ->execute([$qid ?: null, mb_substr(trim((string)($_POST['drawing_rev'] ?? '')), 0, 40) ?: null, $uname, $NOW['dt'], $pid, $oid]);
+    jout(['message' => '已儲存', 'pre_reviews' => prj_pre_reviews($db, $pid)]);
+
 case 'fai_delete':
     $pid = (int)($_POST['project_id'] ?? 0);
     prj_need($db, $P, $pid, true);
@@ -1245,9 +1328,11 @@ case 'fai_delete':
 case 'seed_template':
     $pid = (int)($_POST['project_id'] ?? 0);
     prj_need($db, $P, $pid, true);
+    $tplKey = (string)($_POST['tpl'] ?? '');
+    if (!isset(PRJ_SEED_TEMPLATES[$tplKey])) jerr('範本不存在');
     $db->beginTransaction();
     try {
-        $r = prj_seed_apply($db, $pid);
+        $r = prj_seed_apply($db, $pid, $tplKey);
         $db->commit();
     } catch (Throwable $e) {
         $db->rollBack();
@@ -1555,8 +1640,9 @@ case 'auto_sign':
             }
             $db->prepare("UPDATE project SET status='approved', submit_date=COALESCE(submit_date,?), submitted_at=COALESCE(submitted_at,?),
                                  approved_date=?, approved_at=?, approver_id=?, approver_name=?, is_auto=1,
+                                 approve_input_at=?, approve_input_by=?,
                                  modified_by=?, modified_at=? WHERE project_id=?")
-               ->execute([$d, $ts, $d, $ts, $apId ?: null, $apName, $uid, $NOW['dt'], $pid]);
+               ->execute([$d, $ts, $d, $ts, $apId ?: null, $apName, $NOW['dt'], $uname, $uid, $NOW['dt'], $pid]);
             $db->prepare("UPDATE project_cosign SET result=COALESCE(result,'agree'), signed_date=COALESCE(signed_date,?),
                                  signed_at=COALESCE(signed_at,?), is_auto=1 WHERE project_id=? AND signed_at IS NULL")
                ->execute([$d, $ts, $pid]);
@@ -1569,7 +1655,7 @@ case 'auto_sign':
     }
     jout(['message' => '已自動簽核 ' . $done . ' 筆']);
 
-/** 結案（程序書 §6.11：總結報告呈總經理、管理審查會議提報） */
+/** 結案（程序書 §6.9.1 A：總結報告呈總經理） */
 case 'close':
     $pid = (int)($_POST['project_id'] ?? 0);
     $prj = prj_need($db, $P, $pid, true);
@@ -1584,10 +1670,8 @@ case 'close':
     if ($fc['need'] && empty($_POST['force'])) {
         jerr('第 ' . $fc['seq'] . ' 次首件已於 ' . ($fc['pass_date'] ?: '—')
              . ' 判定「' . (PRJ_FAI_RESULTS[$fc['result']] ?? $fc['result']) . '」，'
-             . '但還沒有上傳客戶首件確認書，不能結案。'
-             . "
-請到「執行規劃表 → 首件檢驗（AS9102）」上傳客戶的書面認可"
-             . '（客戶直接在首件報告上簽名認可的那一份也可以）。', 409,
+             . '但還沒有客戶告知紀錄，不能結案。'
+             . "\n請到「執行規劃表 → 首件檢驗（AS9102）」下方的「客戶告知紀錄」填上現場確認或電話確認的日期。", 409,
              ['need_force' => $P['canAdmin'], 'fai_confirm' => $fc]);
     }
     // 階段推進強制檢核：缺件時擋下並列出缺什麼（可由管理員設定關閉）
@@ -1620,6 +1704,7 @@ case 'card_create':
     $db->beginTransaction();
     try {
         $cid = prj_card_create($db, $pid, $rDate, $goalIds, ['uid' => $uid, 'uname' => $uname]);
+        $db->prepare("UPDATE project_card SET input_by_name=? WHERE card_id=?")->execute([$uname, $cid]);
         $db->commit();
     } catch (Throwable $e) {
         $db->rollBack();
@@ -1852,7 +1937,7 @@ case 'phrase_delete':
 // 設定畫面的「還原內建預設」：把系統內建那一份回給前端（按了還要按儲存才會寫入）
 case 'seed_default':
     if (!$P['canAdmin']) jerr('無權限（需「專案管理員」角色）', 403);
-    jout(['rows' => prj_seed_template()]);
+    jout(['rows' => prj_seed_template(null, (string)($_GET['tpl'] ?? ''))]);
 
 case 'setting_get':
     if (!$P['canView']) jerr('無權限', 403);
@@ -1876,7 +1961,18 @@ case 'setting_get':
         'owner_order'             => implode(',', prj_owner_order($db)),
         // FAI／最終檢驗是否必須附上報告佐證才能結案（使用者 2026-09-23：非必需也一樣可以連結）
         'require_report_evidence' => prj_setting_get($db, 'require_report_evidence', '0'),
-    ], 'owner_scope_rows' => prj_owner_scope_labeled($db),
+        'quota_enabled'     => prj_setting_get($db, 'quota_enabled', '1'),
+        'quota_start_month' => (string)prj_quota_config($db)['start_month'],
+        'quota_start_day'   => (string)prj_quota_config($db)['start_day'],
+        'quota_repeat_days' => (string)prj_quota_config($db)['repeat_days'],
+        'quota_notify_users' => implode(',', prj_quota_recipients($db)),
+        'quota_processes'   => implode(',', prj_quota_processes($db)),
+        'missing_owner_depts' => prj_setting_get($db, 'missing_owner_depts', ''),
+    ], 'missing_keys' => PRJ_MISS_KEYS,
+     'quota_process_options' => prj_quota_process_options($db),
+     'seed_template_short' => prj_seed_template($db, 'short'),
+     'seed_short_is_custom' => prj_seed_template_rows($db, 'short') ? 1 : 0,
+     'owner_scope_rows' => prj_owner_scope_labeled($db),
      'attach_cats' => (function (PDO $db) {
          try {
              return $db->query("SELECT id, category_name FROM quotation_file_categories
@@ -1897,7 +1993,10 @@ case 'setting_save':
               'drawing_attach_cats' => '算「加工圖面」的附件標籤',
               'o2p_attach_cats' => '訂單轉專案「料號附件」認的標籤',
               'doc_sop_scopes' => '文件檢核 SOP 認列來源', 'doc_sip_scopes' => '文件檢核 SIP 認列來源',
-              'require_report_evidence' => 'FAI／最終檢驗是否必須附報告佐證才能結案'] as $k => $desc) {
+              'require_report_evidence' => 'FAI／最終檢驗是否必須附報告佐證才能結案',
+              'quota_enabled' => '半年專案提醒啟用', 'quota_start_month' => '半年專案提醒：每半年第幾個月開始',
+              'quota_start_day' => '半年專案提醒：開始日', 'quota_repeat_days' => '半年專案提醒：間隔天數',
+              'quota_notify_users' => '半年專案提醒收件人', 'quota_processes' => '半年專案提醒檢查的製程', 'missing_owner_depts' => '缺件項目負責部門'] as $k => $desc) {
         if (!array_key_exists($k, $_POST)) continue;
         prj_setting_save($db, $k, trim((string)$_POST[$k]), $desc, $uname);
     }
@@ -1926,6 +2025,13 @@ case 'setting_save':
                          $rows ? json_encode($rows, JSON_UNESCAPED_UNICODE) : '',
                          '執行規劃表標準流程範本（空＝用內建預設）', $uname);
     }
+    if (array_key_exists('seed_template_short', $_POST)) {
+        $raw = trim((string)$_POST['seed_template_short']);
+        $rows = $raw === '' ? [] : prj_seed_template_normalize(json_decode($raw, true) ?: []);
+        if ($raw !== '' && !$rows) jerr('短交期範本至少要有一個階段與一個步驟', 400);
+        prj_setting_save($db, 'seed_template_short', $rows ? json_encode($rows, JSON_UNESCAPED_UNICODE) : '',
+                         '短交期範本（空＝用內建預設）', $uname);
+    }
     // 專案負責人資格（部門×職稱）：後端自己再解析驗證一次，不直接採信前端送來的字串
     if (array_key_exists('owner_scope', $_POST)) {
         $scope = prj_owner_scope_parse((string)$_POST['owner_scope']);
@@ -1952,6 +2058,7 @@ case 'setting_save':
     jout(['message' => '已儲存設定', 'owner_scope_rows' => prj_owner_scope_labeled($db),
           'attach_dirs' => prj_attach_dir_meta($db),
           'seed_template' => prj_seed_template($db), 'seed_is_custom' => prj_seed_template_rows($db) ? 1 : 0,
+          'seed_template_short' => prj_seed_template($db, 'short'), 'seed_short_is_custom' => prj_seed_template_rows($db, 'short') ? 1 : 0,
           'task_owner_depts' => prj_task_owner_depts($db),
           'owner_default_dept_id' => prj_owner_default_dept($db), 'owner_order' => prj_owner_order($db),
           'owner_people'    => eg_people_annotate_posts($db, prj_owner_people($db, [], $uid, (bool)$P['canAdmin'])),
